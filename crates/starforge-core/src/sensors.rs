@@ -85,27 +85,30 @@ impl GameSession {
         }) {
             return true;
         }
-        let Some(a) = self.position_at(
+        // A fleet's drive plume is visible at four times normal sensor range.
+        let signature = war.map_or(1, |w| w.fleet_signature);
+        self.craft_position(
             transit.origin_id,
-            transit.depart_tick.0.min(self.current_tick().0),
-        ) else {
-            return false;
-        };
-        let Some(b) = self.position_at(transit.destination_id, transit.eta_tick.0) else {
-            return false;
-        };
+            transit.destination_id,
+            transit.depart_tick.0,
+            transit.eta_tick.0,
+        )
+        .is_some_and(|p| sensors.contains(p, signature))
+    }
+
+    pub(crate) fn craft_position(
+        &self,
+        origin: u32,
+        destination: u32,
+        depart: u64,
+        arrive: u64,
+    ) -> Option<Point> {
+        let a = self.position_at(origin, depart.min(self.current_tick().0))?;
+        let b = self.position_at(destination, arrive)?;
         // Quadratic transfer, bowed away from the star by 16% of the chord,
         // matching the browser map. Keep fractional progress in fixed point.
-        let span = transit
-            .eta_tick
-            .0
-            .saturating_sub(transit.depart_tick.0)
-            .max(1);
-        let elapsed = self
-            .current_tick()
-            .0
-            .saturating_sub(transit.depart_tick.0)
-            .min(span);
+        let span = arrive.saturating_sub(depart).max(1);
+        let elapsed = self.current_tick().0.saturating_sub(depart).min(span);
         let t = (i128::from(elapsed) * 1000000 / i128::from(span)) as i64;
         let normal = (a.1 - b.1, b.0 - a.0);
         let dot = i128::from(a.0 + b.0) * i128::from(normal.0)
@@ -116,15 +119,10 @@ impl GameSession {
                 i128::from(32 * sign * perpendicular) * i128::from(t) * i128::from(1000000 - t);
             start + ((end - start) * t / 1000000) + (bend / 100000000000000) as i64
         };
-        // A fleet's drive plume is visible at four times normal sensor range.
-        let signature = war.map_or(1, |w| w.fleet_signature);
-        sensors.contains(
-            (
-                coordinate(a.0, b.0, normal.0),
-                coordinate(a.1, b.1, normal.1),
-            ),
-            signature,
-        )
+        Some((
+            coordinate(a.0, b.0, normal.0),
+            coordinate(a.1, b.1, normal.1),
+        ))
     }
 }
 

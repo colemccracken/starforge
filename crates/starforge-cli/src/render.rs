@@ -511,7 +511,9 @@ pub(crate) fn render_event(event: &EventKind) -> String {
         EventKind::CommandCollapseRecovered { player_id } => {
             format!("command collapse recovered for P{}", player_id.0)
         }
-        EventKind::PlayerDefeated { player_id, reason } => {
+        EventKind::PlayerDefeated {
+            player_id, reason, ..
+        } => {
             format!("player P{} defeated ({})", player_id.0, reason)
         }
         EventKind::TrainingRelayLocated { location_id } => {
@@ -522,6 +524,7 @@ pub(crate) fn render_event(event: &EventKind) -> String {
             kind,
             strength,
             defence,
+            ..
         } => format!(
             "Incoming {} at #{location_id} with strength {strength}, defence {defence}",
             <&str>::from(kind)
@@ -532,7 +535,7 @@ pub(crate) fn render_event(event: &EventKind) -> String {
             duration,
         } => format!("Relay cut at #{location_id} for {duration} ticks"),
         EventKind::RelayRestored { location_id } => format!("Relay restored at #{location_id}"),
-        EventKind::RivalSighted { location_id } => location_id.map_or_else(
+        EventKind::RivalSighted { location_id, .. } => location_id.map_or_else(
             || "Rival expedition sighted".into(),
             |id| format!("Rival sighted on world {id}"),
         ),

@@ -997,7 +997,9 @@ fn classify_alerts(events: &[IndexedEventRecord]) -> Vec<PlayerAlert> {
                 tick_id: event.record.tick_id,
                 location_id: None,
             }),
-            EventKind::PlayerDefeated { player_id, reason } => Some(PlayerAlert {
+            EventKind::PlayerDefeated {
+                player_id, reason, ..
+            } => Some(PlayerAlert {
                 kind: PlayerAlertKind::Defeat,
                 title: format!("P{} defeated ({})", player_id.0, reason),
                 tick_id: event.record.tick_id,

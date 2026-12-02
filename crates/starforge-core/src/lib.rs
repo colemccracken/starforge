@@ -3165,7 +3165,7 @@ mod tests {
         );
         assert!(session.event_log().iter().any(|event| matches!(
             &event.kind,
-            EventKind::PlayerDefeated { player_id, reason }
+            EventKind::PlayerDefeated { player_id, reason, .. }
                 if *player_id == PlayerId::new(2) && reason == "command_collapse"
         )));
         assert!(session.event_log().iter().any(|event| matches!(

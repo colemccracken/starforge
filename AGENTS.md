@@ -168,8 +168,10 @@ escalation playthroughs alongside the ten opening, model and military checks.
 Pass one to three opponents to either competitive mode. Body IDs and player IDs
 are independent. Read the viewing seat from `frame.you` and ownership from
 `owner_id`. A defeated seat closes while surviving sovereigns keep playing.
-The exchange amount is the quantity received. Each unit costs five of the
-material offered and requires a connected Analytical capital.
+The exchange amount is the quantity received. The exchange unlocks at Analytical. Each
+unit costs five of the material offered. Trade normally requires a connected capital. During command
+collapse it uses the surviving relay pool, or the richest colony’s local stores
+when every surviving relay is cut.
 
 ```bash
 cli=target/release/starforge-cli

@@ -72,56 +72,9 @@ impl GameSession {
         session
     }
 
-    pub fn from_snapshot(snapshot: Snapshot) -> Self {
+    pub fn from_snapshot(mut snapshot: Snapshot) -> Self {
+        snapshot.restore_elimination_results();
         let mut state = snapshot.state;
-        // Older saves neutralized defeated holdings without keeping their count. Replay ownership
-        // changes only for those eliminated seats, stopping before their worlds became remnants.
-        for p in state.players.iter_mut().filter(|p| {
-            p.collapse == crate::CommandCollapseState::Defeated && p.worlds_at_defeat.is_none()
-        }) {
-            let id = p.player_id;
-            let mut worlds: BTreeSet<_> = snapshot
-                .scenario
-                .starting_locations
-                .iter()
-                .filter(|l| l.controller == Some(id))
-                .map(|l| l.location_id)
-                .collect();
-            for event in &snapshot.event_log {
-                match event.kind {
-                    EventKind::PlayerDefeated { player_id, .. } if player_id == id => {
-                        p.worlds_at_defeat = Some(worlds.len());
-                        break;
-                    }
-                    EventKind::LocationClaimed {
-                        location_id,
-                        player_id,
-                    }
-                    | EventKind::LocationCaptured {
-                        location_id,
-                        attacker_id: player_id,
-                        ..
-                    } => {
-                        if player_id == id {
-                            worlds.insert(location_id);
-                        } else {
-                            worlds.remove(&location_id);
-                        }
-                    }
-                    EventKind::War {
-                        action: crate::war::WarEvent::WorldDestroyed,
-                        body,
-                        ..
-                    }
-                    | EventKind::LocationDestroyed {
-                        location_id: body, ..
-                    } => {
-                        worlds.remove(&body);
-                    }
-                    _ => {}
-                }
-            }
-        }
         for transit in state
             .transits
             .iter_mut()
@@ -233,6 +186,21 @@ impl GameSession {
 
     pub fn next_random_u64(&mut self) -> u64 {
         self.state.next_random_u64()
+    }
+
+    pub fn set_lobby_name(&mut self, id: PlayerId, name: String) -> Result<(), ValidationError> {
+        self.player_state(id)?;
+        let lobby = self
+            .config
+            .balance
+            .skirmish
+            .as_mut()
+            .filter(|s| s.hosted && self.state.tick_id.0 == 0)
+            .ok_or_else(|| {
+                ValidationError::new("not_lobby", "Names are set in the hosted lobby.")
+            })?;
+        lobby.player_names.insert(id, name);
+        Ok(())
     }
 
     /// Finalize lobby assignments before the first hosted tick. Validate the entire list before applying it.
@@ -2077,7 +2045,11 @@ impl GameSession {
                 if known_owner.is_none_or(|id| id == player_id) {
                     return Err(ValidationError::new(
                         "not_rival_world",
-                        "Choose a world held by the rival",
+                        if self.state.players.len() > 2 {
+                            "Choose a world held by an opponent"
+                        } else {
+                            "Choose a world held by the rival"
+                        },
                     ));
                 }
                 if *kind == TransitKind::Raid {
@@ -2681,6 +2653,7 @@ impl GameSession {
                     tick_id: self.state.tick_id,
                     player_id: Some(id),
                     kind: EventKind::RivalSighted {
+                        source: None,
                         location_id: Some(world),
                     },
                 });
@@ -2723,6 +2696,7 @@ impl GameSession {
                             l.location_id == transit.destination_id && l.controller == Some(id)
                         }) {
                         EventKind::RivalIncoming {
+                            source: (self.state.players.len() > 2).then_some(transit.player_id),
                             location_id: transit.destination_id,
                             kind: transit.kind.clone(),
                             strength,
@@ -2733,7 +2707,10 @@ impl GameSession {
                             },
                         }
                     } else {
-                        EventKind::RivalSighted { location_id: None }
+                        EventKind::RivalSighted {
+                            source: (self.state.players.len() > 2).then_some(transit.player_id),
+                            location_id: None,
+                        }
                     },
                 });
             }
@@ -3136,16 +3113,11 @@ impl GameSession {
                             kind: EventKind::CommandCollapseRecovered { player_id },
                         });
                     } else if ticks_remaining <= 1 {
-                        self.state.players[index].worlds_at_defeat = Some(
-                            self.state
-                                .locations
-                                .iter()
-                                .filter(|l| {
-                                    l.controller == Some(player_id)
-                                        && l.territory == TerritoryState::Owned
-                                })
-                                .count(),
-                        );
+                        let captor = self.state.players[index]
+                            .capital
+                            .and_then(|id| self.location_state(id).ok())
+                            .and_then(|l| l.controller)
+                            .filter(|&id| id != player_id);
                         self.state.players[index].collapse = crate::CommandCollapseState::Defeated;
                         self.state.players[index].training = None;
                         self.state.players[index].research.active_project = None;
@@ -3159,6 +3131,7 @@ impl GameSession {
                             player_id: Some(player_id),
                             kind: EventKind::PlayerDefeated {
                                 player_id,
+                                captor,
                                 reason: "command_collapse".to_owned(),
                             },
                         });
@@ -3178,8 +3151,15 @@ impl GameSession {
         }
 
         if !defeated_players.is_empty() {
-            for player_id in defeated_players {
-                self.neutralize_defeated_player_assets(player_id);
+            for &id in &defeated_players {
+                self.neutralize_defeated_player_assets(id);
+            }
+            let worlds = self.held_world_counts();
+            for id in defeated_players {
+                self.player_state_mut(id)
+                    .unwrap()
+                    .elimination_worlds
+                    .clone_from(&worlds);
             }
 
             self.state.recompute_economy(&self.config.balance);
@@ -3216,6 +3196,22 @@ impl GameSession {
         }
 
         events
+    }
+
+    pub(crate) fn held_world_counts(&self) -> Vec<usize> {
+        self.state
+            .players
+            .iter()
+            .map(|p| {
+                self.state
+                    .locations
+                    .iter()
+                    .filter(|l| {
+                        l.controller == Some(p.player_id) && l.territory == TerritoryState::Owned
+                    })
+                    .count()
+            })
+            .collect()
     }
 
     fn player_has_active_command_nexus(&self, player_id: PlayerId) -> bool {

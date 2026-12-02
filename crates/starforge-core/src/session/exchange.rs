@@ -25,7 +25,7 @@ pub enum Material {
 }
 
 impl Material {
-    const ALL: [Self; 3] = [Self::Common, Self::Volatiles, Self::Rare];
+    pub(crate) const ALL: [Self; 3] = [Self::Common, Self::Volatiles, Self::Rare];
     pub fn units(self, stock: &crate::frame::Resources) -> u32 {
         match self {
             Self::Common => stock.common,
@@ -53,25 +53,66 @@ pub struct ExchangeOffer {
     pub reason: Option<String>,
 }
 
+pub(crate) fn site_priority(
+    id: u32,
+    connected: bool,
+    local: Option<&crate::frame::Resources>,
+) -> (bool, u64, Reverse<u32>) {
+    let units = local.map_or(0, |s| {
+        u64::from(s.common) + u64::from(s.volatiles) + u64::from(s.rare)
+    });
+    (connected, units, Reverse(id))
+}
+
 impl GameSession {
-    pub(crate) fn exchange_offers(&self, p: &crate::PlayerState) -> Option<Vec<ExchangeOffer>> {
-        self.config.balance.friction.as_ref()?;
-        let capital = self.location_state(p.capital?).ok()?;
-        if capital.controller != Some(p.player_id) {
-            return None;
+    fn exchange_site(&self, p: &crate::PlayerState) -> Option<&LocationState> {
+        if !matches!(p.collapse, crate::CommandCollapseState::Collapsing { .. }) {
+            return self
+                .location_state(p.capital?)
+                .ok()
+                .filter(|l| l.controller == Some(p.player_id));
         }
+        // All connected colonies share one pool. With no relay, trade at the
+        // colony with the largest local stock, breaking ties by lowest body id.
+        self.state
+            .locations
+            .iter()
+            .filter(|l| l.controller == Some(p.player_id) && l.territory == TerritoryState::Owned)
+            .max_by_key(|l| {
+                let connected = l.economy.connected_to_empire;
+                site_priority(
+                    l.location_id,
+                    connected,
+                    (!connected).then(|| (&l.stockpiles).into()).as_ref(),
+                )
+            })
+    }
+
+    pub(crate) fn exchange_offers(&self, p: &crate::PlayerState) -> Option<Vec<ExchangeOffer>> {
+        self.config.balance.skirmish.as_ref()?;
+        let site = self.exchange_site(p);
         let gate = if self.skirmish_finished() {
             Some("The match has ended.")
-        } else if p.collapse != crate::CommandCollapseState::Stable {
-            Some("Restore sovereign command to trade.")
-        } else if !capital.economy.connected_to_empire {
+        } else if self.config.balance.friction.is_none() {
+            Some("The exchange is unavailable in this ruleset.")
+        } else if p.collapse == crate::CommandCollapseState::Defeated {
+            Some("This sovereign was defeated.")
+        } else if site.is_none() {
+            Some("Trade requires a world you control.")
+        } else if p.collapse == crate::CommandCollapseState::Stable
+            && site.is_some_and(|l| !l.economy.connected_to_empire)
+        {
             Some("Reconnect the capital to trade.")
         } else if p.model_tier < 2 {
             Some("Reach Analytical to use the exchange.")
         } else {
             None
         };
-        let stock = (&p.economy.connected_stockpiles).into();
+        let stock = site
+            .map_or(&p.economy.connected_stockpiles, |l| {
+                self.available_stock(p.player_id, l)
+            })
+            .into();
         let mut offers = Vec::with_capacity(6);
         for give in Material::ALL {
             for get in Material::ALL.into_iter().filter(|&m| m != give) {
@@ -114,16 +155,23 @@ impl GameSession {
                 "Choose a positive amount within the exchange limit.",
             ));
         }
-        let capital = p.capital.unwrap();
-        self.spend_connected_stockpiles(id, capital, &give.stock(RATE * amount))?;
-        self.player_state_mut(id)?
-            .treasury
-            .add_assign(&get.stock(amount));
+        let site = self
+            .exchange_site(p)
+            .ok_or_else(|| invalid("Trade requires a world you control."))?;
+        let body = site.location_id;
+        let connected = site.economy.connected_to_empire;
+        self.pay_project_cost(id, body, connected, &give.stock(RATE * amount), "exchange")?;
+        let proceeds = if connected {
+            &mut self.player_state_mut(id)?.treasury
+        } else {
+            &mut self.location_state_mut(body)?.stockpiles
+        };
+        proceeds.add_assign(&get.stock(amount));
         self.state.recompute_economy(&self.config.balance);
         Ok(vec![EventKind::War {
             strike: None,
             action: crate::war::WarEvent::ExchangeMade,
-            body: capital,
+            body,
             other: None,
             text: format!(
                 "Traded {} {} for {} {}.",

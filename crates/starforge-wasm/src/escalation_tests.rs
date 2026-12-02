@@ -319,6 +319,16 @@ fn arrival_matches_forecast_and_destruction_erases_the_siege_and_starts_collapse
             ] {
                 assert!(!g.preview(RIVAL, c).unwrap().enabled)
             }
+            let mut lost = g.clone();
+            lost.advance_ticks(fr.collapse.unwrap().remaining_ticks as u32);
+            for seat in [PLAYER, RIVAL] {
+                let e = f(&lost, seat)
+                    .events
+                    .into_iter()
+                    .find(|e| e.kind == "player_defeated")
+                    .unwrap();
+                assert_eq!((e.actor_id, e.target_id), (Some(RIVAL), None));
+            }
             order(&mut g, RIVAL, Command::RelocateCapital { body: 5 });
             g.advance_ticks(88);
             assert!(f(&g, RIVAL).collapse.is_none());

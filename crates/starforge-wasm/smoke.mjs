@@ -559,6 +559,7 @@ function watchRivals(mode, rivals, expectedTick) {
         if (defeated) {
             const capture = frame().events.find(e => e.kind === 'foreign_capital_fell' && e.target_id === defeated.actor_id);
             assert.ok(capture && capture.actor_id !== f.you);
+            assert.equal(defeated.target_id, capture.actor_id);
             assert.equal(defeated.tick, expectedTick);
             console.log(`ABI ${f.players.length}-seat ${mode}: P${capture.actor_id} took P${defeated.actor_id}'s capital. Human witnessed the defeat at tick ${defeated.tick}.`);
             return;

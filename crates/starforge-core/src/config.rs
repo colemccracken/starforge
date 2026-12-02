@@ -230,6 +230,8 @@ impl SingularSite {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SkirmishConfig {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub player_names: BTreeMap<PlayerId, String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hosted: bool,
     pub war: Option<crate::war::WarRules>,
@@ -310,6 +312,7 @@ impl Default for SkirmishConfig {
     fn default() -> Self {
         Self {
             hosted: false,
+            player_names: BTreeMap::new(),
             war: None,
             strategic_home_datacenter: 0,
             foundation_datacenter_cap: None,

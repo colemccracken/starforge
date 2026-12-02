@@ -405,6 +405,33 @@ fn stale_survey_does_not_see_new_units_or_raid_defence_and_contacts_use_stable_i
     );
 }
 #[test]
+fn relocation_advice_prefers_distance_from_known_forces_then_development() {
+    let mut s = game().snapshot();
+    s.state.players[0].collapse = starforge_core::CommandCollapseState::Collapsing {
+        ticks_remaining: 150,
+    };
+    s.state.locations[0].controller = Some(ENEMY);
+    s.state.locations[4].controller = Some(PLAYER);
+    for (i, radius) in [(0, 500), (2, 510), (4, 800)] {
+        let orbit = s.state.locations[i].orbit.as_mut().unwrap();
+        orbit.parent = None;
+        orbit.radius = radius;
+        orbit.phase_mdeg = 0;
+    }
+    s.state.locations[2]
+        .infrastructure
+        .push(facility(Kind::MilitaryWorks, 1));
+    for (ships, expected) in [(0, 3), (2, 5)] {
+        s.state.locations[0].military.forces = forces(ships, 0);
+        let g = GameSession::from_snapshot(s.clone());
+        assert_eq!(
+            g.frame(PLAYER, 0).unwrap().collapse.unwrap().suggested,
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn retaking_or_relocating_ends_collapse_and_a_winning_run_resolves_first() {
     let mut g = arm(arm(game(), 0, forces(2, 4)), 4, forces(5, 8));
     arrival(&mut g, PLAYER, fleet(1, 2, 2, 4));

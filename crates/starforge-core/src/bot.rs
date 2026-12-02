@@ -43,7 +43,8 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
 // Preserve the materials needed for that same order after paying the exchange.
 pub fn shortage_exchange(f: &Frame) -> Option<Command> {
     let offers = f.exchange.as_ref()?;
-    if f.training.as_ref().is_some_and(|r| !r.stalled)
+    if f.collapse.is_some()
+        || f.training.as_ref().is_some_and(|r| !r.stalled)
         || f.bodies.iter().any(|b| {
             b.infrastructure
                 .iter()
@@ -101,6 +102,50 @@ pub fn shortage_exchange(f: &Frame) -> Option<Command> {
     None
 }
 
+fn relocation_exchange(f: &Frame, remaining: u64) -> Option<Command> {
+    let (body, option) = f
+        .bodies
+        .iter()
+        .filter_map(|b| Some((b, b.relocate.as_ref()?)))
+        .max_by_key(|(b, _)| {
+            crate::session::exchange::site_priority(
+                b.id,
+                b.connected == Some(true),
+                b.local_stock.as_ref(),
+            )
+        })?;
+    if u64::from(option.ticks) >= remaining || f.relocation.is_some() {
+        return None;
+    }
+    let stock = body.local_stock.as_ref().unwrap_or(&f.stockpiles);
+    let cost = &option.cost;
+    use crate::session::exchange::{Material, RATE};
+    let missing = |m: Material| m.units(cost).saturating_sub(m.units(stock));
+    let buying_power = |m: Material| m.units(stock).saturating_sub(m.units(cost)) / RATE;
+    let needed: u64 = Material::ALL.map(missing).into_iter().map(u64::from).sum();
+    let available: u64 = Material::ALL
+        .map(buying_power)
+        .into_iter()
+        .map(u64::from)
+        .sum();
+    if needed > available {
+        return None;
+    }
+    let (o, amount) = f
+        .exchange
+        .as_ref()?
+        .iter()
+        .filter(|o| o.enabled)
+        .map(|o| (o, missing(o.get).min(buying_power(o.give)).min(o.max)))
+        .filter(|(_, amount)| *amount > 0)
+        .max_by_key(|(_, amount)| *amount)?;
+    Some(Command::Exchange {
+        give: o.give,
+        get: o.get,
+        amount,
+    })
+}
+
 fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     if let Some(i) = frame.incidents.iter().find(|i| i.agent_note.is_none()) {
         let r = i.responses.iter().find(|r| r.enabled)?;
@@ -121,7 +166,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
                         .is_some_and(|e| e.body == Some(b.id))
         })
     {
-        return recover_capital(frame, capital);
+        return recover_capital(frame, capital, tuning.reaction_ticks);
     }
     if frame.players.len() > 2
         && tuning.defend_contacts
@@ -166,7 +211,10 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
                     )
             })
             .is_some_and(|e| {
-                e.kind == "rival_incoming" && e.text.contains("fleet") && frame.tick - e.tick < 200
+                e.kind == "rival_incoming"
+                    && e.text
+                        .ends_with(&format!(" fleet approaching {}.", home.name))
+                    && frame.tick - e.tick < 200
             })
         && home.contest.is_none()
     {
@@ -1404,7 +1452,7 @@ fn reserve_base<'a>(f: &'a Frame, home: &Body) -> Option<&'a Body> {
         })
 }
 
-fn recover_capital(f: &Frame, target: &Body) -> Option<Command> {
+fn recover_capital(f: &Frame, target: &Body, reaction: NonZeroU32) -> Option<Command> {
     use crate::{
         frame::Owner,
         war::{ResultStage, UnitKind},
@@ -1428,13 +1476,18 @@ fn recover_capital(f: &Frame, target: &Body) -> Option<Command> {
                 target: destination,
             });
         }
+        // Allow up to two trading turns before the usual relocation decision.
+        if !launching
+            && clock.suggested.is_none()
+            && clock.remaining_ticks <= 110 + 2 * u64::from(reaction.get())
+            && let Some(trade) = relocation_exchange(f, clock.remaining_ticks)
+        {
+            return Some(trade);
+        }
         if clock.remaining_ticks <= 110 && !launching {
-            return f
-                .bodies
-                .iter()
-                .filter(|b| b.relocate.as_ref().is_some_and(|o| o.enabled))
-                .max_by_key(|b| level_at(b, "datacenter"))
-                .map(|b| Command::RelocateCapital { body: b.id });
+            return clock
+                .suggested
+                .map(|body| Command::RelocateCapital { body });
         }
     }
     let b = reserve_base(f, target)?;

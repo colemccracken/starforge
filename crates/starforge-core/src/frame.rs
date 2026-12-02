@@ -505,6 +505,22 @@ pub struct SeatEvents {
     by_player: std::collections::BTreeMap<PlayerId, Vec<GameEvent>>,
 }
 
+impl SeatEvents {
+    pub(crate) fn restore_defeat_captor(&mut self, defeated: PlayerId, captor: Option<PlayerId>) {
+        for (&viewer, events) in &mut self.by_player {
+            if let Some(e) = events
+                .iter_mut()
+                .find(|e| e.kind == "player_defeated" && e.actor_id == Some(defeated))
+            {
+                e.target_id = captor;
+                if captor == Some(viewer) {
+                    e.tone = "good".into();
+                }
+            }
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SeatCall {
@@ -1207,7 +1223,7 @@ impl GameSession {
             });
         }
         bodies.sort_by_key(|b| b.id);
-        let transits = self
+        let transits: Vec<_> = self
             .state()
             .transits
             .iter()
@@ -1343,10 +1359,15 @@ impl GameSession {
                 .get(&id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            (
-                log.get(events_from..).unwrap_or_default().to_vec(),
-                log.len(),
-            )
+            let mut events = log.get(events_from..).unwrap_or_default().to_vec();
+            if self.state().players.len() > 2
+                || skirmish.is_some_and(|s| !s.player_names.is_empty())
+            {
+                for e in &mut events {
+                    self.name_event(e);
+                }
+            }
+            (events, log.len())
         } else {
             let events = self
                 .player_events_from_index(id, events_from)?
@@ -1363,7 +1384,12 @@ impl GameSession {
             "complete_training",
         ];
         let completed = usize::from(p.opening_steps).min(steps.len());
-        let players = self.roster(p, &bodies);
+        let mut collapse = Collapse::of(p);
+        if let Some(clock) = &mut collapse {
+            clock.suggested =
+                self.suggested_relocation(p, &bodies, &transits, clock.remaining_ticks);
+        }
+        let players = self.roster(p, &bodies, collapse.as_ref());
         let leader = players
             .iter()
             .filter(|r| !r.you && !r.defeated)
@@ -1400,35 +1426,24 @@ impl GameSession {
             },
             training: r.training.clone(),
         });
-        let world_counts = |terminal: bool| {
+        let world_counts = |counts: &[usize]| {
             self.state()
                 .players
                 .iter()
-                .map(|s| WorldCount {
-                    id: s.player_id,
-                    worlds: if terminal || s.player_id == id {
-                        s.worlds_at_defeat.unwrap_or_else(|| {
-                            self.state()
-                                .locations
-                                .iter()
-                                .filter(|l| {
-                                    l.controller == Some(s.player_id)
-                                        && l.territory == TerritoryState::Owned
-                                })
-                                .count()
-                        })
+                .zip(counts)
+                .map(|(p, &worlds)| WorldCount {
+                    id: p.player_id,
+                    worlds: if p.collapse == CommandCollapseState::Defeated {
+                        0
                     } else {
-                        bodies
-                            .iter()
-                            .filter(|b| b.owner_id == Some(s.player_id))
-                            .count()
+                        worlds
                     },
                 })
                 .collect()
         };
         let elimination = players.iter().find(|r| r.you && r.defeated).and_then(|r| {
             Some(Outcome {
-                worlds: world_counts(false),
+                worlds: world_counts(&p.elimination_worlds),
                 winner: Owner::Rival,
                 winner_id: leader?.id,
                 path: "conquest".into(),
@@ -1447,7 +1462,7 @@ impl GameSession {
             players,
             exchange: self.exchange_offers(p),
             incidents: self.incidents(id),
-            collapse: Collapse::of(p),
+            collapse,
             path: self.tier_path(p),
             tick: self.current_tick().0,
             seed: self.scenario().seed.0,
@@ -1479,7 +1494,7 @@ impl GameSession {
                 },
                 outcome: match self.state().victory {
                     VictoryState::Won { winner } if skirmish.is_some() => Some(Outcome {
-                        worlds: world_counts(true),
+                        worlds: world_counts(&self.held_world_counts()),
                         winner_id: winner,
                         winner: Owner::from_seat(id, winner),
                         path: self.victory_path().unwrap_or("model").into(),
@@ -1498,7 +1513,181 @@ impl GameSession {
         })
     }
 
-    fn roster(&self, viewer: &PlayerState, bodies: &[Body]) -> Vec<Player> {
+    fn suggested_relocation(
+        &self,
+        player: &PlayerState,
+        bodies: &[Body],
+        transits: &[Transit],
+        remaining: u64,
+    ) -> Option<u32> {
+        let fallen = player.capital.or_else(|| {
+            self.event_log()
+                .iter()
+                .rev()
+                .find_map(|e| match e.kind {
+                    EventKind::War {
+                        action: WarEvent::CapitalLost,
+                        body,
+                        ..
+                    } if e.player_id == Some(player.player_id) => Some(body),
+                    _ => None,
+                })
+                .or_else(|| {
+                    self.state()
+                        .locations
+                        .iter()
+                        .find(|l| l.homeworld_of == Some(player.player_id))
+                        .map(|l| l.location_id)
+                })
+        });
+        // Use the owner's intel. A hostile fleet's known destination is a threat
+        // even before it arrives, as are stationed forces and hostile sieges.
+        let threats: Vec<_> = bodies
+            .iter()
+            .filter(|b| {
+                b.owner == Some(Owner::Rival)
+                    && b.forces.is_some_and(|f| f.ships > 0 || f.troops > 0)
+                    || b.contest
+                        .as_ref()
+                        .is_some_and(|c| c.attacker == Owner::Rival)
+            })
+            .filter_map(|b| self.position_at(b.id, self.current_tick().0))
+            .chain(
+                transits
+                    .iter()
+                    .filter(|t| {
+                        t.owner == Owner::Rival
+                            && matches!(t.kind.as_str(), "fleet" | "raid" | "assault")
+                    })
+                    .flat_map(|t| {
+                        [
+                            self.craft_position(
+                                t.origin,
+                                t.destination,
+                                t.depart_tick,
+                                t.arrive_tick,
+                            ),
+                            self.position_at(t.destination, self.current_tick().0),
+                        ]
+                        .into_iter()
+                        .flatten()
+                    }),
+            )
+            .collect();
+        bodies
+            .iter()
+            .filter(|b| {
+                b.relocate
+                    .as_ref()
+                    .is_some_and(|o| o.enabled && u64::from(o.ticks) <= remaining)
+            })
+            .max_by_key(|b| {
+                let position = self.position_at(b.id, self.current_tick().0);
+                let distance = position
+                    .and_then(|p| threats.iter().map(|&t| orbit::distance(p, t)).min())
+                    .unwrap_or(u32::MAX);
+                let levels: u32 = b
+                    .infrastructure
+                    .iter()
+                    .flatten()
+                    .map(|i| u32::from(i.level))
+                    .sum();
+                (
+                    b.orbit.parent.is_none() || b.orbit.parent != fallen,
+                    distance,
+                    levels,
+                    std::cmp::Reverse(b.id),
+                )
+            })
+            .map(|b| b.id)
+    }
+
+    fn player_name(&self, id: PlayerId) -> String {
+        self.config()
+            .balance
+            .skirmish
+            .as_ref()
+            .and_then(|s| s.player_names.get(&id))
+            .cloned()
+            .unwrap_or_else(|| format!("Sovereign {}", id.0))
+    }
+
+    // Seat logs (including older saves) retain the original duel copy. Apply the
+    // roster when returning a frame so even contacts logged before a join use
+    // the current name. Only replace the subject of a known event sentence.
+    fn name_event(&self, e: &mut GameEvent) {
+        let Some(actor) = e.actor_id else { return };
+        let name = || self.player_name(actor);
+        if e.kind == "player_defeated" {
+            e.text = format!("{} was defeated.", name());
+            return;
+        }
+        if self.state().players.len() <= 2 {
+            return;
+        }
+        match e.kind.as_str() {
+            "rival_sighted" | "rival_fleet_sighted" | "rival_incoming" => {
+                if let Some(rest) = e.text.strip_prefix("Rival ") {
+                    e.text = format!("{}'s {rest}", name());
+                } else if let Some(rest) = e.text.strip_prefix("Incoming rival ") {
+                    e.text = format!("{}'s incoming {rest}", name());
+                }
+            }
+            "rival_training_started"
+            | "rival_training_stalled"
+            | "rival_training_completed"
+            | "rival_collapse_started"
+            | "rival_claimed"
+            | "relay_cut"
+            | "world_lost"
+            | "match_lost" => {
+                if let Some(rest) = e.text.strip_prefix("The rival") {
+                    e.text = format!("{}{rest}", name());
+                }
+            }
+            "raid_repelled" | "assault_repelled" => {
+                if let Some((garrison, action)) = e.text.rsplit_once(" repelled the rival ") {
+                    e.text = format!("{garrison} repelled {}'s {action}", name());
+                }
+            }
+            "foreign_world_captured" => {
+                if let (Some(world), Some(owner)) = (
+                    e.body.and_then(|id| self.location_state(id).ok()),
+                    e.target_id,
+                ) {
+                    e.text = format!(
+                        "{} captured {} from {}.",
+                        name(),
+                        world.name,
+                        self.player_name(owner)
+                    );
+                }
+            }
+            "match_won" if e.text == "You captured the rival homeworld command nexus" => {
+                if let Some(defender) = self.event_log().iter().rev().find_map(|r| match r.kind {
+                    EventKind::LocationCaptured {
+                        defender_id,
+                        attacker_id,
+                        ..
+                    } if attacker_id == actor && r.tick_id.0 == e.tick => Some(defender_id),
+                    _ => None,
+                }) {
+                    e.text = format!(
+                        "You captured {}'s homeworld command nexus",
+                        self.player_name(defender)
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn roster(
+        &self,
+        viewer: &PlayerState,
+        bodies: &[Body],
+        own_collapse: Option<&Collapse>,
+    ) -> Vec<Player> {
         let bots = self.config().balance.skirmish.as_ref();
         let mut opponent_colour = 0;
         let mut players = Vec::with_capacity(self.state().players.len());
@@ -1579,13 +1768,17 @@ impl GameSession {
                 defeated,
                 defeated_tick,
                 personality,
-                name: format!("Sovereign {}", id.0),
+                name: self.player_name(id),
                 model: PublicModel {
                     tier: seat.model_tier,
                     name: tier_name(seat.model_tier),
                 },
                 worlds: bodies.iter().filter(|b| b.owner_id == Some(id)).count(),
-                collapse: Collapse::of(seat),
+                collapse: if you {
+                    own_collapse.cloned()
+                } else {
+                    Collapse::of(seat)
+                },
             });
         }
         players
@@ -2127,7 +2320,7 @@ impl GameSession {
                     ),
                 )
             }
-            RivalSighted { location_id } => {
+            RivalSighted { location_id, .. } => {
                 actor = Some(Owner::Rival);
                 (
                     "rival_sighted",
@@ -2165,6 +2358,7 @@ impl GameSession {
                 kind,
                 strength,
                 defence,
+                ..
             } => {
                 actor = Some(Owner::Rival);
                 (
@@ -2453,6 +2647,7 @@ impl GameSession {
             _ => return None,
         };
         let target_id = match record.kind {
+            PlayerDefeated { captor, .. } => captor,
             CraftSighted { incoming: true, .. } => Some(viewer),
             War { other, .. } => other.filter(|t| Some(*t) != record.player_id),
             LocationCaptured { defender_id, .. } | AssaultRepelled { defender_id, .. } => {
@@ -2467,7 +2662,12 @@ impl GameSession {
             Owner::You => Some(viewer),
             Owner::Rival if record.player_id != Some(viewer) => record.player_id,
             Owner::Rival => match record.kind {
-                CraftSighted { source, .. } => source,
+                CraftSighted { source, .. }
+                | RivalIncoming { source, .. }
+                | RivalSighted {
+                    source: source @ Some(_),
+                    ..
+                } => source,
                 TrainingRelayLocated { location_id } if self.private_intel() => {
                     self.player_state(viewer)
                         .ok()?

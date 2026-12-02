@@ -536,13 +536,19 @@ impl GameSession {
                     Some((
                         self.fleet_ticks(siege.attacker, origin, l.location_id)?,
                         l.location_id,
+                        &l.name,
                     ))
                 })
                 .min();
-            if let Some((ticks, destination)) = route {
+            if let Some((ticks, destination, name)) = route {
+                let text = format!(
+                    "The world became a remnant. The blockading fleet is returning to {name}."
+                );
                 self.launch_flight(siege.attacker, origin, destination, siege.forces, ticks);
-                self.log_war(siege.attacker, notice(WarEvent::FleetLaunched, origin, Some(defeated),
-                    format!("The world became a remnant. The blockading fleet is returning to world {destination}.")));
+                self.log_war(
+                    siege.attacker,
+                    notice(WarEvent::FleetLaunched, origin, Some(defeated), text),
+                );
             }
         }
     }

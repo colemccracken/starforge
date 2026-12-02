@@ -232,6 +232,9 @@ impl Table {
                 .ok_or_else(|| {
                     Refusal::new(StatusCode::CONFLICT, "full", "All human seats are taken.")
                 })?;
+            let display = name.chars().take(24).collect::<String>();
+            self.game
+                .set_lobby_name(PlayerId(i as u8 + 1), display.trim_end().to_owned())?;
             self.seats[i].name = Some(name.into());
             self.seats[i].last_seen = Some(now);
             i

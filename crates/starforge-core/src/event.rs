@@ -73,6 +73,8 @@ pub enum EventKind {
         location_id: u32,
     },
     RivalIncoming {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<PlayerId>,
         location_id: u32,
         kind: TransitKind,
         strength: u32,
@@ -82,6 +84,8 @@ pub enum EventKind {
         location_id: u32,
     },
     RivalSighted {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<PlayerId>,
         location_id: Option<u32>,
     },
     RivalClaimed {
@@ -253,6 +257,8 @@ pub enum EventKind {
         player_id: PlayerId,
     },
     PlayerDefeated {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        captor: Option<PlayerId>,
         player_id: PlayerId,
         reason: String,
     },

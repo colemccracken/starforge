@@ -406,6 +406,7 @@ pub struct UnitOption {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Collapse {
+    pub suggested: Option<u32>,
     pub penalty: String,
     pub remaining_ticks: u64,
 }
@@ -413,6 +414,7 @@ impl Collapse {
     pub fn of(p: &crate::PlayerState) -> Option<Self> {
         match p.collapse {
             crate::CommandCollapseState::Collapsing { ticks_remaining } => Some(Self {
+                suggested: None,
                 remaining_ticks: ticks_remaining,
                 penalty: "Energy and datacenter capacity are down 25%.".into(),
             }),

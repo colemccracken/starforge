@@ -168,6 +168,57 @@ async fn lobby_claims_tokens_and_host_controls() {
     assert_eq!(frame(&r, guest).await["info"]["tick"], 4);
 }
 
+#[tokio::test]
+async fn joined_display_names_are_visible_in_the_lobby_to_every_seat() {
+    let a = app(3, vec![Personality::Easy], false);
+    {
+        let mut table = a.table.lock().await;
+        let mut s = table.game.snapshot();
+        s.event_log.push(starforge_core::EventRecord {
+            tick_id: starforge_core::TickId(0),
+            player_id: Some(PlayerId(1)),
+            kind: starforge_core::EventKind::CraftSighted {
+                source: Some(PlayerId(2)),
+                contact: 47,
+                kind: starforge_core::TransitKind::Fleet,
+                destination: 1,
+                incoming: false,
+            },
+        });
+        table.game = GameSession::from_snapshot(s);
+    }
+    let r = a.router();
+    let first = join(&r, "  Jo\n安  ").await;
+    let before = frame(&r, &first).await;
+    assert_eq!(before["frame"]["players"][0]["name"], "Jo安");
+    assert_eq!(before["frame"]["players"][1]["name"], "Sovereign 2");
+    let sighting = |f: &Value| {
+        f["frame"]["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["kind"] == "rival_fleet_sighted")
+            .unwrap()["text"]
+            .clone()
+    };
+    assert_eq!(sighting(&before), "Sovereign 2's fleet sighted.");
+    let long = "界".repeat(26);
+    let second = join(&r, &long).await;
+    assert_eq!(
+        sighting(&frame(&r, &first).await),
+        format!("{}'s fleet sighted.", "界".repeat(24))
+    );
+    for token in [&first, &second] {
+        let f = frame(&r, token).await;
+        let players = &f["frame"]["players"];
+        assert_eq!(players[0]["name"], "Jo安");
+        assert_eq!(players[1]["name"], "界".repeat(24));
+        assert_eq!(players[2]["name"], "Sovereign 3");
+        assert_eq!(players[3]["name"], "Sovereign 4");
+        assert_eq!(f["info"]["seats"][1]["name"], long);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn private_commands_frames_previews_and_races() {
     let a = app(2, vec![], false);
@@ -279,7 +330,7 @@ async fn clock_drives_bot_and_both_human_seats_to_a_table_result() {
     let lost = frame(&r, &guest).await;
     assert_eq!(lost["info"]["state"], "running");
     assert_eq!(lost["frame"]["match"]["outcome"]["winner"], "rival");
-    assert_eq!(lost["frame"]["match"]["outcome"]["worlds"][1]["worlds"], 1);
+    assert_eq!(lost["frame"]["match"]["outcome"]["worlds"][1]["worlds"], 0);
     assert_eq!(
         call(
             &r,
@@ -289,6 +340,16 @@ async fn clock_drives_bot_and_both_human_seats_to_a_table_result() {
         .await["code"],
         "player_defeated"
     );
+    for token in [&host, &guest] {
+        let f = frame(&r, token).await;
+        assert!(
+            f["frame"]["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "player_defeated" && e["text"] == "Guest was defeated.")
+        );
+    }
     let mut finished = false;
     for _ in 0..1600 {
         advance(Duration::from_secs(3)).await;
