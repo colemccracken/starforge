@@ -1,0 +1,984 @@
+//! The same native dispatcher and state transitions used by the import-free module.
+use super::*;
+use starforge_core::{
+    CommandKind, InfrastructureCondition as Condition, InfrastructureKind as Kind,
+    InfrastructureState as Building, RelayStatus, ResourceStockpiles as Stock, TerritoryState,
+    frame::{Command, Frame, Owner},
+    mind::{AgentKind as Agent, Track},
+};
+
+fn build(kind: Kind, tier: u8) -> Building {
+    Building {
+        kind,
+        tier,
+        wear: 0,
+        condition: Condition::Operational,
+    }
+}
+
+// Two connected compute worlds. The distant colony can sustain the entire empire by itself.
+fn fixture(tier: u8) -> GameSession {
+    let mut snap = new_game(42, MatchMode::Full).unwrap().snapshot();
+    let balance = &mut snap.config.balance;
+    balance.skirmish.as_mut().unwrap().bot_players.clear();
+    balance.skirmish.as_mut().unwrap().strategic_home_datacenter = 0;
+    for (target, r) in &mut balance.training_tiers {
+        r.required_throughput = if *target == 5 { 110 } else { 90 };
+        r.required_ticks = 100;
+        r.minimum_worlds = 1;
+    }
+    snap.state.players[0].model_tier = tier;
+    for index in [0, 3] {
+        let b = &mut snap.state.locations[index];
+        b.controller = Some(PLAYER);
+        b.territory = TerritoryState::Owned;
+        b.relay_status = RelayStatus::Connected;
+        b.kind = starforge_core::LocationKind::HabitablePlanet;
+        b.has_environmental_hazard = false;
+        b.build_capacity = starforge_core::BuildCapacity::Standard;
+        b.energy_potential = starforge_core::EnergyPotential::Moderate;
+        b.infrastructure = vec![
+            build(Kind::CommandNexus, 1),
+            build(Kind::MiningSite, 2),
+            build(Kind::Datacenter, 5),
+            build(Kind::EnergyProducer, 5),
+            build(Kind::RelayUplink, 1),
+            build(Kind::MilitaryWorks, 3),
+            build(Kind::GroundDefenseSite, 2),
+        ];
+        b.stockpiles = Stock {
+            common_materials: 20000,
+            volatiles: 20000,
+            rare_materials: 20000,
+        };
+        snap.state.players[0]
+            .visibility
+            .mark_surveyed(b.location_id);
+    }
+    GameSession::from_snapshot(snap)
+}
+fn issue(s: &mut GameSession, c: Command) {
+    s.issue_frame_command(PLAYER, c).unwrap();
+}
+fn frame(s: &GameSession) -> Frame {
+    let f = s.frame(PLAYER, 0).unwrap();
+    let c = &f.compute;
+    assert_eq!(
+        c.throughput,
+        c.upkeep + c.training + c.agents + c.research + c.free
+    );
+    f
+}
+fn relay(s: &mut GameSession, id: u32, status: RelayStatus) {
+    s.issue_command_now(
+        PLAYER,
+        CommandKind::SetRelayStatus {
+            location_id: id,
+            relay_status: status,
+        },
+    )
+    .unwrap();
+}
+fn keys(value: &Value, expected: &str) {
+    let mut actual: Vec<_> = value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    actual.sort();
+    let mut names: Vec<_> = expected.split_whitespace().collect();
+    names.sort();
+    assert_eq!(actual, names);
+}
+fn wire(sim: &mut Simulator, c: Value) -> Value {
+    let result = sim.dispatch(&serde_json::to_vec(&c).unwrap());
+    assert_eq!(result["ok"], true, "{result}");
+    result
+}
+
+#[test]
+fn dispatcher_catalogs_costs_cancels_and_private_activity() {
+    for mode in ["skirmish", "full", "opening"] {
+        let mut sim = Simulator::default();
+        wire(&mut sim, json!({"op":"new_game","seed":42,"mode":mode}));
+        let f = &wire(&mut sim, json!({"op":"frame","events_from":0}))["frame"];
+        keys(
+            f,
+            "agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        );
+        keys(&f["model"], "tier tier_name benefits next_benefits");
+        keys(
+            &f["compute"],
+            "energy capacity throughput limiter upkeep training agents research free",
+        );
+        keys(
+            &f["training_option"],
+            "kind site cost target_tier target_name required_throughput available_throughput required_ticks required_worlds owned_worlds enabled blockers",
+        );
+        if mode == "opening" {
+            assert!(f["research"].is_null() && f["agents"] == json!([]));
+            assert_eq!(
+                f["training_option"]["cost"],
+                json!({"common":0,"rare":0,"volatiles":0})
+            );
+            continue;
+        }
+        assert_eq!(f["agents"].as_array().unwrap().len(), 6);
+        keys(
+            &f["agents"][0],
+            "kind name active suspended throughput effect next_effect deploy",
+        );
+        keys(&f["agents"][0]["deploy"], "enabled reason");
+        keys(&f["research"], "active tracks");
+        keys(
+            &f["research"]["tracks"][0],
+            "kind name level max_level effect next",
+        );
+        keys(
+            &f["research"]["tracks"][0]["next"],
+            "cost ticks throughput effect enabled reason",
+        );
+        assert!(
+            f["research"]["tracks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|t| t["next"]["reason"].is_string())
+        );
+        let count = f["bodies"].as_array().unwrap().len();
+        if mode == "full" {
+            assert!((18..=22).contains(&count));
+        }
+    }
+    let mut s = fixture(2);
+    let rival_before = s.frame(PlayerId(2), 0).unwrap();
+    let before = frame(&s);
+    let cost = before.training_option.as_ref().unwrap().cost.clone();
+    issue(&mut s, Command::StartTraining);
+    assert_eq!(
+        frame(&s).stockpiles.rare + cost.rare,
+        before.stockpiles.rare
+    );
+    issue(&mut s, Command::CancelTraining);
+    assert_eq!(
+        frame(&s).stockpiles.common + cost.common,
+        before.stockpiles.common
+    );
+    let before = s.frame(PlayerId(2), 0).unwrap();
+    let mut sim = Simulator { session: Some(s) };
+    for command in [
+        json!({"type":"deploy_agent","agent":"research_director"}),
+        json!({"type":"start_research","track":"power_systems"}),
+    ] {
+        wire(&mut sim, json!({"op":"command","command":command}));
+    }
+    let f = &wire(&mut sim, json!({"op":"frame","events_from":0}))["frame"];
+    keys(
+        &f["research"]["active"],
+        "track target_level progress_ticks required_ticks throughput paused",
+    );
+    let stock = f["stockpiles"].clone();
+    for command in [
+        json!({"type":"cancel_research"}),
+        json!({"type":"retire_agent","agent":"research_director"}),
+        json!({"type":"start_training"}),
+        json!({"type":"cancel_training"}),
+    ] {
+        wire(&mut sim, json!({"op":"command","command":command}));
+    }
+    let f = frame(sim.session.as_ref().unwrap());
+    assert!(f.research.unwrap().active.is_none());
+    assert_eq!(
+        u64::from(f.stockpiles.rare + cost.rare),
+        stock["rare"].as_u64().unwrap()
+    );
+    let rival = sim
+        .session
+        .as_ref()
+        .unwrap()
+        .frame(PlayerId(2), before.next_event_index)
+        .unwrap();
+    assert_eq!(rival.events.len(), 1);
+    assert_eq!(rival.events[0].kind, "rival_training_started");
+    assert_eq!(rival.agents, rival_before.agents);
+    assert_eq!(rival.research, rival_before.research);
+}
+
+#[test]
+fn shed_and_resume_in_priority_order_without_losing_work() {
+    let mut s = fixture(2);
+    issue(&mut s, Command::StartTraining);
+    for agent in [Agent::ScoutDirector, Agent::EconomicOptimizer] {
+        issue(&mut s, Command::DeployAgent { agent });
+    }
+    issue(
+        &mut s,
+        Command::StartResearch {
+            track: Track::ReliabilitySystems,
+        },
+    );
+    s.advance_ticks(2);
+    let before = frame(&s);
+    relay(&mut s, 4, RelayStatus::Disconnected);
+    let mid = frame(&s);
+    assert_eq!(
+        (
+            mid.compute.training,
+            mid.compute.agents,
+            mid.compute.research
+        ),
+        (90, before.compute.agents, 0)
+    );
+    assert!(mid.research.unwrap().active.unwrap().paused);
+    relay(&mut s, 1, RelayStatus::Disconnected);
+    let f = frame(&s);
+    let events = &f.events[before.events.len()..];
+    assert_eq!(
+        events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+        [
+            "research_paused",
+            "agent_suspended",
+            "agent_suspended",
+            "training_stalled"
+        ]
+    );
+    assert!(events[1].text.contains("Economic Optimizer"));
+    s.advance_ticks(10);
+    let f = frame(&s);
+    assert_eq!(f.training.unwrap().progress_ticks, 2);
+    assert_eq!(f.research.unwrap().active.unwrap().progress_ticks, 2);
+    relay(&mut s, 1, RelayStatus::Connected);
+    relay(&mut s, 4, RelayStatus::Connected);
+    let f = frame(&s);
+    let resumed: Vec<_> = f
+        .events
+        .iter()
+        .filter(|e| e.kind.ends_with("resumed"))
+        .collect();
+    assert_eq!(
+        resumed.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+        [
+            "training_resumed",
+            "agent_resumed",
+            "agent_resumed",
+            "research_resumed"
+        ]
+    );
+    assert!(resumed[1].text.contains("Scout Director"));
+    s.advance_tick();
+    assert_eq!(frame(&s).training.unwrap().progress_ticks, 3);
+}
+
+#[test]
+fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
+    let mut s = fixture(3);
+    s.issue_frame_command(PLAYER, Command::Survey { target: 2 })
+        .unwrap();
+    s.advance_ticks(110);
+    let tracks = frame(&s).research.unwrap().tracks;
+    for t in tracks {
+        for level in 1..=2 {
+            let before = frame(&s);
+            let wear = s.state().locations[0]
+                .infrastructure
+                .iter()
+                .find(|i| i.kind == Kind::Datacenter)
+                .unwrap()
+                .wear;
+            let quote = before
+                .research
+                .as_ref()
+                .unwrap()
+                .tracks
+                .iter()
+                .find(|x| x.kind == t.kind)
+                .unwrap()
+                .next
+                .clone()
+                .unwrap();
+            issue(&mut s, Command::StartResearch { track: t.kind });
+            // Keep the experiment short enough to exclude unrelated wear transitions.
+            let mut snap = s.snapshot();
+            snap.state.players[0]
+                .research
+                .active_project
+                .as_mut()
+                .unwrap()
+                .progress_ticks = quote.ticks - 1;
+            s = GameSession::from_snapshot(snap);
+            s.advance_tick();
+            let f = frame(&s);
+            let row = f
+                .research
+                .as_ref()
+                .unwrap()
+                .tracks
+                .iter()
+                .find(|x| x.kind == t.kind)
+                .unwrap();
+            assert_eq!(row.level, level);
+            assert_eq!(row.effect.as_deref(), Some(quote.effect.as_str()));
+            match t.kind {
+                Track::PowerSystems => assert!(f.compute.energy > before.compute.energy),
+                Track::DatacenterSystems => assert!(f.compute.capacity > before.compute.capacity),
+                Track::ExtractionAndIndustry => assert!(f.income.common > before.income.common),
+                Track::SensorsAndIntelligence => {
+                    assert!(f.bodies[0].sensor_radius > before.bodies[0].sensor_radius)
+                }
+                Track::OrbitalWarfare => assert!(
+                    f.bodies[1].assault.as_ref().unwrap().strength
+                        > before.bodies[1].assault.as_ref().unwrap().strength
+                ),
+                Track::PlanetaryWarfare => {
+                    assert!(f.bodies[0].garrison > before.bodies[0].garrison)
+                }
+                Track::PropulsionAndLogistics => assert!(
+                    f.bodies[2].survey.as_ref().unwrap().ticks
+                        < before.bodies[2].survey.as_ref().unwrap().ticks
+                ),
+                Track::ReliabilitySystems => {
+                    s.advance_ticks(100);
+                    let current = s.state().locations[0]
+                        .infrastructure
+                        .iter()
+                        .find(|i| i.kind == Kind::Datacenter)
+                        .unwrap()
+                        .wear;
+                    assert!(current - wear <= u32::from(100 - 15 * level) * 2 + 2);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn connected_agents_apply_tier_strength_and_act_at_ordinary_prices() {
+    for tier in 2..=4 {
+        for role in [
+            Agent::EconomicOptimizer,
+            Agent::ScoutDirector,
+            Agent::ResearchDirector,
+            Agent::MaintenanceOverseer,
+            Agent::BattleCoordinator,
+            Agent::LogisticsCoordinator,
+        ] {
+            let mut s = fixture(tier);
+            let mut control = s.clone();
+            let before = frame(&s);
+            issue(&mut s, Command::DeployAgent { agent: role });
+            let f = frame(&s);
+            let agent = f.agents.iter().find(|a| a.kind == role).unwrap();
+            assert!(agent.active && !agent.suspended);
+            assert_eq!(f.compute.free + agent.throughput, before.compute.free);
+            match role {
+                Agent::EconomicOptimizer => {
+                    let quote = |f: &Frame| {
+                        f.bodies[0]
+                            .infrastructure
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .find(|i| i.kind == "mining_site")
+                            .unwrap()
+                            .upgrade
+                            .as_ref()
+                            .unwrap()
+                            .ticks
+                    };
+                    assert!(quote(&f) < quote(&before));
+                    issue(
+                        &mut s,
+                        Command::Upgrade {
+                            body: 1,
+                            infra: Kind::MiningSite,
+                        },
+                    );
+                    s.advance_ticks(quote(&f) - 1);
+                    assert!(
+                        frame(&s).bodies[0]
+                            .infrastructure
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .any(|i| i.kind == "mining_site" && i.project.is_some())
+                    );
+                    s.advance_tick();
+                    assert_eq!(
+                        frame(&s).bodies[0]
+                            .infrastructure
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .find(|i| i.kind == "mining_site")
+                            .unwrap()
+                            .level,
+                        3
+                    );
+                }
+                Agent::ScoutDirector => {
+                    assert!(f.bodies[0].sensor_radius > before.bodies[0].sensor_radius);
+                    relay(&mut s, 4, RelayStatus::Disconnected);
+                    assert_eq!(
+                        frame(&s).bodies[3].sensor_radius,
+                        before.bodies[3].sensor_radius
+                    );
+                    s.advance_ticks(24);
+                    assert!(
+                        frame(&s)
+                            .events
+                            .iter()
+                            .any(|e| e.kind == "agent_acted" && e.text.contains("survey"))
+                    );
+                }
+                Agent::ResearchDirector => {
+                    for game in [&mut s, &mut control] {
+                        issue(
+                            game,
+                            Command::StartResearch {
+                                track: Track::PowerSystems,
+                            },
+                        );
+                        game.advance_ticks(20);
+                    }
+                    assert!(
+                        frame(&s).research.unwrap().active.unwrap().progress_ticks
+                            > frame(&control)
+                                .research
+                                .unwrap()
+                                .active
+                                .unwrap()
+                                .progress_ticks
+                    );
+                }
+                Agent::MaintenanceOverseer => {
+                    s.advance_ticks(40);
+                    control.advance_ticks(40);
+                    let wear = |s: &GameSession| {
+                        s.state().locations[0]
+                            .infrastructure
+                            .iter()
+                            .find(|i| i.kind == Kind::Datacenter)
+                            .unwrap()
+                            .wear
+                    };
+                    assert!(wear(&s) < wear(&control));
+                    let mut snap = s.snapshot();
+                    let threshold = snap.config.balance.wear.degraded;
+                    let mine = snap.state.locations[0]
+                        .infrastructure
+                        .iter_mut()
+                        .find(|i| i.kind == Kind::MiningSite)
+                        .unwrap();
+                    mine.wear = threshold;
+                    mine.condition = Condition::Degraded;
+                    s = GameSession::from_snapshot(snap);
+                    let f = frame(&s);
+                    let cost = f.bodies[0]
+                        .infrastructure
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .find(|i| i.kind == "mining_site")
+                        .unwrap()
+                        .repair
+                        .as_ref()
+                        .unwrap()
+                        .cost
+                        .common;
+                    s.advance_tick();
+                    let after = frame(&s);
+                    assert!(after.events.iter().any(|e| e.kind == "agent_acted"));
+                    assert_eq!(
+                        after.stockpiles.common + cost,
+                        f.stockpiles.common + f.income.common
+                    );
+                }
+                Agent::BattleCoordinator => {
+                    assert!(f.bodies[0].garrison > before.bodies[0].garrison);
+                    relay(&mut s, 4, RelayStatus::Disconnected);
+                    assert_eq!(frame(&s).bodies[3].garrison, before.bodies[3].garrison);
+                }
+                Agent::LogisticsCoordinator => assert!(
+                    f.bodies[1].survey.as_ref().unwrap().ticks
+                        < before.bodies[1].survey.as_ref().unwrap().ticks
+                ),
+            }
+        }
+    }
+}
+
+fn ascension_ready() -> GameSession {
+    let mut s = fixture(4);
+    issue(
+        &mut s,
+        Command::Upgrade {
+            body: 4,
+            infra: Kind::AscensionComplex,
+        },
+    );
+    s.advance_ticks(32);
+    let mut snap = s.snapshot();
+    // A hostile assault can take this site if its owner leaves it unguarded.
+    snap.state.locations[3]
+        .infrastructure
+        .retain(|i| i.kind != Kind::GroundDefenseSite);
+    snap.state.locations[1]
+        .infrastructure
+        .push(build(Kind::MilitaryWorks, 5));
+    snap.state.locations[1].stockpiles = snap.state.locations[0].stockpiles.clone();
+    snap.config
+        .balance
+        .training_tiers
+        .get_mut(&5)
+        .unwrap()
+        .required_throughput = 250;
+    GameSession::from_snapshot(snap)
+}
+
+#[test]
+fn public_ascension_persists_across_load_and_survives_both_interruptions() {
+    let mut s = ascension_ready();
+    let enemy = PlayerId(2);
+    assert!(s.frame(enemy, 0).unwrap().bodies[3].owner.is_none());
+    issue(
+        &mut s,
+        Command::DeployAgent {
+            agent: Agent::ResearchDirector,
+        },
+    );
+    issue(
+        &mut s,
+        Command::StartResearch {
+            track: Track::PowerSystems,
+        },
+    );
+    let option = frame(&s).training_option.unwrap();
+    assert_eq!((option.kind.as_str(), option.site), ("ascension", Some(4)));
+    issue(&mut s, Command::StartTraining);
+    s.advance_ticks(4);
+    let rival = s.frame(enemy, 0).unwrap();
+    assert_eq!(rival.bodies[3].owner, Some(Owner::Rival));
+    assert!(rival.bodies[3].traits.is_none());
+    let run = rival.rival.unwrap().training.unwrap();
+    assert_eq!((run.kind.as_str(), run.site), ("ascension", Some(4)));
+    assert!(
+        rival
+            .events
+            .iter()
+            .any(|e| e.kind == "rival_ascension_started" && e.body == Some(4))
+    );
+    let mut copy = GameSession::from_snapshot_json(&s.snapshot_json().unwrap()).unwrap();
+    for game in [&mut s, &mut copy] {
+        let progress = frame(game).training.unwrap().progress_ticks;
+        relay(game, 1, RelayStatus::Disconnected);
+        game.advance_ticks(5);
+        let held = frame(game).training.unwrap();
+        assert!(held.stalled);
+        assert_eq!(held.progress_ticks, progress);
+        relay(game, 1, RelayStatus::Connected);
+        game.advance_tick();
+        relay(game, 4, RelayStatus::Disconnected);
+        game.advance_ticks(7);
+        let held = frame(game).training.unwrap();
+        assert_eq!(held.progress_ticks, progress + 1);
+        relay(game, 4, RelayStatus::Connected);
+        game.advance_tick();
+        let f = frame(game);
+        keys(
+            &serde_json::to_value(f.training).unwrap(),
+            "kind site target_tier target_name progress_ticks required_ticks required_throughput stalled",
+        );
+        assert_eq!(
+            f.events
+                .iter()
+                .filter(|e| e.kind == "ascension_interrupted")
+                .count(),
+            2
+        );
+        assert_eq!(
+            f.events
+                .iter()
+                .filter(|e| e.kind == "ascension_resumed")
+                .count(),
+            2
+        );
+        game.advance_ticks(200);
+        let f = frame(game);
+        assert_eq!(f.model.tier, 5);
+        assert_eq!(f.r#match.outcome.unwrap().path, "model");
+        assert_eq!(
+            game.frame(enemy, 0)
+                .unwrap()
+                .r#match
+                .outcome
+                .unwrap()
+                .winner,
+            Owner::Rival
+        );
+    }
+    assert_eq!(s.state_hash(), copy.state_hash());
+    assert_eq!(s.event_log(), copy.event_log());
+}
+#[test]
+fn site_cut_alone_interrupts_and_capture_or_offline_complex_loses_run() {
+    let mut s = ascension_ready();
+    let enemy = PlayerId(2);
+    s.issue_frame_command(enemy, Command::Survey { target: 4 })
+        .unwrap();
+    s.advance_ticks(110);
+    let mut snap = s.snapshot();
+    snap.config
+        .balance
+        .training_tiers
+        .get_mut(&5)
+        .unwrap()
+        .required_throughput = 110;
+    snap.config
+        .balance
+        .training_tiers
+        .get_mut(&5)
+        .unwrap()
+        .required_ticks = 600;
+    let mut s = GameSession::from_snapshot(snap);
+    issue(&mut s, Command::StartTraining);
+    s.issue_frame_command(enemy, Command::Raid { target: 4 })
+        .unwrap();
+    let eta = s.state().transits[0].eta_tick.0;
+    s.advance_ticks((eta - s.current_tick().0) as u32);
+    let f = frame(&s);
+    assert!(f.compute.training >= 110 && f.training.unwrap().stalled);
+    let progress = frame(&s).training.unwrap().progress_ticks;
+    s.advance_ticks(5);
+    assert_eq!(frame(&s).training.unwrap().progress_ticks, progress);
+    issue(
+        &mut s,
+        Command::Repair {
+            body: 4,
+            infra: Kind::RelayUplink,
+        },
+    );
+    s.advance_tick();
+    assert_eq!(frame(&s).training.unwrap().progress_ticks, progress + 1);
+    let mut damage = s.snapshot();
+    let complex = damage.state.locations[3]
+        .infrastructure
+        .iter_mut()
+        .find(|i| i.kind == Kind::AscensionComplex)
+        .unwrap();
+    complex.wear = damage.config.balance.wear.offline;
+    complex.condition = Condition::Offline;
+    let lost = GameSession::from_snapshot(damage);
+    assert!(frame(&lost).training.is_none() && !frame(&lost).training_option.unwrap().enabled);
+    s.issue_frame_command(enemy, Command::Assault { target: 4 })
+        .unwrap();
+    s.advance_ticks(220);
+    let f = frame(&s);
+    assert!(f.training.is_none());
+    assert_eq!(f.training_option.unwrap().site, None);
+    assert!(
+        f.events
+            .iter()
+            .any(|e| e.kind == "ascension_interrupted" && e.text.contains("lost"))
+    );
+    // The captor can complete a fresh sequence from seat two.
+    let mut snap = s.snapshot();
+    snap.state.players[1].model_tier = 4;
+    snap.config
+        .balance
+        .training_tiers
+        .get_mut(&5)
+        .unwrap()
+        .required_ticks = 100;
+    let mut s = GameSession::from_snapshot(snap);
+    assert!(s.frame(enemy, 0).unwrap().training_option.unwrap().enabled);
+    s.issue_frame_command(enemy, Command::StartTraining)
+        .unwrap();
+    assert_eq!(
+        s.frame(enemy, 0).unwrap().training.unwrap().progress_ticks,
+        0
+    );
+    s.advance_ticks(900);
+    assert_eq!(frame(&s).r#match.outcome.unwrap().winner, Owner::Rival);
+    assert_eq!(
+        s.frame(enemy, 0).unwrap().r#match.outcome.unwrap().winner,
+        Owner::You
+    );
+}
+
+#[test]
+fn each_bot_repeats_legal_orders_and_hash_through_both_match_modes() {
+    use starforge_core::{EventKind, config::Personality};
+    for mode in [MatchMode::Skirmish, MatchMode::Full] {
+        for persona in [
+            Personality::Easy,
+            Personality::Standard,
+            Personality::Aggressor,
+        ] {
+            let mut snap = new_game(42, mode).unwrap().snapshot();
+            let bots = snap.config.balance.skirmish.as_mut().unwrap();
+            bots.bot_players = vec![PLAYER, PlayerId(2)];
+            bots.personalities.insert(PLAYER, persona);
+            let mut a = GameSession::from_snapshot(snap);
+            let mut b = a.clone();
+            a.advance_ticks(5000);
+            b.advance_ticks(5000);
+            assert!(frame(&a).r#match.outcome.is_some(), "{mode:?} {persona:?}");
+            assert_eq!(a.state_hash(), b.state_hash());
+            assert_eq!(a.replay_log(), b.replay_log());
+            assert!(
+                !a.event_log()
+                    .iter()
+                    .any(|e| matches!(e.kind, EventKind::CommandRejected { .. }))
+            );
+        }
+    }
+}
+
+#[test]
+fn suspended_agents_leave_no_passive_bonus_or_autonomous_orders() {
+    for agent in [
+        Agent::MaintenanceOverseer,
+        Agent::EconomicOptimizer,
+        Agent::LogisticsCoordinator,
+        Agent::ScoutDirector,
+        Agent::ResearchDirector,
+        Agent::BattleCoordinator,
+    ] {
+        let mut snap = fixture(2).snapshot();
+        snap.config
+            .balance
+            .training_tiers
+            .get_mut(&3)
+            .unwrap()
+            .required_throughput = 180;
+        let mut s = GameSession::from_snapshot(snap);
+        issue(&mut s, Command::DeployAgent { agent });
+        issue(&mut s, Command::StartTraining);
+        relay(&mut s, 4, RelayStatus::Disconnected);
+        let f = frame(&s);
+        assert!(f.agents.iter().find(|a| a.kind == agent).unwrap().suspended);
+        let mut retired = s.clone();
+        issue(&mut retired, Command::RetireAgent { agent });
+        for game in [&mut s, &mut retired] {
+            issue(
+                game,
+                Command::Upgrade {
+                    body: 1,
+                    infra: Kind::MiningSite,
+                },
+            );
+            issue(game, Command::Survey { target: 2 });
+            let mut snap = game.snapshot();
+            let damaged = snap.state.locations[0]
+                .infrastructure
+                .iter_mut()
+                .find(|i| i.kind == Kind::MilitaryWorks)
+                .unwrap();
+            damaged.wear = snap.config.balance.wear.degraded;
+            *game = GameSession::from_snapshot(snap);
+            game.advance_ticks(40);
+        }
+        let f = frame(&s);
+        let other = frame(&retired);
+        assert_eq!(f.bodies, other.bodies);
+        assert_eq!(f.stockpiles, other.stockpiles);
+        assert_eq!(s.state().locations, retired.state().locations);
+        assert!(!f.events.iter().any(|e| e.kind == "agent_acted"));
+    }
+}
+
+#[test]
+fn reliability_and_logistics_shorten_cuts_at_the_strength_held_on_impact() {
+    for level in 0..=2 {
+        for logistics in [false, true] {
+            let mut snap = fixture(3).snapshot();
+            snap.state.players[0]
+                .research
+                .levels
+                .insert(Track::ReliabilitySystems, level);
+            snap.state.locations[3]
+                .infrastructure
+                .retain(|i| i.kind != Kind::GroundDefenseSite);
+            let mut s = GameSession::from_snapshot(snap);
+            if logistics {
+                issue(
+                    &mut s,
+                    Command::DeployAgent {
+                        agent: Agent::LogisticsCoordinator,
+                    },
+                );
+            }
+            let enemy = PlayerId(2);
+            for c in [Command::Survey { target: 4 }, Command::Raid { target: 4 }] {
+                s.issue_frame_command(enemy, c).unwrap();
+                let eta = s.state().transits[0].eta_tick.0;
+                s.advance_ticks((eta - s.current_tick().0) as u32);
+            }
+            let duration = frame(&s).bodies[3]
+                .relay
+                .as_ref()
+                .unwrap()
+                .restore_ticks
+                .unwrap();
+            assert_eq!(
+                duration,
+                54 * (100 - 15 * u32::from(level) - 25 * u32::from(logistics)) / 100
+            );
+        }
+    }
+}
+
+#[test]
+fn complex_gate_and_tier_efficiency_match_the_displayed_options() {
+    for tier in 1..=4 {
+        let mut s = fixture(tier);
+        let f = frame(&s);
+        let (energy, cap) = (f.compute.energy, f.compute.capacity);
+        let efficiency = [0, 0, 8, 12][usize::from(tier - 1)];
+        assert_eq!(
+            (energy, cap),
+            (
+                400 * (100 + efficiency) / 100,
+                400 * (100 + efficiency) / 100
+            )
+        );
+        let option = |f: &Frame| {
+            f.bodies[0]
+                .infrastructure
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|i| i.kind == "ascension_complex")
+                .unwrap()
+                .upgrade
+                .clone()
+                .unwrap()
+        };
+        assert_eq!(option(&f).enabled, tier == 4);
+        if tier < 4 {
+            let err = s
+                .issue_frame_command(
+                    PLAYER,
+                    Command::Upgrade {
+                        body: 1,
+                        infra: Kind::AscensionComplex,
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(Some(err.message), option(&f).reason);
+        }
+        assert!(!f.model.benefits.is_empty());
+        let mut snap = s.snapshot();
+        snap.state.locations[0]
+            .infrastructure
+            .iter_mut()
+            .find(|i| i.kind == Kind::Datacenter)
+            .unwrap()
+            .tier = 3;
+        assert!(!option(&frame(&GameSession::from_snapshot(snap))).enabled);
+    }
+}
+
+#[test]
+fn scout_launches_from_the_nearest_connected_origin_and_pays_the_whole_quote() {
+    use starforge_core::orbit::{distance, position};
+    let mut s = fixture(2);
+    issue(
+        &mut s,
+        Command::DeployAgent {
+            agent: Agent::ScoutDirector,
+        },
+    );
+    s.advance_ticks(23);
+    assert!(frame(&s).transits.is_empty());
+    let mut manual = s.clone();
+    issue(
+        &mut manual,
+        Command::RetireAgent {
+            agent: Agent::ScoutDirector,
+        },
+    );
+    manual.advance_tick();
+    s.advance_tick();
+    let f = frame(&manual);
+    let point = |id| {
+        position(id, f.tick, f.bodies.len(), |id| {
+            f.bodies.iter().find(|b| b.id == id).map(|b| b.orbit)
+        })
+        .unwrap()
+    };
+    let mut candidates = Vec::new();
+    for target in f
+        .bodies
+        .iter()
+        .filter(|b| b.survey.as_ref().is_some_and(|o| o.enabled))
+    {
+        for origin in f.bodies.iter().filter(|b| b.connected == Some(true)) {
+            candidates.push((
+                distance(point(origin.id), point(target.id)),
+                target.id,
+                origin.id,
+            ));
+        }
+    }
+    let (_, destination, origin) = candidates.into_iter().min().unwrap();
+    let automated = frame(&s);
+    assert_eq!(automated.transits.len(), 1);
+    let flight = &automated.transits[0];
+    assert_eq!((flight.destination, flight.origin), (destination, origin));
+    let quote = &f
+        .bodies
+        .iter()
+        .find(|b| b.id == destination)
+        .unwrap()
+        .survey
+        .as_ref()
+        .unwrap()
+        .cost;
+    assert_eq!(
+        f.stockpiles.common,
+        automated.stockpiles.common + quote.common
+    );
+    assert_eq!(
+        f.stockpiles.volatiles,
+        automated.stockpiles.volatiles + quote.volatiles
+    );
+    assert_eq!(f.stockpiles.rare, automated.stockpiles.rare + quote.rare);
+}
+
+#[test]
+fn legacy_rules_with_five_tiers_keep_their_original_map_and_budget() {
+    let mut rules =
+        parse_ruleset_document(include_str!("../../../content/ruleset.skirmish.yaml")).unwrap();
+    rules.balance.mind = None;
+    rules.balance.final_tier = 5;
+    rules.world.body_count_min = 16;
+    rules.world.body_count_max = 16;
+    let scenario =
+        parse_scenario_document(include_str!("../../../scenarios/skirmish.yaml")).unwrap();
+    let compiled = compile_scenario_bundle(&rules, &scenario).unwrap();
+    let s = GameSession::new(SessionId(1), compiled.game_config, compiled.scenario_config);
+    let f = frame(&s);
+    assert_eq!(f.bodies.len(), 16);
+    assert_eq!(f.r#match.mode, MatchMode::Skirmish);
+    assert!(f.agents.is_empty() && f.research.is_none());
+    assert_eq!((f.compute.agents, f.compute.research), (0, 0));
+}
+
+#[test]
+fn a_funded_channel_only_needs_its_site_after_launch() {
+    let mut snap = ascension_ready().snapshot();
+    let run = snap.config.balance.training_tiers.get_mut(&5).unwrap();
+    run.minimum_worlds = 2;
+    run.required_throughput = 110;
+    let mut s = GameSession::from_snapshot(snap);
+    issue(&mut s, Command::StartTraining);
+    relay(&mut s, 1, RelayStatus::Disconnected);
+    s.advance_tick();
+    let run = frame(&s).training.unwrap();
+    assert_eq!(
+        (run.site, run.progress_ticks, run.stalled),
+        (Some(4), 1, false)
+    );
+}

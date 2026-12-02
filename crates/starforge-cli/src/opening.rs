@@ -8,7 +8,13 @@ fn command_message(order: &Command) -> &'static str {
         Command::Assault { .. } => "assault expedition queued",
         Command::Survey { .. } => "survey expedition queued",
         Command::Claim { .. } => "claim expedition queued",
-        _ => "training run started",
+        Command::StartTraining => "training run started",
+        Command::StartResearch { .. } => "research started",
+        Command::CancelTraining => "run cancelled",
+        Command::CancelResearch => "research cancelled",
+        Command::DeployAgent { .. } => "agent deployed",
+        Command::RetireAgent { .. } => "agent retired",
+        _ => "order accepted",
     }
 }
 
@@ -96,8 +102,13 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
         f.compute.energy, f.compute.capacity, f.compute.limiter
     );
     println!(
-        "Throughput {}    Upkeep {}    Training {}    Free {}",
-        f.compute.throughput, f.compute.upkeep, f.compute.training, f.compute.free
+        "Throughput {}    Upkeep {}    Training {}    Agents {}    Research {}    Free {}",
+        f.compute.throughput,
+        f.compute.upkeep,
+        f.compute.training,
+        f.compute.agents,
+        f.compute.research,
+        f.compute.free
     );
     println!(
         "Common {} (+{})    Volatiles {} (+{})    Rare {} (+{})",
@@ -121,9 +132,9 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             print!("Rival training {}", run.target_name);
             if let (Some(progress), Some(required)) = (run.progress_ticks, run.required_ticks) {
                 print!(" {progress}/{required} ticks");
-                if run.stalled == Some(true) {
-                    print!(" (stalled)");
-                }
+            }
+            if run.stalled == Some(true) {
+                print!(" (stalled)");
             }
             println!();
         }
@@ -132,6 +143,63 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
                 "Winner {:?} by {} at tick {}",
                 outcome.winner, outcome.path, outcome.tick
             );
+        }
+    }
+    for a in f.agents {
+        println!(
+            "{} [{}] {} compute. {}",
+            a.name,
+            if a.suspended {
+                "suspended"
+            } else if a.active {
+                "running"
+            } else {
+                a.deploy.reason.as_deref().unwrap_or("available")
+            },
+            a.throughput,
+            a.effect
+        );
+    }
+    if let Some(r) = f.research {
+        for t in r.tracks {
+            println!(
+                "{} level {}. {}",
+                t.name,
+                t.level,
+                t.next.map_or_else(
+                    || "Complete".into(),
+                    |o| format!(
+                        "{} ({}c/{}v/{}r, {} ticks, {} compute) {}",
+                        o.effect,
+                        o.cost.common,
+                        o.cost.volatiles,
+                        o.cost.rare,
+                        o.ticks,
+                        o.throughput,
+                        o.reason.unwrap_or_default()
+                    )
+                )
+            );
+        }
+        if let Some(p) = r.active {
+            println!(
+                "Research {} {}/{} {}",
+                p.track.name(),
+                p.progress_ticks,
+                p.required_ticks,
+                if p.paused { "(paused)" } else { "" }
+            );
+        }
+    }
+    for (label, site) in [
+        ("Your", f.training.as_ref().and_then(|r| r.site)),
+        (
+            "Rival",
+            f.rival.as_ref().and_then(|r| r.training.as_ref()?.site),
+        ),
+    ] {
+        if let Some(id) = site {
+            println!("{label} ascension is channeling on world #{id}");
         }
     }
     for b in f.bodies {
@@ -254,11 +322,17 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
     }
     if let Some(o) = f.training_option {
         println!(
-            "Training {} needs {} throughput, {} worlds and {} ticks. {}",
+            "{} {} needs {} throughput, {} worlds and {} ticks. Setup {}/{}/{}{}. {}",
+            o.kind,
             o.target_name,
             o.required_throughput,
             o.required_worlds,
             o.required_ticks,
+            o.cost.common,
+            o.cost.volatiles,
+            o.cost.rare,
+            o.site
+                .map_or_else(String::new, |site| format!(" at world #{site}")),
             if o.enabled {
                 "Ready".into()
             } else {

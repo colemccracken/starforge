@@ -1,0 +1,104 @@
+name: full
+version: 1
+players: { max_players: 2 }
+world:
+  body_count_min: 18
+  body_count_max: 22
+  homeworld_orbital_slots: 3
+  neutral_orbital_slots_min: 1
+  neutral_orbital_slots_max: 4
+  hazardous_worlds_min: 2
+  hazardous_worlds_max: 2
+  hostile_remnant_worlds_min: 1
+  hostile_remnant_worlds_max: 1
+balance:
+  mind:
+    home_mine: { common_materials: 3, volatiles: 1, rare_materials: 2 }
+    mine_marginal_percent: 48
+    ascension_raid_strength: 52
+    efficiency: [0, 0, 8, 12]
+    complex_datacenter: 4
+    agents:
+      maintenance_overseer: { throughput: 32, strength: [0, 35, 50, 65] }
+      economic_optimizer: { throughput: 20, strength: [0, 80, 100, 120] }
+      logistics_coordinator: { throughput: 54, strength: [0, 15, 25, 35] }
+      scout_director: { throughput: 24, strength: [0, 50, 75, 100] }
+      research_director: { throughput: 64, strength: [0, 50, 75, 100] }
+      battle_coordinator: { throughput: 82, strength: [0, 20, 35, 50] }
+    tracks:
+      power_systems: [28, 48]
+      datacenter_systems: [28, 48]
+      reliability_systems: [15, 30]
+      extraction_and_industry: [35, 65]
+      propulsion_and_logistics: [12, 22]
+      sensors_and_intelligence: [65, 130]
+      orbital_warfare: [25, 50]
+      planetary_warfare: [25, 50]
+    levels:
+      - { tier: 2, ticks: 75, throughput: 55, cost: { common_materials: 240, volatiles: 90, rare_materials: 175 } }
+      - { tier: 3, ticks: 135, throughput: 105, cost: { common_materials: 520, volatiles: 195, rare_materials: 340 } }
+    training_costs:
+      2: { common_materials: 220, volatiles: 75, rare_materials: 80 }
+      3: { common_materials: 1050, volatiles: 640, rare_materials: 900 }
+      4: { common_materials: 1700, volatiles: 880, rare_materials: 1450 }
+      5: { common_materials: 2200, volatiles: 1700, rare_materials: 1920 }
+  skirmish:
+    reaction_ticks: 18
+    bot_players: [2]
+    build_cost_by_level: [1, 3, 5, 7, 9]
+    family_cost_by_level: { MilitaryWorks: [1, 2, 4, 6, 8] }
+    sensor_radius: 260
+    window_horizon: 180
+    window_sample: 6
+    pacify_cost: { common_materials: 100, volatiles: 20, rare_materials: 0 }
+    strategic_home_datacenter: 5
+    foundation_datacenter_cap: 2
+    conflict:
+      raid_cost: { common_materials: 95, volatiles: 35, rare_materials: 5 }
+      assault_cost: { common_materials: 460, volatiles: 150, rare_materials: 100 }
+      restore_cost: { common_materials: 260, volatiles: 100, rare_materials: 60 }
+      raid_strength: 6
+      cut_ticks: [54, 44, 34, 26, 20]
+      garrison_per_level: 12
+      force_per_level: 4
+      nexus_defence: 2
+      home_bonus: 50
+      assault_travel_multiplier: 2
+      garrison_build_ticks: 6
+    standard: { defend_contacts: true, reaction_ticks: 15, save_ticks: 20, training_buffer: 60, window_patience: 120, scarce_bonus: 60, survey_bonus: 60, array_bonus: 75 }
+  spatial: true
+  allow_pacification: true
+  pooled_compute: true
+  automatic_priority: true
+  upkeep_by_tier: [10, 20, 42, 70, 90]
+  final_tier: 5
+  training_tiers:
+    2: { required_throughput: 90, required_ticks: 240, minimum_worlds: 3 }
+    3: { required_throughput: 620, required_ticks: 65, minimum_worlds: 5 }
+    4: { required_throughput: 690, required_ticks: 270, minimum_worlds: 5 }
+    5: { required_throughput: 775, required_ticks: 365, minimum_worlds: 5 }
+  travel: { base: 14, claim_extra: 3, speed: 15, min: 15, max: 100 }
+  home_stockpiles: { common_materials: 520, volatiles: 180, rare_materials: 90 }
+  survey_cost: { common_materials: 30, volatiles: 5, rare_materials: 0 }
+  claim_cost: { common_materials: 150, volatiles: 40, rare_materials: 10 }
+  buildable: [MiningSite, EnergyProducer, Datacenter, GroundDefenseSite, MilitaryWorks, RelayUplink, AscensionComplex]
+  build_costs:
+    AscensionComplex: { common_materials: 1200, volatiles: 420, rare_materials: 500 }
+    GroundDefenseSite: { common_materials: 140, volatiles: 48, rare_materials: 44 }
+    MilitaryWorks: { common_materials: 520, volatiles: 135, rare_materials: 115 }
+    RelayUplink: { common_materials: 80, volatiles: 25, rare_materials: 8 }
+    MiningSite: { common_materials: 100, volatiles: 18, rare_materials: 6 }
+    EnergyProducer: { common_materials: 110, volatiles: 50, rare_materials: 4 }
+    Datacenter: { common_materials: 100, volatiles: 10, rare_materials: 55 }
+  level_scaling: true
+  build_duration_multiplier: 4
+  wear: { relay_rate: 0, degraded: 1600, offline: 2600, light_rate: 1, industrial_rate: 1, datacenter_rate: 2, hazard_extra: 2 }
+  # Percentages multiply trait-adjusted output. Unspecified percentages are 100.
+  world_roles:
+    HabitablePlanet: { level_cap: 5, common_percent: 18, volatiles_percent: 30, rare_percent: 40 }
+    GasGiant: { level_cap: 3, volatiles_percent: 80, common_percent: 10, rare_percent: 0, forbidden: [Datacenter] }
+    AsteroidCluster: { level_cap: 2, rare_percent: 68, common_percent: 10, volatiles_percent: 0, claim_percent: 50 }
+    VolcanicWorld: { level_cap: 3, family_caps: { EnergyProducer: 5 }, common_percent: 12, volatiles_percent: 30, energy_percent: 180, forced_hazard: true, rare_percent: 0 }
+    IceWorld: { level_cap: 3, family_caps: { Datacenter: 5 }, common_percent: 12, volatiles_percent: 30, capacity_percent: 160, energy_percent: 50, rare_percent: 0 }
+    BarrenWorld: { level_cap: 3, family_caps: { Datacenter: 1 }, common_percent: 31, volatiles_percent: 0, claim_percent: 75, rare_percent: 0 }
+    Moon: { common_percent: 12, level_cap: 2, claim_percent: 50, rare_percent: 0, volatiles_percent: 20 }

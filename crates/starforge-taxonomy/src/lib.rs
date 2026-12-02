@@ -289,6 +289,8 @@ pub fn behavior_coverage_ids() -> &'static [&'static str] {
         "behavior.infrastructure.development_project_completion",
         "behavior.intel.survey_transit_marks_location_surveyed",
         "behavior.training.tier_two_progression",
+        "behavior.agents.shed_and_resume",
+        "behavior.research.technology_levels",
         "behavior.expansion.pacification_then_claim",
         "behavior.victory.command_collapse_defeat",
     ]
@@ -660,6 +662,9 @@ fn implementation_catalog() -> BTreeSet<String> {
             "core.session.apply_dispatch_transit",
             "core.session.apply_survey_location",
             "core.session.apply_start_training_run",
+            "core.frame.model",
+            "core.session.deploy_agent",
+            "core.session.apply_start_research_project",
             "core.session.resolve_pacification_arrival",
             "core.session.resolve_claim_arrival",
             "core.session.resolve_assault_arrival",

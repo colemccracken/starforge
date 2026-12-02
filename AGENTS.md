@@ -108,3 +108,29 @@ to capture a surveyed world. Reaching Strategic or taking the rival home nexus w
 The frame gives the launch strength, target defence and sensor-visible incoming flights.
 Use `--p1 aggressor --p2 standard` to exercise military play. The
 harness reports games still in progress at tick 3600 as unfinished. It logs intervals over 40 ticks and the three longest for the chosen side. Use `new_game` with `"mode":"skirmish"` in the browser ABI. An omitted mode starts the opening.
+
+## Compute, agents and ascension
+
+Start a longer match with `skirmish --mode full -s full.json --seed 42`.
+Both competitive modes unlock agents and research at Analytical. The JSON
+frame lists roles, tracks, costs, sites and blockers. Commands use the same
+rules in the CLI and browser. For example:
+
+```bash
+cli=target/release/starforge-cli
+"$cli" deploy-agent -s full.json -p 1 --agent economic_optimizer
+"$cli" start-research -s full.json -p 1 --track datacenter_systems
+"$cli" cancel-research -s full.json -p 1
+"$cli" retire-agent -s full.json -p 1 --agent economic_optimizer
+"$cli" upgrade -s full.json -p 1 --body 1 --infra ascension_complex
+"$cli" start-training -s full.json -p 1
+"$cli" cancel-training -s full.json -p 1
+"$cli" bot-match --mode full --p1 standard --p2 research-first --seeds 50
+```
+
+Training reserves compute before deployed agents (oldest first), then research.
+Cancelled work loses its setup materials. In full mode the fourth run channels
+through a working ascension complex and wins at tier five. Raids can hit even
+a home relay while it hosts an announced sequence. Harness comparisons also
+accept `training-only`, `no-agents`, `no-research` and `agents-first`. Use `make wasm-smoke` to test the
+packaged module under `target/` without publishing the live browser asset.

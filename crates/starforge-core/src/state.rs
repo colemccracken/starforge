@@ -52,7 +52,11 @@ impl GameState {
 
     pub fn recompute_economy(&mut self, balance: &crate::BalanceConfig) {
         for location in &mut self.locations {
-            location.economy = compute_location_economy(location, balance, self.tick_id.0);
+            let owner = self
+                .players
+                .iter()
+                .find(|p| Some(p.player_id) == location.controller);
+            location.economy = compute_location_economy(location, balance, self.tick_id.0, owner);
         }
 
         for player in &mut self.players {
@@ -170,10 +174,26 @@ impl GameState {
                 continue;
             }
 
+            let bonus = self
+                .players
+                .iter()
+                .find(|p| {
+                    Some(p.player_id) == location.controller && location.economy.connected_to_empire
+                })
+                .map_or(0, |p| {
+                    p.agent_bonus(
+                        balance.mind.as_ref(),
+                        crate::mind::AgentKind::EconomicOptimizer,
+                    )
+                });
             for project in &mut location.infrastructure_projects {
-                if project.remaining_ticks > 0 {
-                    project.remaining_ticks -= 1;
-                }
+                let work = if matches!(project.kind, InfrastructureProjectKind::Development { .. })
+                {
+                    crate::mind::work(self.tick_id.0, 1, 100 + bonus)
+                } else {
+                    1
+                };
+                project.remaining_ticks = project.remaining_ticks.saturating_sub(work);
             }
 
             let mut added_family = false;
@@ -262,13 +282,30 @@ impl GameState {
                 continue;
             }
 
+            let reduction = self
+                .players
+                .iter()
+                .find(|p| Some(p.player_id) == location.controller)
+                .map_or(0, |p| {
+                    let m = balance.mind.as_ref();
+                    let maintenance = if location.economy.connected_to_empire {
+                        p.agent_bonus(m, crate::mind::AgentKind::MaintenanceOverseer)
+                    } else {
+                        0
+                    };
+                    maintenance + p.tech(m, crate::mind::Track::ReliabilitySystems)
+                });
             let has_environmental_hazard = location.has_environmental_hazard;
             for infrastructure in &mut location.infrastructure {
                 let previous_condition = infrastructure.condition.clone();
-                infrastructure.wear = infrastructure.wear.saturating_add(infrastructure_wear_rate(
-                    has_environmental_hazard,
-                    &infrastructure.kind,
-                    &balance.wear,
+                infrastructure.wear = infrastructure.wear.saturating_add(crate::mind::work(
+                    self.tick_id.0,
+                    infrastructure_wear_rate(
+                        has_environmental_hazard,
+                        &infrastructure.kind,
+                        &balance.wear,
+                    ),
+                    100u32.saturating_sub(reduction),
                 ));
                 infrastructure.condition = condition_for_wear(infrastructure.wear, &balance.wear);
 
@@ -316,6 +353,9 @@ impl PlayerState {
                 .unwrap_or(0)
                 .min(throughput);
             self.throughput.reserved_for_model_upkeep = upkeep;
+            if balance.mind.is_some() {
+                return;
+            }
             self.throughput.reserved_for_training = self.training.as_ref().map_or(0, |run| {
                 run.required_training_throughput.min(throughput - upkeep)
             });
@@ -507,6 +547,8 @@ pub struct TransitState {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VisibilityState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub announced_sites: Vec<u32>,
     /// Last relay identified by this seat's surveys during an announced run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tracked_training_relay: Option<u32>,
@@ -655,6 +697,8 @@ pub struct TrainingRunState {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerResearchState {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub levels: BTreeMap<crate::mind::Track, u8>,
     pub industry_level: u8,
     pub models_level: u8,
     pub warfare_level: u8,
@@ -663,8 +707,9 @@ pub struct PlayerResearchState {
 }
 
 impl PlayerResearchState {
-    pub const fn level_for(&self, branch: ResearchBranch) -> u8 {
+    pub fn level_for(&self, branch: ResearchBranch) -> u8 {
         match branch {
+            ResearchBranch::Technology(track) => self.levels.get(&track).copied().unwrap_or(0),
             ResearchBranch::Industry => self.industry_level,
             ResearchBranch::Models => self.models_level,
             ResearchBranch::Warfare => self.warfare_level,
@@ -674,6 +719,9 @@ impl PlayerResearchState {
 
     pub fn set_level(&mut self, branch: ResearchBranch, level: u8) {
         match branch {
+            ResearchBranch::Technology(track) => {
+                self.levels.insert(track, level);
+            }
             ResearchBranch::Industry => self.industry_level = level,
             ResearchBranch::Models => self.models_level = level,
             ResearchBranch::Warfare => self.warfare_level = level,
@@ -684,6 +732,8 @@ impl PlayerResearchState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchProjectState {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
     pub branch: ResearchBranch,
     pub target_level: u8,
     pub progress_ticks: u32,
@@ -706,6 +756,7 @@ pub struct ResearchProjectState {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum ResearchBranch {
+    Technology(crate::mind::Track),
     Industry,
     Models,
     Warfare,
@@ -714,6 +765,8 @@ pub enum ResearchBranch {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentAssignment {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspended: bool,
     pub role: String,
     pub scope: String,
     pub reserved_throughput: u32,
@@ -737,6 +790,8 @@ pub struct InfrastructureState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InfrastructureProjectState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<TickId>,
     pub kind: InfrastructureProjectKind,
     pub remaining_ticks: u32,
     pub total_ticks: u32,
@@ -849,7 +904,7 @@ pub(crate) struct InfrastructureProjectCompletion {
 
 pub const MAX_INFRASTRUCTURE_LEVEL: u8 = 5;
 
-const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 8] = [
+const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 9] = [
     InfrastructureKind::CommandNexus,
     InfrastructureKind::MiningSite,
     InfrastructureKind::EnergyProducer,
@@ -858,6 +913,7 @@ const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 8] = [
     InfrastructureKind::ShipyardRing,
     InfrastructureKind::MilitaryWorks,
     InfrastructureKind::GroundDefenseSite,
+    InfrastructureKind::AscensionComplex,
 ];
 
 pub fn infrastructure_family_kinds() -> &'static [InfrastructureKind] {
@@ -1089,6 +1145,7 @@ pub enum LocationKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum InfrastructureKind {
+    AscensionComplex,
     CommandNexus,
     MiningSite,
     EnergyProducer,
@@ -1224,6 +1281,7 @@ pub(crate) fn compute_location_economy(
     location: &LocationState,
     balance: &crate::BalanceConfig,
     tick: u64,
+    owner: Option<&PlayerState>,
 ) -> LocationEconomyState {
     if location.territory != TerritoryState::Owned || location.controller.is_none() {
         return LocationEconomyState::default();
@@ -1248,7 +1306,13 @@ pub(crate) fn compute_location_economy(
         .sum::<u32>()
         .saturating_mul(pacification_modifier_percent)
         .saturating_div(100);
-    let mut extraction_output = resource_extraction_output(location);
+    let mut extraction_output = resource_extraction_output(
+        location,
+        balance
+            .mind
+            .as_ref()
+            .map_or(100, |m| m.mine_marginal_percent),
+    );
     let (generated_energy, datacenter_capacity) = if let Some(role) =
         balance.world_roles.get(&location.kind)
     {
@@ -1273,6 +1337,47 @@ pub(crate) fn compute_location_economy(
         .map_or(generated_energy, |pct| {
             crate::balance::percent(generated_energy, pct)
         });
+    let (mut generated_energy, mut datacenter_capacity) = (generated_energy, datacenter_capacity);
+    if let (Some(m), Some(p)) = (&balance.mind, owner) {
+        use crate::{balance::percent, mind::Track};
+        let tech = |track| p.tech(Some(m), track);
+        let efficiency = m.efficiency(p.model_tier);
+        generated_energy = percent(
+            generated_energy,
+            100 + efficiency + tech(Track::PowerSystems),
+        );
+        datacenter_capacity = percent(
+            datacenter_capacity,
+            100 + efficiency + tech(Track::DatacenterSystems),
+        );
+        let yield_pct = 100 + tech(Track::ExtractionAndIndustry);
+        // The home deposit can support a small empire. Specialized colonies scale the supply.
+        if location.homeworld_of.is_some()
+            && let Some(mine) = location
+                .infrastructure
+                .iter()
+                .find(|i| i.kind == InfrastructureKind::MiningSite)
+        {
+            let gain = 100 + u32::from(mine.tier.saturating_sub(1)) * m.mine_marginal_percent;
+            let output = |base| {
+                percent(
+                    percent(base, gain),
+                    condition_modifier_percent(&mine.condition),
+                )
+            };
+            extraction_output = ResourceStockpiles {
+                common_materials: output(m.home_mine.common_materials),
+                volatiles: percent(
+                    (m.home_mine.volatiles * gain).div_ceil(100),
+                    condition_modifier_percent(&mine.condition),
+                ),
+                rare_materials: output(m.home_mine.rare_materials),
+            };
+        }
+        extraction_output.common_materials = percent(extraction_output.common_materials, yield_pct);
+        extraction_output.volatiles = percent(extraction_output.volatiles, yield_pct);
+        extraction_output.rare_materials = percent(extraction_output.rare_materials, yield_pct);
+    }
     let local_usable_throughput = generated_energy.min(datacenter_capacity);
     let connected_to_empire = location.relay_status == RelayStatus::Connected
         && location.infrastructure.iter().any(|infrastructure| {
@@ -1353,7 +1458,7 @@ const fn condition_modifier_percent(condition: &InfrastructureCondition) -> u32 
     }
 }
 
-fn resource_extraction_output(location: &LocationState) -> ResourceStockpiles {
+fn resource_extraction_output(location: &LocationState, marginal: u32) -> ResourceStockpiles {
     let mut output = location
         .infrastructure
         .iter()
@@ -1363,24 +1468,25 @@ fn resource_extraction_output(location: &LocationState) -> ResourceStockpiles {
             |mut total, infrastructure| {
                 let tier = u32::from(infrastructure.tier);
                 let condition_percent = condition_modifier_percent(&infrastructure.condition);
+                let tier = 100 + (tier.saturating_sub(1)) * marginal;
 
                 total.common_materials = total.common_materials.saturating_add(
                     extraction_common_materials(location.resource_richness.clone())
                         .saturating_mul(tier)
                         .saturating_mul(condition_percent)
-                        .saturating_div(100),
+                        .saturating_div(10000),
                 );
                 total.volatiles = total.volatiles.saturating_add(
                     extraction_volatiles(location.energy_potential.clone())
                         .saturating_mul(tier)
                         .saturating_mul(condition_percent)
-                        .saturating_div(100),
+                        .saturating_div(10000),
                 );
                 total.rare_materials = total.rare_materials.saturating_add(
                     extraction_rare_materials(location.resource_richness.clone())
                         .saturating_mul(tier)
                         .saturating_mul(condition_percent)
-                        .saturating_div(100),
+                        .saturating_div(10000),
                 );
 
                 total
@@ -1452,7 +1558,9 @@ fn infrastructure_wear_rate(
         InfrastructureKind::CommandNexus => config.light_rate,
         InfrastructureKind::MiningSite => config.industrial_rate,
         InfrastructureKind::EnergyProducer => config.industrial_rate,
-        InfrastructureKind::Datacenter => config.datacenter_rate,
+        InfrastructureKind::AscensionComplex | InfrastructureKind::Datacenter => {
+            config.datacenter_rate
+        }
         InfrastructureKind::RelayUplink => config.light_rate,
         InfrastructureKind::ShipyardRing => config.industrial_rate,
         InfrastructureKind::MilitaryWorks => config.industrial_rate,

@@ -32,6 +32,39 @@ impl ConflictConfig {
 }
 
 impl GameSession {
+    pub(crate) fn combat_bonus(
+        &self,
+        location: &LocationState,
+        track: crate::mind::Track,
+        agent: crate::mind::AgentKind,
+    ) -> u32 {
+        let Some(p) = location
+            .controller
+            .and_then(|id| self.player_state(id).ok())
+        else {
+            return 0;
+        };
+        let rules = self.config.balance.mind.as_ref();
+        let boost = if location.economy.connected_to_empire {
+            p.agent_bonus(rules, agent)
+        } else {
+            0
+        };
+        boost + p.tech(rules, track)
+    }
+    pub(crate) fn garrison(&self, c: &ConflictConfig, l: &LocationState) -> u32 {
+        crate::balance::percent(
+            c.garrison(l),
+            100 + self.combat_bonus(
+                l,
+                crate::mind::Track::PlanetaryWarfare,
+                crate::mind::AgentKind::BattleCoordinator,
+            ),
+        )
+    }
+    pub(crate) fn defence(&self, c: &ConflictConfig, l: &LocationState) -> u32 {
+        c.defence(l) - c.garrison(l) + self.garrison(c, l)
+    }
     // Only compare the uplinks this seat has surveyed. The report discloses a
     // target, never the rival's throughput, other colonies or installed levels.
     pub(super) fn surveyed_training_relay(&self, viewer: PlayerId) -> Option<u32> {
@@ -50,7 +83,7 @@ impl GameSession {
                     && l.homeworld_of.is_none()
                     && intel.surveyed_location_ids.contains(&l.location_id)
                     && l.economy.connected_to_empire
-                    && rules.garrison(l) < rules.raid_strength
+                    && self.garrison(rules, l) < rules.raid_strength
             })
             .max_by_key(|l| {
                 (
@@ -74,7 +107,13 @@ impl GameSession {
             .filter(|l| l.controller == Some(player) && l.economy.connected_to_empire)
             .map(|l| active_levels(l, InfrastructureKind::MilitaryWorks))
             .sum::<u32>();
-        levels.saturating_mul(rules.force_per_level)
+        let p = self.player_state(player).expect("active player");
+        let m = self.config.balance.mind.as_ref();
+        crate::balance::percent(
+            levels.saturating_mul(rules.force_per_level),
+            100 + p.agent_bonus(m, crate::mind::AgentKind::BattleCoordinator)
+                + p.tech(m, crate::mind::Track::OrbitalWarfare),
+        )
     }
 
     pub fn victory_path(&self) -> Option<&'static str> {
@@ -141,7 +180,7 @@ impl GameSession {
         let tick = self.current_tick();
         let conquered_home = target.homeworld_of == Some(defender_id);
         let result = if flight.kind == TransitKind::Raid {
-            if force <= rules.garrison(target) {
+            if force <= self.garrison(rules, target) {
                 EventKind::RaidRepelled { location_id }
             } else {
                 let level = infrastructure_family_level(
@@ -149,6 +188,13 @@ impl GameSession {
                     InfrastructureKind::RelayUplink,
                 );
                 let duration = rules.cut_ticks[usize::from(level.clamp(1, 5) - 1)];
+                let reduction = self.combat_bonus(
+                    target,
+                    crate::mind::Track::ReliabilitySystems,
+                    crate::mind::AgentKind::LogisticsCoordinator,
+                );
+                let duration =
+                    crate::balance::percent(duration, 100u32.saturating_sub(reduction)).max(1);
                 let target = self.location_state_mut(location_id).unwrap();
                 target.relay_status = RelayStatus::Disconnected;
                 target.relay_restore_at = Some(TickId(tick.0.saturating_add(u64::from(duration))));
@@ -157,7 +203,7 @@ impl GameSession {
                     duration,
                 }
             }
-        } else if force <= rules.defence(target) {
+        } else if force <= self.defence(rules, target) {
             EventKind::AssaultRepelled {
                 location_id,
                 attacker_id,

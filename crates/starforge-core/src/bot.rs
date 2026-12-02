@@ -29,7 +29,14 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     };
 
     if let Some((body, infra)) = families().find(|(_, i)| {
-        i.condition.as_deref() == Some("offline") && i.repair.as_ref().is_some_and(|o| o.enabled)
+        i.condition.as_deref() == Some("offline")
+            && i.repair.as_ref().is_some_and(|o| {
+                o.enabled
+                    && (o.ticks > 0
+                        || tuning.defend_contacts
+                        || frame.research.is_none()
+                        || frame.stockpiles.common > o.cost.common * 8)
+            })
     }) {
         let kind = infrastructure_family_kinds()
             .iter()
@@ -38,6 +45,77 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             body: body.id,
             infra: kind.clone(),
         });
+    }
+    if frame.training.as_ref().is_some_and(|r| r.target_tier == 2)
+        && frame.research.is_some()
+        && frame.bodies.iter().filter(|b| b.intel == "owned").count() >= 3
+        && let Some((home, _)) = families().find(|(b, i)| {
+            b.is_home
+                && i.kind == "mining_site"
+                && i.level < 3
+                && i.upgrade.as_ref().is_some_and(|o| o.enabled)
+        })
+    {
+        return Some(Command::Upgrade {
+            body: home.id,
+            infra: InfrastructureKind::MiningSite,
+        });
+    }
+    if tuning.defend_contacts
+        && let Some(site) = frame.training.as_ref().and_then(|r| r.site)
+        && frame
+            .events
+            .iter()
+            .any(|e| e.kind == "ascension_interrupted" && e.body == Some(site))
+        && let Some(body) = frame.bodies.iter().find(|b| b.id == site)
+        && body.connected == Some(true)
+        && let Some(order) = upgrade(
+            body.infrastructure.iter().flatten().map(|i| (body, i)),
+            InfrastructureKind::GroundDefenseSite,
+        )
+    {
+        return Some(order);
+    }
+    if frame.model.tier >= 2
+        && tuning.defend_contacts
+        && tuning.allocation.prioritizes_training()
+        && frame.training_option.as_ref().is_some_and(|o| o.enabled)
+    {
+        return Some(Command::StartTraining);
+    }
+    if let Some(order) = mind_order(frame, tuning) {
+        return Some(order);
+    }
+    if frame.research.is_some()
+        && let Some(o) = &frame.training_option
+        && o.owned_worlds >= o.required_worlds
+        && o.available_throughput >= o.required_throughput
+        && o.blockers.iter().all(|s| s.starts_with("Not enough "))
+    {
+        if o.enabled {
+            return Some(Command::StartTraining);
+        }
+        return if tuning.defend_contacts || frame.tick >= 1350 {
+            mine_to_fund(frame, &o.cost)
+        } else {
+            None
+        };
+    }
+    if frame.model.tier == 4
+        && frame
+            .training_option
+            .as_ref()
+            .is_some_and(|o| o.site.is_none())
+        && families().any(|(_, i)| {
+            i.kind == "ascension_complex"
+                && i.upgrade.as_ref().is_some_and(|o| {
+                    o.reason
+                        .as_ref()
+                        .is_some_and(|s| s.starts_with("Not enough"))
+                })
+        })
+    {
+        return None;
     }
     if let Some(order) = conflict_order(frame, tuning) {
         return Some(order);
@@ -61,13 +139,7 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     let needs_gas = !owns("gas_giant");
     let needs_rare = !owns("asteroid_cluster");
     let mut saving = false;
-    if requirement.is_some_and(|needed| {
-        frame
-            .compute
-            .throughput
-            .saturating_sub(frame.compute.upkeep)
-            < needed
-    }) {
+    if requirement.is_some_and(|needed| frame.compute.free + frame.compute.training < needed) {
         let family = if frame.compute.energy < frame.compute.capacity {
             InfrastructureKind::EnergyProducer
         } else {
@@ -93,9 +165,12 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             && families().any(|(_, i)| {
                 i.kind == <&str>::from(&family)
                     && i.project.is_none()
-                    && i.upgrade
-                        .as_ref()
-                        .is_some_and(|o| can_save(frame, &o.cost, tuning.save_ticks))
+                    && i.upgrade.as_ref().is_some_and(|o| {
+                        o.reason
+                            .as_ref()
+                            .is_none_or(|s| s.starts_with("Not enough"))
+                            && can_save(frame, &o.cost, tuning.save_ticks)
+                    })
             });
     }
 
@@ -167,8 +242,48 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     {
         return Some(Command::Survey { target });
     }
+    if let Some(o) = &frame.training_option
+        && frame.compute.free >= o.required_throughput
+        && o.owned_worlds >= o.required_worlds
+        && (!o.enabled && can_save(frame, &o.cost, 60))
+    {
+        return None;
+    }
     if saving {
         return None;
+    }
+    if tuning.defend_contacts
+        && frame.research.is_some()
+        && frame.training_option.as_ref().is_some_and(|o| {
+            !o.enabled
+                && frame
+                    .compute
+                    .throughput
+                    .saturating_sub(frame.compute.upkeep)
+                    < o.required_throughput
+        })
+        && frame.bodies.iter().all(|b| {
+            ![&b.claim, &b.pacify, &b.survey]
+                .iter()
+                .any(|o| o.as_ref().is_some_and(|o| o.enabled))
+        })
+        && frame.transits.iter().all(|t| {
+            t.owner != crate::frame::Owner::You
+                || !matches!(t.kind.as_str(), "survey" | "claim" | "pacify")
+        })
+        && families().all(|(b, i)| {
+            b.connected != Some(true)
+                || i.kind
+                    != if frame.compute.energy < frame.compute.capacity {
+                        "energy_producer"
+                    } else {
+                        "datacenter"
+                    }
+                || (i.level >= i.max_level && i.project.is_none())
+        })
+        && let Some(order) = frame.rival.as_ref().and_then(|r| conquest_order(frame, r))
+    {
+        return Some(order);
     }
     if tuning.training_buffer > 0 {
         // Keep the final reservation running through wear or a furnace downswing.
@@ -209,7 +324,33 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             }
         }
     }
-    upgrade(families(), InfrastructureKind::MiningSite).or_else(|| {
+    if frame.training.as_ref().is_some_and(|r| r.target_tier >= 4) {
+        let limiter = if frame.compute.capacity <= frame.compute.energy {
+            InfrastructureKind::Datacenter
+        } else {
+            InfrastructureKind::EnergyProducer
+        };
+        if let Some(order) = upgrade(families(), limiter)
+            .or_else(|| upgrade(families(), InfrastructureKind::MilitaryWorks))
+        {
+            return Some(order);
+        }
+    }
+    upgrade(
+        families().filter(|(_, i)| {
+            frame.research.is_none()
+                || i.effect.as_ref().is_some_and(|e| {
+                    let (stock, income, reserve) = match e.stat.as_str() {
+                        "volatiles" => (frame.stockpiles.volatiles, frame.income.volatiles, 1000),
+                        "rare" => (frame.stockpiles.rare, frame.income.rare, 1100),
+                        _ => (frame.stockpiles.common, frame.income.common, 1700),
+                    };
+                    e.next > e.current && stock.saturating_add(income.saturating_mul(90)) < reserve
+                })
+        }),
+        InfrastructureKind::MiningSite,
+    )
+    .or_else(|| {
         frame.training.as_ref()?;
         upgrade(
             families().filter(|(b, _)| {
@@ -220,6 +361,229 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             InfrastructureKind::RelayUplink,
         )
     })
+}
+
+fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
+    use crate::{
+        config::Allocation,
+        mind::{AgentKind::*, Track::*},
+    };
+    let research = f.research.as_ref()?;
+    if f.model.tier < 2 {
+        return None;
+    }
+    if f.model.tier == 4
+        && f.training.is_none()
+        && f.training_option.as_ref().is_some_and(|o| o.site.is_none())
+        && let Some(order) = upgrade(
+            f.bodies
+                .iter()
+                .flat_map(|b| b.infrastructure.iter().flatten().map(move |i| (b, i))),
+            InfrastructureKind::AscensionComplex,
+        )
+    {
+        return Some(order);
+    }
+    let standard = tuning.defend_contacts;
+    let home = f.bodies.iter().find(|b| b.is_home)?;
+    // A developed uplink can restore the future channel even when the cut strands the treasury.
+    if standard
+        && f.training.as_ref().is_some_and(|run| run.target_tier == 4)
+        && let Some(order) = upgrade(
+            home.infrastructure
+                .iter()
+                .flatten()
+                .filter(|i| i.level < 3)
+                .map(|i| (home, i)),
+            InfrastructureKind::RelayUplink,
+        )
+    {
+        return Some(order);
+    }
+    if standard
+        && let Some(mine) = home
+            .infrastructure
+            .iter()
+            .flatten()
+            .find(|i| i.kind == "mining_site")
+        && mine.level < 3
+        && (f.income.rare < 4 || f.income.volatiles < 5 || f.income.common < 16)
+        && mine.upgrade.as_ref().is_some_and(|o| o.enabled)
+    {
+        return Some(Command::Upgrade {
+            body: home.id,
+            infra: InfrastructureKind::MiningSite,
+        });
+    }
+    let deploy = |role| {
+        if tuning.allocation == Allocation::NoAgents {
+            return None;
+        }
+        f.agents
+            .iter()
+            .find(|a| a.kind == role && a.deploy.enabled)
+            .map(|a| Command::DeployAgent { agent: a.kind })
+    };
+    let start = |track| {
+        if tuning.allocation == Allocation::NoResearch {
+            return None;
+        }
+        research
+            .tracks
+            .iter()
+            .find(|t| t.kind == track && t.next.as_ref().is_some_and(|o| o.enabled))
+            .map(|t| Command::StartResearch { track: t.kind })
+    };
+    match tuning.allocation {
+        Allocation::TrainingOnly => return None,
+        Allocation::AgentsFirst => {
+            if let Some(a) = f.agents.iter().find(|a| a.deploy.enabled) {
+                return deploy(a.kind);
+            }
+        }
+        Allocation::ResearchFirst => {
+            if let Some(t) = research
+                .tracks
+                .iter()
+                .find(|t| t.next.as_ref().is_some_and(|o| o.enabled))
+            {
+                return start(t.kind);
+            }
+        }
+        _ => {}
+    }
+    if f.training_option.as_ref().is_some_and(|o| o.enabled) {
+        return Some(Command::StartTraining);
+    }
+    if (standard || f.tick >= 1350)
+        && let Some(o) = &f.training_option
+        && o.target_tier >= 3
+        && f.compute.free + f.compute.agents >= o.required_throughput
+        && o.owned_worlds >= o.required_worlds
+        && o.blockers
+            .iter()
+            .all(|s| s.contains("throughput") || (standard && s.starts_with("Not enough")))
+        && f.compute.free < o.required_throughput
+        && tuning.allocation.prioritizes_training()
+        && let Some(a) = f.agents.iter().rev().find(|a| a.active)
+    {
+        return Some(Command::RetireAgent { agent: a.kind });
+    }
+    let margin = f
+        .training_option
+        .as_ref()
+        .is_some_and(|o| f.compute.free.saturating_add(110) >= o.required_throughput);
+    if margin && f.training.is_none() && !tuning.aggressive && standard {
+        // If every connected site has hit its cap, waiting for a building cannot close the gap.
+        let (family, tech) = if f.compute.capacity <= f.compute.energy {
+            ("datacenter", DatacenterSystems)
+        } else {
+            ("energy_producer", PowerSystems)
+        };
+        if !f
+            .bodies
+            .iter()
+            .filter(|b| b.connected == Some(true))
+            .flat_map(|b| b.infrastructure.iter().flatten())
+            .any(|i| i.kind == family && (i.level < i.max_level || i.project.is_some()))
+            && let Some(order) = start(tech)
+        {
+            return Some(order);
+        }
+        return None;
+    }
+    if tuning.aggressive
+        && let Some(order) = start(OrbitalWarfare).or_else(|| deploy(BattleCoordinator))
+    {
+        return Some(order);
+    }
+    if standard {
+        if f.r#match.mode == crate::frame::MatchMode::Full
+            && tuning.allocation.prioritizes_training()
+        {
+            let threat = f
+                .training
+                .as_ref()
+                .and_then(|run| run.site)
+                .is_some_and(|site| {
+                    f.events
+                        .iter()
+                        .any(|e| e.kind == "ascension_interrupted" && e.body == Some(site))
+                        || f.transits
+                            .iter()
+                            .any(|t| t.owner == crate::frame::Owner::Rival && t.destination == site)
+                });
+            if threat && let Some(order) = deploy(BattleCoordinator) {
+                return Some(order);
+            }
+            if research.active.is_some()
+                && f.training.as_ref().is_some_and(|r| r.target_tier >= 4)
+                && let Some(order) = deploy(ResearchDirector)
+            {
+                return Some(order);
+            }
+        }
+        if let Some(order) = deploy(EconomicOptimizer) {
+            return Some(order);
+        }
+        if f.r#match.mode == crate::frame::MatchMode::Full
+            && let Some(order) = deploy(MaintenanceOverseer)
+        {
+            return Some(order);
+        }
+        if f.income.common < 24
+            && let Some(order) = start(ExtractionAndIndustry)
+        {
+            return Some(order);
+        }
+        let priority = if f.compute.energy < f.compute.capacity {
+            [PowerSystems, DatacenterSystems]
+        } else {
+            [DatacenterSystems, PowerSystems]
+        };
+        for t in priority {
+            if let Some(order) = start(t) {
+                return Some(order);
+            }
+        }
+        if f.training.as_ref().is_some_and(|r| r.target_tier >= 4) {
+            for t in [
+                ReliabilitySystems,
+                PlanetaryWarfare,
+                PropulsionAndLogistics,
+                OrbitalWarfare,
+            ] {
+                if let Some(order) = start(t) {
+                    return Some(order);
+                }
+            }
+        }
+    } else {
+        if let Some(order) = deploy(ScoutDirector).or_else(|| start(SensorsAndIntelligence)) {
+            return Some(order);
+        }
+        if f.model.tier >= 3
+            && f.r#match.mode == crate::frame::MatchMode::Full
+            && (f.training.is_some() || !margin)
+            && let Some(order) = deploy(MaintenanceOverseer)
+        {
+            return Some(order);
+        }
+        if f.tick >= 1350
+            && (f.training.as_ref().is_some_and(|r| r.stalled)
+                || f.training_option.as_ref().is_some_and(|o| {
+                    f.compute.throughput.saturating_sub(f.compute.upkeep) < o.required_throughput
+                }))
+            && let Some(order) = start(if f.compute.energy < f.compute.capacity {
+                PowerSystems
+            } else {
+                DatacenterSystems
+            })
+        {
+            return Some(order);
+        }
+    }
+    None
 }
 
 fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
@@ -240,6 +604,20 @@ fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
                 infra: InfrastructureKind::GroundDefenseSite,
             })
     };
+    if standard
+        && let Some(site) = rival.training.as_ref().and_then(|r| r.site)
+        && let Some(b) = frame.bodies.iter().find(|b| b.id == site)
+    {
+        if b.survey.as_ref().is_some_and(|o| o.enabled) {
+            return Some(Command::Survey { target: site });
+        }
+        if b.raid
+            .as_ref()
+            .is_some_and(|o| o.enabled && o.raid_strength > b.garrison)
+        {
+            return Some(Command::Raid { target: site });
+        }
+    }
     if standard {
         for t in frame
             .transits
@@ -247,7 +625,9 @@ fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             .filter(|t| t.owner == Owner::Rival && matches!(t.kind.as_str(), "raid" | "assault"))
         {
             if let Some(target) = frame.bodies.iter().find(|b| b.id == t.destination)
-                && (t.kind == "assault" || target.garrison == Some(0))
+                && (t.kind == "assault"
+                    || target.garrison == Some(0)
+                    || frame.training.as_ref().and_then(|r| r.site) == Some(target.id))
                 && let Some(build) = fortify(target)
             {
                 return Some(build);
@@ -259,12 +639,17 @@ fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         .iter()
         .flatten()
         .find(|i| i.kind == "ground_defense_site")?;
-    let spare_for_guard = hub_guard.level == 0 && frame.stockpiles.common >= 3000
+    let (unfortified_reserve, second_guard_reserve, colony_reserve) = if frame.research.is_some() {
+        (850, 2400, 1600)
+    } else {
+        (3000, 32000, 4500)
+    };
+    let spare_for_guard = hub_guard.level == 0 && frame.stockpiles.common >= unfortified_reserve
         || !standard
             && hub_guard.level == 1
             && frame.model.tier >= 2
             && rival.home.is_some()
-            && frame.stockpiles.common >= 32_000;
+            && frame.stockpiles.common >= second_guard_reserve;
     if spare_for_guard && let Some(order) = fortify(home) {
         return Some(order);
     }
@@ -286,7 +671,7 @@ fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         return Some(order);
     }
     // Established Standard networks protect valuable surveyed approaches and their hub.
-    if standard && frame.model.tier >= 2 && frame.stockpiles.common >= 4500 {
+    if standard && frame.model.tier >= 2 && frame.stockpiles.common >= colony_reserve {
         if hub_guard.level < 2
             && let Some(order) = fortify(home)
         {
@@ -311,7 +696,12 @@ fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
 
 fn conquest_order(frame: &Frame, rival: &crate::frame::Rival) -> Option<Command> {
     use crate::frame::Owner;
-    if (frame.training.is_some() || frame.model.tier >= 2) && frame.income.common < 200 {
+    let (income_goal, minimum_gain) = if frame.research.is_some() {
+        (22, 3)
+    } else {
+        (200, 8)
+    };
+    if (frame.training.is_some() || frame.model.tier >= 2) && frame.income.common < income_goal {
         let mine = frame
             .bodies
             .iter()
@@ -330,7 +720,7 @@ fn conquest_order(frame: &Frame, rival: &crate::frame::Rival) -> Option<Command>
             })
             .max();
         if let Some((gain, _, Reverse(body))) = mine
-            && gain >= 8
+            && gain >= minimum_gain
         {
             return Some(Command::Upgrade {
                 body,
@@ -459,6 +849,67 @@ fn raid_order(
         }
     }
     None
+}
+
+// Choose a mine only if its quoted gain repays the build and brings the purchase forward.
+fn mine_to_fund(f: &Frame, goal: &Resources) -> Option<Command> {
+    let stock = [
+        f.stockpiles.common,
+        f.stockpiles.volatiles,
+        f.stockpiles.rare,
+    ];
+    let income = [f.income.common, f.income.volatiles, f.income.rare];
+    let need = [goal.common, goal.volatiles, goal.rare];
+    let wait = |have: [u32; 3], rate: [u32; 3]| {
+        (0..3)
+            .map(|i| {
+                let short = need[i].saturating_sub(have[i]);
+                if short == 0 {
+                    0
+                } else if rate[i] == 0 {
+                    u32::MAX
+                } else {
+                    short.div_ceil(rate[i])
+                }
+            })
+            .max()
+            .unwrap()
+    };
+    let current = wait(stock, income);
+    let (_, body) = f
+        .bodies
+        .iter()
+        .filter(|b| b.connected == Some(true))
+        .filter_map(|b| {
+            let i = b
+                .infrastructure
+                .as_ref()?
+                .iter()
+                .find(|i| i.kind == "mining_site")?;
+            let o = i.upgrade.as_ref().filter(|o| o.enabled)?;
+            let e = i.effect.as_ref()?;
+            let resource = match e.stat.as_str() {
+                "volatiles" => 1,
+                "rare" => 2,
+                "common" => 0,
+                _ => return None,
+            };
+            let gain = e.next.saturating_sub(e.current);
+            if gain == 0 {
+                return None;
+            }
+            let costs = [o.cost.common, o.cost.volatiles, o.cost.rare];
+            let after = std::array::from_fn(|i| stock[i] - costs[i] + income[i] * o.ticks);
+            let mut rate = income;
+            rate[resource] += gain;
+            let ticks = o.ticks.saturating_add(wait(after, rate));
+            (ticks < current).then_some((ticks, b.id))
+        })
+        .min()?;
+    Some(Command::Upgrade {
+        body,
+        infra: InfrastructureKind::MiningSite,
+    })
 }
 
 fn upgrade<'a>(

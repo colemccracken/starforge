@@ -49,25 +49,115 @@ fn useful_affordable(f: &Frame) -> bool {
     if f.training_option.as_ref().is_some_and(|o| o.enabled) {
         return true;
     }
-    f.bodies.iter().any(|b| {
-        [&b.survey, &b.claim, &b.pacify, &b.raid]
-            .into_iter()
-            .flatten()
-            .any(|o| o.enabled)
-            || b.assault
-                .as_ref()
-                .is_some_and(|a| a.expedition.enabled && a.strength > a.defence)
-            || b.infrastructure.iter().flatten().any(|i| {
-                i.repair.as_ref().is_some_and(|o| o.enabled)
-                    || (i.upgrade.as_ref().is_some_and(|o| o.enabled)
-                        && match i.kind.as_str() {
-                            "energy_producer" => f.compute.energy <= f.compute.capacity,
-                            "datacenter" => f.compute.capacity <= f.compute.energy,
-                            "mining_site" => true,
-                            _ => false,
-                        })
-            })
-    })
+    f.agents.iter().any(|a| a.deploy.enabled)
+        || f.research
+            .iter()
+            .flat_map(|r| &r.tracks)
+            .any(|t| t.next.as_ref().is_some_and(|o| o.enabled))
+        || f.bodies.iter().any(|b| {
+            [&b.survey, &b.claim, &b.pacify, &b.raid]
+                .into_iter()
+                .flatten()
+                .any(|o| o.enabled)
+                || b.assault
+                    .as_ref()
+                    .is_some_and(|a| a.expedition.enabled && a.strength > a.defence)
+                || b.infrastructure.iter().flatten().any(|i| {
+                    i.repair.as_ref().is_some_and(|o| o.enabled)
+                        || (i.upgrade.as_ref().is_some_and(|o| o.enabled)
+                            && match i.kind.as_str() {
+                                "energy_producer" => f.compute.energy <= f.compute.capacity,
+                                "datacenter" => f.compute.capacity <= f.compute.energy,
+                                "mining_site" => true,
+                                _ => false,
+                            })
+                })
+        })
+}
+
+#[derive(Default)]
+struct MaterialSamples {
+    above: [u32; 3],
+    above_planned: [u32; 3],
+    count: u32,
+}
+
+impl MaterialSamples {
+    fn sample(&mut self, f: &Frame, rules: &starforge_core::BalanceConfig) {
+        use starforge_core::frame::Resources;
+        let mut maximum = [0; 3];
+        let mut offer = |cost: &Resources| {
+            for (m, x) in maximum
+                .iter_mut()
+                .zip([cost.common, cost.volatiles, cost.rare])
+            {
+                *m = (*m).max(x);
+            }
+        };
+        if let Some(o) = &f.training_option {
+            offer(&o.cost);
+        }
+        if let Some(r) = &f.research {
+            for o in r.tracks.iter().filter_map(|t| t.next.as_ref()).filter(|o| {
+                o.enabled
+                    || o.reason
+                        .as_ref()
+                        .is_some_and(|s| s.starts_with("Not enough"))
+            }) {
+                offer(&o.cost);
+            }
+        }
+        for b in &f.bodies {
+            for o in [&b.survey, &b.claim, &b.pacify, &b.raid]
+                .into_iter()
+                .flatten()
+            {
+                offer(&o.cost);
+            }
+            if let Some(o) = &b.assault {
+                offer(&o.expedition.cost);
+            }
+            for i in b.infrastructure.iter().flatten() {
+                for o in [&i.upgrade, &i.repair].into_iter().flatten().filter(|o| {
+                    o.enabled
+                        || o.reason
+                            .as_ref()
+                            .is_some_and(|s| s.starts_with("Not enough"))
+                }) {
+                    offer(&o.cost);
+                }
+            }
+        }
+        let mut planned = maximum;
+        if let (Some(run), Some(mind)) = (&f.training, &rules.mind) {
+            for tier in [run.target_tier, run.target_tier + 1]
+                .into_iter()
+                .filter(|tier| *tier <= rules.final_tier)
+            {
+                if let Some(cost) = mind.training_costs.get(&tier) {
+                    for (m, price) in planned.iter_mut().zip([
+                        cost.common_materials,
+                        cost.volatiles,
+                        cost.rare_materials,
+                    ]) {
+                        *m = (*m).max(price);
+                    }
+                }
+            }
+        }
+        for (i, x) in [
+            f.stockpiles.common,
+            f.stockpiles.volatiles,
+            f.stockpiles.rare,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.above[i] += u32::from(x > 4 * maximum[i]);
+            self.above_planned[i] += u32::from(x > 4 * planned[i]);
+        }
+        self.count += 1;
+    }
 }
 
 fn measure(
@@ -91,6 +181,29 @@ fn measure(
         .training
         .is_some();
     let tick = game.current_tick().0;
+    let work = work
+        || game.state().players.iter().any(|p| {
+            p.player_id == side
+                && p.research
+                    .active_project
+                    .as_ref()
+                    .is_some_and(|r| !r.paused)
+        });
+    for player in &game.state().players {
+        let b = &player.throughput;
+        if b.reserved_for_model_upkeep
+            + b.reserved_for_agents
+            + b.reserved_for_research
+            + b.reserved_for_training
+            > player.economy.usable_throughput
+        {
+            return Err(format!(
+                "Compute allocation exceeds production at seed {seed}, tick {tick}, player {}",
+                player.player_id.0
+            )
+            .into());
+        }
+    }
     let idle = !work && !useful_affordable(&game.frame(side, usize::MAX)?);
     stretches[0].observe(idle, seed, tick);
     stretches[1].observe(!work && training, seed, tick);
@@ -103,6 +216,7 @@ pub(super) fn bot_matches(
     personalities: [Personality; 2],
     side: PlayerId,
     trace: bool,
+    full: bool,
 ) -> Result<(), DynError> {
     let last = first
         .checked_add(u64::from(count - 1))
@@ -112,7 +226,12 @@ pub(super) fn bot_matches(
         ..Default::default()
     });
     let mut responded = [0_u32; 2]; // Repelled, captured after a defensive build order.
+    let mut material = MaterialSamples::default();
+    let mut interrupted_matches = 0;
     let mut both_sources = 0;
+    let mut site_raid_matches = 0;
+    // Connected per-tick income at minute fifteen, grouped by control of the specialist world.
+    let mut source_income = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
     let mut analytical = Vec::new();
     let mut finishes = Vec::new();
     let mut wins = [0_u32; 2];
@@ -123,6 +242,7 @@ pub(super) fn bot_matches(
         starforge_core::ResourceStockpiles::default(),
         starforge_core::ResourceStockpiles::default(),
     ];
+    let mut mind = [[0u32; 5]; 2];
     let mut stalled = [0_u64; 2];
     let mut world_totals = [0_u64; 2];
     let mut tier_totals = [0_u64; 2];
@@ -130,7 +250,7 @@ pub(super) fn bot_matches(
         "seed winner tick  P1(worlds tier)  P2(worlds tier)  P1/P2 [raids launched, cuts, repelled, captures]"
     );
     for seed in first..=last {
-        let mut harness = starforge_scenarios::spatial_skirmish_harness(seed)?;
+        let mut harness = starforge_scenarios::spatial_match_harness(seed, full)?;
         let config = harness
             .game_config
             .balance
@@ -147,6 +267,25 @@ pub(super) fn bot_matches(
         let mut game = harness.instantiate_session(SessionId::new(1));
         while game.current_tick().0 < 3600 && game.state().victory == VictoryState::Ongoing {
             measure(&game, side, seed, &mut stretches)?;
+            if game.current_tick().0.is_multiple_of(20) {
+                let frame = game.frame(side, usize::MAX)?;
+                material.sample(&frame, &game.config().balance);
+                if frame.tick == 900 {
+                    for (index, (kind, output)) in [
+                        ("gas_giant", frame.income.volatiles),
+                        ("asteroid_cluster", frame.income.rare),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let held = frame
+                            .bodies
+                            .iter()
+                            .any(|b| b.connected == Some(true) && b.kind == kind);
+                        source_income[index][usize::from(held)].push(output);
+                    }
+                }
+            }
             for (i, p) in game.state().players.iter().enumerate() {
                 let mut energy = p.economy.total_connected_energy;
                 let mut capacity = p.economy.total_connected_datacenter_capacity;
@@ -185,6 +324,9 @@ pub(super) fn bot_matches(
                     stalled[i] += 1;
                 }
             }
+            if trace && [200, 400, 600, 800].contains(&game.current_tick().0) {
+                print_stock(&game, side);
+            }
             game.advance_tick();
         }
         for span in &mut stretches {
@@ -222,6 +364,17 @@ pub(super) fn bot_matches(
                 _ => {}
             }
             let metric = match event.kind {
+                EventKind::AgentDeployed { .. } => Some(0),
+                EventKind::ResearchProjectCompleted { .. } => Some(1),
+                EventKind::AscensionStarted { .. } => Some(2),
+                EventKind::AscensionInterrupted { .. } => Some(3),
+                EventKind::TrainingRunCompleted { achieved_tier: 5 } => Some(4),
+                _ => None,
+            };
+            if let (Some(k), Some(actor)) = (metric, event.player_id) {
+                mind[usize::from(actor == PlayerId(2))][k] += 1;
+            }
+            let metric = match event.kind {
                 EventKind::TransitDispatched {
                     kind: starforge_core::TransitKind::Raid,
                     ..
@@ -245,7 +398,26 @@ pub(super) fn bot_matches(
                 analytical.push(event.tick_id.0);
             }
         }
+        let cuts: std::collections::BTreeSet<_> = game
+            .event_log()
+            .iter()
+            .filter_map(|e| {
+                if let EventKind::RelayCut { location_id, .. } = e.kind {
+                    Some((e.tick_id.0, location_id))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        site_raid_matches += u32::from(game.event_log().iter().any(|e| matches!(e.kind,
+            EventKind::AscensionInterrupted {location_id, ..} if cuts.contains(&(e.tick_id.0, location_id)))));
+        interrupted_matches += u32::from(
+            game.event_log()
+                .iter()
+                .any(|e| matches!(e.kind, EventKind::AscensionInterrupted { .. })),
+        );
         if trace {
+            print_stock(&game, side);
             for e in game.frame(side, 0)?.events {
                 println!("  t={} {}", e.tick, e.text);
             }
@@ -325,6 +497,34 @@ pub(super) fn bot_matches(
         "Winner held both scarce sources in {both_sources}/{} finishes",
         finishes.len()
     );
+    println!(
+        "Matches with an ascension interruption {interrupted_matches}/{count}, including {site_raid_matches} interrupted by a raid on the site"
+    );
+    for (resource, groups) in ["volatiles", "rare"]
+        .into_iter()
+        .zip(source_income.iter_mut())
+    {
+        for (source, values) in ["without", "with"].into_iter().zip(groups.iter_mut()) {
+            values.sort_unstable();
+            if !values.is_empty() {
+                let median =
+                    (values[values.len() / 2] + values[(values.len() - 1) / 2]) as f64 / 2.0;
+                println!(
+                    "P{} tick 900 {resource} income {source} its specialist world: median {median} ({} matches)",
+                    side.0,
+                    values.len()
+                );
+            }
+        }
+    }
+    println!(
+        "20-tick stock samples above 4x an offered next purchase (common/volatiles/rare): {:?} of {}",
+        material.above, material.count
+    );
+    println!(
+        "Including the cost to restart an active run or fund the following run: {:?} of {}",
+        material.above_planned, material.count
+    );
     analytical.sort_unstable();
     if let (Some(first), Some(last)) = (analytical.first(), analytical.last()) {
         println!(
@@ -351,6 +551,15 @@ pub(super) fn bot_matches(
             totals[side][2],
             totals[side][3]
         );
+        println!(
+            "P{} agents deployed {}, research completed {}, ascensions started/interrupted/completed {}/{}/{}",
+            side + 1,
+            mind[side][0],
+            mind[side][1],
+            mind[side][2],
+            mind[side][3],
+            mind[side][4]
+        );
         let withheld = &lost_income[side];
         println!(
             "P{} disruption: {} cut-world ticks, {} training ticks held by cuts, withheld {}/{}/{} materials",
@@ -373,4 +582,17 @@ pub(super) fn bot_matches(
         );
     }
     Ok(())
+}
+
+fn print_stock(game: &GameSession, side: PlayerId) {
+    if let Some(p) = game.state().players.iter().find(|p| p.player_id == side) {
+        let stock = &p.economy.connected_stockpiles;
+        println!(
+            "stock t={} {} / {} / {}",
+            game.current_tick().0,
+            stock.common_materials,
+            stock.volatiles,
+            stock.rare_materials
+        );
+    }
 }

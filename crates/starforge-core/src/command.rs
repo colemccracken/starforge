@@ -16,6 +16,15 @@ pub struct CommandEnvelope {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CommandKind {
+    DeployAgent {
+        agent: crate::mind::AgentKind,
+    },
+    RetireAgent {
+        agent: crate::mind::AgentKind,
+    },
+    CancelResearch,
+    CancelTraining,
+
     NoOp,
     AdvanceTick,
     SetThroughputBudget {
@@ -97,6 +106,11 @@ pub enum CommandKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum CommandDiscriminant {
+    DeployAgent,
+    RetireAgent,
+    CancelResearch,
+    CancelTraining,
+
     NoOp,
     AdvanceTick,
     SetThroughputBudget,
@@ -126,6 +140,11 @@ impl CommandDiscriminant {
 impl From<&CommandKind> for CommandDiscriminant {
     fn from(value: &CommandKind) -> Self {
         match value {
+            CommandKind::DeployAgent { .. } => Self::DeployAgent,
+            CommandKind::RetireAgent { .. } => Self::RetireAgent,
+            CommandKind::CancelResearch => Self::CancelResearch,
+            CommandKind::CancelTraining => Self::CancelTraining,
+
             CommandKind::NoOp => Self::NoOp,
             CommandKind::AdvanceTick => Self::AdvanceTick,
             CommandKind::SetThroughputBudget { .. } => Self::SetThroughputBudget,

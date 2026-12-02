@@ -232,6 +232,22 @@ pub(crate) fn render_location(location: &LocationView) -> String {
 
 pub(crate) fn render_event(event: &EventKind) -> String {
     match event {
+        EventKind::AgentDeployed { agent } => format!("{} deployed", agent.name()),
+        EventKind::AgentRetired { agent } => format!("{} retired", agent.name()),
+        EventKind::AgentResumed { agent } => format!("{} resumed", agent.name()),
+        EventKind::AgentSuspended { agent } => format!("{} suspended", agent.name()),
+        EventKind::AgentActed {
+            agent,
+            action,
+            location_id,
+        } => format!("{} {action} at #{location_id}", agent.name()),
+        EventKind::ResearchPaused => "research paused".into(),
+        EventKind::ResearchResumed => "research resumed".into(),
+        EventKind::ResearchCancelled => "research cancelled".into(),
+        EventKind::TrainingCancelled => "run cancelled".into(),
+        EventKind::AscensionResumed { location_id } => {
+            format!("ascension resumed at #{location_id}")
+        }
         EventKind::SessionCreated { player_ids, seed } => {
             format!(
                 "session created for players {:?} seed={}",
@@ -603,6 +619,7 @@ pub(crate) fn render_transit_kind(kind: &TransitKind) -> &'static str {
 pub(crate) fn render_research_branch(branch: ResearchBranch) -> &'static str {
     match branch {
         ResearchBranch::Industry => "industry",
+        ResearchBranch::Technology(track) => track.name(),
         ResearchBranch::Models => "models",
         ResearchBranch::Warfare => "warfare",
         ResearchBranch::Resilience => "resilience",
@@ -641,11 +658,13 @@ mod tests {
         view.collapse = CommandCollapseState::Stable;
         view.visibility = VisibilityState::default();
         view.research = PlayerResearchState {
+            levels: Default::default(),
             industry_level: 1,
             models_level: 2,
             warfare_level: 0,
             resilience_level: 3,
             active_project: Some(starforge_core::ResearchProjectState {
+                paused: false,
                 branch: starforge_core::ResearchBranch::Models,
                 target_level: 3,
                 progress_ticks: 4,

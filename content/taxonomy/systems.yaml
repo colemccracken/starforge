@@ -136,8 +136,10 @@ entries:
     title: Sovereign Model
     kind: concept
     parent_id: ai
-    summary: The distributed model identity and long-form progression fantasy are defined in the reference and only partially surfaced in current runtime state.
-    status: planned
+    summary: Model tiers change upkeep, unlock research and infrastructure, and improve agent strength and compute efficiency.
+    status: implemented
+    implementation_keys: [core.frame.model]
+    behavior_ids: [behavior.training.tier_two_progression]
     reference_sections:
       - Sovereign Model
       - Model Tiers
@@ -145,8 +147,10 @@ entries:
     title: Agent Roles
     kind: concept
     parent_id: ai
-    summary: Agent role taxonomy and authority boundaries are described in design but are not yet represented by typed engine enums.
-    status: planned
+    summary: Six typed agents reserve available throughput and suspend in reverse deployment order.
+    status: implemented
+    implementation_keys: [core.session.deploy_agent]
+    behavior_ids: [behavior.agents.shed_and_resume]
     reference_sections:
       - Agents
       - Agent Authority Boundaries
@@ -160,8 +164,10 @@ entries:
     title: Research
     kind: concept
     parent_id: technology
-    summary: Technology investment, branch selection, and research capacity remain design concepts rather than implemented engine logic.
-    status: planned
+    summary: Eight research tracks offer permanent bonuses. A single paid project holds compute while it progresses.
+    status: partial
+    implementation_keys: [core.session.apply_start_research_project]
+    behavior_ids: [behavior.research.technology_levels]
     reference_sections:
       - Research Inputs
       - Core Technology Branches

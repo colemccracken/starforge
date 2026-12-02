@@ -5,8 +5,7 @@ use crate::{GameSession, PlayerId, TerritoryState, TransitState, orbit};
 type Point = (i64, i64);
 
 pub(crate) struct Sensors {
-    centers: Vec<Point>,
-    radius: u32,
+    centers: Vec<(Point, u32)>,
 }
 
 impl GameSession {
@@ -20,16 +19,40 @@ impl GameSession {
         })
     }
 
+    pub(crate) fn sensor_radius(&self, viewer: PlayerId, location: &crate::LocationState) -> u32 {
+        let base = self
+            .config()
+            .balance
+            .skirmish
+            .as_ref()
+            .map_or(0, |s| s.sensor_radius);
+        let rules = self.config().balance.mind.as_ref();
+        let Ok(p) = self.player_state(viewer) else {
+            return base;
+        };
+        let scout = if location.economy.connected_to_empire {
+            p.agent_bonus(rules, crate::mind::AgentKind::ScoutDirector)
+        } else {
+            0
+        };
+        base + scout + p.tech(rules, crate::mind::Track::SensorsAndIntelligence)
+    }
+
     pub(crate) fn sensors(&self, viewer: PlayerId) -> Option<Sensors> {
-        let radius = self.config().balance.skirmish.as_ref()?.sensor_radius;
+        self.config().balance.skirmish.as_ref()?;
         let centers = self
             .state()
             .locations
             .iter()
             .filter(|l| l.controller == Some(viewer) && l.territory == TerritoryState::Owned)
-            .filter_map(|l| self.position_at(l.location_id, self.current_tick().0))
+            .filter_map(|l| {
+                Some((
+                    self.position_at(l.location_id, self.current_tick().0)?,
+                    self.sensor_radius(viewer, l),
+                ))
+            })
             .collect();
-        Some(Sensors { centers, radius })
+        Some(Sensors { centers })
     }
 
     pub(crate) fn sees_body(&self, sensors: &Sensors, id: u32) -> bool {
@@ -75,10 +98,10 @@ impl GameSession {
 
 impl Sensors {
     fn contains(&self, p: Point) -> bool {
-        self.centers.iter().any(|&c| {
+        self.centers.iter().any(|&(c, radius)| {
             let dx = i128::from(c.0) - i128::from(p.0);
             let dy = i128::from(c.1) - i128::from(p.1);
-            dx * dx + dy * dy <= i128::from(self.radius).pow(2)
+            dx * dx + dy * dy <= i128::from(radius).pow(2)
         })
     }
 }

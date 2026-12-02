@@ -1,11 +1,15 @@
 //! Player-facing projection and commands shared by the browser and headless CLI.
 //! Snapshot enums retain their historical spelling. Only wire enums use snake case.
+mod cognition;
 use crate::orbit::Orbit;
 use crate::*;
+pub use cognition::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frame {
+    pub agents: Vec<Agent>,
+    pub research: Option<Research>,
     pub tick: u64,
     pub seed: u64,
     pub model: Model,
@@ -28,6 +32,7 @@ pub enum MatchMode {
     #[default]
     Opening,
     Skirmish,
+    Full,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +73,8 @@ pub struct Rival {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RivalTraining {
+    pub kind: String,
+    pub site: Option<u32>,
     pub target_tier: u8,
     pub target_name: String,
     pub progress_ticks: Option<u32>,
@@ -98,6 +105,8 @@ pub struct AssaultOption {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
+    pub benefits: Vec<String>,
+    pub next_benefits: Vec<String>,
     pub tier: u8,
     pub tier_name: String,
 }
@@ -118,6 +127,8 @@ impl From<&ResourceStockpiles> for Resources {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compute {
+    pub agents: u32,
+    pub research: u32,
     pub energy: u32,
     pub capacity: u32,
     pub throughput: u32,
@@ -128,6 +139,8 @@ pub struct Compute {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainingRun {
+    pub kind: String,
+    pub site: Option<u32>,
     pub target_tier: u8,
     pub target_name: String,
     pub progress_ticks: u32,
@@ -137,6 +150,9 @@ pub struct TrainingRun {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainingOption {
+    pub kind: String,
+    pub site: Option<u32>,
+    pub cost: Resources,
     pub target_tier: u8,
     pub target_name: String,
     pub required_throughput: u32,
@@ -217,6 +233,8 @@ pub struct Project {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExpeditionOption {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raid_strength: Option<u32>,
     pub window: Option<LaunchWindow>,
     pub cost: Resources,
     pub ticks: u32,
@@ -255,6 +273,17 @@ pub struct Opening {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    DeployAgent {
+        agent: crate::mind::AgentKind,
+    },
+    RetireAgent {
+        agent: crate::mind::AgentKind,
+    },
+    CancelResearch,
+    CancelTraining,
+    StartResearch {
+        track: crate::mind::Track,
+    },
     Survey {
         target: u32,
     },
@@ -300,6 +329,9 @@ mod wire_infra {
     }
 }
 
+fn run_kind(tier: u8) -> String {
+    if tier == 5 { "ascension" } else { "training" }.into()
+}
 fn tier_name(tier: u8) -> String {
     match tier {
         1 => "Foundation",
@@ -399,13 +431,28 @@ impl GameSession {
                 location_id: body,
                 infrastructure_kind: infra,
             },
+            Command::DeployAgent { agent } => CommandKind::DeployAgent { agent },
+            Command::RetireAgent { agent } => CommandKind::RetireAgent { agent },
+            Command::CancelResearch => CommandKind::CancelResearch,
+            Command::CancelTraining => CommandKind::CancelTraining,
+            Command::StartResearch { track } => {
+                let branch = ResearchBranch::Technology(track);
+                CommandKind::StartResearchProject {
+                    branch,
+                    target_level: self
+                        .player_state(player)?
+                        .research
+                        .level_for(branch)
+                        .saturating_add(1),
+                }
+            }
             Command::StartTraining => CommandKind::StartTrainingRun {
                 target_tier: self.player_state(player)?.model_tier.saturating_add(1),
             },
         })
     }
 
-    fn fastest_origin(
+    pub(crate) fn fastest_origin(
         &self,
         player: PlayerId,
         target: u32,
@@ -450,6 +497,7 @@ impl GameSession {
                 .map(|e| e.message)
         };
         Some(ExpeditionOption {
+            raid_strength: (kind == TransitKind::Raid).then(|| self.raid_strength(target)),
             window: self.launch_window(p.player_id, target, &kind, ticks),
             cost: (&cost).into(),
             origin,
@@ -466,9 +514,8 @@ impl GameSession {
         now: u32,
     ) -> Option<LaunchWindow> {
         let config = self.config().balance.skirmish.as_ref()?;
-        let balance = &self.config().balance;
         let threshold = 5.max(now.div_ceil(5));
-        let floor = balance.travel_ticks(0, kind);
+        let floor = self.flight_ticks(Some(player), 0, kind);
         if now.saturating_sub(floor) < threshold {
             return None;
         }
@@ -493,7 +540,7 @@ impl GameSession {
             let dest = self.position_at(target, tick)?;
             for &origin in &origins {
                 let distance = orbit::distance(self.position_at(origin, tick)?, dest);
-                let ticks = balance.travel_ticks(distance, kind);
+                let ticks = self.flight_ticks(Some(player), distance, kind);
                 if ticks < best.best_ticks {
                     best = LaunchWindow {
                         best_ticks: ticks,
@@ -518,6 +565,14 @@ impl GameSession {
         let throughput = economy.usable_throughput;
         let upkeep = p.throughput.reserved_for_model_upkeep.min(throughput);
         let training = p.throughput.reserved_for_training.min(throughput - upkeep);
+        let (agents, research) = if self.config().balance.mind.is_some() {
+            (
+                p.throughput.reserved_for_agents,
+                p.throughput.reserved_for_research,
+            )
+        } else {
+            (0, 0)
+        };
         let compute = Compute {
             energy,
             capacity,
@@ -530,7 +585,9 @@ impl GameSession {
             .into(),
             upkeep,
             training,
-            free: throughput - upkeep - training,
+            agents,
+            research,
+            free: throughput - upkeep - training - agents - research,
         };
         let mut income = ResourceStockpiles::default();
         let mut bodies = Vec::with_capacity(self.state().locations.len());
@@ -546,14 +603,22 @@ impl GameSession {
                     .is_some_and(|s| self.sees_body(s, l.location_id));
             let owner = l
                 .controller
-                .filter(|_| owned || (skirmish.is_some() && (in_sensor_range || surveyed)))
+                .filter(|_| {
+                    owned
+                        || (skirmish.is_some()
+                            && (in_sensor_range
+                                || surveyed
+                                || p.visibility.announced_sites.contains(&l.location_id)))
+                })
                 .map(|actor| Owner::from_seat(id, actor));
             let conflict = self.config().balance.conflict();
             let target = conflict.filter(|_| surveyed && owner == Some(Owner::Rival));
             bodies.push(Body {
                 owner,
                 in_sensor_range,
-                sensor_radius: skirmish.filter(|_| owned).map(|c| c.sensor_radius),
+                sensor_radius: skirmish
+                    .filter(|_| owned)
+                    .map(|_| self.sensor_radius(id, l)),
                 site: l
                     .site
                     .filter(|_| skirmish.is_some() && (surveyed || owned))
@@ -577,15 +642,17 @@ impl GameSession {
                     .filter(|_| {
                         owned || surveyed && (owner.is_some() || l.hostile_remnant.is_some())
                     })
-                    .map(|c| c.garrison(l)),
+                    .map(|c| self.garrison(c, l)),
                 raid: target
-                    .filter(|_| l.homeworld_of.is_none())
+                    .filter(|_| {
+                        l.homeworld_of.is_none() || self.public_sequence_site(l.location_id)
+                    })
                     .and_then(|_| self.expedition(p, l.location_id, TransitKind::Raid)),
                 assault: target.and_then(|c| {
                     Some(AssaultOption {
                         expedition: self.expedition(p, l.location_id, TransitKind::Assault)?,
                         strength: self.expedition_strength(id),
-                        defence: c.defence(l),
+                        defence: self.defence(c, l),
                     })
                 }),
                 pacify: (skirmish.is_some()
@@ -695,6 +762,8 @@ impl GameSession {
             })
             .collect();
         let run = p.training.as_ref().map(|r| TrainingRun {
+            kind: run_kind(r.target_tier),
+            site: r.ascension_site_location_id,
             target_tier: r.target_tier,
             target_name: tier_name(r.target_tier),
             progress_ticks: r.progress_ticks,
@@ -733,10 +802,32 @@ impl GameSession {
             if let Some(error) = self.training_home_gate(id, target) {
                 blockers.push(error.message);
             }
-            if !self.player_has_research_site(id) {
+            if !(self.player_has_research_site(id)
+                || target == 5 && self.config().balance.mind.is_some())
+            {
                 blockers.push("Needs a working nexus and datacenter on one world".into());
             }
+            let cost = self.training_cost(target);
+            if let Some(error) = economy.connected_stockpiles.shortfall(&cost) {
+                blockers.push(error.message);
+            }
+            let site = (target == 5)
+                .then(|| self.select_ascension_site(id))
+                .flatten();
+            if target == 5 && site.is_none() {
+                blockers.push(
+                    if self.config().balance.mind.is_some() {
+                        "Build and connect an ascension complex on a developed world."
+                    } else {
+                        "Connect a world with a working command nexus and datacenter."
+                    }
+                    .into(),
+                );
+            }
             Some(TrainingOption {
+                kind: run_kind(target),
+                site,
+                cost: (&cost).into(),
                 target_tier: target,
                 target_name: tier_name(target),
                 required_throughput: req.required_throughput,
@@ -780,10 +871,9 @@ impl GameSession {
         Ok(Frame {
             tick: self.current_tick().0,
             seed: self.scenario().seed.0,
-            model: Model {
-                tier: p.model_tier,
-                tier_name: tier_name(p.model_tier),
-            },
+            agents: self.agent_catalog(p),
+            research: self.research_catalog(p),
+            model: self.model(p.model_tier),
             stockpiles: (&economy.connected_stockpiles).into(),
             income: (&income).into(),
             compute,
@@ -793,7 +883,9 @@ impl GameSession {
             events,
             next_event_index,
             r#match: Match {
-                mode: if skirmish.is_some() {
+                mode: if self.config().balance.is_full_match() {
+                    MatchMode::Full
+                } else if skirmish.is_some() {
                     MatchMode::Skirmish
                 } else {
                     MatchMode::Opening
@@ -818,10 +910,7 @@ impl GameSession {
                     let home = p.visibility.rival_home;
                     Rival {
                         name: format!("Sovereign {}", r.player_id.0),
-                        model: Model {
-                            tier: r.model_tier,
-                            tier_name: tier_name(r.model_tier),
-                        },
+                        model: self.model(r.model_tier),
                         worlds: self
                             .state()
                             .locations
@@ -833,11 +922,13 @@ impl GameSession {
                             .count(),
                         home,
                         training: r.training.as_ref().map(|run| RivalTraining {
+                            kind: run_kind(run.target_tier),
+                            site: run.ascension_site_location_id,
                             target_tier: run.target_tier,
                             target_name: tier_name(run.target_tier),
                             progress_ticks: home.map(|_| run.progress_ticks),
                             required_ticks: home.map(|_| run.required_ticks),
-                            stalled: home.map(|_| run.stalled),
+                            stalled: home.or(run.ascension_site_location_id).map(|_| run.stalled),
                         }),
                     }
                 }),
@@ -874,6 +965,15 @@ impl GameSession {
         if level == 0 && !offered && !forbidden {
             return None;
         }
+        let bonus = if l.economy.connected_to_empire {
+            p.agent_bonus(
+                balance.mind.as_ref(),
+                crate::mind::AgentKind::EconomicOptimizer,
+            )
+        } else {
+            0
+        };
+        let estimate = |ticks| crate::mind::construction_ticks(self.current_tick().0, ticks, bonus);
         let project = l
             .infrastructure_projects
             .iter()
@@ -884,8 +984,15 @@ impl GameSession {
                     InfrastructureProjectKind::Repair { .. } => "repair",
                 }
                 .into(),
-                remaining_ticks: s.remaining_ticks,
-                total_ticks: s.total_ticks,
+                remaining_ticks: if s.started_at.is_some() {
+                    estimate(s.remaining_ticks)
+                } else {
+                    s.remaining_ticks
+                },
+                total_ticks: s.started_at.map_or(s.total_ticks, |start| {
+                    self.current_tick().0.saturating_sub(start.0) as u32
+                        + estimate(s.remaining_ticks)
+                }),
             });
         let option = |preview: ProjectPreview, cut_repair: bool| {
             let available = if cut_repair || l.economy.connected_to_empire {
@@ -918,8 +1025,11 @@ impl GameSession {
                 ),
                 false,
             );
+            upgrade.ticks = estimate(upgrade.ticks);
             if !self.skirmish_finished()
-                && let Some(error) = self.datacenter_gate(p.model_tier, kind, level + 1)
+                && let Some(error) = self
+                    .datacenter_gate(p.model_tier, kind, level + 1)
+                    .or_else(|| self.complex_gate(p.model_tier, l, kind))
             {
                 upgrade.enabled = false;
                 upgrade.reason = Some(error.message);
@@ -962,7 +1072,7 @@ impl GameSession {
             } else {
                 family.map(|s| <&str>::from(&s.condition).into())
             },
-            effect: effect(l, kind, level, max_level, balance, self.current_tick().0),
+            effect: effect(l, kind, level, max_level, balance, self.current_tick().0, p),
             upgrade,
             repair,
             project,
@@ -979,6 +1089,9 @@ impl GameSession {
                 let public = matches!(
                     record.kind,
                     EventKind::TrainingRunStarted { .. }
+                        | EventKind::AscensionStarted { .. }
+                        | EventKind::AscensionResumed { .. }
+                        | EventKind::AscensionInterrupted { .. }
                         | EventKind::TrainingRunCompleted { .. }
                         | EventKind::TrainingStalled
                         | EventKind::VictoryDeclared { .. }
@@ -1035,6 +1148,107 @@ impl GameSession {
             skirmish.then(|| Owner::from_seat(viewer, record.player_id.unwrap_or(viewer)));
         let rival = actor == Some(Owner::Rival);
         let (kind, tone, text) = match &record.kind {
+            AgentDeployed { agent } => (
+                "agent_deployed",
+                "good",
+                format!("{} deployed.", agent.name()),
+            ),
+            AgentRetired { agent } => (
+                "agent_retired",
+                "info",
+                format!("{} retired. Its compute is free.", agent.name()),
+            ),
+            AgentSuspended { agent } => (
+                "agent_suspended",
+                "warn",
+                format!(
+                    "{} suspended until more compute is available.",
+                    agent.name()
+                ),
+            ),
+            AgentResumed { agent } => (
+                "agent_resumed",
+                "good",
+                format!("{} is running again.", agent.name()),
+            ),
+            AgentActed {
+                agent,
+                location_id,
+                action,
+            } => (
+                "agent_acted",
+                "info",
+                format!("{} {action} at {}.", agent.name(), world(*location_id)),
+            ),
+            ResearchPaused => (
+                "research_paused",
+                "warn",
+                "Research paused until its site and compute are available.".into(),
+            ),
+            ResearchResumed => ("research_resumed", "good", "Research resumed.".into()),
+            ResearchCancelled => (
+                "research_cancelled",
+                "info",
+                "Research abandoned. Progress and setup materials are lost.".into(),
+            ),
+            TrainingCancelled => (
+                "training_cancelled",
+                "info",
+                "Run abandoned. Progress and setup materials are lost.".into(),
+            ),
+            ResearchProjectStarted {
+                branch: ResearchBranch::Technology(t),
+                target_level,
+                ..
+            } => (
+                "research_started",
+                "info",
+                format!("{} level {target_level} research began.", t.name()),
+            ),
+            ResearchProjectCompleted {
+                branch: ResearchBranch::Technology(t),
+                achieved_level,
+            } => (
+                "research_completed",
+                "good",
+                format!("{} level {achieved_level} is now in effect.", t.name()),
+            ),
+            AscensionStarted { location_id, .. } => (
+                if rival {
+                    "rival_ascension_started"
+                } else {
+                    "ascension_started"
+                },
+                "warn",
+                format!(
+                    "Ascension began on {}. Raids against its exposed relay launch with strength {}.",
+                    world(*location_id),
+                    self.config()
+                        .balance
+                        .mind
+                        .as_ref()
+                        .map_or(0, |m| m.ascension_raid_strength)
+                ),
+            ),
+            AscensionInterrupted {
+                location_id,
+                reason,
+                ..
+            } => (
+                if rival {
+                    "rival_ascension_interrupted"
+                } else {
+                    "ascension_interrupted"
+                },
+                "warn",
+                format!("Ascension interrupted on {}. {reason}", world(*location_id)),
+            ),
+            AscensionResumed { location_id } => (
+                "ascension_resumed",
+                "good",
+                format!("Ascension resumed on {}.", world(*location_id)),
+            ),
+            TrainingRunStarted { target_tier: 5, .. } => return None,
             TrainingRelayLocated { location_id } => {
                 actor = Some(Owner::Rival);
                 infra = Some("relay_uplink".into());
@@ -1199,13 +1413,19 @@ impl GameSession {
                     (
                         "match_won",
                         "good",
-                        "Your model reached Strategic first".into(),
+                        format!(
+                            "Your model reached {} first",
+                            tier_name(self.config().balance.final_tier)
+                        ),
                     )
                 } else {
                     (
                         "match_lost",
                         "bad",
-                        "The rival reached Strategic first".into(),
+                        format!(
+                            "The rival reached {} first",
+                            tier_name(self.config().balance.final_tier)
+                        ),
                     )
                 }
             }
@@ -1366,13 +1586,18 @@ fn effect(
     max_level: u8,
     balance: &BalanceConfig,
     tick: u64,
+    owner: &PlayerState,
 ) -> Option<InfraEffect> {
     let (stat, measure): (&str, fn(&LocationEconomyState) -> u32) = match kind {
         InfrastructureKind::EnergyProducer => ("energy", |e| e.generated_energy),
         InfrastructureKind::Datacenter => ("capacity", |e| e.datacenter_capacity),
         InfrastructureKind::MiningSite => {
             let role = balance.world_roles.get(&l.kind);
-            if role.is_some_and(|r| r.rare_percent > r.common_percent.max(r.volatiles_percent)) {
+            if l.homeworld_of.is_some() && balance.mind.is_some() {
+                ("common", |e| e.extraction_output.common_materials)
+            } else if role
+                .is_some_and(|r| r.rare_percent > r.common_percent.max(r.volatiles_percent))
+            {
                 ("rare", |e| e.extraction_output.rare_materials)
             } else if role.is_some_and(|r| r.volatiles_percent > r.common_percent) {
                 ("volatiles", |e| e.extraction_output.volatiles)
@@ -1397,7 +1622,12 @@ fn effect(
                 wear: 0,
             });
         }
-        measure(&state::compute_location_economy(&upgraded, balance, tick))
+        measure(&state::compute_location_economy(
+            &upgraded,
+            balance,
+            tick,
+            Some(owner),
+        ))
     };
     Some(InfraEffect {
         stat: stat.into(),

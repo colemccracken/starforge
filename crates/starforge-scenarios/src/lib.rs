@@ -64,8 +64,16 @@ pub fn load_harness(
 }
 
 pub fn spatial_skirmish_harness(seed: u64) -> Result<ScenarioHarness, ScenarioHarnessError> {
-    let ruleset_path = workspace_root().join("content/ruleset.skirmish.yaml");
-    let scenario_path = workspace_root().join("scenarios/skirmish.yaml");
+    spatial_match_harness(seed, false)
+}
+
+pub fn spatial_match_harness(
+    seed: u64,
+    full: bool,
+) -> Result<ScenarioHarness, ScenarioHarnessError> {
+    let mode = if full { "full" } else { "skirmish" };
+    let ruleset_path = workspace_root().join(format!("content/ruleset.{mode}.yaml"));
+    let scenario_path = workspace_root().join(format!("scenarios/{mode}.yaml"));
     let rules = starforge_content::load_ruleset_document(&ruleset_path)?;
     let mut scenario = starforge_content::load_scenario_document(&scenario_path)?;
     scenario.seed = starforge_core::MatchSeed(seed);

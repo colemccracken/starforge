@@ -14,14 +14,20 @@ pub(super) fn generate(
             "A skirmish needs two players".into(),
         ));
     };
+    let (minimum, maximum) = if ruleset.balance.is_full_match() {
+        (18, 22)
+    } else {
+        (16, 20)
+    };
     if !ruleset.balance.spatial
-        || world.body_count_min < 16
-        || world.body_count_max > 20
+        || world.body_count_min < minimum
+        || world.body_count_max > maximum
+        || world.body_count_min > world.body_count_max
         || first.id == second.id
     {
-        return Err(ContentError::Validation(
-            "A skirmish needs two distinct players and 16–20 orbiting bodies".into(),
-        ));
+        return Err(ContentError::Validation(format!(
+            "This match needs two distinct players and {minimum}–{maximum} orbiting bodies."
+        )));
     }
     let bots = &skirmish.bot_players;
     if bots.iter().any(|id| *id != first.id && *id != second.id)
@@ -107,6 +113,8 @@ pub(super) fn generate(
         (BarrenWorld, "Shale"),
         (IceWorld, "Nix"),
         (BarrenWorld, "Basalt"),
+        (GasGiant, "Cirrus"),
+        (AsteroidCluster, "Quartz Belt"),
     ];
     for (i, (kind, name)) in middle
         .into_iter()
@@ -130,6 +138,14 @@ pub(super) fn generate(
     let belts: Vec<_> = (6..bodies.len())
         .filter(|&i| bodies[i].kind == AsteroidCluster)
         .collect();
+    if ruleset.balance.mind.is_some() {
+        for gas in bodies.iter_mut().filter(|b| b.kind == GasGiant) {
+            gas.energy_potential = EnergyPotential::High;
+        }
+        for &belt in &belts {
+            bodies[belt].resource_richness = ResourceRichness::Rich;
+        }
+    }
     let vein = roll_from_slice(&mut rng, &belts);
     bodies[vein].site = Some(SingularSite::DeepVein);
     let mut arrays: Vec<_> = (6..bodies.len())

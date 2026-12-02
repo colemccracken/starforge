@@ -188,7 +188,11 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
         b.territory = TerritoryState::Owned;
         b.relay_status = RelayStatus::Connected;
         b.energy_potential = EnergyPotential::Moderate;
-        b.resource_richness = ResourceRichness::Moderate;
+        b.resource_richness = if b.kind == Kind::AsteroidCluster {
+            ResourceRichness::Rich
+        } else {
+            ResourceRichness::Moderate
+        };
         b.build_capacity = BuildCapacity::Standard;
         b.starting_infrastructure = [
             Family::RelayUplink,
@@ -234,7 +238,7 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
     let effect = family(gas, "mining_site").unwrap().effect.unwrap();
     assert_eq!(
         (effect.stat.as_str(), effect.current, effect.next),
-        ("volatiles", 12, 24)
+        ("volatiles", 1, 1)
     );
     let ice = body("ice_world");
     assert_eq!(family(ice, "datacenter").unwrap().effect.unwrap().next, 128);
@@ -251,7 +255,7 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
         72
     );
     let barren = body("barren_world");
-    assert_eq!(barren.output.as_ref().unwrap().income.common, 16);
+    assert_eq!(barren.output.as_ref().unwrap().income.common, 2);
     let dc = family(barren, "datacenter").unwrap();
     assert!(dc.upgrade.is_none());
     let effect = dc.effect.unwrap();
@@ -276,7 +280,7 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
         .map(|b| b.output.as_ref().unwrap().income.rare)
         .collect();
     belts.sort();
-    assert_eq!(belts, [6, 18]);
+    assert_eq!(belts, [1, 3]);
 
     for (kind, name) in [
         (Family::EnergyProducer, "energy_producer"),
@@ -324,8 +328,8 @@ fn offline_repairs_use_the_family_materials_shown_in_the_frame() {
             Family::EnergyProducer,
             "energy_producer",
             Resources {
-                common: 90,
-                volatiles: 62,
+                common: 55,
+                volatiles: 25,
                 rare: 2,
             },
         ),
@@ -333,9 +337,9 @@ fn offline_repairs_use_the_family_materials_shown_in_the_frame() {
             Family::Datacenter,
             "datacenter",
             Resources {
-                common: 80,
+                common: 50,
                 volatiles: 5,
-                rare: 42,
+                rare: 27,
             },
         ),
     ] {
@@ -389,9 +393,9 @@ fn survey_pacify_claim_preserves_dormant_array_and_moon_discount_is_charged() {
     assert_eq!(
         claim.cost,
         Resources {
-            common: 140,
-            volatiles: 35,
-            rare: 10
+            common: 75,
+            volatiles: 20,
+            rare: 5
         }
     );
     let before = frame(&game).stockpiles;
@@ -814,7 +818,10 @@ fn standard_matches_are_deterministic_and_terminal_from_both_seats() {
             .insert(HUMAN, Personality::Standard);
         let mut second = session(bundle.clone());
         let config = bundle.game_config.balance.skirmish.as_mut().unwrap();
-        let seats = [HUMAN, PlayerId(2)].map(|id| (id, config.tuning(id)));
+        let mut seats = [HUMAN, PlayerId(2)].map(|id| (id, config.tuning(id)));
+        if seed % 2 == 1 {
+            seats.reverse();
+        }
         config.bot_players.clear();
         let mut first = session(bundle);
         while first.current_tick().0 < 3600 && first.state().victory == VictoryState::Ongoing {

@@ -21,6 +21,31 @@ pub struct EventRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventKind {
+    AgentDeployed {
+        agent: crate::mind::AgentKind,
+    },
+    AgentRetired {
+        agent: crate::mind::AgentKind,
+    },
+    AgentSuspended {
+        agent: crate::mind::AgentKind,
+    },
+    AgentResumed {
+        agent: crate::mind::AgentKind,
+    },
+    AgentActed {
+        agent: crate::mind::AgentKind,
+        location_id: u32,
+        action: String,
+    },
+    ResearchPaused,
+    ResearchResumed,
+    ResearchCancelled,
+    TrainingCancelled,
+    AscensionResumed {
+        location_id: u32,
+    },
+
     RaidRepelled {
         location_id: u32,
     },
@@ -237,6 +262,17 @@ pub enum EventKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum EventDiscriminant {
+    AgentDeployed,
+    AgentRetired,
+    AgentSuspended,
+    AgentResumed,
+    AgentActed,
+    ResearchPaused,
+    ResearchResumed,
+    ResearchCancelled,
+    TrainingCancelled,
+    AscensionResumed,
+
     RaidRepelled,
     RelayCut,
     RelayRestored,
@@ -295,6 +331,17 @@ impl EventDiscriminant {
 impl From<&EventKind> for EventDiscriminant {
     fn from(value: &EventKind) -> Self {
         match value {
+            EventKind::AgentDeployed { .. } => Self::AgentDeployed,
+            EventKind::AgentRetired { .. } => Self::AgentRetired,
+            EventKind::AgentSuspended { .. } => Self::AgentSuspended,
+            EventKind::AgentResumed { .. } => Self::AgentResumed,
+            EventKind::AgentActed { .. } => Self::AgentActed,
+            EventKind::ResearchPaused => Self::ResearchPaused,
+            EventKind::ResearchResumed => Self::ResearchResumed,
+            EventKind::ResearchCancelled => Self::ResearchCancelled,
+            EventKind::TrainingCancelled => Self::TrainingCancelled,
+            EventKind::AscensionResumed { .. } => Self::AscensionResumed,
+
             EventKind::RaidRepelled { .. } => Self::RaidRepelled,
             EventKind::RelayCut { .. } => Self::RelayCut,
             EventKind::RelayRestored { .. } => Self::RelayRestored,

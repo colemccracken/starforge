@@ -450,19 +450,19 @@ fn contract_round_trip_and_golden_keys() {
     let f = wire(&frame(&s));
     keys(
         &f,
-        "tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
-    keys(&f["model"], "tier tier_name");
+    keys(&f["model"], "tier tier_name benefits next_benefits");
     keys(&f["stockpiles"], "common volatiles rare");
     keys(&f["income"], "common volatiles rare");
     keys(
         &f["compute"],
-        "energy capacity throughput limiter upkeep training free",
+        "energy capacity throughput limiter upkeep training agents research free",
     );
     keys(&f["opening"], "current completed finished");
     keys(
         &f["training_option"],
-        "target_tier target_name required_throughput available_throughput required_ticks required_worlds owned_worlds enabled blockers",
+        "kind cost site target_tier target_name required_throughput available_throughput required_ticks required_worlds owned_worlds enabled blockers",
     );
     let b = &f["bodies"][0];
     keys(
@@ -498,7 +498,7 @@ fn contract_round_trip_and_golden_keys() {
     issue(&mut s, Command::StartTraining);
     keys(
         &wire(&frame(&s))["training"],
-        "target_tier target_name progress_ticks required_ticks required_throughput stalled",
+        "kind site target_tier target_name progress_ticks required_ticks required_throughput stalled",
     );
     // Run until wear degrades the homeworld datacenter.
     let degraded = |s: &GameSession| {
@@ -691,7 +691,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     let initial = read(&mut sim);
     keys(
         &initial,
-        "tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     assert!(initial["opening"].is_null());
     keys(&initial["match"], "mode winning_tier outcome");
@@ -754,7 +754,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     }
     keys(
         &run_frame["rival"]["training"],
-        "target_name target_tier progress_ticks required_ticks stalled",
+        "kind site target_name target_tier progress_ticks required_ticks stalled",
     );
     assert!(
         f["events"]
@@ -889,7 +889,10 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
     assert!(f["bodies"][1]["raid"].is_null());
     let colony = &f["bodies"][4];
     assert_eq!(colony["owner"], "rival");
-    keys(&colony["raid"], "cost origin ticks enabled reason window");
+    keys(
+        &colony["raid"],
+        "cost origin ticks enabled reason window raid_strength",
+    );
     keys(
         &colony["assault"],
         "cost origin ticks enabled reason window strength defence",

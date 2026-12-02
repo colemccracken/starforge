@@ -1,3 +1,4 @@
+mod cognition;
 mod conflict;
 
 use std::{
@@ -91,6 +92,9 @@ impl GameSession {
             replay_log: snapshot.replay_log,
             pending_commands: snapshot.pending_commands,
         };
+        if session.config.balance.mind.is_some() {
+            session.allocate_mind();
+        }
         session.refresh_contacts();
         session.refresh_frame_events();
         session
@@ -180,7 +184,7 @@ impl GameSession {
         if self.skirmish_finished() {
             return;
         }
-        let reactions: Vec<_> = skirmish
+        let mut reactions: Vec<_> = skirmish
             .bot_players
             .iter()
             .filter_map(|&player| {
@@ -191,6 +195,10 @@ impl GameSession {
                     .then_some((player, tuning))
             })
             .collect();
+        // Both bots decide on the same tick. Seeded initiative shares first choice across seats.
+        if self.config.balance.mind.is_some() && self.scenario.seed.0 % 2 == 1 {
+            reactions.reverse();
+        }
         for (player, tuning) in reactions {
             if let Ok(frame) = self.frame(player, 0)
                 && let Some(command) = crate::bot::decide_with(&frame, tuning)
@@ -330,7 +338,11 @@ impl GameSession {
                 self.event_log.push(event);
             }
         }
+        if self.config.balance.mind.is_some() {
+            self.state.recompute_economy(&self.config.balance);
+        }
         self.update_training_priority();
+        self.run_agents();
         self.refresh_contacts();
         self.refresh_frame_events();
     }
@@ -576,6 +588,10 @@ impl GameSession {
         let command_kind = command.command;
 
         let applied = match command_kind.clone() {
+            CommandKind::DeployAgent { agent } => self.deploy_agent(player_id, agent),
+            CommandKind::RetireAgent { agent } => self.retire_agent(player_id, agent),
+            CommandKind::CancelResearch => self.cancel_project(player_id, false),
+            CommandKind::CancelTraining => self.cancel_project(player_id, true),
             CommandKind::NoOp | CommandKind::AdvanceTick => Ok(Vec::new()),
             CommandKind::SetThroughputBudget {
                 reserved_for_model_upkeep,
@@ -763,6 +779,12 @@ impl GameSession {
         scope: String,
         reserved_throughput: u32,
     ) -> Result<Vec<EventKind>, ValidationError> {
+        if self.config.balance.mind.is_some() {
+            return Err(ValidationError::new(
+                "choose_agent",
+                "Deploy an agent role from the catalog.",
+            ));
+        }
         let player = self.player_state_mut(player_id)?;
         let remaining_capacity = player
             .throughput
@@ -780,6 +802,7 @@ impl GameSession {
         }
 
         player.agents.push(crate::AgentAssignment {
+            suspended: false,
             role: role.clone(),
             scope: scope.clone(),
             reserved_throughput,
@@ -974,6 +997,7 @@ impl GameSession {
         location
             .infrastructure_projects
             .push(InfrastructureProjectState {
+                started_at: None,
                 kind: InfrastructureProjectKind::Repair {
                     infrastructure_kind: infrastructure_kind.clone(),
                     target_index,
@@ -1021,6 +1045,13 @@ impl GameSession {
                         "a repair or development project is already queued for this infrastructure family"
                             .to_owned(),
                 });
+            }
+            if let Some(e) = self.complex_gate(
+                self.player_state(player_id)?.model_tier,
+                location,
+                &infrastructure_kind,
+            ) {
+                return Err(e);
             }
             let current_level =
                 infrastructure_family_level(&location.infrastructure, infrastructure_kind.clone());
@@ -1089,10 +1120,17 @@ impl GameSession {
             "development",
         )?;
 
+        let started_at = self
+            .config
+            .balance
+            .mind
+            .as_ref()
+            .map(|_| self.current_tick());
         let location = self.controlled_location_state_mut(player_id, location_id)?;
         location
             .infrastructure_projects
             .push(InfrastructureProjectState {
+                started_at,
                 kind: InfrastructureProjectKind::Development {
                     infrastructure_kind: infrastructure_kind.clone(),
                 },
@@ -1158,8 +1196,8 @@ impl GameSession {
                 .saturating_add(u64::from(travel_time_ticks)),
         );
 
-        let force = self.config.balance.conflict().and_then(|rules| match kind {
-            TransitKind::Raid => Some(rules.raid_strength),
+        let force = self.config.balance.conflict().and_then(|_| match kind {
+            TransitKind::Raid => Some(self.raid_strength(destination_location_id)),
             TransitKind::Assault => Some(self.expedition_strength(player_id)),
             _ => None,
         });
@@ -1298,7 +1336,12 @@ impl GameSession {
     pub(crate) fn training_home_gate(&self, player: PlayerId, tier: u8) -> Option<ValidationError> {
         let config = self.config.balance.skirmish.as_ref()?;
         let need = config.strategic_home_datacenter;
-        if tier != self.config.balance.final_tier || need == 0 {
+        let gated = if self.config.balance.mind.is_some() {
+            3
+        } else {
+            self.config.balance.final_tier
+        };
+        if tier != gated || need == 0 {
             return None;
         }
         let built = self
@@ -1357,10 +1400,7 @@ impl GameSession {
         }
         let required_training_throughput = preview.required_throughput;
         if self.config.balance.automatic_priority {
-            let available = player
-                .economy
-                .usable_throughput
-                .saturating_sub(player.throughput.reserved_for_model_upkeep);
+            let available = player.free_compute();
             if available < required_training_throughput {
                 return Err(ValidationError::new(
                     "insufficient_training_budget",
@@ -1396,7 +1436,9 @@ impl GameSession {
             });
         }
 
-        if !self.player_has_research_site(player_id) {
+        if !(self.player_has_research_site(player_id)
+            || target_tier == 5 && self.config.balance.mind.is_some())
+        {
             return Err(ValidationError {
                 code: "missing_training_site".to_owned(),
                 message: "training requires at least one owned world with an operational command nexus and datacenter"
@@ -1405,14 +1447,18 @@ impl GameSession {
         }
 
         let ascension_site_location_id = if target_tier >= 5 {
-            Some(self.select_ascension_site(player_id).ok_or(ValidationError {
-                code: "missing_ascension_site".to_owned(),
-                message: "tier 5 ascension requires a connected owned world with an active command nexus and datacenter"
-                    .to_owned(),
-            })?)
+            Some(self.select_ascension_site(player_id).ok_or_else(|| ValidationError::new(
+                "missing_ascension_site",
+                if self.config.balance.mind.is_some() {
+                    "Connect a world with a working ascension complex."
+                } else {
+                    "Tier 5 needs a connected world with a working command nexus and datacenter."
+                },
+            ))?)
         } else {
             None
         };
+        self.pay_setup(player_id, &self.training_cost(target_tier))?;
         let required_ticks = preview.required_ticks;
         let player = self.player_state_mut(player_id)?;
         player.training = Some(crate::TrainingRunState {
@@ -1430,6 +1476,18 @@ impl GameSession {
             required_ticks,
         }];
         if let Some(location_id) = ascension_site_location_id {
+            if self.config.balance.mind.is_some() {
+                for opponent in self
+                    .state
+                    .players
+                    .iter_mut()
+                    .filter(|p| p.player_id != player_id)
+                {
+                    if !opponent.visibility.announced_sites.contains(&location_id) {
+                        opponent.visibility.announced_sites.push(location_id);
+                    }
+                }
+            }
             events.push(EventKind::AscensionStarted {
                 player_id,
                 location_id,
@@ -1470,9 +1528,28 @@ impl GameSession {
             });
         }
 
-        let preview = research_preview(target_level);
+        let preview = if let ResearchBranch::Technology(track) = branch {
+            let (level, _) = self.research_rule(track, target_level)?;
+            if let Some(error) = self.research_blocker(player, track, target_level) {
+                return Err(error);
+            }
+            crate::ResearchPreview {
+                required_ticks: level.ticks,
+                required_throughput: level.throughput,
+            }
+        } else {
+            if self.config.balance.mind.is_some() {
+                return Err(ValidationError::new(
+                    "unknown_track",
+                    "Choose a research track offered in this match",
+                ));
+            }
+            research_preview(target_level)
+        };
         let required_research_throughput = preview.required_throughput;
-        if player.throughput.reserved_for_research < required_research_throughput {
+        if self.config.balance.mind.is_none()
+            && player.throughput.reserved_for_research < required_research_throughput
+        {
             return Err(ValidationError {
                 code: "insufficient_research_budget".to_owned(),
                 message: format_reserved_throughput_shortfall(
@@ -1491,9 +1568,14 @@ impl GameSession {
             });
         }
 
+        if let ResearchBranch::Technology(track) = branch {
+            let cost = self.research_rule(track, target_level)?.0.cost.clone();
+            self.pay_setup(player_id, &cost)?;
+        }
         let required_ticks = preview.required_ticks;
         let player = self.player_state_mut(player_id)?;
         player.research.active_project = Some(crate::ResearchProjectState {
+            paused: false,
             branch,
             target_level,
             progress_ticks: 0,
@@ -1677,7 +1759,9 @@ impl GameSession {
                     ));
                 }
                 if *kind == TransitKind::Raid {
-                    if target.homeworld_of.is_some() {
+                    if target.homeworld_of.is_some()
+                        && !self.public_sequence_site(destination_location_id)
+                    {
                         return Err(ValidationError::new(
                             "homeworld_hub",
                             "The homeworld is the relay hub and cannot be raided",
@@ -2237,9 +2321,11 @@ impl GameSession {
                 });
             }
             for i in craft {
+                let known = &mut self.state.players[index].visibility;
                 known.last_contact_id = known.last_contact_id.saturating_add(1);
                 let transit = &mut self.state.transits[i];
                 transit.contact_ids.insert(id, known.last_contact_id);
+                let transit = &self.state.transits[i];
                 if transit.player_id == id {
                     continue;
                 }
@@ -2256,9 +2342,9 @@ impl GameSession {
                             kind: transit.kind.clone(),
                             strength,
                             defence: if transit.kind == TransitKind::Raid {
-                                rules.garrison(target)
+                                self.garrison(rules, target)
                             } else {
-                                rules.defence(target)
+                                self.defence(rules, target)
                             },
                         }
                     } else {
@@ -2299,7 +2385,7 @@ impl GameSession {
         }
     }
 
-    fn select_ascension_site(&self, player_id: PlayerId) -> Option<u32> {
+    pub(crate) fn select_ascension_site(&self, player_id: PlayerId) -> Option<u32> {
         self.state
             .locations
             .iter()
@@ -2308,6 +2394,12 @@ impl GameSession {
     }
 
     fn is_valid_ascension_site(&self, player_id: PlayerId, location_id: u32) -> bool {
+        if self.config.balance.mind.is_some() {
+            return self.working_complex(player_id, location_id)
+                && self
+                    .location_state(location_id)
+                    .is_ok_and(|l| l.economy.connected_to_empire);
+        }
         self.state.locations.iter().any(|location| {
             location.location_id == location_id
                 && location.controller == Some(player_id)
@@ -2338,6 +2430,10 @@ impl GameSession {
 
     fn update_training_priority(&mut self) {
         if !self.config.balance.automatic_priority {
+            return;
+        }
+        if self.config.balance.mind.is_some() {
+            self.allocate_mind();
             return;
         }
         for i in 0..self.state.players.len() {
@@ -2426,17 +2522,19 @@ impl GameSession {
                     < training_snapshot.required_training_throughput;
             let insufficient_available_throughput = self.state.players[index].throughput.available
                 < training_snapshot.required_training_throughput;
-            let insufficient_worlds = owned_count
-                < self
-                    .config
-                    .balance
-                    .training(
-                        training_snapshot.target_tier,
-                        self.state.players[index].research.models_level,
-                    )
-                    .minimum_worlds;
+            let insufficient_worlds = !(self.config.balance.is_full_match()
+                && training_snapshot.target_tier == 5)
+                && owned_count
+                    < self
+                        .config
+                        .balance
+                        .training(
+                            training_snapshot.target_tier,
+                            self.state.players[index].research.models_level,
+                        )
+                        .minimum_worlds;
 
-            if training_snapshot.target_tier >= 5 {
+            if training_snapshot.target_tier >= 5 && self.config.balance.mind.is_none() {
                 let Some(location_id) = training_snapshot.ascension_site_location_id else {
                     self.state.players[index].training = None;
                     events.push(EventRecord {
@@ -2548,11 +2646,19 @@ impl GameSession {
                 continue;
             }
 
+            let bonus = self.state.players[index].agent_bonus(
+                self.config.balance.mind.as_ref(),
+                crate::mind::AgentKind::ResearchDirector,
+            );
             let player = &mut self.state.players[index];
             let Some(project) = player.research.active_project.as_mut() else {
                 continue;
             };
-            project.progress_ticks = project.progress_ticks.saturating_add(1);
+            project.progress_ticks = project.progress_ticks.saturating_add(crate::mind::work(
+                self.state.tick_id.0,
+                1,
+                100 + bonus,
+            ));
             if project.progress_ticks < project.required_ticks {
                 continue;
             }
@@ -2945,7 +3051,8 @@ impl GameSession {
 
     pub(crate) fn player_has_research_site(&self, player_id: PlayerId) -> bool {
         self.state.locations.iter().any(|location| {
-            location.controller == Some(player_id)
+            (self.config.balance.mind.is_none() || location.economy.connected_to_empire)
+                && location.controller == Some(player_id)
                 && location.territory == TerritoryState::Owned
                 && location.infrastructure.iter().any(|infrastructure| {
                     infrastructure.kind == InfrastructureKind::CommandNexus
@@ -3082,7 +3189,16 @@ impl GameSession {
             EventKind::RelayCut { .. }
             | EventKind::RelayRestored { .. }
             | EventKind::RaidRepelled { .. } => true,
-            EventKind::TrainingRelayLocated { .. }
+            EventKind::AgentDeployed { .. }
+            | EventKind::AgentRetired { .. }
+            | EventKind::AgentSuspended { .. }
+            | EventKind::AgentResumed { .. }
+            | EventKind::AgentActed { .. }
+            | EventKind::ResearchPaused
+            | EventKind::ResearchResumed
+            | EventKind::ResearchCancelled
+            | EventKind::TrainingCancelled
+            | EventKind::TrainingRelayLocated { .. }
             | EventKind::RivalIncoming { .. }
             | EventKind::RivalSighted { .. }
             | EventKind::RivalClaimed { .. } => event.player_id == Some(player_id),
@@ -3155,6 +3271,7 @@ impl GameSession {
                     || self.location_is_observed_by_player(player_id, *location_id)
             }
             EventKind::AscensionStarted { .. }
+            | EventKind::AscensionResumed { .. }
             | EventKind::AscensionInterrupted { .. }
             | EventKind::CommandCollapseStarted { .. }
             | EventKind::CommandCollapseRecovered { .. }
@@ -3313,6 +3430,21 @@ impl GameSession {
         })
     }
 
+    pub(crate) fn flight_ticks(
+        &self,
+        owner: Option<PlayerId>,
+        distance: u32,
+        kind: &TransitKind,
+    ) -> u32 {
+        let ticks = self.config.balance.travel_ticks(distance, kind);
+        let Some(p) = owner.and_then(|id| self.player_state(id).ok()) else {
+            return ticks;
+        };
+        let m = self.config.balance.mind.as_ref();
+        let reduction = p.tech(m, crate::mind::Track::PropulsionAndLogistics)
+            + p.agent_bonus(m, crate::mind::AgentKind::LogisticsCoordinator);
+        crate::balance::percent(ticks, 100u32.saturating_sub(reduction)).max(1)
+    }
     pub(crate) fn travel_time_for_transit(
         &self,
         origin_location_id: u32,
@@ -3334,7 +3466,11 @@ impl GameSession {
                 position(origin_location_id)?,
                 position(destination_location_id)?,
             );
-            return Ok(self.config.balance.travel_ticks(distance, kind));
+            return Ok(self.flight_ticks(
+                self.location_state(origin_location_id)?.controller,
+                distance,
+                kind,
+            ));
         }
         match kind {
             TransitKind::Survey => {

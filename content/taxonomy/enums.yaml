@@ -39,6 +39,7 @@ entries:
       - infrastructure_kind.shipyard_ring
       - infrastructure_kind.military_works
       - infrastructure_kind.ground_defense_site
+      - infrastructure_kind.ascension_complex
   - id: enums.infrastructure_condition
     title: Infrastructure Condition
     kind: enum_category

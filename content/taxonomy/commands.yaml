@@ -38,6 +38,7 @@ entries:
     status: implemented
     implementation_keys:
       - command_kind.start_research_project
+      - command_kind.cancel_research
     related_ids:
       - ai.training_runs
   - id: commands.assign_agent
@@ -48,6 +49,8 @@ entries:
     status: implemented
     implementation_keys:
       - command_kind.assign_agent
+      - command_kind.deploy_agent
+      - command_kind.retire_agent
   - id: commands.register_location
     title: RegisterLocation
     kind: command
@@ -154,6 +157,7 @@ entries:
     status: implemented
     implementation_keys:
       - command_kind.start_training_run
+      - command_kind.cancel_training
     related_ids:
       - ai.training_runs
   - id: commands.dispatch_raid_transit

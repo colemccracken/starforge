@@ -75,6 +75,26 @@ pub(crate) enum Command {
     Frame(FrameArgs),
     #[command(alias = "start_training")]
     StartTraining(SessionPlayerArgs),
+    DeployAgent {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        agent: starforge_core::mind::AgentKind,
+    },
+    RetireAgent {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        agent: starforge_core::mind::AgentKind,
+    },
+    StartResearch {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        track: starforge_core::mind::Track,
+    },
+    CancelResearch(SessionPlayerArgs),
+    CancelTraining(SessionPlayerArgs),
     Map(SessionPlayerArgs),
     Events(EventsArgs),
     Metrics(SessionArg),
@@ -83,6 +103,8 @@ pub(crate) enum Command {
     ScenarioRun(ScenarioRunArgs),
     /// Start a file-backed skirmish against the easy bot (player 2).
     Skirmish {
+        #[arg(long, default_value="skirmish",value_parser=["skirmish","full"])]
+        mode: String,
         #[command(flatten)]
         session: SessionArg,
         #[arg(long, default_value_t = 42)]
@@ -90,6 +112,8 @@ pub(crate) enum Command {
     },
     /// Run two scripted players and measure match pacing over consecutive seeds.
     BotMatch {
+        #[arg(long, default_value="skirmish",value_parser=["skirmish","full"])]
+        mode: String,
         #[arg(long, default_value_t = 0)]
         seed: u64,
         #[arg(long, default_value = "1")]
@@ -406,8 +430,13 @@ fn parse_personality(value: &str) -> Result<starforge_core::config::Personality,
     match value {
         "easy" => Ok(Personality::Easy),
         "aggressor" => Ok(Personality::Aggressor),
+        "no-agents" => Ok(Personality::NoAgents),
+        "no-research" => Ok(Personality::NoResearch),
+        "training-only" => Ok(Personality::TrainingOnly),
+        "agents-first" => Ok(Personality::AgentsFirst),
+        "research-first" => Ok(Personality::ResearchFirst),
         "standard" => Ok(Personality::Standard),
-        _ => Err("Expected easy, standard or aggressor".into()),
+        _ => Err("Choose easy, standard, aggressor, training-only, no-agents, no-research, agents-first or research-first".into()),
     }
 }
 
@@ -427,6 +456,7 @@ fn parse_infrastructure_kind(value: &str) -> Result<InfrastructureKind, String> 
         "relayuplink" => Ok(InfrastructureKind::RelayUplink),
         "shipyardring" => Ok(InfrastructureKind::ShipyardRing),
         "militaryworks" => Ok(InfrastructureKind::MilitaryWorks),
+        "ascensioncomplex" => Ok(InfrastructureKind::AscensionComplex),
         "grounddefensesite" => Ok(InfrastructureKind::GroundDefenseSite),
         _ => Err(format!("unknown infrastructure kind '{value}'")),
     }

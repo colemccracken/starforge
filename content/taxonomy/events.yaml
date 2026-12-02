@@ -68,6 +68,11 @@ entries:
     status: implemented
     implementation_keys:
       - event_kind.agent_assigned
+      - event_kind.agent_deployed
+      - event_kind.agent_retired
+      - event_kind.agent_acted
+      - event_kind.agent_resumed
+      - event_kind.agent_suspended
   - id: events.location_registered
     title: LocationRegistered
     kind: event
@@ -220,6 +225,7 @@ entries:
     status: implemented
     implementation_keys:
       - event_kind.training_run_started
+      - event_kind.training_cancelled
   - id: events.training_run_completed
     title: TrainingRunCompleted
     kind: event
@@ -236,6 +242,9 @@ entries:
     status: implemented
     implementation_keys:
       - event_kind.research_project_started
+      - event_kind.research_paused
+      - event_kind.research_resumed
+      - event_kind.research_cancelled
   - id: events.research_project_completed
     title: ResearchProjectCompleted
     kind: event
@@ -252,6 +261,7 @@ entries:
     status: implemented
     implementation_keys:
       - event_kind.ascension_started
+      - event_kind.ascension_resumed
   - id: events.ascension_interrupted
     title: AscensionInterrupted
     kind: event

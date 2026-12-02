@@ -88,6 +88,8 @@ impl Default for ScenarioConfig {
 pub struct BalanceConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skirmish: Option<SkirmishConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mind: Option<crate::mind::MindRules>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub world_roles: BTreeMap<LocationKind, WorldRole>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -114,6 +116,7 @@ impl Default for BalanceConfig {
     fn default() -> Self {
         Self {
             skirmish: None,
+            mind: None,
             world_roles: BTreeMap::new(),
             build_costs: BTreeMap::new(),
             spatial: false,
@@ -248,10 +251,17 @@ pub enum Personality {
     Easy,
     Standard,
     Aggressor,
+    TrainingOnly,
+    NoAgents,
+    NoResearch,
+    AgentsFirst,
+    ResearchFirst,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BotTuning {
+    #[serde(default)]
+    pub allocation: Allocation,
     #[serde(default)]
     pub defend_contacts: bool,
     #[serde(default)]
@@ -267,6 +277,25 @@ pub struct BotTuning {
     #[serde(default)]
     pub trait_bonus: u32,
     pub array_bonus: u32,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+pub enum Allocation {
+    #[default]
+    Balanced,
+    TrainingOnly,
+    NoAgents,
+    NoResearch,
+    AgentsFirst,
+    ResearchFirst,
+}
+
+impl Allocation {
+    pub(crate) fn prioritizes_training(self) -> bool {
+        matches!(self, Self::Balanced | Self::NoAgents | Self::NoResearch)
+    }
 }
 
 impl Default for SkirmishConfig {
@@ -285,6 +314,7 @@ impl Default for SkirmishConfig {
             build_cost_by_level: Vec::new(),
             family_cost_by_level: BTreeMap::new(),
             standard: BotTuning {
+                allocation: Allocation::Balanced,
                 defend_contacts: true,
                 aggressive: false,
                 reaction_ticks: 15.try_into().unwrap(),
@@ -316,6 +346,10 @@ pub struct ConflictConfig {
 }
 
 impl BalanceConfig {
+    pub fn is_full_match(&self) -> bool {
+        self.skirmish.is_some() && self.mind.is_some() && self.final_tier == 5
+    }
+
     pub fn conflict(&self) -> Option<&ConflictConfig> {
         self.skirmish.as_ref()?.conflict.as_ref()
     }
@@ -340,6 +374,26 @@ impl SkirmishConfig {
                 aggressive: true,
                 ..self.standard
             },
+            Personality::TrainingOnly => BotTuning {
+                allocation: Allocation::TrainingOnly,
+                ..self.standard
+            },
+            Personality::NoAgents => BotTuning {
+                allocation: Allocation::NoAgents,
+                ..self.standard
+            },
+            Personality::NoResearch => BotTuning {
+                allocation: Allocation::NoResearch,
+                ..self.standard
+            },
+            Personality::AgentsFirst => BotTuning {
+                allocation: Allocation::AgentsFirst,
+                ..self.standard
+            },
+            Personality::ResearchFirst => BotTuning {
+                allocation: Allocation::ResearchFirst,
+                ..self.standard
+            },
             Personality::Easy => BotTuning::easy(self.reaction_ticks),
         }
     }
@@ -348,6 +402,7 @@ impl SkirmishConfig {
 impl BotTuning {
     pub fn easy(reaction_ticks: std::num::NonZeroU32) -> Self {
         Self {
+            allocation: Allocation::Balanced,
             defend_contacts: false,
             aggressive: false,
             reaction_ticks,

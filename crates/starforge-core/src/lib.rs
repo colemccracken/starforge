@@ -5,6 +5,7 @@ pub mod config;
 pub mod event;
 pub mod frame;
 pub mod ids;
+pub mod mind;
 pub mod orbit;
 pub mod replay;
 mod sensors;

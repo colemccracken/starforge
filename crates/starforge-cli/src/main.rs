@@ -69,6 +69,27 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             println!("{}", cmd_new(args)?);
             Ok(())
         }
+        CliCommand::DeployAgent { args, agent } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::DeployAgent { agent },
+        ),
+        CliCommand::RetireAgent { args, agent } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::RetireAgent { agent },
+        ),
+        CliCommand::StartResearch { args, track } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::StartResearch { track },
+        ),
+        CliCommand::CancelResearch(args) => {
+            opening::command(None, args, starforge_core::frame::Command::CancelResearch)
+        }
+        CliCommand::CancelTraining(args) => {
+            opening::command(None, args, starforge_core::frame::Command::CancelTraining)
+        }
         CliCommand::Frame(args) => opening::frame(None, args),
         CliCommand::StartTraining(args) => {
             opening::command(None, args, starforge_core::frame::Command::StartTraining)
@@ -91,19 +112,31 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
         CliCommand::Metrics(args) => cmd_metrics(&args.session),
         CliCommand::Save(args) => cmd_save(&args.session.session, args.output.as_deref()),
         CliCommand::Load(args) => cmd_load(&args.input, args.session.as_deref()),
-        CliCommand::Skirmish { session, seed } => create_scenario_session(
-            starforge_scenarios::spatial_skirmish_harness(seed)?,
+        CliCommand::Skirmish {
+            session,
+            seed,
+            mode,
+        } => create_scenario_session(
+            starforge_scenarios::spatial_match_harness(seed, mode == "full")?,
             session.session,
             0,
         ),
         CliCommand::BotMatch {
+            mode,
             seed,
             seeds,
             p1,
             p2,
             idle_side,
             trace,
-        } => skirmish::bot_matches(seed, seeds.get(), [p1, p2], PlayerId(idle_side), trace),
+        } => skirmish::bot_matches(
+            seed,
+            seeds.get(),
+            [p1, p2],
+            PlayerId(idle_side),
+            trace,
+            mode == "full",
+        ),
         CliCommand::ScenarioRun(args) => cmd_scenario_run(
             args.ruleset.as_deref(),
             args.scenario.as_deref(),
@@ -175,6 +208,31 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
 fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
     match command {
         CliCommand::New(args) => cmd_new_api(api_base, args.session),
+        CliCommand::DeployAgent { args, agent } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::DeployAgent { agent },
+        ),
+        CliCommand::RetireAgent { args, agent } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::RetireAgent { agent },
+        ),
+        CliCommand::StartResearch { args, track } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::StartResearch { track },
+        ),
+        CliCommand::CancelResearch(args) => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::CancelResearch,
+        ),
+        CliCommand::CancelTraining(args) => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::CancelTraining,
+        ),
         CliCommand::Frame(args) => opening::frame(Some(api_base), args),
         CliCommand::StartTraining(args) => opening::command(
             Some(api_base),

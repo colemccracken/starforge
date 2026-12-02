@@ -36,6 +36,10 @@ enum Request {
 fn new_game(seed: u64, mode: MatchMode) -> Result<GameSession, ValidationError> {
     let (rules, scenario) = match mode {
         MatchMode::Opening => (RULESET, SCENARIO),
+        MatchMode::Full => (
+            include_str!("../../../content/ruleset.full.yaml"),
+            include_str!("../../../scenarios/full.yaml"),
+        ),
         MatchMode::Skirmish => (
             include_str!("../../../content/ruleset.skirmish.yaml"),
             include_str!("../../../scenarios/skirmish.yaml"),
@@ -99,7 +103,7 @@ impl Simulator {
                 {
                     return Err(ValidationError::new(
                         "invalid_snapshot",
-                        "Expected an opening or two-seat skirmish snapshot",
+                        "Expected a solo opening or a two-seat competitive match snapshot",
                     ));
                 }
                 let bodies = &saved.state.locations;
@@ -217,3 +221,6 @@ mod abi {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod mind_tests;

@@ -138,3 +138,4 @@ entries:
       - ruleset.balance.world_roles.*
       - ruleset.balance.build_costs.*
       - ruleset.balance.skirmish.*
+      - ruleset.balance.mind.*
