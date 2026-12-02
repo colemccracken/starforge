@@ -7,6 +7,7 @@ import { Glyph } from "./Glyph";
 import { Term } from "./bits";
 import { Sigil } from "./Sigil";
 import { isMatch } from "../lib/mode";
+import { overdriven } from "../lib/friction";
 
 const SPEEDS: Speed[] = [1, 2, 4];
 
@@ -88,6 +89,8 @@ export function TopBar({ game }: { game: Game }) {
         </span>
       </div>
 
+      <OverdriveSign game={game} f={f} />
+
       <div class="topbar__spacer" />
 
       <div class="topbar__clock" aria-label="Game clock">
@@ -164,6 +167,26 @@ function CollapseClock({ game, left }: { game: Game; left: number }) {
         {moving !== null ? <span class="topbar__collapse-rel">moving · <span class="num">{fmtEta(moving)}</span></span> : null}
       </span>
       <span class="num topbar__collapse-n">{fmtEta(left)}</span>
+    </button>
+  );
+}
+
+/**
+ * Overdrive, for as long as any world runs it: beside throughput, which it
+ * raises, in the overdrive colour. Pressing it opens the world, where the
+ * switch back is.
+ */
+function OverdriveSign({ game, f }: { game: Game; f: Frame }) {
+  const on = overdriven(f);
+  if (on.length === 0) return null;
+  const first = on[0]!;
+  const names = on.map((b) => b.name).join(", ");
+  const tip = `Overdrive on at ${names}. ${first.overdrive?.effect ?? ""} Open ${on.length === 1 ? "the world" : first.name} to return to normal.`.replace(/\s+/g, " ");
+  return (
+    <button class="topbar__overdrive" onClick={() => game.select(first.id)} data-tip={tip} aria-label={tip}>
+      <Glyph name="overdrive" size={14} />
+      <span class="label topbar__overdrive-word">Overdrive</span>
+      <span class="num">{on.length}</span>
     </button>
   );
 }

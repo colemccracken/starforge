@@ -61,7 +61,7 @@ export interface TrackRule {
   values: readonly number[];
 }
 
-/** The rulesets carry eight tracks; strategic ordnance is in the contract but not offered yet. */
+/** The eight tracks every match with a mind offers; a full match adds strategic ordnance (ORDNANCE). */
 export const TRACKS: readonly TrackRule[] = [
   { kind: "power_systems", name: "Power Systems", values: [28, 48] },
   { kind: "datacenter_systems", name: "Datacenter Systems", values: [28, 48] },
@@ -73,8 +73,11 @@ export const TRACKS: readonly TrackRule[] = [
   { kind: "planetary_warfare", name: "Planetary Warfare", values: [25, 50] },
 ];
 
+/** Full matches only: the ninth track, which needs Strategic and unlocks arsenals (level 1) and the destroy yield (level 2). */
+export const ORDNANCE: TrackRule = { kind: "strategic_ordnance", name: "Strategic Ordnance", values: [1, 2] };
+
 export function trackRule(kind: TrackKind): TrackRule | undefined {
-  return TRACKS.find((t) => t.kind === kind);
+  return kind === ORDNANCE.kind ? ORDNANCE : TRACKS.find((t) => t.kind === kind);
 }
 
 export function trackEffect(kind: TrackKind, n: number): string {
@@ -96,7 +99,7 @@ export function trackEffect(kind: TrackKind, n: number): string {
     case "planetary_warfare":
       return `Garrison strength increases by ${n}%.`;
     case "strategic_ordnance":
-      return `Strike strength increases by ${n}%.`;
+      return n >= 2 ? "Destroy a world with two penetrating warheads." : "Build strategic arsenals and launch crippling salvos.";
   }
 }
 

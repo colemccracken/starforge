@@ -13,10 +13,16 @@
  * Skirmish and full matches also have the mind (mind.ts): agents, research,
  * training costs and the engine's allocation of free throughput. A full match
  * (`"full"`) climbs to Transcendent and ends in the ascension sequence.
+ *
+ * Escalation and friction (escalation.ts): in a full match, strategic
+ * ordnance, arsenals, warheads and public salvos that cripple or destroy;
+ * in skirmish and full, worlds cut off from the network run on their own
+ * stock, overdrive, and incidents with a clock and a default answer.
  */
 import type {
   Agent,
   AgentKind,
+  Arsenal,
   AssaultOption,
   BattleForecast,
   Body,
@@ -32,6 +38,7 @@ import type {
   Forces,
   Frame,
   GameEvent,
+  Incident,
   Infra,
   InfraEffect,
   InfraKind,
@@ -43,6 +50,7 @@ import type {
   OpeningStep,
   Orbit,
   Outcome,
+  Overdrive,
   Owner,
   Personality,
   ProjectOption,
@@ -51,6 +59,9 @@ import type {
   Resources,
   Rival,
   SiteKind,
+  StrikeForecast,
+  StrikeOptions,
+  StrikeYield,
   TierStep,
   TrackKind,
   TrainingOption,
@@ -67,6 +78,7 @@ import * as R from "./rules";
 import { SK, FULL, ROLES, furnacePct, generateSkirmish, maxLevel, minePerLevel, rivalPlan, scaled, travelTicks, type ExpeditionKind } from "./skirmish";
 import * as M from "./mind";
 import * as W from "./war";
+import * as E from "./escalation";
 
 interface MInfra {
   kind: InfraKind;
@@ -75,6 +87,8 @@ interface MInfra {
   condition: Condition | null;
   wear: number;
   project: { kind: "upgrade" | "repair"; remaining: number; total: number } | null;
+  /** Tick an incident outage ends; absent or null when none. */
+  outage_until?: number | null;
 }
 
 interface MBody {
@@ -106,8 +120,20 @@ interface MBody {
   contest?: MContest | null;
   /** Tick the pacification after a capture ends. */
   pacify_until?: number | null;
-  /** Rival worlds: what the player last saw of the defence, and when. */
-  seen?: { tick: number; ships: number; troops: number; lattice: number; fixed: number } | null;
+  /** Rival worlds: what the player last saw of the defence, and when. `intercept` is absent in saves from before escalation. */
+  seen?: { tick: number; ships: number; troops: number; lattice: number; fixed: number; intercept?: number } | null;
+  // --- escalation and friction (absent in older saves)
+  /** Destroyed by a strategic strike: dead for the rest of the match. */
+  destroyed?: boolean;
+  /** Finished warheads here, and the progress of the one being built (null when none). */
+  arsenal?: { warheads: number; building: number | null };
+  overdrive?: boolean;
+  /** Materials banked while cut off from the network; null while connected. */
+  local?: Resources | null;
+  /** The cut-off has been announced (world_disconnected) and not yet ended. */
+  isolated?: boolean;
+  /** Tick until which recent combat damage counts toward incident risk. */
+  damaged_until?: number | null;
 }
 
 interface MContest {
@@ -157,7 +183,9 @@ interface MindState {
   project: MProject | null;
 }
 
-interface MTransit extends Transit {
+interface MTransit extends Omit<Transit, "strike"> {
+  /** A salvo's yield and count; absent in saves from before escalation. */
+  strike?: Transit["strike"];
   /** Rival transits: the player has been told it is coming. */
   announced?: boolean;
   /** Rival craft: the player has been told it exists (one sighting per craft). */
@@ -179,6 +207,36 @@ interface SkState {
   sighted: number[];
 }
 
+interface MIncident {
+  id: number;
+  kind: Incident["kind"];
+  body: number;
+  infra: InfraKind;
+  title: string;
+  text: string;
+  opened: number;
+  deadline: number;
+  /** The seeded one-in-three: whether continuing ends in an outage. Decided when it opens, so it survives a save. */
+  cascade: boolean;
+}
+
+/** Escalation and friction state; created on first use so older saves play on. */
+interface EscState {
+  incidents: MIncident[];
+  next_incident: number;
+  /** No new incident before this tick. */
+  quiet_until: number;
+  rival: {
+    warheads: number;
+    /** Progress of the warhead the rival is building. */
+    building: number;
+    /** No new rival launch before this tick. */
+    next_launch: number;
+    /** The rival raising a world's lattice after your launch at it: the world and the tick. */
+    harden: { body: number; at: number } | null;
+  };
+}
+
 export interface MockState {
   version: 1;
   /** Absent in saves from before skirmishes existed. */
@@ -197,6 +255,7 @@ export interface MockState {
   sk?: SkState;
   mind?: MindState;
   war?: WarState;
+  esc?: EscState;
 }
 
 const STEPS: readonly OpeningStep[] = [
@@ -260,6 +319,11 @@ function complexInfra(): MInfra {
   return { kind: "ascension_complex", level: 0, max_level: 1, condition: null, wear: 0, project: null };
 }
 
+/** A full match offers the strategic arsenal on every world the player holds (level 0 until built). */
+function arsenalInfra(): MInfra {
+  return { kind: "strategic_arsenal", level: 0, max_level: E.ESC.arsenal.maxLevel, condition: null, wear: 0, project: null };
+}
+
 function infra(kind: InfraKind, level: number, body?: BodyKind): MInfra {
   const buildable = R.BUILDABLE.includes(kind);
   const war = W.WAR_FAMILIES.includes(kind) || kind === "relay_uplink";
@@ -283,6 +347,7 @@ const INFRA_NAMES: Record<InfraKind, string> = {
   military_works: "Military works",
   ground_defense_site: "Ground defences",
   ascension_complex: "Ascension complex",
+  strategic_arsenal: "Strategic arsenal",
   defense_lattice: "Defence lattice",
   sensor_array: "Sensor array",
   compute_platform: "Compute platform",
@@ -355,7 +420,7 @@ export class MockSim implements SimClient {
       infra("relay_uplink", 1, kind),
     ];
     MockSim.addWarFamilies(list, kind);
-    if (full) list.push(complexInfra());
+    if (full) list.push(arsenalInfra(), complexInfra());
     return list;
   }
 
@@ -466,8 +531,8 @@ export class MockSim implements SimClient {
       bodies: s.bodies.map((b) => this.bodyView(b)),
       transits: s.transits
         .filter((t) => this.transitVisible(t))
-        .map(({ announced: _a, sighted: _s, ...t }) => ({ ...t, forces: t.forces ? { ...t.forces } : null })),
-      events: s.events.filter((e) => e.index >= eventsFrom).map((e) => ({ ...e, transit: e.transit ?? null })),
+        .map(({ announced: _a, sighted: _s, ...t }) => ({ ...t, forces: t.forces ? { ...t.forces } : null, strike: t.strike ? { ...t.strike } : null })),
+      events: s.events.filter((e) => e.index >= eventsFrom).map((e) => ({ ...e, transit: e.transit ?? null, agent: e.agent ?? null })),
       next_event_index: s.next_event,
       opening: sk ? null : this.opening(),
       match: sk
@@ -478,6 +543,7 @@ export class MockSim implements SimClient {
       research: this.researchView(compute),
       collapse: this.collapseOf("you"),
       path: this.path(),
+      incidents: this.incidentsView(),
     };
   }
 
@@ -506,7 +572,7 @@ export class MockSim implements SimClient {
         const why = this.unitBlocker(b, command.unit, Math.max(1, Math.floor(command.count)));
         if (why) return fail("not_available", why);
         const n = Math.max(1, Math.floor(command.count));
-        this.pay(add(zero(), W.WAR.unit[command.unit].cost, n));
+        this.pay(add(zero(), W.WAR.unit[command.unit].cost, n), b);
         const q = this.queueOf(b);
         for (let i = 0; i < n; i++) q.push({ unit: command.unit, progress: 0 });
         break;
@@ -518,7 +584,7 @@ export class MockSim implements SimClient {
         const waiting = q.slice(1).filter((u) => u.unit === command.unit).length;
         if (waiting === 0) return fail("not_available", "Nothing of that kind is waiting in the queue.");
         b.queue = q.filter((u, i) => i === 0 || u.unit !== command.unit);
-        this.grant(add(zero(), W.WAR.unit[command.unit].cost, waiting));
+        this.pay(add(zero(), W.WAR.unit[command.unit].cost, waiting), b, -1);
         break;
       }
       case "relocate_capital": {
@@ -560,7 +626,7 @@ export class MockSim implements SimClient {
         const opt = this.upgradeOption(b, f);
         if (!opt) return fail("not_available", "That cannot be upgraded.");
         if (!opt.enabled) return fail("not_available", opt.reason ?? "Not available.");
-        this.pay(opt.cost);
+        this.pay(opt.cost, b);
         f.project = { kind: "upgrade", remaining: opt.ticks, total: opt.ticks };
         const verb = f.level === 0 ? "Construction" : "Upgrade";
         this.emit("project_started", "info", b.id, f.kind, `${verb} of ${INFRA_NAMES[f.kind].toLowerCase()} started on ${b.name}.`);
@@ -573,7 +639,7 @@ export class MockSim implements SimClient {
         const opt = this.repairOption(b, f);
         if (!opt) return fail("not_available", "Nothing to repair.");
         if (!opt.enabled) return fail("not_available", opt.reason ?? "Not available.");
-        this.pay(opt.cost);
+        this.pay(opt.cost, b);
         f.project = { kind: "repair", remaining: opt.ticks, total: opt.ticks };
         this.emit("project_started", "info", b.id, f.kind, `Repair of ${INFRA_NAMES[f.kind].toLowerCase()} started on ${b.name}.`);
         break;
@@ -628,7 +694,7 @@ export class MockSim implements SimClient {
       case "start_research": {
         const mind = s.mind;
         if (!mind) return fail("unavailable", "This match does not offer that action.");
-        const rule = M.trackRule(command.track);
+        const rule = this.tracks().find((t) => t.kind === command.track);
         const level = (mind.levels[command.track] ?? 0) + 1;
         const lv = M.LEVELS[level - 1];
         if (!rule || !lv || level > rule.values.length) return fail("research_unavailable", "This research level is unavailable.");
@@ -646,6 +712,58 @@ export class MockSim implements SimClient {
         mind.project = null;
         this.emit("research_cancelled", "info", null, null, "Research abandoned. Progress and setup materials are lost.");
         this.updateTrainingStall();
+        break;
+      }
+      case "build_warhead": {
+        const b = this.body(command.body);
+        if (!this.full || !this.esc()) return fail("unavailable", "Strategic strikes exist only in the full match.");
+        if (!b || b.intel !== "owned" || this.level(b, "strategic_arsenal", false) === 0) return fail("not_available", "Build a strategic arsenal here first.");
+        const why = this.warheadBlocker(b);
+        if (why) return fail("not_available", why);
+        this.pay(E.ESC.warhead.cost, b);
+        this.arsenalOf(b).building = 0;
+        break;
+      }
+      case "cancel_warhead": {
+        const b = this.body(command.body);
+        if (!b || b.intel !== "owned" || b.arsenal?.building == null) return fail("not_available", "No warhead is under construction here.");
+        b.arsenal.building = null;
+        break;
+      }
+      case "launch_strike": {
+        const plan = this.strikePlan(command);
+        if (!plan.enabled) return fail("not_available", plan.reason ?? "Not available.");
+        const origin = this.body(command.origin)!;
+        const target = this.body(command.target)!;
+        const n = Math.floor(command.warheads);
+        this.arsenalOf(origin).warheads -= n;
+        const t = this.launch("strike", origin.id, target.id, plan.ticks ?? E.ESC.flightBase, "you", null, { yield: command.yield, warheads: n });
+        this.emit("strike_launched", "warn", target.id, null, `${target.name}. ${n} ${n === 1 ? "warhead" : "warheads"} launched with ${command.yield} yield. Arrival at tick ${t.arrive_tick}.`, "you", t.id);
+        // every rival answers an announced strike by raising interception where it can
+        this.esc()!.rival.harden = { body: target.id, at: s.tick + E.ESC.rival.hardenDelay };
+        break;
+      }
+      case "set_overdrive": {
+        const b = this.body(command.body);
+        if (!b || b.intel !== "owned") return fail("unknown_body", "Overdrive applies to your own worlds.");
+        const o = this.overdriveView(b);
+        if (!o) return fail("unavailable", "Overdrive is unavailable in this scenario.");
+        if (command.on === !!b.overdrive) break;
+        if (command.on && !o.enabled) return fail("not_available", o.reason ?? "Not available.");
+        b.overdrive = command.on;
+        this.emit(command.on ? "overdrive_on" : "overdrive_off", command.on ? "warn" : "info", b.id, null, `${b.name}. Overdrive ${command.on ? "engaged" : "disengaged"}.`, "you");
+        this.updateTrainingStall();
+        break;
+      }
+      case "respond_incident": {
+        const inc = this.s.esc?.incidents.find((i) => i.id === command.incident);
+        if (!inc) return fail("not_available", "That incident is no longer open.");
+        if (command.response !== "shutdown" && command.response !== "continue") return fail("not_available", "No such response.");
+        if (command.response === "shutdown") {
+          const why = shortfall(this.purse(this.body(inc.body)), E.ESC.incident.shutdownCost);
+          if (why) return fail("not_available", why);
+        }
+        this.resolveIncident(inc, command.response, null);
         break;
       }
       default:
@@ -839,7 +957,7 @@ export class MockSim implements SimClient {
   debugContest(bodyId: number, attacker: Owner, stage: "blockade" | "hold", f: Forces, left: number | null = null): void {
     const b = this.body(bodyId);
     if (!b || !this.war()) return;
-    b.contest = { attacker, stage, ships: f.ships, troops: f.troops, left: stage === "hold" ? left ?? this.holdTicks(b) : null };
+    b.contest = { attacker, stage, ships: f.ships, troops: f.troops, left: stage === "hold" ? left ?? this.holdTicks(b, attacker) : null };
     b.connected = false;
     b.relay_restore = null;
     if (attacker === "you" && b.owner === "rival") this.see(b);
@@ -890,7 +1008,7 @@ export class MockSim implements SimClient {
   }
 
   /** Presets: what the player last saw of a rival world's defence, `ago` ticks back. */
-  debugSeen(bodyId: number, seen: { ships: number; troops: number; lattice: number; fixed: number }, ago: number): void {
+  debugSeen(bodyId: number, seen: { ships: number; troops: number; lattice: number; fixed: number; intercept?: number }, ago: number): void {
     const b = this.body(bodyId);
     if (b) b.seen = { tick: this.s.tick - ago, ...seen };
   }
@@ -902,6 +1020,99 @@ export class MockSim implements SimClient {
     sk.rival.next_move = this.s.tick + ticks;
     sk.rival.next_run = this.s.tick + ticks;
     sk.rival.raided_run = true;
+  }
+
+  // ------------------------------------------------- escalation presets
+
+  /** Presets: an arsenal at a world (with the research and datacenter it needs), its stock, and a warhead `building` ticks in. */
+  debugArsenal(bodyId: number, level: number, warheads: number, building: number | null = null): void {
+    const b = this.body(bodyId);
+    if (!b || !this.esc() || !this.full) return;
+    const mind = this.s.mind;
+    if (mind) mind.levels.strategic_ordnance = Math.max(mind.levels.strategic_ordnance ?? 0, 1);
+    const dc = b.infra.find((f) => f.kind === "datacenter");
+    if (dc) {
+      dc.max_level = Math.max(dc.max_level, E.ESC.arsenal.datacenter);
+      dc.level = Math.max(dc.level, E.ESC.arsenal.datacenter);
+      dc.condition = "operational";
+    }
+    let a = b.infra.find((f) => f.kind === "strategic_arsenal");
+    if (!a) b.infra.push((a = arsenalInfra()));
+    a.level = Math.min(level, a.max_level);
+    a.condition = "operational";
+    b.arsenal = { warheads: Math.min(warheads, this.arsenalCapacity(b)), building };
+  }
+
+  /** Presets: a salvo in flight for either side, `elapsed` ticks after launch. Rival launches are public at once. */
+  debugSalvo(owner: Owner, origin: number, target: number, warheads: number, y: StrikeYield, ticks: number, elapsed = 0): MTransit | null {
+    const o = this.body(origin);
+    const t = this.body(target);
+    if (!o || !t || !this.esc()) return null;
+    if (owner === "rival") return this.rivalSalvo(o, t, warheads, y, ticks, elapsed, false);
+    const tr = this.launch("strike", origin, target, ticks, "you", null, { yield: y, warheads });
+    tr.depart_tick -= elapsed;
+    tr.arrive_tick -= elapsed;
+    return tr;
+  }
+
+  /** Presets: a strike's result at once, as if a salvo had just landed (`by` launched it). */
+  debugCripple(bodyId: number, by: Owner): void {
+    const b = this.body(bodyId);
+    if (b && this.esc()) this.crippleWorld(b, by);
+  }
+
+  debugDestroy(bodyId: number, by: Owner): void {
+    const b = this.body(bodyId);
+    if (b && this.esc()) this.destroyWorld(b, by);
+  }
+
+  /** Presets: a world of yours cut off for `ticks`, already holding `local` in its own stock. */
+  debugIsolate(bodyId: number, local: Resources, ticks = 120): void {
+    const b = this.body(bodyId);
+    if (!b || !this.esc()) return;
+    b.connected = false;
+    if (!b.contest) b.relay_restore = this.s.tick + ticks;
+    b.isolated = true;
+    b.local = { ...local };
+    this.updateTrainingStall();
+  }
+
+  debugOverdrive(bodyId: number, on: boolean): void {
+    const b = this.body(bodyId);
+    if (b && this.esc()) b.overdrive = on;
+    this.updateTrainingStall();
+  }
+
+  /** Presets: an open incident at a family, `left` ticks to answer; `opened` ticks ago (the Overseer answers four ticks after opening). */
+  debugIncident(bodyId: number, kind: InfraKind, cause: E.IncidentCause, left: number = E.ESC.incident.window, opened = 0, cascade = false): void {
+    const b = this.body(bodyId);
+    const f = b?.infra.find((x) => x.kind === kind);
+    if (!b || !f || !this.esc()) return;
+    const inc = this.openIncident(b, f, cause, left);
+    inc.opened -= opened;
+    inc.cascade = cascade;
+  }
+
+  /** Presets: an incident outage at a family, `ticks` to go. */
+  debugOutage(bodyId: number, kind: InfraKind, ticks: number): void {
+    const f = this.body(bodyId)?.infra.find((x) => x.kind === kind);
+    if (!f || f.level === 0 || !this.esc()) return;
+    this.outage(f, ticks);
+    this.updateTrainingStall();
+  }
+
+  /** Presets: what the rival holds in its arsenal. */
+  debugRivalWarheads(n: number): void {
+    const esc = this.esc();
+    if (esc) esc.rival.warheads = n;
+  }
+
+  /** Presets: no incident opens on its own and the rival launches nothing for a while. */
+  debugCalm(ticks = 100000): void {
+    const esc = this.esc();
+    if (!esc) return;
+    esc.quiet_until = this.s.tick + ticks;
+    esc.rival.next_launch = this.s.tick + ticks;
   }
 
   // --------------------------------------------------------------- the tick
@@ -929,6 +1140,7 @@ export class MockSim implements SimClient {
       }
       this.warTick();
       if (s.sk.outcome) return;
+      this.escTick();
     }
 
     // Projects and wear
@@ -961,7 +1173,9 @@ export class MockSim implements SimClient {
           continue; // no wear while work is under way
         }
         if (f.level > 0 && f.condition !== "offline") {
-          f.wear += R.wearPerTick(f.kind, f.level, b.traits.hazard) * (1 - this.agentStrength("maintenance_overseer") / 100);
+          // overdrive triples wear on the families it pushes
+          const push = this.overdriveFactor(b, f.kind) > 1 ? E.ESC.overdrive.wear : 1;
+          f.wear += R.wearPerTick(f.kind, f.level, b.traits.hazard) * push * (1 - this.agentStrength("maintenance_overseer") / 100);
           const next: Condition = f.wear >= R.WEAR_OFFLINE ? "offline" : f.wear >= R.WEAR_DEGRADED ? "degraded" : "operational";
           if (next !== f.condition) {
             f.condition = next;
@@ -1026,6 +1240,10 @@ export class MockSim implements SimClient {
     const b = this.body(t.destination);
     if (!b) return;
     const s = this.s;
+    if (t.kind === "strike") {
+      this.salvoArrive(t, b);
+      return;
+    }
     if (t.kind === "fleet" || t.kind === "assault") {
       this.fleetArrive(t, b);
       return;
@@ -1064,6 +1282,10 @@ export class MockSim implements SimClient {
         break;
     }
     if (b.intel === "owned") return;
+    if (b.destroyed) {
+      this.emit("claim_failed", "bad", b.id, null, `Colony package lost at ${b.name}: the world is dead.`);
+      return;
+    }
     if (b.traits.remnant) {
       this.emit("claim_failed", "bad", b.id, null, `Colony package lost at ${b.name}: a hostile remnant holds it.`);
       return;
@@ -1099,7 +1321,7 @@ export class MockSim implements SimClient {
       infra("relay_uplink", 1, b.kind),
     ];
     MockSim.addWarFamilies(list, b.kind);
-    if (this.full) list.push(complexInfra());
+    if (this.full) list.push(arsenalInfra(), complexInfra());
     return list;
   }
 
@@ -1116,7 +1338,7 @@ export class MockSim implements SimClient {
     const worlds = this.rivalWorlds();
     // claims, slowly, from its plan
     if (s.tick >= r.next_move && worlds.length < 6) {
-      const target = r.plan.map((id) => this.body(id)!).find((b) => !b.owner && !b.traits.remnant && !s.transits.some((t) => t.destination === b.id));
+      const target = r.plan.map((id) => this.body(id)!).find((b) => !b.owner && !b.traits.remnant && !b.destroyed && !s.transits.some((t) => t.destination === b.id));
       if (target) {
         const origin = this.nearestOrigin(worlds, target);
         if (origin) this.launch("claim", origin.id, target.id, this.travelBetween(origin, target, "claim"), "rival");
@@ -1176,6 +1398,7 @@ export class MockSim implements SimClient {
       }
     }
     this.rivalWar();
+    this.rivalStrikes();
     // a raid on your best colony while you train (easy bot: never before your second world)
     const mine = s.bodies.filter((b) => b.owner === "you" && !b.is_home && b.connected);
     if (s.training && !r.raided_run && mine.length > 0 && s.training.progress > 20) {
@@ -1196,7 +1419,7 @@ export class MockSim implements SimClient {
   private rivalArrive(t: MTransit, b: MBody): void {
     const s = this.s;
     if (t.kind === "claim") {
-      if (b.owner || b.traits.remnant) return;
+      if (b.owner || b.traits.remnant || b.destroyed) return;
       b.owner = "rival";
       b.connected = true;
       b.garrison = 18;
@@ -1421,10 +1644,10 @@ export class MockSim implements SimClient {
         if (!f) continue;
         const opt = this.repairOption(b, f);
         if (!opt?.enabled) continue;
-        this.pay(opt.cost);
+        this.pay(opt.cost, b);
         f.project = { kind: "repair", remaining: opt.ticks, total: opt.ticks };
         this.emit("project_started", "info", b.id, f.kind, `Repair of ${INFRA_NAMES[f.kind].toLowerCase()} started on ${b.name}.`);
-        this.emit("agent_acted", "info", b.id, f.kind, `Maintenance Overseer ordered repairs to the ${f.kind.replace(/_/g, " ")} at ${b.name}.`);
+        this.emit("agent_acted", "info", b.id, f.kind, `Maintenance Overseer ordered repairs to the ${f.kind.replace(/_/g, " ")} at ${b.name}.`, null, null, "maintenance_overseer");
         break;
       }
     }
@@ -1440,7 +1663,7 @@ export class MockSim implements SimClient {
         this.pay(best.opt.cost);
         this.launch("survey", best.opt.origin, best.b.id, best.opt.ticks, "you");
         this.emit("survey_launched", "info", best.b.id, null, `Probe launched toward ${best.b.name}.`);
-        this.emit("agent_acted", "info", best.b.id, null, `Scout Director commissioned a survey at ${best.b.name}.`);
+        this.emit("agent_acted", "info", best.b.id, null, `Scout Director commissioned a survey at ${best.b.name}.`, null, null, "scout_director");
       }
     }
   }
@@ -1467,6 +1690,7 @@ export class MockSim implements SimClient {
     if (!lv || level > (M.trackRule(track)?.values.length ?? 0)) return "This research level is unavailable.";
     if (this.s.sk?.outcome) return ENDED;
     if (this.s.mind?.project) return "Finish or cancel the current research project.";
+    if (track === "strategic_ordnance" && this.s.tier < E.ESC.ordnanceTier) return E.TEXT.ordnanceBlocked;
     if (this.s.tier < lv.tier) return `Reach model tier ${lv.tier} to research this level.`;
     if (this.waitingLoad(compute) || compute.free < lv.throughput) return `Needs ${lv.throughput} free throughput after higher-priority work.`;
     if (!this.researchSite()) return "Connect a working nexus and datacenter on one world.";
@@ -1491,6 +1715,7 @@ export class MockSim implements SimClient {
         effect: M.agentEffect(rule.kind, strength),
         next_effect: strength !== next && tier < this.finalTier ? M.agentEffect(rule.kind, next) : null,
         deploy: { enabled: reason === null, reason },
+        deploy_order: a ? mind.agents.indexOf(a) + 1 : null,
       };
     });
   }
@@ -1503,7 +1728,7 @@ export class MockSim implements SimClient {
       active: p
         ? { track: p.track, target_level: p.target_level, progress_ticks: p.progress, required_ticks: p.required, throughput: p.throughput, paused: p.paused }
         : null,
-      tracks: M.TRACKS.map((t) => {
+      tracks: this.tracks().map((t) => {
         const level = mind.levels[t.kind] ?? 0;
         const lv = level < t.values.length ? M.LEVELS[level] : undefined;
         const reason = lv ? this.researchBlocker(t.kind, level + 1, compute) : null;
@@ -1528,6 +1753,11 @@ export class MockSim implements SimClient {
     };
   }
 
+  /** The tracks this match offers: a full match adds strategic ordnance. */
+  private tracks(): readonly M.TrackRule[] {
+    return this.full ? [...M.TRACKS, M.ORDNANCE] : M.TRACKS;
+  }
+
   private complexOption(b: MBody, f: MInfra): ProjectOption | null {
     if (!this.full || f.level >= f.max_level) return null;
     const cost = { ...M.ASCENSION_COMPLEX_COST };
@@ -1536,7 +1766,7 @@ export class MockSim implements SimClient {
     if (this.s.sk?.outcome) reason = ENDED;
     else if (f.project) reason = "Already under way.";
     else if (this.s.tier < this.finalTier - 1 || dc < M.COMPLEX_DATACENTER) reason = `Reach Transcendent and build a level ${M.COMPLEX_DATACENTER} datacenter here.`;
-    else reason = shortfall(this.s.stockpiles, cost);
+    else reason = shortfall(this.purse(b), cost);
     return { cost, ticks: M.ASCENSION_COMPLEX_TICKS, enabled: reason === null, reason };
   }
 
@@ -1572,13 +1802,13 @@ export class MockSim implements SimClient {
         income.volatiles += Math.floor(f.level * W.WAR.harvestPerLevel * (b.kind === "gas_giant" ? 2 : 1) * k);
       }
       if (f.kind === "energy_producer") {
-        let e = f.level * R.energyPerLevel(b.traits.energy_potential) * k;
+        let e = f.level * R.energyPerLevel(b.traits.energy_potential) * k * this.overdriveFactor(b, f.kind);
         if (sk) e = (e * role.energyPct) / 100;
         if (sk && b.site === "tidal_furnace") e = (e * furnacePct(b.orbit, this.s.tick)) / 100;
         energy += Math.floor(e);
       }
       if (f.kind === "datacenter") {
-        const c = f.level * R.capacityPerLevel(b.traits.build_capacity) * k;
+        const c = f.level * R.capacityPerLevel(b.traits.build_capacity) * k * this.overdriveFactor(b, f.kind);
         capacity += Math.floor(sk ? (c * role.capacityPct) / 100 : c);
       }
       if (f.kind === "mining_site") {
@@ -1671,6 +1901,7 @@ export class MockSim implements SimClient {
     const t = this.s.training;
     if (!t) return null;
     const spec = this.spec(t.target_tier)!;
+    const stalled = this.s.mind ? t.stalled : compute.throughput - compute.upkeep < spec.required_throughput;
     return {
       kind: t.kind ?? "training",
       site: t.site ?? null,
@@ -1679,8 +1910,18 @@ export class MockSim implements SimClient {
       progress_ticks: t.progress,
       required_ticks: spec.required_ticks,
       required_throughput: spec.required_throughput,
-      stalled: this.s.mind ? t.stalled : compute.throughput - compute.upkeep < spec.required_throughput,
+      stalled,
+      interruption: stalled ? this.interruptionOf(t, spec.required_worlds) : null,
     };
+  }
+
+  /** Why a run is held, in the engine's words where its frames showed them. */
+  private interruptionOf(t: MTraining, worlds: number): string {
+    const site = t.kind === "ascension" && t.site != null ? this.body(t.site) : undefined;
+    if (site && !site.connected) return "The ascension site is cut off from the network.";
+    const owned = this.owned().length;
+    if (owned < worlds) return `Hold ${worlds} connected worlds; you hold ${owned}.`;
+    return "Available compute is below the run requirement.";
   }
 
   private trainingOption(compute: Compute): TrainingOption | null {
@@ -1816,7 +2057,8 @@ export class MockSim implements SimClient {
   }
 
   private transitVisible(t: MTransit): boolean {
-    if (t.owner !== "rival") return true;
+    // strikes in flight are public
+    if (t.owner !== "rival" || t.kind === "strike") return true;
     const a = this.position(t.origin, t.depart_tick);
     const b = this.position(t.destination, t.arrive_tick);
     const p = Math.max(0, Math.min(1, (this.s.tick - t.depart_tick) / Math.max(1, t.arrive_tick - t.depart_tick)));
@@ -1836,6 +2078,7 @@ export class MockSim implements SimClient {
     const sk = s.sk;
     const known = b.intel === "surveyed";
     const ownerKnown = this.knowsOwner(b) ? b.owner ?? null : null;
+    if (b.destroyed) return null;
     switch (kind) {
       case "survey":
         if (b.intel !== "obscured") return null;
@@ -1944,12 +2187,13 @@ export class MockSim implements SimClient {
     else if (W.needsMilitaryTier(f.kind) && this.s.tier < W.WAR.militaryTier) reason = "Reach Analytical to build military production.";
     else if (W.ORBITAL.has(f.kind) && f.level === 0 && slots.used >= slots.total) reason = `No free orbital slot: ${slots.used} of ${slots.total} in use.`;
     else if (b.contest && W.ORBITAL.has(f.kind)) reason = "The blockade stops work in orbit.";
-    else reason = shortfall(this.s.stockpiles, cost);
+    else reason = shortfall(this.purse(b), cost);
     return { cost, ticks, enabled: reason === null, reason };
   }
 
   private upgradeOption(b: MBody, f: MInfra): ProjectOption | null {
     if (f.kind === "ascension_complex") return this.complexOption(b, f);
+    if (f.kind === "strategic_arsenal") return this.arsenalOption(b, f);
     if (this.s.sk && (W.WAR_FAMILIES.includes(f.kind) || f.kind === "relay_uplink")) return this.warUpgradeOption(b, f);
     if (!R.BUILDABLE.includes(f.kind) || f.level >= f.max_level) return null;
     const target = f.level + 1;
@@ -1959,18 +2203,20 @@ export class MockSim implements SimClient {
     if (this.s.sk?.outcome) reason = ENDED;
     else if (f.project) reason = f.project.kind === "repair" ? "Repairs under way." : "Already under way.";
     else if (f.condition === "degraded" || f.condition === "offline") reason = "Repair it before upgrading.";
-    else reason = shortfall(this.s.stockpiles, cost);
+    else reason = shortfall(this.purse(b), cost);
     return { cost, ticks, enabled: reason === null, reason };
   }
 
   private repairOption(b: MBody, f: MInfra): ProjectOption | null {
     if (f.condition !== "degraded" && f.condition !== "offline") return null;
+    // an incident outage ends by itself
+    if (f.outage_until != null && f.outage_until > this.s.tick) return null;
     const cost = R.repairCost(f.level);
     const ticks = R.repairTicks(f.level, b.traits.build_capacity, b.traits.hazard);
     let reason: string | null = null;
     if (this.s.sk?.outcome) reason = ENDED;
     else if (f.project) reason = "Work already under way.";
-    else reason = shortfall(this.s.stockpiles, cost);
+    else reason = shortfall(this.purse(b), cost);
     return { cost, ticks, enabled: reason === null, reason };
   }
 
@@ -1983,14 +2229,14 @@ export class MockSim implements SimClient {
     const role = ROLES[b.kind];
     switch (f.kind) {
       case "energy_producer": {
-        let per = R.energyPerLevel(b.traits.energy_potential);
+        let per = R.energyPerLevel(b.traits.energy_potential) * this.overdriveFactor(b, f.kind);
         if (sk) per = (per * role.energyPct) / 100;
         if (sk && b.site === "tidal_furnace") per = (per * furnacePct(b.orbit, this.s.tick)) / 100;
         const cur = Math.floor(f.level * per * k);
         return { stat: "energy", current: cur, next: atMax ? cur : Math.floor(nextLevel * per) };
       }
       case "datacenter": {
-        let per = R.capacityPerLevel(b.traits.build_capacity);
+        let per = R.capacityPerLevel(b.traits.build_capacity) * this.overdriveFactor(b, f.kind);
         if (sk) per = (per * role.capacityPct) / 100;
         const cur = Math.floor(f.level * per * k);
         return { stat: "capacity", current: cur, next: atMax ? cur : Math.floor(nextLevel * per) };
@@ -2033,6 +2279,10 @@ export class MockSim implements SimClient {
     const relayKnown = owned || (surveyed && ownerKnown === "rival");
     const garrisonKnown = sk && (owned || (surveyed && (ownerKnown === "rival" || b.traits.remnant)));
     const war = this.war();
+    const esc = this.esc();
+    const dead = !!b.destroyed;
+    // what the player can see of a rival world now: surveyed, or under sensors
+    const watched = ownerKnown === "rival" && (surveyed || this.inRange(b));
     return {
       id: b.id,
       name: b.name,
@@ -2041,9 +2291,9 @@ export class MockSim implements SimClient {
       intel: b.intel,
       is_home: b.is_home,
       owner: ownerKnown,
-      in_sensor_range: this.inRange(b),
+      in_sensor_range: !dead && this.inRange(b),
       sensor_radius: sk && owned ? this.sensorRadius(b) : null,
-      site: sk && b.site && b.intel !== "obscured" ? { kind: b.site, output_pct: b.site === "tidal_furnace" ? furnacePct(b.orbit, this.s.tick) : null } : null,
+      site: sk && !dead && b.site && b.intel !== "obscured" ? { kind: b.site, output_pct: b.site === "tidal_furnace" ? furnacePct(b.orbit, this.s.tick) : null } : null,
       relay: sk
         ? relayKnown
           ? b.relay_restore != null
@@ -2058,8 +2308,8 @@ export class MockSim implements SimClient {
       raid: sk ? this.raidOption(b) : null,
       assault: sk ? this.assaultOption(b) : null,
       is_capital: this.isCapital(b),
-      forces: war ? this.forcesView(b, ownerKnown) : null,
-      orbital_slots: war && (owned || surveyed) ? this.slotsOf(b) : null,
+      forces: war && !dead ? this.forcesView(b, ownerKnown) : null,
+      orbital_slots: war && !dead && (owned || surveyed) ? this.slotsOf(b) : null,
       units: war && owned ? this.unitOptions(b) : null,
       contest: war && b.contest && this.visibleTo(null, b) ? this.contestView(b.contest) : null,
       relocate: war && owned ? this.relocateOption(b) : null,
@@ -2069,14 +2319,14 @@ export class MockSim implements SimClient {
       output: owned ? this.bodyOutput(b) : null,
       infrastructure: owned
         ? b.infra
-            .filter((f) => f.level > 0 || this.buildable(f.kind) || f.kind === "ascension_complex")
+            .filter((f) => f.level > 0 || this.buildable(f.kind) || f.kind === "ascension_complex" || f.kind === "strategic_arsenal")
             .map(
               (f): Infra => ({
                 kind: f.kind,
                 level: f.level,
                 max_level: f.max_level,
                 orbital: W.ORBITAL.has(f.kind),
-                ...(sk && DESCRIPTION[f.kind] ? { description: DESCRIPTION[f.kind] } : {}),
+                ...(sk && this.describe(f) ? { description: this.describe(f) } : {}),
                 condition: f.level > 0 ? f.condition : null,
                 effect: this.effect(b, f),
                 upgrade: this.upgradeOption(b, f),
@@ -2087,7 +2337,22 @@ export class MockSim implements SimClient {
         : null,
       survey: this.expeditionOption(b, "survey"),
       claim: this.expeditionOption(b, "claim"),
+      destroyed: dead,
+      arsenal: esc ? this.arsenalView(b) : null,
+      strike: esc ? this.strikeOptions(b) : null,
+      interception: this.interceptionView(b),
+      disconnected: !!sk && !dead && (owned || watched) && !b.connected,
+      local_stock: owned && !b.connected && b.local ? { ...b.local } : null,
+      overdrive: this.overdriveView(b),
+      feeds_rival_compute: sk && watched ? b.connected && !this.pacifying(b) : null,
+      known_rival_arsenal: watched ? !!b.capital && this.full && (esc?.rival.warheads ?? 0) + (esc?.rival.building ?? 0) > 0 : null,
     };
+  }
+
+  /** Infra.description: an incident outage says when service returns; a full match adds what each defence intercepts. */
+  private describe(f: MInfra): string | undefined {
+    if (f.outage_until != null && f.outage_until > this.s.tick) return E.OUTAGE_DESCRIPTION(f.outage_until - this.s.tick);
+    return (this.full ? E.INTERCEPT_DESCRIPTION[f.kind] : undefined) ?? DESCRIPTION[f.kind];
   }
 
   private forcesView(b: MBody, ownerKnown: Owner | null): Forces | null {
@@ -2123,6 +2388,12 @@ export class MockSim implements SimClient {
             progress_ticks: surveyed ? r.training.progress : null,
             required_ticks: surveyed && spec ? spec.required_ticks : null,
             stalled: surveyed ? r.training.stalled : null,
+            interruption:
+              surveyed && r.training.stalled
+                ? r.training.kind === "ascension" && r.training.site != null && this.body(r.training.site)?.connected === false
+                  ? "The ascension site is cut off from the network."
+                  : "Available compute is below the run requirement."
+                : null,
           }
         : null,
       personality: this.war()?.personality ?? "easy",
@@ -2261,10 +2532,12 @@ export class MockSim implements SimClient {
   /** Remember a rival world's defence as seen now. */
   private see(b: MBody): void {
     const d = this.defenders(b);
-    b.seen = { tick: this.s.tick, ships: d.ships, troops: d.troops, lattice: d.lattice, fixed: d.fixed };
+    b.seen = { tick: this.s.tick, ships: d.ships, troops: d.troops, lattice: d.lattice, fixed: d.fixed, intercept: this.interceptionAt(b) };
   }
 
-  private holdTicks(b: MBody): number {
+  /** The hold an attacker must keep: longer at a capital; one tick to retake your own fallen seat. */
+  private holdTicks(b: MBody, attacker: Owner | null = null): number {
+    if (attacker && this.war()?.lost_capital[attacker] === b.id) return W.WAR.retakeHoldTicks;
     return this.isCapital(b) ? W.WAR.capitalHoldTicks : W.WAR.holdTicks;
   }
 
@@ -2283,8 +2556,9 @@ export class MockSim implements SimClient {
     return { total, used };
   }
 
+  /** Escalation retune: fleets fly at the ordinary travel time (15 to 100 ticks; was twice that). */
   private fleetTicks(from: MBody, to: MBody, t = this.s.tick): number {
-    return 2 * travelTicks(this.distanceAt(from, to, t), "assault");
+    return travelTicks(this.distanceAt(from, to, t), "assault");
   }
 
   /** Support for one unit kind, empire-wide: what working factories allow, and what exists (stationed, besieging, flying, queued). */
@@ -2308,10 +2582,10 @@ export class MockSim implements SimClient {
     if (this.s.sk?.outcome) return ENDED;
     if (this.s.tier < W.WAR.militaryTier) return "Reach Analytical to build military production.";
     if (this.level(b, FACTORY[unit]) === 0) return unit === "warship" ? "Build a shipyard ring here to build warships." : "Build military works here to train ground forces.";
-    if (!b.connected) return "This world is cut off from the network.";
+    // a world cut off from the network still takes local orders, paid from its own stock
     const sup = this.support("you", unit);
     if (sup.used + count > sup.total) return unit === "warship" ? "Build or upgrade a shipyard ring to support more units." : "Build or upgrade a military works to support more units.";
-    return shortfall(this.s.stockpiles, add(zero(), W.WAR.unit[unit].cost, count));
+    return shortfall(this.purse(b), add(zero(), W.WAR.unit[unit].cost, count));
   }
 
   private unitOptions(b: MBody): UnitOption[] {
@@ -2411,7 +2685,7 @@ export class MockSim implements SimClient {
     const joining = target.contest?.attacker === "you" ? target.contest : null;
     const fleet = joining ? { ships: f.ships + joining.ships, troops: f.troops } : f;
     const known = joining ? { ...def, ships: 0, lattice: 0 } : def;
-    const core = W.battle(fleet, known, this.holdTicks(target), this.strengths("you"));
+    const core = W.battle(fleet, known, this.holdTicks(target, "you"), this.strengths("you"));
     return { ...core, summary: W.summary(core, fleet, this.strengths("you")), stale };
   }
 
@@ -2432,10 +2706,21 @@ export class MockSim implements SimClient {
         }
       : null;
     if (orbit && !orbit.attacker_wins) {
-      return { orbit, surface: null, result: "repelled_in_orbit", hold_ticks: null, summary: `Orbit ${attack} against ${defence}. The relief will be lost. Flights cannot be recalled.`, stale: false };
+      return { orbit, surface: null, result: "repelled_in_orbit", hold_ticks: null, cut_ticks: null, summary: `Orbit ${attack} against ${defence}. The relief will be lost. Flights cannot be recalled.`, stale: false };
     }
     if (c.stage === "blockade" || c.troops === 0) {
-      return { orbit, surface: null, result: "occupation", hold_ticks: null, summary: `Orbit ${attack} against ${defence}. The blockade lifts at once. Flights cannot be recalled.`, stale: false };
+      return { orbit, surface: null, result: "relieved", hold_ticks: null, cut_ticks: null, summary: `Orbit ${attack} against ${defence}. The blockade lifts at once. Flights cannot be recalled.`, stale: false };
+    }
+    if (f.troops === 0) {
+      return {
+        orbit,
+        surface: null,
+        result: "blockade_broken",
+        hold_ticks: null,
+        cut_ticks: null,
+        summary: `Orbit ${attack} against ${defence}. The blockade breaks; the occupiers keep the surface and their clock stops while you hold orbit. Flights cannot be recalled.`,
+        stale: false,
+      };
     }
     const landing = f.troops * me.troop;
     const held = c.troops * them.troop;
@@ -2448,8 +2733,8 @@ export class MockSim implements SimClient {
       defender_losses: wins ? { ships: 0, troops: c.troops } : { ships: 0, troops: W.winnerLosses(landing, them.troop, c.troops) },
     };
     return wins
-      ? { orbit, surface, result: "occupation", hold_ticks: null, summary: `Orbit ${attack} against ${defence}. Landing ${landing} against ${held}. The world is relieved at once. Flights cannot be recalled.`, stale: false }
-      : { orbit, surface, result: "repelled_on_surface", hold_ticks: null, summary: `Orbit ${attack} against ${defence}. Landing ${landing} against ${held}. The occupiers keep the surface; their clock stops while you hold orbit. Flights cannot be recalled.`, stale: false };
+      ? { orbit, surface, result: "relieved", hold_ticks: null, cut_ticks: null, summary: `Orbit ${attack} against ${defence}. Landing ${landing} against ${held}. The world is relieved at once. Flights cannot be recalled.`, stale: false }
+      : { orbit, surface, result: "blockade_broken", hold_ticks: null, cut_ticks: null, summary: `Orbit ${attack} against ${defence}. Landing ${landing} against ${held}. The occupiers keep the surface; their clock stops while you hold orbit. Flights cannot be recalled.`, stale: false };
   }
 
   /** Launch a fleet (either side) from a world or from a siege it is leaving. */
@@ -2528,7 +2813,7 @@ export class MockSim implements SimClient {
       this.land(b, attacker, f.troops, att, dfs);
       return;
     }
-    const core = W.battle(f, this.defenders(b), this.holdTicks(b), att, dfs);
+    const core = W.battle(f, this.defenders(b), this.holdTicks(b, attacker), att, dfs);
     const here = this.forcesOf(b);
     const tag = (kind: EventKind, text: string) => this.emit(kind, "info", b.id, null, `${b.name}. ${text}`, attacker, transit);
     if (core.orbit) {
@@ -2567,7 +2852,7 @@ export class MockSim implements SimClient {
     tag("landing_won", `Landing strength ${attack} against ${defence}. Ground forces lost on attack ${lostA}, on defence ${lostD}.`);
     c.stage = "hold";
     c.troops = troops - lostA;
-    c.left = this.holdTicks(b);
+    c.left = this.holdTicks(b, attacker);
     tag("occupation_started", `Occupation began. Hold orbit and surface for ${c.left} ticks.`);
   }
 
@@ -2645,6 +2930,11 @@ export class MockSim implements SimClient {
     b.forces = { ships: c.ships, troops: c.troops };
     b.queue = [];
     b.capital = false;
+    // the captor takes the local stock (the mock keeps no stock for the rival), the overdrive stops
+    b.local = null;
+    b.isolated = false;
+    b.overdrive = false;
+    if (winner === "rival") b.arsenal = undefined;
     b.pacify_until = this.s.tick + W.WAR.pacifyTicks;
     if (winner === "rival") b.garrison = 0;
     MockSim.addWarFamilies(b.infra, b.kind);
@@ -2692,7 +2982,8 @@ export class MockSim implements SimClient {
       const q = b.queue;
       if (q && q.length > 0 && b.owner) {
         const head = q[0]!;
-        if (b.connected && this.level(b, FACTORY[head.unit]) > 0) {
+        // paid queues continue on a world cut off from the network (escalation)
+        if (this.level(b, FACTORY[head.unit]) > 0) {
           head.progress += 1;
           if (head.progress >= W.WAR.unit[head.unit].ticks) {
             q.shift();
@@ -2774,7 +3065,7 @@ export class MockSim implements SimClient {
     const mine = s.bodies.filter((b) => b.owner === "you" && !b.contest);
     const order = w.personality === "aggressor" ? mine.sort((a, b) => Number(this.isCapital(b)) - Number(this.isCapital(a))) : mine.filter((b) => !this.isCapital(b));
     for (const target of order) {
-      const core = W.battle(fleet, this.defenders(target), this.holdTicks(target));
+      const core = W.battle(fleet, this.defenders(target), this.holdTicks(target, "rival"));
       if (core.result !== "occupation") continue;
       const margin = (core.surface?.attack ?? 0) >= 1.3 * (core.surface?.defence ?? 0);
       if (w.personality === "standard" && !margin) continue;
@@ -2810,7 +3101,6 @@ export class MockSim implements SimClient {
 
   /** A dry run of any command: what it would cost and take now, and for an attack how it should go. Changes nothing. */
   preview(command: Command): PreviewResult {
-    const s = this.s;
     const ok = (p: CommandPreview): PreviewResult => ({ ok: true, preview: p });
     const fromOption = (o: { cost: Resources; ticks: number; enabled: boolean; reason: string | null } | null, missing: string): PreviewResult =>
       ok(o ? { enabled: o.enabled, reason: o.reason, cost: { ...o.cost }, ticks: o.ticks, forecast: null } : { enabled: false, reason: missing, cost: zero(), ticks: null, forecast: null });
@@ -2831,8 +3121,9 @@ export class MockSim implements SimClient {
         const forecast: BattleForecast = {
           orbit: null,
           surface: null,
-          result: lands ? "blockade" : "repelled_in_orbit",
+          result: lands ? "relay_cut" : "repelled_in_orbit",
           hold_ticks: null,
+          cut_ticks: lands ? o.cut_ticks : null,
           summary: lands
             ? `Raid strength ${o.strength} beats orbital defence ${o.defence}. The relay goes dark for ${o.cut_ticks} ticks.`
             : `Raid strength ${o.strength} does not beat orbital defence ${o.defence}. The raid will be turned back.`,
@@ -2851,12 +3142,19 @@ export class MockSim implements SimClient {
         const b = this.body(command.body);
         return fromOption(b ? this.relocateOption(b) : null, "The capital cannot move there.");
       }
+      case "launch_strike":
+        return ok(this.strikePlan(command));
+      case "build_warhead": {
+        const b = this.body(command.body);
+        return fromOption(b && this.esc() ? this.arsenalView(b)?.build ?? null : null, "Build a strategic arsenal here first.");
+      }
       default: {
         // everything else: run it on a copy and put the session back
         const snap = this.save();
-        const before = { ...s.stockpiles };
+        const held = () => this.s.bodies.reduce((sum, b) => (b.local ? add(sum, b.local) : sum), { ...this.s.stockpiles });
+        const before = held();
         const res = this.command(command);
-        const after = { ...this.s.stockpiles };
+        const after = held();
         this.s = JSON.parse(snap) as MockState;
         const cost = { common: before.common - after.common, volatiles: before.volatiles - after.volatiles, rare: before.rare - after.rare };
         return ok({ enabled: res.ok, reason: res.ok ? null : res.message, cost: res.ok ? cost : zero(), ticks: null, forecast: null });
@@ -2864,15 +3162,516 @@ export class MockSim implements SimClient {
     }
   }
 
-  // ---------------------------------------------------------------- effects
+  // ------------------------------------------------- escalation and friction
 
-  private pay(cost: Resources): void {
-    this.s.stockpiles.common -= cost.common;
-    this.s.stockpiles.volatiles -= cost.volatiles;
-    this.s.stockpiles.rare -= cost.rare;
+  /** Escalation state, created on first use so saves from before it play on (a full match also gains its arsenal rows). */
+  private esc(): EscState | null {
+    const s = this.s;
+    if (!s.sk) return null;
+    if (!s.esc) {
+      s.esc = { incidents: [], next_incident: 1, quiet_until: 0, rival: { warheads: 0, building: 0, next_launch: 0, harden: null } };
+      if (this.full) {
+        for (const b of s.bodies) {
+          if (b.owner && !b.destroyed && b.infra.length && !b.infra.some((f) => f.kind === "strategic_arsenal")) {
+            const at = b.infra.findIndex((f) => f.kind === "ascension_complex");
+            b.infra.splice(at < 0 ? b.infra.length : at, 0, arsenalInfra());
+          }
+        }
+      }
+    }
+    return s.esc;
   }
 
-  private launch(kind: ExpeditionKind | "fleet", origin: number, destination: number, ticks: number, owner: Owner, forces: Forces | null = null): MTransit {
+  private ordnance(): number {
+    return this.full ? (this.s.mind?.levels.strategic_ordnance ?? 0) : 0;
+  }
+
+  private arsenalOf(b: MBody): { warheads: number; building: number | null } {
+    return (b.arsenal ??= { warheads: 0, building: null });
+  }
+
+  private arsenalCapacity(b: MBody): number {
+    return this.level(b, "strategic_arsenal", false) * E.ESC.arsenal.perLevel;
+  }
+
+  /** Building or raising the arsenal: Strategic Ordnance and a working level-three datacenter on the same world. */
+  private arsenalOption(b: MBody, f: MInfra): ProjectOption | null {
+    if (!this.full || f.level >= f.max_level) return null;
+    const lv = f.level + 1;
+    const cost = { ...E.ESC.arsenal.cost[lv - 1]! };
+    const ticks = Math.round(E.ESC.arsenal.ticks[lv - 1]! * R.buildSpeedFactor(b.traits.build_capacity, b.traits.hazard));
+    let reason: string | null = null;
+    if (this.s.sk?.outcome) reason = ENDED;
+    else if (f.project) reason = f.project.kind === "repair" ? "Repairs under way." : "Already under way.";
+    else if (f.condition === "degraded" || f.condition === "offline") reason = "Repair it before upgrading.";
+    else if (this.ordnance() < 1 || this.level(b, "datacenter") < E.ESC.arsenal.datacenter) reason = E.TEXT.arsenalGate;
+    else reason = shortfall(this.purse(b), cost);
+    return { cost, ticks, enabled: reason === null, reason };
+  }
+
+  private warheadBlocker(b: MBody): string | null {
+    if (this.s.sk?.outcome) return ENDED;
+    const a = this.arsenalOf(b);
+    if (a.building !== null) return E.TEXT.warheadBuilding;
+    if (a.warheads >= this.arsenalCapacity(b)) return E.TEXT.arsenalFull;
+    if (this.level(b, "strategic_arsenal") === 0) return E.TEXT.arsenalOffline;
+    return shortfall(this.purse(b), E.ESC.warhead.cost);
+  }
+
+  private arsenalView(b: MBody): Arsenal | null {
+    if (!this.full || b.intel !== "owned" || this.level(b, "strategic_arsenal", false) === 0) return null;
+    const a = this.arsenalOf(b);
+    const reason = this.warheadBlocker(b);
+    return {
+      warheads: a.warheads,
+      capacity: this.arsenalCapacity(b),
+      build: { cost: { ...E.ESC.warhead.cost }, ticks: E.ESC.warhead.ticks, enabled: reason === null, reason },
+      remaining_ticks: a.building === null ? null : Math.max(0, E.ESC.warhead.ticks - a.building),
+    };
+  }
+
+  /** Warheads one salvo loses to this world's defences as they are now. */
+  private interceptionAt(b: MBody): number {
+    if (b.destroyed) return 0;
+    return E.interception({
+      lattice: this.pacifying(b) ? 0 : this.level(b, "defense_lattice"),
+      ground: this.level(b, "ground_defense_site"),
+      ships: this.forcesOf(b).ships,
+      blockaded: !!b.contest && b.contest.ships > 0,
+    });
+  }
+
+  /** What the player knows of a rival world's interception: current under sensors, else the last sighting (stale). */
+  private knownIntercept(b: MBody): { stops: number; stale: boolean } {
+    if (b.owner !== "rival" || this.inRange(b)) return { stops: this.interceptionAt(b), stale: false };
+    return { stops: b.seen?.intercept ?? 0, stale: true };
+  }
+
+  private interceptionView(b: MBody): number | null {
+    if (!this.s.sk) return null;
+    if (b.destroyed) return 0;
+    if (b.intel === "owned") return this.interceptionAt(b);
+    if (b.owner === "rival" && this.knowsOwner(b)) return this.inRange(b) ? this.interceptionAt(b) : b.intel === "surveyed" ? (b.seen?.intercept ?? 0) : null;
+    return this.inRange(b) || b.intel === "surveyed" ? 0 : null;
+  }
+
+  /** Your worlds with a built arsenal, the fullest first, then the nearest to `to`. */
+  private arsenalBases(to: MBody): MBody[] {
+    return this.s.bodies
+      .filter((x) => x.intel === "owned" && !x.destroyed && this.level(x, "strategic_arsenal", false) > 0)
+      .sort((x, y) => this.arsenalOf(y).warheads - this.arsenalOf(x).warheads || this.fleetTicks(x, to) - this.fleetTicks(y, to));
+  }
+
+  private strikeOptions(b: MBody): StrikeOptions | null {
+    if (!this.full || b.destroyed || b.intel !== "surveyed" || b.owner !== "rival" || !this.knowsOwner(b)) return null;
+    const origin = this.arsenalBases(b)[0];
+    if (!origin) return null;
+    const ticks = E.flightTicks(this.fleetTicks(origin, b));
+    const { stops, stale } = this.knownIntercept(b);
+    const available = this.arsenalOf(origin).warheads;
+    const option = (y: StrikeYield) => {
+      const needed = E.warheadsNeeded(y, stops);
+      let reason: string | null = null;
+      if (this.s.sk?.outcome) reason = ENDED;
+      else if (this.ordnance() < (y === "destroy" ? 2 : 1)) reason = E.TEXT.needResearch;
+      else if (this.level(origin, "strategic_arsenal") === 0) reason = E.TEXT.arsenalOffline;
+      else if (available < needed) reason = E.TEXT.needWarheads;
+      return { origin: origin.id, ticks, warheads_needed: needed, warheads_available: available, effect: E.STRIKE_EFFECT[y], enabled: reason === null, reason, stale };
+    };
+    return { cripple: option("cripple"), destroy: option("destroy") };
+  }
+
+  /** A launch as the engine judges it, with the forecast from what the player knows now. */
+  private strikePlan(c: Extract<Command, { type: "launch_strike" }>): CommandPreview {
+    const no = (reason: string, ticks: number | null = null): CommandPreview => ({ enabled: false, reason, cost: zero(), ticks, forecast: null });
+    if (!this.full) return no("Strategic strikes exist only in the full match.");
+    if (this.s.sk?.outcome) return no(ENDED);
+    const origin = this.body(c.origin);
+    const target = this.body(c.target);
+    if (!origin || !target) return no("No such world.");
+    if (origin.intel !== "owned" || this.level(origin, "strategic_arsenal", false) === 0) return no("Launch from a world of yours with a strategic arsenal.");
+    if (target.destroyed || target.owner !== "rival" || !this.knowsOwner(target) || target.intel !== "surveyed") return no("Strike a surveyed world the rival holds.");
+    if (this.ordnance() < (c.yield === "destroy" ? 2 : 1)) return no(E.TEXT.needResearch);
+    const ticks = E.flightTicks(this.fleetTicks(origin, target));
+    if (this.level(origin, "strategic_arsenal") === 0) return no(E.TEXT.arsenalOffline, ticks);
+    const n = Math.floor(c.warheads);
+    if (n < 1 || n > this.arsenalOf(origin).warheads) return no(E.TEXT.needWarheads, ticks);
+    const { stops, stale } = this.knownIntercept(target);
+    const landing = Math.max(0, n - stops);
+    const forecast: StrikeForecast = { launched: n, intercepted: n - landing, landing, effect: E.landingEffect(c.yield, landing), stale };
+    return { enabled: true, reason: null, cost: zero(), ticks, forecast };
+  }
+
+  /** A salvo reaching its target: the defences there now stop what they can; what lands cripples or destroys. */
+  private salvoArrive(t: MTransit, b: MBody): void {
+    const by = t.owner;
+    const enemy: Owner = by === "you" ? "rival" : "you";
+    const n = t.strike?.warheads ?? 0;
+    const y = t.strike?.yield ?? "cripple";
+    if (b.destroyed || b.owner !== enemy) {
+      this.emit("strike_disarmed", "info", b.id, null, `${b.name}. The salvo arrived at a world no longer held by ${by === "you" ? "the rival" : "you"} and did nothing.`, by, t.id);
+      return;
+    }
+    const stops = this.interceptionAt(b);
+    const landed = Math.max(0, n - stops);
+    const mine = b.owner === "you";
+    if (landed === 0) {
+      this.emit("strike_intercepted", mine ? "good" : "bad", b.id, null, `${b.name}. ${n === 1 ? "Defences stopped the warhead." : `Defences stopped all ${n} warheads.`}`, by, t.id);
+      if (by === "you") this.see(b);
+      return;
+    }
+    this.emit("strike_landed", mine ? "bad" : "good", b.id, null, `${b.name}. ${n - landed} intercepted, ${landed} penetrated.`, by, t.id);
+    if (E.landingResult(y, landed) === "destroyed") this.destroyWorld(b, by);
+    else this.crippleWorld(b, by);
+  }
+
+  /** Every installation but the relay offline until repaired, stationed forces halved, work and overdrive stopped. */
+  private crippleWorld(b: MBody, by: Owner): void {
+    for (const f of b.infra) {
+      f.project = null;
+      f.outage_until = null;
+      if (f.level <= 0 || f.kind === "relay_uplink") continue;
+      f.condition = "offline";
+      f.wear = R.WEAR_OFFLINE;
+    }
+    const here = this.forcesOf(b);
+    here.ships = Math.floor(here.ships / 2);
+    here.troops = Math.floor(here.troops / 2);
+    b.overdrive = false;
+    if (b.arsenal) b.arsenal.building = null;
+    b.damaged_until = this.s.tick + E.ESC.incident.damageTicks;
+    this.emit("world_crippled", b.owner === "you" ? "bad" : "good", b.id, null, `${b.name}. ${E.CRIPPLED_EVENT}`, by);
+    this.loseRivalSite(b);
+    if (b.owner === "rival" && by === "you") this.see(b);
+    this.checkAscensionSite();
+    this.updateTrainingStall();
+  }
+
+  /** The world, its installations, stores and every force there are gone; the body stays, dead. */
+  private destroyWorld(b: MBody, by: Owner): void {
+    const s = this.s;
+    const w = this.war();
+    const owner = b.owner ?? null;
+    const wasCapital = this.isCapital(b);
+    this.emit("world_destroyed", owner === "you" ? "bad" : "good", b.id, null, `${b.name}. ${E.DESTROYED_EVENT(wasCapital)}`, by);
+    this.loseRivalSite(b);
+    b.destroyed = true;
+    b.owner = null;
+    b.intel = "surveyed";
+    b.connected = false;
+    b.relay_restore = null;
+    b.infra = [];
+    b.forces = { ships: 0, troops: 0 };
+    b.queue = [];
+    b.contest = null;
+    b.garrison = 0;
+    b.capital = false;
+    b.pacify_until = null;
+    b.local = null;
+    b.isolated = false;
+    b.arsenal = undefined;
+    b.overdrive = false;
+    b.seen = null;
+    b.traits = { ...b.traits, remnant: false };
+    if (s.esc) s.esc.incidents = s.esc.incidents.filter((i) => i.body !== b.id);
+    if (w?.relocating?.body === b.id) w.relocating = null;
+    this.checkAscensionSite();
+    if (owner && w) {
+      if (!s.bodies.some((x) => x.owner === owner)) {
+        this.finish(by, "conquest");
+        return;
+      }
+      if (wasCapital) {
+        this.emit("capital_lost", owner === "you" ? "bad" : "good", b.id, null, `${b.name}. The capital was destroyed.`, owner);
+        // a dead capital cannot be retaken: only a relocation saves the seat
+        w.lost_capital[owner] = null;
+        w.collapse[owner] = s.tick + W.WAR.collapseTicks;
+        if (owner === "you") {
+          this.emit("collapse_started", "bad", null, null, `Your capital was destroyed. Relocate within ${W.WAR.collapseTicks} ticks. Your energy and capacity fall by 25%.`, "you");
+        } else {
+          this.emit("rival_collapse_started", "good", null, null, `The rival has ${W.WAR.collapseTicks} ticks to recover its capital or relocate. Its energy and capacity fall by 25%.`, "rival");
+        }
+      }
+    }
+    this.updateTrainingStall();
+  }
+
+  /** A rival ascension whose site was crippled or destroyed is lost. */
+  private loseRivalSite(b: MBody): void {
+    const sk = this.s.sk;
+    const r = sk?.rival.training;
+    if (!sk || r?.kind !== "ascension" || r.site !== b.id || b.owner !== "rival") return;
+    sk.rival.training = null;
+    sk.rival.next_run = this.s.tick + 240;
+    this.emit("rival_ascension_interrupted", "good", b.id, "ascension_complex", `Ascension interrupted on ${b.name}. The site or its complex was lost. Restart the sequence.`, "rival");
+  }
+
+  private overdriveView(b: MBody): Overdrive | null {
+    if (!this.s.sk || b.intel !== "owned" || b.destroyed) return null;
+    const has = this.level(b, "energy_producer", false) > 0 || this.level(b, "datacenter", false) > 0;
+    let reason: string | null = null;
+    if (this.s.sk.outcome) reason = ENDED;
+    else if (!b.overdrive && !has) reason = E.TEXT.overdriveNothing;
+    return { on: !!b.overdrive, effect: E.TEXT.overdrive, enabled: reason === null, reason };
+  }
+
+  /** Overdrive's output factor for one family at one world. */
+  private overdriveFactor(b: MBody, kind: InfraKind): number {
+    return b.overdrive && (kind === "energy_producer" || kind === "datacenter") ? (100 + E.ESC.overdrive.pct) / 100 : 1;
+  }
+
+  /** Each tick: outages ending, warheads, worlds cut off and reconnected, incidents, and the rival hardening a target. */
+  private escTick(): void {
+    const s = this.s;
+    const esc = this.esc();
+    if (!esc) return;
+    let changed = false;
+    for (const b of s.bodies) {
+      if (b.destroyed) continue;
+      for (const f of b.infra) {
+        if (f.outage_until != null && s.tick >= f.outage_until) {
+          f.outage_until = null;
+          f.condition = f.wear >= R.WEAR_OFFLINE ? "offline" : f.wear >= R.WEAR_DEGRADED ? "degraded" : "operational";
+          if (b.intel === "owned") this.emit("condition_changed", "good", b.id, f.kind, `${INFRA_NAMES[f.kind]} on ${b.name} is back in service.`);
+          changed = true;
+        }
+      }
+      if (b.intel !== "owned") continue;
+      // the warhead under construction; work pauses while the arsenal is offline
+      const a = b.arsenal;
+      if (a && a.building !== null && this.level(b, "strategic_arsenal") > 0) {
+        a.building += 1;
+        if (a.building >= E.ESC.warhead.ticks) {
+          a.building = null;
+          a.warheads += 1;
+          this.emit("warhead_built", "good", b.id, "strategic_arsenal", `${b.name}. One strategic warhead is ready.`, "you");
+        }
+      }
+      // cut off: bank the world's own extraction here; reconnected: what is left joins the pool, once
+      if (!b.connected) {
+        if (!b.isolated) {
+          b.isolated = true;
+          b.local ??= zero();
+          this.emit("world_disconnected", "warn", b.id, "relay_uplink", `${b.name}. Local extraction and orders continue while the relay is cut.`, "you");
+        }
+        b.local = add(b.local ?? zero(), this.bodyOutput(b).income);
+      } else if (b.isolated || b.local) {
+        const got = b.local ?? zero();
+        b.isolated = false;
+        b.local = null;
+        s.stockpiles = add(s.stockpiles, got);
+        this.emit("world_reconnected", "good", b.id, "relay_uplink", `${b.name}. Back on the network.`, "you");
+        if (got.common + got.volatiles + got.rare >= 1) this.emit("local_stock_delivered", "good", b.id, null, `${b.name}. ${E.amounts(got)} joined the pool.`, "you");
+      }
+    }
+    if (changed) this.updateTrainingStall();
+    // the rival raises its lattice at a world you launched at
+    const h = esc.rival.harden;
+    if (h && s.tick >= h.at) {
+      esc.rival.harden = null;
+      const b = this.body(h.body);
+      const lat = b?.owner === "rival" ? b.infra.find((f) => f.kind === "defense_lattice") : undefined;
+      if (lat && lat.level < lat.max_level) {
+        lat.level += 1;
+        lat.condition = "operational";
+      }
+    }
+    this.incidentTurn(esc);
+  }
+
+  private incidentTurn(esc: EscState): void {
+    const s = this.s;
+    for (const inc of [...esc.incidents]) {
+      const b = this.body(inc.body);
+      if (!b || b.intel !== "owned" || b.destroyed) {
+        esc.incidents = esc.incidents.filter((i) => i !== inc);
+        continue;
+      }
+      const answer = this.overseerAnswer(inc);
+      if (answer && s.tick >= inc.opened + E.ESC.incident.overseerDelay) this.resolveIncident(inc, answer, "maintenance_overseer");
+      else if (s.tick >= inc.deadline) this.resolveIncident(inc, "continue", null, true);
+    }
+    if (esc.incidents.length || s.tick < esc.quiet_until || s.tick % E.ESC.incident.every !== 0) return;
+    const pool: Array<{ b: MBody; f: MInfra; points: number; cause: E.IncidentCause }> = [];
+    let total = 0;
+    for (const b of s.bodies) {
+      if (b.intel !== "owned" || b.destroyed) continue;
+      for (const f of b.infra) {
+        const rule = E.INCIDENT_FAMILY[f.kind];
+        if (!rule || f.level === 0 || f.outage_until != null) continue;
+        const r = E.familyRisk({
+          degraded: f.condition !== "operational",
+          repairing: f.project?.kind === "repair",
+          damaged: (b.damaged_until ?? 0) > s.tick,
+          overdriven: rule.overdriven && !!b.overdrive,
+        });
+        if (r.points > 0 && r.cause) {
+          pool.push({ b, f, points: r.points, cause: r.cause });
+          total += r.points;
+        }
+      }
+    }
+    if (!total || E.roll(s.seed, s.tick, 1) >= Math.min(100, total)) return;
+    let pick = (E.roll(s.seed, s.tick, 2) * total) / 100;
+    const hit = pool.find((c) => (pick -= c.points) < 0) ?? pool[pool.length - 1]!;
+    this.openIncident(hit.b, hit.f, hit.cause);
+  }
+
+  private openIncident(b: MBody, f: MInfra, cause: E.IncidentCause, left: number = E.ESC.incident.window): MIncident {
+    const s = this.s;
+    const esc = this.esc()!;
+    const rule = E.INCIDENT_FAMILY[f.kind] ?? { kind: "cascade_outage" as const, title: "Cascade outage", overdriven: false };
+    const id = esc.next_incident++;
+    const inc: MIncident = {
+      id,
+      kind: rule.kind,
+      body: b.id,
+      infra: f.kind,
+      title: rule.title,
+      text: E.CAUSE_TEXT[cause],
+      opened: s.tick,
+      deadline: s.tick + left,
+      cascade: E.roll(s.seed, s.tick, 3 + id) < 34,
+    };
+    esc.incidents.push(inc);
+    esc.quiet_until = s.tick + E.ESC.incident.cooldown;
+    this.emit("incident_opened", "warn", b.id, f.kind, `${b.name}. ${rule.title}. ${inc.text}`, "you");
+    return inc;
+  }
+
+  /** What a running Maintenance Overseer will do about an incident on a connected world: shut down when it can pay, else carry on. */
+  private overseerAnswer(inc: MIncident): "shutdown" | "continue" | null {
+    if (this.agentStrength("maintenance_overseer") <= 0) return null;
+    const b = this.body(inc.body);
+    if (!b || !b.connected) return null;
+    return shortfall(this.purse(b), E.ESC.incident.shutdownCost) === null ? "shutdown" : "continue";
+  }
+
+  private resolveIncident(inc: MIncident, response: "shutdown" | "continue", agent: AgentKind | null, defaulted = false): void {
+    const esc = this.esc()!;
+    esc.incidents = esc.incidents.filter((i) => i !== inc);
+    const b = this.body(inc.body);
+    const f = b?.infra.find((x) => x.kind === inc.infra);
+    if (!b || !f) return;
+    let text: string;
+    if (response === "shutdown") {
+      this.pay(E.ESC.incident.shutdownCost, b);
+      f.wear = 0;
+      this.outage(f, E.ESC.incident.shutdownTicks);
+      text = `${b.name}. Controlled shutdown. The installation returns to service in ${E.ESC.incident.shutdownTicks} ticks with its wear cleared.`;
+    } else if (inc.cascade) {
+      this.outage(f, E.ESC.incident.cascadeTicks);
+      text = `${b.name}. The installation will return to service in ${E.ESC.incident.cascadeTicks} ticks.`;
+    } else {
+      text = `${b.name}. The crew kept the installation running.`;
+    }
+    if (agent) this.emit("agent_acted", "info", b.id, f.kind, `${M.agentRule(agent).name} answered the ${inc.title.toLowerCase()} at ${b.name}.`, null, null, agent);
+    const tone: EventTone = response === "continue" && inc.cascade ? "bad" : "info";
+    this.emit(defaulted ? "incident_defaulted" : "incident_resolved", tone, b.id, f.kind, text, "you", null, agent);
+    this.updateTrainingStall();
+  }
+
+  private outage(f: MInfra, ticks: number): void {
+    f.project = null;
+    f.condition = "offline";
+    f.outage_until = this.s.tick + ticks;
+  }
+
+  private incidentsView(): Incident[] {
+    const esc = this.s.esc;
+    if (!esc) return [];
+    const cost = E.ESC.incident.shutdownCost;
+    return esc.incidents.map((inc) => {
+      const b = this.body(inc.body);
+      const short = b ? shortfall(this.purse(b), cost) : null;
+      const answer = this.overseerAnswer(inc);
+      const wait = Math.max(0, inc.opened + E.ESC.incident.overseerDelay - this.s.tick);
+      return {
+        id: inc.id,
+        kind: inc.kind,
+        body: inc.body,
+        infra: inc.infra,
+        title: inc.title,
+        text: inc.text,
+        remaining_ticks: Math.max(0, inc.deadline - this.s.tick),
+        responses: [
+          { ...E.RESPONSES.shutdown, cost: { ...cost }, enabled: short === null, reason: short },
+          { ...E.RESPONSES.continue, cost: zero(), enabled: true, reason: null },
+        ],
+        default_response: E.RESPONSES.continue.id,
+        // mock wording: the engine's agent_note was not seen in a frame
+        agent_note: answer
+          ? `The Maintenance Overseer will ${answer === "shutdown" ? "order a controlled shutdown" : "keep it running"} in ${wait} ${wait === 1 ? "tick" : "ticks"}.`
+          : null,
+      };
+    });
+  }
+
+  /** The scripted rival's strategic arsenal: standard and aggressor only, once it reaches Strategic. It launches only what gets through today. */
+  private rivalStrikes(): void {
+    const s = this.s;
+    const w = this.war();
+    const esc = this.esc();
+    if (!this.full || !w || !esc || w.personality === "easy" || (s.sk?.rival.tier ?? 0) < E.ESC.ordnanceTier) return;
+    const cap = this.capitalOf("rival");
+    if (!cap) return;
+    const r = esc.rival;
+    if (r.warheads < E.ESC.rival.capacity && ++r.building >= E.ESC.rival.warheadTicks) {
+      r.building = 0;
+      r.warheads += 1;
+    }
+    if (s.tick < r.next_launch) return;
+    const site = s.training?.kind === "ascension" && s.training.site != null ? this.body(s.training.site) : undefined;
+    const target = site && site.owner === "you" ? site : this.capitalOf("you");
+    if (!target || s.transits.some((t) => t.kind === "strike" && t.owner === "rival" && t.destination === target.id)) return;
+    const need = this.interceptionAt(target) + E.ESC.threshold.cripple;
+    if (r.warheads < need) return;
+    r.warheads -= need;
+    r.next_launch = s.tick + E.ESC.rival.launchCooldown;
+    this.rivalSalvo(cap, target, need, "cripple", E.flightTicks(this.fleetTicks(cap, target)));
+  }
+
+  private rivalSalvo(origin: MBody, target: MBody, n: number, y: StrikeYield, ticks: number, elapsed = 0, announce = true): MTransit {
+    const t = this.launch("strike", origin.id, target.id, ticks, "rival", null, { yield: y, warheads: n });
+    t.depart_tick -= elapsed;
+    t.arrive_tick -= elapsed;
+    // launches are public: no sighting needed
+    t.announced = true;
+    t.sighted = true;
+    if (announce) {
+      this.emit("rival_strike_launched", target.owner === "you" ? "bad" : "warn", target.id, null, `${target.name}. ${n} ${n === 1 ? "warhead" : "warheads"} launched with ${y} yield. Arrival at tick ${t.arrive_tick}.`, "rival", t.id);
+    }
+    return t;
+  }
+
+  // ---------------------------------------------------------------- effects
+
+  /** Pay a cost (or, with k = -1, refund it): from a cut-off world's own stock when the order is placed there, from the pool otherwise. */
+  private pay(cost: Resources, b?: MBody, k = 1): void {
+    const purse = this.cutOff(b) ? (b!.local ??= zero()) : this.s.stockpiles;
+    purse.common -= cost.common * k;
+    purse.volatiles -= cost.volatiles * k;
+    purse.rare -= cost.rare * k;
+  }
+
+  /** What an order at `b` can draw on: its local stock while it is a world of yours cut off from the network, the pool otherwise. */
+  private purse(b?: MBody): Resources {
+    return this.cutOff(b) ? (b!.local ?? zero()) : this.s.stockpiles;
+  }
+
+  private cutOff(b?: MBody): boolean {
+    return !!b && !!this.s.sk && b.intel === "owned" && !b.connected && !b.destroyed;
+  }
+
+  private launch(
+    kind: ExpeditionKind | "fleet" | "strike",
+    origin: number,
+    destination: number,
+    ticks: number,
+    owner: Owner,
+    forces: Forces | null = null,
+    strike: Transit["strike"] = null,
+  ): MTransit {
     const t: MTransit = {
       id: this.s.next_transit++,
       kind,
@@ -2882,6 +3681,7 @@ export class MockSim implements SimClient {
       depart_tick: this.s.tick,
       arrive_tick: this.s.tick + ticks,
       forces,
+      strike,
     };
     this.s.transits.push(t);
     return t;
@@ -2894,9 +3694,18 @@ export class MockSim implements SimClient {
     return `${name} on ${b.name} is operational.`;
   }
 
-  private emit(kind: EventKind, tone: EventTone, body: number | null, infraKind: InfraKind | null, text: string, actor: Owner | null = null, transit: number | null = null): void {
+  private emit(
+    kind: EventKind,
+    tone: EventTone,
+    body: number | null,
+    infraKind: InfraKind | null,
+    text: string,
+    actor: Owner | null = null,
+    transit: number | null = null,
+    agent: AgentKind | null = null,
+  ): void {
     const s = this.s;
-    s.events.push({ index: s.next_event++, tick: s.tick, kind, tone, body, infra: infraKind, actor, text, transit });
+    s.events.push({ index: s.next_event++, tick: s.tick, kind, tone, body, infra: infraKind, actor, text, transit, agent });
     if (s.events.length > MAX_EVENTS) s.events.splice(0, s.events.length - MAX_EVENTS);
   }
 }

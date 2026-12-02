@@ -18,6 +18,9 @@ export interface Palette {
   success: string;
   alert: string;
   empire: string;
+  strike: string;
+  strikeGlow: string;
+  dead: string;
   starCore: string;
   starGlow: string;
   starWarm: string;
@@ -56,6 +59,9 @@ const FALLBACK: Palette = {
   success: "#7acb9b",
   alert: "#ef675c",
   empire: "#e8d7a8",
+  strike: "#ffe2d4",
+  strikeGlow: "#ff9678",
+  dead: "#6d675e",
   starCore: "#fff4d6",
   starGlow: "#ffcf7a",
   starWarm: "#ffe4be",
@@ -94,6 +100,9 @@ const VARS: Record<keyof Palette, string> = {
   success: "--success",
   alert: "--alert",
   empire: "--empire",
+  strike: "--strike",
+  strikeGlow: "--strike-glow-hex",
+  dead: "--dead",
   starCore: "--star-core",
   starGlow: "--star-glow",
   starWarm: "--star-warm",

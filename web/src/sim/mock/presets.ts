@@ -3,7 +3,7 @@
  * viewed and screenshotted without playing for minutes. Reached with
  * `?state=<name>` or from the dev panel (backtick key).
  */
-import type { Forces, MatchMode } from "../contract";
+import type { Forces, MatchMode, StrikeYield } from "../contract";
 import type { MockSim, MockState } from "./mock";
 import { SK } from "./skirmish";
 
@@ -13,7 +13,7 @@ export interface PresetInfo {
   note: string;
   mode: MatchMode;
   /** The dev panel's heading. */
-  group: "opening" | "skirmish" | "mind" | "war" | "full";
+  group: "opening" | "skirmish" | "mind" | "war" | "full" | "escalation" | "friction";
 }
 
 const OPENING_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
@@ -92,16 +92,44 @@ const FULL_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
   { name: "full-lost", label: "Lost: ascension", note: "Result card" },
 ];
 
+const ESCALATION_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
+  { name: "esc-arsenal", label: "Arsenal", note: "Arsenal at home: two warheads racked, a third being built" },
+  { name: "esc-compose", label: "Strike: lands", note: "Strike composer: a cripple salvo that gets through current defences" },
+  { name: "esc-compose-stopped", label: "Strike: stopped", note: "Strike composer: too few warheads for a fortified colony's interception" },
+  { name: "esc-compose-stale", label: "Strike: stale", note: "Strike composer against an old survey" },
+  { name: "esc-compose-destroy", label: "Strike: destroy", note: "Strike composer with the destroy yield: permanent, held longest" },
+  { name: "esc-salvo-out", label: "Your salvo", note: "Your salvo in flight at a rival colony" },
+  { name: "esc-salvo-in", label: "Incoming: answerable", note: "A rival salvo at your capital; a lattice upgrade and warships finish in time" },
+  { name: "esc-salvo-in-late", label: "Incoming: too late", note: "A rival salvo seconds from your colony; nothing finishes in time" },
+  { name: "esc-intercepted", label: "Stopped", note: "A rival salvo stopped by your defences: the small beat" },
+  { name: "esc-crippled", label: "Crippled", note: "A rival salvo cripples your colony: the beat, then the wrecked world" },
+  { name: "esc-destroyed", label: "Destroyed: beat", note: "Your destroy salvo lands on a rival colony: the beat" },
+  { name: "esc-dead", label: "Dead world", note: "A world destroyed long ago, dead on the map and selected" },
+];
+
+const FRICTION_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
+  { name: "fr-cutoff", label: "Cut off", note: "Your colony cut off: local stock, local work, the reconnect note" },
+  { name: "fr-overdrive", label: "Overdrive on", note: "Home in overdrive while a run trains: the gauge runs hot" },
+  { name: "fr-incident", label: "Incident: open", note: "An incident waiting for your answer" },
+  { name: "fr-incident-agent", label: "Incident: Overseer", note: "An incident the Maintenance Overseer is about to answer" },
+  { name: "fr-outage", label: "Cascade outage", note: "Continuing went wrong: a datacenter out for 36 ticks" },
+  { name: "fr-combined", label: "Siege + incident + salvo", note: "A siege, an open incident and your salvo in flight at once" },
+];
+
 export const PRESETS: readonly PresetInfo[] = [
   ...OPENING_PRESETS.map((p) => ({ ...p, mode: "opening" as const, group: "opening" as const })),
   ...SKIRMISH_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "skirmish" as const })),
   ...MIND_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "mind" as const })),
   ...WAR_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "war" as const })),
   ...FULL_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "full" as const })),
+  ...ESCALATION_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "escalation" as const })),
+  ...FRICTION_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "friction" as const })),
 ];
 
 export interface PresetResult {
   select: number | null;
+  /** Start paused: the state would otherwise be gone within a second (an agent about to answer). */
+  pause?: boolean;
   /** Show the end card immediately rather than playing the beat. */
   showEndCard?: boolean;
   /** Play the rival-run announcement on arrival. */
@@ -110,6 +138,10 @@ export interface PresetResult {
   mind?: "agents" | "research";
   /** Open the fleet composer with this order. */
   composer?: { origin?: number; target?: number; forces?: Forces };
+  /** Open the strike composer at this target. */
+  strike?: { origin?: number; target?: number; yield?: StrikeYield };
+  /** Ticks to play once adopted, so what they bring (a salvo landing) arrives as it would live. */
+  after?: number;
   /** Show the start screen in this mode instead of play. */
   start?: MatchMode;
   /** The player's capital relocation under way (the game remembers it from the order). */
@@ -123,6 +155,7 @@ export function applyPreset(sim: MockSim, name: string, seed = PRESET_SEED): Pre
   if (name.startsWith("mind-")) return applyMind(sim, name, seed);
   if (name.startsWith("war-")) return applyWar(sim, name, seed);
   if (name.startsWith("full-")) return applyFull(sim, name, seed);
+  if (name.startsWith("esc-") || name.startsWith("fr-")) return applyEscalation(sim, name, seed);
   sim.newGame(seed);
   const st = () => sim.debugState;
   const home = st().bodies.find((b) => b.is_home)!;
@@ -670,6 +703,166 @@ function applyFull(sim: MockSim, name: string, seed: number): PresetResult {
       sim.debugOutcome("rival", "model");
       return { select: site.id, showEndCard: true };
     }
+    default:
+      return { select: null };
+  }
+}
+
+// --------------------------------------------------------- escalation, friction
+
+type EscalationPreset = (typeof ESCALATION_PRESETS)[number]["name"] | (typeof FRICTION_PRESETS)[number]["name"];
+
+/**
+ * The late full match gone strategic: Strategic Ordnance done, a level-two
+ * arsenal at home, warships at home and the colony, every rival world
+ * surveyed and seen, the standard rival held still, and no incident or
+ * rival launch of its own accord.
+ */
+function escgame(sim: MockSim) {
+  const m = lategame(sim);
+  const st = m.st;
+  sim.debugPersonality("standard");
+  sim.debugTrack("strategic_ordnance", 2);
+  sim.debugLevel(m.home.id, "shipyard_ring", 1);
+  sim.debugLevel(m.home.id, "military_works", 1);
+  sim.debugForces(m.home.id, { ships: 2, troops: 4 });
+  sim.debugForces(m.colony.id, { ships: 4, troops: 2 });
+  sim.debugArsenal(m.home.id, 2, 0);
+  m.theirs.intel = "surveyed";
+  for (const b of st().bodies) {
+    if (b.owner !== "rival") continue;
+    b.intel = "surveyed";
+    sim.debugSee(b.id);
+  }
+  sim.debugQuietRival(1200);
+  sim.debugCalm(1200);
+  sim.grant({ common: 2000, volatiles: 1200, rare: 1600 });
+  sim.step(1);
+  const frame = () => sim.frame(st().next_event);
+  const view = (id: number) => frame().bodies.find((b) => b.id === id)!;
+  // a rival colony your sensors cover, and one they do not
+  const colonies = st().bodies.filter((b) => b.owner === "rival" && !b.rival_home);
+  const near = colonies.find((b) => view(b.id).in_sensor_range) ?? colonies[0]!;
+  const far = colonies.find((b) => !view(b.id).in_sensor_range && b.id !== near.id) ?? m.theirs;
+  return { ...m, near, far, view };
+}
+
+function applyEscalation(sim: MockSim, name: string, seed: number): PresetResult {
+  sim.newGame(seed, "full");
+  const preset = name as EscalationPreset;
+  const m = escgame(sim);
+  const flight = (from: number, to: number) => {
+    const opt = m.view(to).strike?.cripple;
+    return opt && opt.origin === from ? opt.ticks : 160;
+  };
+  switch (preset) {
+    case "esc-arsenal":
+      sim.debugArsenal(m.home.id, 1, 2, 60);
+      sim.step(1);
+      return { select: m.home.id };
+    case "esc-compose":
+      // lattice 1 and two warships: two stop; three get one through
+      sim.debugLevel(m.near.id, "defense_lattice", 1);
+      sim.debugForces(m.near.id, { ships: 2, troops: 2 });
+      sim.debugSee(m.near.id);
+      sim.debugArsenal(m.home.id, 2, 6);
+      sim.step(1);
+      return { select: m.near.id, strike: { origin: m.home.id, target: m.near.id, yield: "cripple" } };
+    case "esc-compose-stopped":
+      // a fortified colony stops four (lattice 2, ground defences, two warships); the arsenal holds three
+      sim.debugLevel(m.near.id, "defense_lattice", 2);
+      sim.debugLevel(m.near.id, "ground_defense_site", 1);
+      sim.debugForces(m.near.id, { ships: 2, troops: 3 });
+      sim.debugSee(m.near.id);
+      sim.debugArsenal(m.home.id, 2, 3);
+      sim.step(1);
+      return { select: m.near.id, strike: { origin: m.home.id, target: m.near.id, yield: "cripple" } };
+    case "esc-compose-stale":
+      sim.debugSeen(m.far.id, { ships: 2, troops: 2, lattice: 0, fixed: 26, intercept: 1 }, 420);
+      sim.debugArsenal(m.home.id, 2, 4);
+      sim.step(1);
+      return { select: m.far.id, strike: { origin: m.home.id, target: m.far.id, yield: "cripple" } };
+    case "esc-compose-destroy":
+      sim.debugForces(m.near.id, { ships: 2, troops: 2 });
+      sim.debugSee(m.near.id);
+      sim.debugArsenal(m.home.id, 2, 6);
+      sim.step(1);
+      return { select: m.near.id, strike: { origin: m.home.id, target: m.near.id, yield: "destroy" } };
+    case "esc-salvo-out":
+      sim.debugArsenal(m.home.id, 2, 2);
+      sim.debugSalvo("you", m.home.id, m.near.id, 3, "cripple", flight(m.home.id, m.near.id), 40);
+      sim.step(1);
+      return { select: null };
+    case "esc-salvo-in":
+      // the capital stops one; a lattice upgrade (16 ticks) and the colony's warships are in time
+      sim.debugLevel(m.home.id, "defense_lattice", 1);
+      sim.debugForces(m.home.id, { ships: 0, troops: 4 });
+      sim.debugSalvo("rival", m.theirs.id, m.home.id, 3, "cripple", 190, 40);
+      sim.step(1);
+      return { select: null };
+    case "esc-salvo-in-late":
+      sim.debugForces(m.colony.id, { ships: 0, troops: 2 });
+      sim.debugSalvo("rival", m.theirs.id, m.colony.id, 2, "cripple", 150, 142);
+      sim.step(1);
+      return { select: null };
+    case "esc-intercepted":
+      // two stop: the lattice and the two warships stationed at home
+      sim.debugLevel(m.home.id, "defense_lattice", 1);
+      sim.debugForces(m.home.id, { ships: 2, troops: 4 });
+      sim.debugSalvo("rival", m.theirs.id, m.home.id, 2, "cripple", 150, 147);
+      sim.step(1);
+      return { select: null, after: 3 };
+    case "esc-crippled":
+      sim.debugForces(m.colony.id, { ships: 1, troops: 2 });
+      sim.debugSalvo("rival", m.theirs.id, m.colony.id, 2, "cripple", 150, 147);
+      sim.step(1);
+      return { select: m.colony.id, after: 3 };
+    case "esc-destroyed":
+      sim.debugForces(m.near.id, { ships: 0, troops: 2 });
+      sim.debugSalvo("you", m.home.id, m.near.id, 4, "destroy", 150, 147);
+      sim.step(1);
+      return { select: m.near.id, after: 3 };
+    case "esc-dead":
+      sim.debugDestroy(m.near.id, "you");
+      sim.step(240);
+      return { select: m.near.id };
+    case "fr-cutoff": {
+      // a raid has cut the colony's relay: it banks its own ice and builds its defences from that stock
+      sim.debugIsolate(m.colony.id, { common: 230, volatiles: 60, rare: 110 }, 140);
+      sim.step(1);
+      sim.command({ type: "upgrade", body: m.colony.id, infra: "ground_defense_site" });
+      sim.step(4);
+      return { select: m.colony.id };
+    }
+    case "fr-overdrive":
+      sim.command({ type: "start_training" });
+      sim.debugOverdrive(m.home.id, true);
+      sim.debugOverdrive(m.forge.id, true);
+      sim.step(30);
+      return { select: m.home.id };
+    case "fr-incident":
+      sim.command({ type: "retire_agent", agent: "maintenance_overseer" });
+      sim.debugOverdrive(m.forge.id, true);
+      sim.debugIncident(m.forge.id, "energy_producer", "overdrive", 24, 6);
+      sim.step(1);
+      return { select: null };
+    case "fr-incident-agent":
+      sim.debugIncident(m.home.id, "datacenter", "wear", 24, 1);
+      sim.step(1);
+      return { select: null, pause: true };
+    case "fr-outage":
+      sim.command({ type: "retire_agent", agent: "maintenance_overseer" });
+      sim.debugIncident(m.colony.id, "datacenter", "wear", 1, 23, true);
+      sim.step(3);
+      return { select: m.colony.id };
+    case "fr-combined":
+      sim.command({ type: "retire_agent", agent: "maintenance_overseer" });
+      sim.debugContest(m.colony.id, "rival", "hold", { ships: 2, troops: 3 }, 70);
+      sim.debugIncident(m.forge.id, "mining_site", "wear", 20, 4);
+      sim.debugArsenal(m.home.id, 2, 2);
+      sim.debugSalvo("you", m.home.id, m.near.id, 3, "cripple", flight(m.home.id, m.near.id), 60);
+      sim.step(1);
+      return { select: m.colony.id };
     default:
       return { select: null };
   }

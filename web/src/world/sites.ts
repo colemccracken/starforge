@@ -80,6 +80,8 @@ export const KIND_INDEX: Readonly<Record<InfraKind, number>> = {
   sensor_array: 10,
   compute_platform: 11,
   harvest_platform: 12,
+  /** Not drawn: the arsenal is read in the world panel, not on the globe. */
+  strategic_arsenal: 13,
 };
 
 export interface GroundSite {

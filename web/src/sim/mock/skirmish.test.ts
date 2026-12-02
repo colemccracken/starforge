@@ -8,6 +8,7 @@ import type { Body, EventKind, ExpeditionOption, Frame } from "../contract";
 import { normalizeFrame } from "../normalize";
 import { MockSim } from "./mock";
 import { PRESETS, PRESET_SEED, applyPreset } from "./presets";
+import { forecastOf } from "../../lib/war";
 
 const OWNERS = new Set([null, "you", "rival"]);
 const SITES = new Set(["dormant_array", "deep_vein", "tidal_furnace"]);
@@ -80,6 +81,22 @@ const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "rival_collapse_started",
   "rival_collapse_averted",
   "rival_fleet_sighted",
+  "warhead_built",
+  "strike_launched",
+  "rival_strike_launched",
+  "strike_intercepted",
+  "strike_landed",
+  "strike_disarmed",
+  "world_crippled",
+  "world_destroyed",
+  "overdrive_on",
+  "overdrive_off",
+  "incident_opened",
+  "incident_resolved",
+  "incident_defaulted",
+  "world_disconnected",
+  "world_reconnected",
+  "local_stock_delivered",
 ]);
 
 const BODY_KEYS: ReadonlyArray<keyof Body> = [
@@ -111,6 +128,14 @@ const BODY_KEYS: ReadonlyArray<keyof Body> = [
   "contest",
   "relocate",
   "pacifying_ticks",
+  "destroyed",
+  "arsenal",
+  "strike",
+  "interception",
+  "disconnected",
+  "local_stock",
+  "overdrive",
+  "feeds_rival_compute",
 ];
 
 function checkOption(o: ExpeditionOption | null, where: string): void {
@@ -225,6 +250,17 @@ function checkFrame(f: Frame, label: string): void {
       expect(b.contest.attacker, `${where}: the attacker is not the holder`).not.toBe(b.owner);
     }
     if (b.pacifying_ticks !== null) expect(b.pacifying_ticks).toBeGreaterThan(0);
+    // escalation and friction: strikes exist only in a full match; local stock only on your worlds cut off
+    expect(b.arsenal, `${where}: no arsenal in a skirmish`).toBeNull();
+    expect(b.strike, `${where}: no strikes in a skirmish`).toBeNull();
+    if (b.local_stock) expect(b.owner === "you" && b.disconnected, `${where}: local stock only on your cut-off worlds`).toBe(true);
+    if (b.overdrive) expect(b.owner, `${where}: overdrive only on your worlds`).toBe("you");
+    if (b.interception !== null) expect(b.interception).toBeGreaterThanOrEqual(0);
+  }
+  for (const i of f.incidents) {
+    expect(f.bodies.find((b) => b.id === i.body)?.owner, `${label}: incidents on your worlds`).toBe("you");
+    expect(i.responses.some((r) => r.id === i.default_response), `${label}: the default is offered`).toBe(true);
+    expect(i.remaining_ticks).toBeGreaterThanOrEqual(0);
   }
 
   for (const t of f.transits) {
@@ -373,7 +409,7 @@ describe("skirmish presets", () => {
           const pv = sim.preview({ type: "send_fleet", origin: c.origin!, target: c.target!, ships: c.forces!.ships, troops: c.forces!.troops });
           expect(pv.ok).toBe(true);
           if (!pv.ok) break;
-          const fc = pv.preview.forecast!;
+          const fc = forecastOf(pv.preview.forecast)!;
           if (p.name === "war-compose-win") expect(fc.result).toBe("occupation");
           if (p.name === "war-compose-lose") expect(fc.result).toBe("repelled_in_orbit");
           if (p.name === "war-compose-stale") expect(fc.stale).toBe(true);

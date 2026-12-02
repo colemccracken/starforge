@@ -5,6 +5,7 @@ import { Advisor } from "./Advisor";
 import { Announcement } from "./Announcement";
 import { Composer } from "./Composer";
 import { EventLog } from "./EventLog";
+import { IncidentCard } from "./Friction";
 import { Glyph } from "./Glyph";
 import { Guidance } from "./Guidance";
 import { MindDrawer } from "./Mind";
@@ -44,6 +45,7 @@ export function Hud({ game }: { game: Game }) {
           <Composer game={game} />
           <Announcement game={game} />
           <Toast game={game} />
+          <IncidentCard game={game} />
         </div>
         <div class="map-controls" role="group" aria-label="Map controls">
           <button class="icon-btn" onClick={() => mapControls.zoomIn()} aria-label="Zoom in" data-tip="Zoom in (+)">

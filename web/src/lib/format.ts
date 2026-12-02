@@ -115,6 +115,7 @@ export const INFRA_NAME: Record<InfraKind, string> = {
   sensor_array: "Sensor array",
   compute_platform: "Compute platform",
   harvest_platform: "Harvest platform",
+  strategic_arsenal: "Strategic arsenal",
 };
 
 export const INTEL_NAME: Record<Intel, string> = {

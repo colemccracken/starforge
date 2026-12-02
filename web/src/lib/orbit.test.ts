@@ -44,6 +44,14 @@ function body(id: number, o: Partial<Orbit>): Body {
     contest: null,
     relocate: null,
     pacifying_ticks: null,
+    destroyed: false,
+    arsenal: null,
+    strike: null,
+    interception: null,
+    disconnected: false,
+    local_stock: null,
+    overdrive: null,
+    feeds_rival_compute: null,
   };
 }
 

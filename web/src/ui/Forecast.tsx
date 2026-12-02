@@ -42,10 +42,25 @@ export function ForecastView({
                 <>
                   <span class="num">{fmtDuration(hold)}</span> to capture
                 </>
-              ) : purpose === "relief" && forecast.result === "occupation" ? (
+              ) : forecast.result === "relieved" || (purpose === "relief" && forecast.result === "occupation") ? (
                 "The siege ends"
+              ) : forecast.result === "blockade_broken" ? (
+                "Their troops stay ashore"
               ) : (
                 "None"
+              )}
+            </span>
+          </li>
+        ) : forecast.cut_ticks !== null ? (
+          <li class={`stage stage--hold${forecast.result === "repelled_in_orbit" ? " stage--off" : ""}`}>
+            <span class="stage__name">Cut</span>
+            <span class="stage__nums">
+              {forecast.result === "repelled_in_orbit" ? (
+                "None"
+              ) : (
+                <>
+                  Relay down for <span class="num">{fmtDuration(forecast.cut_ticks)}</span>
+                </>
               )}
             </span>
           </li>

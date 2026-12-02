@@ -87,11 +87,19 @@ export function foldedLine(entry: LogEntry, line?: string): string | null {
 }
 
 /**
- * The agent an event belongs to: agent_* events start with the agent's name
- * in the sim's sentence ("Maintenance Overseer ordered repairs ..."). The
+ * The agent an event belongs to. The sim names it (`event.agent`); older
+ * engines did not, and their agent_* sentences start with the agent's name
+ * ("Maintenance Overseer ordered repairs ..."), which is read instead. The
  * rest of the sentence is the act, in the sim's words.
  */
 export function agentOf(e: GameEvent, agents: readonly Pick<Agent, "kind" | "name">[]): { agent: Pick<Agent, "kind" | "name">; act: string } | null {
+  if (e.agent) {
+    const a = agents.find((x) => x.kind === e.agent);
+    if (a) {
+      const rest = e.text.startsWith(a.name) ? e.text.slice(a.name.length).trim() : e.text;
+      return { agent: a, act: rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : e.text };
+    }
+  }
   if (!e.kind.startsWith("agent_")) return null;
   for (const a of agents) {
     if (e.text.startsWith(a.name)) {

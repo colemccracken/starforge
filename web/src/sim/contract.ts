@@ -76,8 +76,11 @@ export interface CommandPreview {
   cost: Resources;
   /** Travel or build time in ticks, when the command has one. */
   ticks: number | null;
-  /** send_fleet, raid and assault against a held world only. */
-  forecast: BattleForecast | null;
+  /**
+   * send_fleet, raid and assault against a held world only. launch_strike
+   * uses the StrikeForecast shape instead of BattleForecast.
+   */
+  forecast: BattleForecast | StrikeForecast | null;
   /**
    * Engine addition (optional): plain text about a direct fleet order, such as
    * a withdrawal from a blockade or a flyby of a neutral world.
@@ -97,10 +100,19 @@ export interface BattleForecast {
    * Where it ends: "repelled_in_orbit", "blockade" (orbit won, no landing or
    * landing not attempted), "repelled_on_surface", or "occupation" (landing
    * won; the hold begins).
+   *
+   * Two more values so the UI need not infer them (replaces behaviour: a raid
+   * that lands no longer reports "blockade", and a relief that succeeds no
+   * longer reports "occupation"):
+   *  - "relay_cut": a raid lands and cuts the relay for the time in `cut_ticks`.
+   *  - "relieved": a relief fleet wins back the world (orbit, and the surface if occupied).
+   *  - "blockade_broken": a relief fleet wins back orbit but occupiers remain ashore.
    */
-  result: "repelled_in_orbit" | "blockade" | "repelled_on_surface" | "occupation";
+  result: "repelled_in_orbit" | "blockade" | "repelled_on_surface" | "occupation" | "relay_cut" | "relieved" | "blockade_broken";
   /** Occupation only: ticks the attacker must hold before the world changes hands. */
   hold_ticks: number | null;
+  /** Raids only: how long the relay stays cut if the raid lands. */
+  cut_ticks: number | null;
   /** One line in plain language, with the numbers. */
   summary: string;
   /** True when the defender's numbers are from an old survey and may be stale. */
@@ -154,7 +166,23 @@ export type Command =
    */
   | { type: "send_fleet"; origin: number; target: number; ships: number; troops: number }
   /** Make another of the player's worlds the capital (the seat of the sovereign nexus). Takes time. */
-  | { type: "relocate_capital"; body: number };
+  | { type: "relocate_capital"; body: number }
+  /** Begin building one strategic warhead at a world with a strategic arsenal. Long lead time, high cost. */
+  | { type: "build_warhead"; body: number }
+  /** Abandon the warhead under construction there. Nothing is refunded. */
+  | { type: "cancel_warhead"; body: number }
+  /**
+   * Launch `warheads` from an arsenal at a surveyed or owned-by-rival world.
+   * "cripple" wrecks what is built there; "destroy" kills the world for good
+   * and needs the top level of strategic ordnance research.
+   */
+  | { type: "launch_strike"; origin: number; target: number; warheads: number; yield: StrikeYield }
+  /** Push a world's energy producers and datacenters past their rating: more output now, faster wear and incident risk. */
+  | { type: "set_overdrive"; body: number; on: boolean }
+  /** Answer an open incident with one of its offered responses. */
+  | { type: "respond_incident"; incident: number; response: string };
+
+export type StrikeYield = "cripple" | "destroy";
 
 /**
  * `assault { target }` remains as a shorthand: the sim assembles the strongest
@@ -232,6 +260,8 @@ export interface Frame {
   collapse: Collapse | null;
   /** Requirements for every model step still ahead, in order, ending at the winning tier. */
   path: TierStep[];
+  /** Open incidents on the player's worlds, oldest first. */
+  incidents: Incident[];
 }
 
 export interface Collapse {
@@ -312,6 +342,8 @@ export interface RivalTraining {
   progress_ticks: number | null;
   required_ticks: number | null;
   stalled: boolean | null;
+  /** Why a public run is not progressing, in the sim's words; null while it progresses. */
+  interruption: string | null;
 }
 
 export interface Resources {
@@ -377,6 +409,8 @@ export interface TrainingRun {
   required_throughput: number;
   /** True while throughput has fallen below the requirement; progress is frozen. */
   stalled: boolean;
+  /** Why the run is not progressing, in the sim's words; null while it progresses. */
+  interruption: string | null;
 }
 
 export interface TrainingOption {
@@ -426,6 +460,8 @@ export interface Agent {
   next_effect: string | null;
   /** Whether it can be deployed now. `enabled` is false when already active. */
   deploy: Availability;
+  /** The order it was deployed in, so the UI can say which is shed first (highest first). Null when not deployed. */
+  deploy_order: number | null;
 }
 
 export interface Availability {
@@ -608,6 +644,38 @@ export interface Body {
   relocate: ProjectOption | null;
   /** True while this world is in the pacification period after capture: underproductive and vulnerable. */
   pacifying_ticks: number | null;
+
+  // --- Escalation and friction ---
+
+  /** A dead world: destroyed by a strategic strike. It stays on the map; nothing can be built, claimed or mined there. */
+  destroyed: boolean;
+  /** Owned worlds with a strategic arsenal: its stock and the warhead being built. Null elsewhere. */
+  arsenal: Arsenal | null;
+  /** A rival's world the player could strike: the option for each yield. Null when the player has no arsenal or the world is not a legal target. */
+  strike: StrikeOptions | null;
+  /**
+   * How many warheads this world's defences can stop in one salvo, as far as
+   * the player knows (their own exactly; a rival's from sensors or the last
+   * survey). Null when unknown.
+   */
+  interception: number | null;
+  /**
+   * True while the world is cut off from its owner's network (relay cut or
+   * blockaded). A disconnected world runs on its own: see `local_stock`.
+   */
+  disconnected: boolean;
+  /**
+   * Materials held on a disconnected world. While cut off it banks its own
+   * extraction here and pays for its own queues from here; on reconnection the
+   * remainder joins the pool; on capture it goes to the captor. Null while connected.
+   */
+  local_stock: Resources | null;
+  /** Owned worlds: whether overdrive is on, and what turning it on or off does, in the sim's words and numbers. Null where overdrive does not exist. */
+  overdrive: Overdrive | null;
+  /** Whether a rival world is known to feed the rival's compute pool right now (surveyed or in sensor range); null when unknown or not a rival world. */
+  feeds_rival_compute: boolean | null;
+  /** Engine addition (optional): the player has seen that this rival world has a strategic arsenal. Null when unknown or not a rival world. */
+  known_rival_arsenal?: boolean | null;
 }
 
 export interface UnitOption {
@@ -656,6 +724,8 @@ export interface Site {
   kind: SiteKind;
   /** Tidal furnace only: energy output right now as a percent of nominal (e.g. 50 to 150). Null for other sites. */
   output_pct: number | null;
+  /** Engine addition (optional): the site's effect, in the sim's words (e.g. the mode's own vein multiplier). */
+  description?: string;
 }
 
 export interface Relay {
@@ -681,6 +751,8 @@ export type InfraKind =
   | "military_works"
   | "ground_defense_site"
   | "ascension_complex"
+  /** The surface family that builds and launches warheads. */
+  | "strategic_arsenal"
   // Orbital installations. `shipyard_ring` and `relay_uplink` above are orbital too.
   | "defense_lattice"
   | "sensor_array"
@@ -783,9 +855,10 @@ export interface AssaultOption extends ExpeditionOption {
   forecast: BattleForecast;
 }
 
+/** Strikes in flight are public: every player sees them, with yield and warhead count. */
 export interface Transit {
   id: number;
-  kind: "survey" | "claim" | "pacify" | "raid" | "assault" | "fleet";
+  kind: "survey" | "claim" | "pacify" | "raid" | "assault" | "fleet" | "strike";
   /** Whose expedition this is. Rival transits appear only while inside the player's sensor range. */
   owner: Owner;
   origin: number;
@@ -794,6 +867,103 @@ export interface Transit {
   arrive_tick: number;
   /** The forces aboard a fleet: the player's own exactly; a rival's while inside sensor range. */
   forces: Forces | null;
+  /** A strategic salvo's yield and warhead count. Null for every other kind. */
+  strike: { yield: StrikeYield; warheads: number } | null;
+}
+
+// ---------------------------------------------------------------------------
+// Strategic strikes
+// ---------------------------------------------------------------------------
+
+export interface Arsenal {
+  warheads: number;
+  /** Most the arsenal can hold at its level. */
+  capacity: number;
+  /** The next warhead. `enabled` false with a reason when one is already building or the arsenal is full. */
+  build: ProjectOption;
+  /** Ticks until the warhead under construction is ready; null when none is building. */
+  remaining_ticks: number | null;
+}
+
+export interface StrikeOptions {
+  cripple: StrikeOption;
+  destroy: StrikeOption;
+}
+
+export interface StrikeOption {
+  /** Body the salvo would launch from. */
+  origin: number;
+  /** Flight time in ticks. The launch is announced to every player, with its target and arrival time. */
+  ticks: number;
+  /** Fewest warheads that get through, given what the player knows of the target's interception. */
+  warheads_needed: number;
+  /** Warheads available at `origin`. */
+  warheads_available: number;
+  /** What it would do if it lands, in plain language with numbers. */
+  effect: string;
+  enabled: boolean;
+  reason: string | null;
+  /** True when the interception figure is from an old survey. */
+  stale: boolean;
+}
+
+/** CommandPreview.forecast for launch_strike uses this shape instead of BattleForecast. */
+export interface StrikeForecast {
+  launched: number;
+  intercepted: number;
+  /** Warheads expected to land. Zero means the salvo is stopped. */
+  landing: number;
+  effect: string;
+  stale: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Overdrive and incidents
+// ---------------------------------------------------------------------------
+
+export interface Overdrive {
+  on: boolean;
+  /** What switching would do: e.g. "+25% energy and capacity here. Wear triples; incidents become likely." */
+  effect: string;
+  enabled: boolean;
+  reason: string | null;
+}
+
+export type IncidentKind =
+  | "reactor_fault"
+  | "cooling_failure"
+  | "mine_collapse"
+  | "relay_drift"
+  | "labour_unrest"
+  | "cascade_outage";
+
+export interface Incident {
+  id: number;
+  kind: IncidentKind;
+  body: number;
+  /** The building it concerns, if any. */
+  infra: string | null;
+  title: string;
+  /** What is happening and why it happened here (wear, overdrive, damage), in plain language. */
+  text: string;
+  /** Ticks left to answer before the sim applies `default_response`. */
+  remaining_ticks: number;
+  /** Two or three ways to answer. */
+  responses: IncidentResponse[];
+  /** The id of the response applied if the player does nothing (always the one that costs no materials). */
+  default_response: string;
+  /** Set when an agent will answer for the player, and how: e.g. "The Maintenance Overseer will repair it in 4 s." */
+  agent_note: string | null;
+}
+
+export interface IncidentResponse {
+  id: string;
+  label: string;
+  /** The consequence in plain language with numbers. */
+  effect: string;
+  cost: Resources;
+  enabled: boolean;
+  reason: string | null;
 }
 
 export type EventTone = "info" | "good" | "warn" | "bad";
@@ -868,7 +1038,25 @@ export type EventKind =
   | "collapse_averted"
   | "rival_collapse_started"
   | "rival_collapse_averted"
-  | "rival_fleet_sighted";
+  | "rival_fleet_sighted"
+  // Escalation and friction
+  | "warhead_built"
+  | "strike_launched"
+  | "rival_strike_launched"
+  | "strike_intercepted"
+  | "strike_landed"
+  /** Engine addition: a salvo arrived at a world that is no longer a rival's and did nothing. */
+  | "strike_disarmed"
+  | "world_crippled"
+  | "world_destroyed"
+  | "overdrive_on"
+  | "overdrive_off"
+  | "incident_opened"
+  | "incident_resolved"
+  | "incident_defaulted"
+  | "world_disconnected"
+  | "world_reconnected"
+  | "local_stock_delivered";
 
 export interface GameEvent {
   index: number;
@@ -885,6 +1073,8 @@ export interface GameEvent {
   text: string;
   /** The craft it is about, so the UI can group repeats. */
   transit: number | null;
+  /** The agent that acted, for agent_* events; null otherwise. */
+  agent: string | null;
 }
 
 /** The opening's guided thread. Steps complete in order; `current` is the first incomplete one. */

@@ -7,6 +7,7 @@ import { HoldConfirm } from "./PreviewButton";
 import { ForcesInline, ForecastView } from "./Forecast";
 import { Glyph } from "./Glyph";
 import { Cost, Label } from "./bits";
+import { StrikeComposer } from "./Strike";
 
 const TITLE: Record<Purpose, (o: Body | null, t: Body) => string> = {
   attack: (_o, t) => `Attack ${t.name}`,
@@ -42,6 +43,32 @@ export function Composer({ game }: { game: Game }) {
     if (open) ref.current?.querySelector<HTMLElement>(".composer__focus")?.focus({ preventScroll: true });
   }, [open]);
   if (!c || !f) return null;
+  if (c.kind === "strike") {
+    const target = c.target === null ? null : f.bodies.find((b) => b.id === c.target) ?? null;
+    const title = target ? `${c.yield === "destroy" ? "Destroy" : "Strike"} ${target.name}` : "Plan a strike";
+    return (
+      <div
+        class={`composer composer--strike${c.yield === "destroy" ? " composer--destroy" : ""}${c.picking ? " composer--picking" : ""}`}
+        ref={ref}
+        role="dialog"
+        aria-label={`Strategic strike: ${title}`}
+      >
+        <header class="composer__head">
+          <Glyph name="salvo" size={15} class="composer__mark" />
+          <div class="composer__titles">
+            <Label>Strategic strike</Label>
+            <h3 class="composer__title">{title}</h3>
+          </div>
+          <button class="icon-btn" onClick={() => game.closeComposer()} aria-label="Close strike order" data-tip="Close (Esc)">
+            <Glyph name="close" size={14} />
+          </button>
+        </header>
+        <div class="composer__body">
+          <StrikeComposer game={game} frame={f} c={c} />
+        </div>
+      </div>
+    );
+  }
   const origin = c.origin === null ? null : f.bodies.find((b) => b.id === c.origin) ?? null;
   const target = c.target === null ? null : f.bodies.find((b) => b.id === c.target) ?? null;
   const purpose = purposeOf(f, c.origin, c.target);

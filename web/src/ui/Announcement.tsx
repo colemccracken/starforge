@@ -16,6 +16,13 @@
  *    their costs and times from the frame. It stays until dismissed; the top
  *    bar keeps the countdown either way.
  *
+ *  - The rival launched a strategic strike at one of your worlds: the
+ *    heaviest plate. What is coming, what the world stops now, and each
+ *    answer the frame offers with whether it finishes in time. It stays until
+ *    dismissed or the salvo lands; a calm countdown row stays either way.
+ *  - A salvo arrived: a world destroyed (a real beat, then a dead body for
+ *    the rest of the match), crippled, or the salvo stopped ("2 of 2").
+ *
  * None pauses the game. The plate says what happened and what it means;
  * the advisor line beneath says what can be done about it, so the two never
  * repeat each other.
@@ -24,9 +31,10 @@ import { useEffect } from "preact/hooks";
 import type { Announcement as A, Game } from "../game/game";
 import type { Frame } from "../sim/contract";
 import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
-import { ascensions, interruptionReason, latestAscensionNote, type Ascension } from "../lib/ascension";
+import { ascensions, latestAscensionNote, runInterruption, type Ascension } from "../lib/ascension";
 import { fallenCapital, hasForces, isCapital, manifest, origins, relocations } from "../lib/war";
 import { ForcesInline } from "./Forecast";
+import { SalvoPlate, SalvoTrack } from "./Strike";
 import { Cost } from "./bits";
 import { Glyph } from "./Glyph";
 import { Sigil } from "./Sigil";
@@ -35,27 +43,127 @@ import { Term } from "./bits";
 const STAY_MS = 9000;
 const ASCENSION_STAY_MS = 15000;
 const INCOMING_STAY_MS = 20000;
+const IMPACT_STAY_MS: Record<NonNullable<A["impact"]>["result"], number> = { destroyed: 14000, crippled: 10000, stopped: 7000, disarmed: 7000 };
 
 export function Announcement({ game }: { game: Game }) {
   const a = game.announcement.value;
   const f = game.frame.value;
   useEffect(() => {
     // a collapse stays until dismissed: it is the gravest state, and the top bar keeps its clock
-    if (!a || a.kind === "collapse") return;
+    if (!a || a.kind === "collapse" || a.kind === "salvo") return;
     const id = setTimeout(
       () => {
         if (game.announcement.peek()?.id === a.id) game.dismissAnnouncement();
       },
-      a.kind === "ascension" ? ASCENSION_STAY_MS : a.kind === "incoming" ? INCOMING_STAY_MS : STAY_MS,
+      a.kind === "ascension" ? ASCENSION_STAY_MS : a.kind === "incoming" ? INCOMING_STAY_MS : a.kind === "impact" && a.impact ? IMPACT_STAY_MS[a.impact.result] : STAY_MS,
     );
     return () => clearTimeout(id);
   }, [a?.id]);
   if (!f) return null;
-  if (!a) return <AscensionTrack game={game} f={f} />;
-  if (a.kind === "ascension") return <AscensionPlate game={game} f={f} a={a} />;
-  if (a.kind === "incoming") return <IncomingPlate game={game} f={f} a={a} />;
-  if (a.kind === "collapse") return <CollapsePlate game={game} f={f} a={a} />;
-  return <RunPlate game={game} f={f} a={a} />;
+  const salvo = a?.kind === "salvo" ? a.transit ?? null : null;
+  // salvo countdowns stay on screen under any plate (but never twice for the one on the plate)
+  const track = <SalvoTrack game={game} f={f} except={salvo} />;
+  if (!a)
+    return (
+      <>
+        {track}
+        <AscensionTrack game={game} f={f} />
+      </>
+    );
+  let plate;
+  if (a.kind === "salvo") plate = <SalvoPlate game={game} f={f} transit={a.transit ?? -1} onDismiss={() => game.dismissAnnouncement()} key={a.id} />;
+  else if (a.kind === "impact") plate = <ImpactPlate game={game} f={f} a={a} />;
+  else if (a.kind === "ascension") plate = <AscensionPlate game={game} f={f} a={a} />;
+  else if (a.kind === "incoming") plate = <IncomingPlate game={game} f={f} a={a} />;
+  else if (a.kind === "collapse") plate = <CollapsePlate game={game} f={f} a={a} />;
+  else plate = <RunPlate game={game} f={f} a={a} />;
+  return (
+    <>
+      {plate}
+      {track}
+    </>
+  );
+}
+
+/**
+ * A salvo arrived. A destroyed world is a real beat: the plate is the
+ * heaviest of the impacts and the map marks the moment. A crippled world is
+ * news; a stopped salvo is a small, plain moment ("Stopped: 2 of 2").
+ */
+function ImpactPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
+  const i = a.impact;
+  const body = a.body === undefined ? null : f.bodies.find((b) => b.id === a.body) ?? null;
+  if (!i || !body) return null;
+  const yours = body.owner === "you" || (i.by === "rival" && i.result !== "destroyed");
+  const mine = i.by === "you";
+  const counts = i.stopped !== null && i.of !== null ? `${i.stopped} of ${i.of}` : null;
+  if (i.result === "stopped" || i.result === "disarmed") {
+    return (
+      <div class={`announce announce--impact announce--stopped${mine ? " announce--mine" : ""}`} role="status" key={a.id}>
+        <span class="announce__mark" aria-hidden="true">
+          <Glyph name="intercept" size={20} />
+        </span>
+        <div class="announce__body">
+          <div class="announce__kicker label">
+            {i.result === "disarmed" ? "Salvo disarmed" : mine ? "Your salvo was stopped" : `${f.rival?.name ?? "The rival"}'s salvo was stopped`}
+          </div>
+          <div class="announce__title">
+            {i.result === "stopped" && counts ? (
+              <>
+                Stopped: <span class="num">{counts}</span>
+              </>
+            ) : (
+              body.name
+            )}
+          </div>
+          <p class="announce__line announce__line--sim">
+            {body.name}. {i.line}
+          </p>
+        </div>
+        <div class="announce__actions">
+          <Dismiss game={game} />
+        </div>
+      </div>
+    );
+  }
+  const dead = i.result === "destroyed";
+  return (
+    <div class={`announce announce--impact announce--${i.result}${mine ? " announce--mine" : " announce--theirs"}`} role="alert" key={a.id}>
+      <span class="announce__mark" aria-hidden="true">
+        <Glyph name={dead ? "dead" : "salvo"} size={dead ? 30 : 22} />
+      </span>
+      <div class="announce__body">
+        <div class="announce__kicker label">
+          {mine ? "Your strike landed" : `${f.rival?.name ?? "The rival"}'s strike landed`}
+          {counts ? (
+            <>
+              {" "}
+              · <span class="num">{counts}</span> stopped
+            </>
+          ) : null}
+        </div>
+        <div class="announce__title">
+          {body.name} {dead ? "is gone" : "crippled"}
+          {!dead && yours ? <span class="announce__sub">, your world</span> : null}
+        </div>
+        <p class="announce__line announce__line--sim">{i.line}</p>
+        {dead ? <p class="announce__line">It stays on the map, dead, for the rest of the match.</p> : null}
+      </div>
+      <div class="announce__actions">
+        <button
+          class="btn btn--quiet btn--small"
+          onClick={() => {
+            game.focus(body.id);
+            game.dismissAnnouncement();
+          }}
+        >
+          Show
+          <Glyph name="arrow" size={12} />
+        </button>
+        <Dismiss game={game} />
+      </div>
+    </div>
+  );
 }
 
 function Dismiss({ game }: { game: Game }) {
@@ -365,7 +473,8 @@ function TrackRow({ game, f, a }: { game: Game; f: Frame; a: Ascension }) {
   const theirs = a.side === "rival";
   const who = theirs ? f.rival?.name ?? "The rival" : "You";
   const note = latestAscensionNote(game.log.value, a.side);
-  const why = a.stalled ? interruptionReason(note) : null;
+  const run = theirs ? f.rival?.training ?? null : f.training;
+  const why = a.stalled ? runInterruption(run, note) : null;
   const tier = theirs ? f.rival?.model.tier ?? 4 : f.model.tier;
   const state = a.stalled ? "interrupted" : "channelling";
   const tip = `${who} ${theirs ? "is" : "are"} ascending${a.site ? ` on ${a.site.name}` : ""}: ${state}${

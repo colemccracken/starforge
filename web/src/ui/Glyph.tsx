@@ -54,7 +54,14 @@ export type GlyphName =
   | "blockade"
   | "hold"
   | "collapse"
-  | "relocate";
+  | "relocate"
+  | "warhead"
+  | "salvo"
+  | "intercept"
+  | "dead"
+  | "overdrive"
+  | "incident"
+  | "isolated";
 
 const P: Record<GlyphName, JSX.Element> = {
   // compute
@@ -172,6 +179,68 @@ const P: Record<GlyphName, JSX.Element> = {
       <path d="M2 13.4c2.2-2 9.8-2 12 0" />
       <path d="M4.6 3.2h6.8L9.4 8.2H6.6z" />
       <path d="M8 8.2v2.6" stroke-dasharray="0.8 1.2" />
+    </g>
+  ),
+  /** A strategic arsenal: a hardened silo, its hatch drawn shut. */
+  strategic_arsenal: (
+    <g>
+      <path d="M2.6 13.4h10.8" />
+      <path d="M4.4 13.4V6.6L8 4.2l3.6 2.4v6.8" />
+      <path d="M6.4 13.4V9.4h3.2v4" />
+    </g>
+  ),
+  // escalation and friction
+  /** One warhead: a narrow body with fins, standing. */
+  warhead: (
+    <g>
+      <path d="M8 1.8c1.5 1.4 2 3 2 4.8v5.2H6V6.6c0-1.8.5-3.4 2-4.8z" />
+      <path d="M6 9.6 4.4 12.6V14L6 13M10 9.6l1.6 3V14L10 13" />
+    </g>
+  ),
+  /** A salvo in flight: a high arc with its head, unlike a fleet's straight line. */
+  salvo: (
+    <g>
+      <path d="M2 13.6C3.4 6.4 8.6 3 13.4 3.6" stroke-dasharray="1.2 1.4" />
+      <path d="m11 2.2 2.6 1.4-1.8 2.4" />
+      <circle cx="2.2" cy="13.6" r="0.6" />
+    </g>
+  ),
+  /** Interception: an arc met by a short bar. */
+  intercept: (
+    <g>
+      <path d="M2.4 13.4C3.6 8 6.4 5.6 9.4 5" stroke-dasharray="1.2 1.4" />
+      <path d="m9.6 2.6 3.6 5.2" />
+      <path d="M12.2 11.6h1.6M13 10.8v1.6" stroke-opacity="0.6" />
+    </g>
+  ),
+  /** A dead world: the circle broken, nothing inside. */
+  dead: (
+    <g>
+      <path d="M8 2.4a5.6 5.6 0 1 1-4.4 2.2" />
+      <path d="M5.6 6.4 7 7.6l-.6 1.8 1.6.8" />
+    </g>
+  ),
+  /** Overdrive: a gauge needle pushed past its mark. */
+  overdrive: (
+    <g>
+      <path d="M2.6 11.6a5.6 5.6 0 0 1 10.8 0" />
+      <path d="m8 11.2 4-5" />
+      <path d="M11.6 3.6l.6 1.2M13.8 6l-1.2.5" />
+    </g>
+  ),
+  /** An incident: a diamond warning with a bar. */
+  incident: (
+    <g>
+      <path d="M8 1.8 14.2 8 8 14.2 1.8 8z" />
+      <path d="M8 5v3.6M8 11h.01" />
+    </g>
+  ),
+  /** A world on its own: its link broken, a store kept beside it. */
+  isolated: (
+    <g>
+      <circle cx="6" cy="8" r="3.6" />
+      <path d="M10.6 5.4l1.2-1.2M12.6 3.4l1-1" />
+      <rect x="10.6" y="9.6" width="3.4" height="3.4" rx="0.5" />
     </g>
   ),
   // bodies

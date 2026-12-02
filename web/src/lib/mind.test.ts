@@ -169,6 +169,7 @@ describe("the log", () => {
     infra,
     actor: "rival",
     transit: null,
+    agent: null,
     text,
   });
   const bodies = [{ id: 1, owner: "you" }, { id: 2, owner: "rival" }] as Body[];

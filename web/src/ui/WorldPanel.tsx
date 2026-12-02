@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import type { AssaultOption, Body, ExpeditionOption, Frame, Infra, RaidOption, Transit } from "../sim/contract";
 import type { Game } from "../game/game";
@@ -25,6 +26,10 @@ import { ascensionOf } from "../lib/ascension";
 import { hasForces, known, purposeOf, type Purpose } from "../lib/war";
 import { ForcesInline } from "./Forecast";
 import { AssaultPlan, Berths, ContestBlock, ForcesBlock, RaidVersus, RelocateBlock, WarChips } from "./War";
+import { ArsenalBlock, DeadView, InterceptionLine, StrikeBlock } from "./Strike";
+import { LocalStockBlock, OverdriveBlock, RivalCutLine } from "./Friction";
+import { isOutage, purseFor } from "../lib/friction";
+import { YIELD_NAME } from "../lib/strike";
 
 export function WorldPanel({ game }: { game: Game }) {
   const f = game.frame.value;
@@ -33,6 +38,18 @@ export function WorldPanel({ game }: { game: Game }) {
   const body = id === null ? null : f.bodies.find((b) => b.id === id) ?? null;
   if (!body) return <SystemDirectory game={game} frame={f} />;
   const holder = body.owner ?? (body.intel === "owned" ? "you" : null);
+  if (body.destroyed) {
+    // a dead world: still selectable, to read what it was; nothing to order
+    return (
+      <section class="panel world world--dead" aria-labelledby="world-title" key={body.id}>
+        <BodyHeader game={game} frame={f} body={body} />
+        <div class="panel__body">
+          <DeadView game={game} frame={f} body={body} />
+          <Traits body={body} skirmish />
+        </div>
+      </section>
+    );
+  }
   return (
     <section class={`panel world${holder === "rival" ? " world--rival" : ""}`} aria-labelledby="world-title" key={body.id}>
       <BodyHeader game={game} frame={f} body={body} />
@@ -118,7 +135,12 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
         {body.name}
       </h2>
       <div class="world__status">
-        {body.intel === "owned" ? (
+        {body.destroyed ? (
+          <span class="chip chip--dead">
+            <Glyph name="dead" size={12} />
+            Destroyed
+          </span>
+        ) : body.intel === "owned" ? (
           <span class="chip chip--empire">
             <Glyph name="mark" size={12} />
             {status}
@@ -149,7 +171,13 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
             <Term k="garrison">Garrison</Term> <span class="num">{fmtInt(body.garrison)}</span>
           </span>
         ) : null}
-        {body.relay?.status === "cut" ? (
+        {body.overdrive?.on ? (
+          <span class="chip chip--overdrive" data-tip={body.overdrive.effect}>
+            <Glyph name="overdrive" size={12} />
+            Overdrive
+          </span>
+        ) : null}
+        {body.destroyed ? null : body.relay?.status === "cut" ? (
           <span class="world__link world__link--cut">
             <Glyph name="relay_cut" size={13} />
             <Term k="relay">Relay</Term> cut
@@ -170,6 +198,11 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
             <span class="world__link">
               <Glyph name="relay" size={13} />
               <Term k="relay">Relay</Term> connected
+            </span>
+          ) : body.disconnected ? (
+            <span class="world__link world__link--off">
+              <Glyph name="isolated" size={13} />
+              <Term k="cutoff">Cut off</Term>: on its own stock
             </span>
           ) : (
             <span class="world__link world__link--off">
@@ -256,7 +289,9 @@ function SurveyedView({ game, frame, body }: { game: Game; frame: Frame; body: B
           <span class="muted small">{body.in_sensor_range ? "in sensor range" : "as last seen"}</span>
         </p>
       ) : null}
-      <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} />
+      {body.owner === "rival" ? <InterceptionLine frame={frame} body={body} /> : null}
+      <RivalCutLine body={body} />
+      <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} strike={body.strike && !frame.match.outcome ? <StrikeBlock game={game} frame={frame} body={body} /> : null} />
     </>
   );
 }
@@ -334,8 +369,8 @@ function actionsFor(frame: Frame, body: Body): Act[] {
   return out;
 }
 
-function Actions({ game, frame, body, acts }: { game: Game; frame: Frame; body: Body; acts: Act[] }) {
-  if (!acts.length) return null;
+function Actions({ game, frame, body, acts, strike }: { game: Game; frame: Frame; body: Body; acts: Act[]; strike?: ComponentChildren }) {
+  if (!acts.length && !strike) return null;
   const hostile = acts.filter((a) => a.kind === "option" && HOSTILE.has(a.exp));
   const rest = acts.filter((a) => !(a.kind === "option" && HOSTILE.has(a.exp)));
   const card = (a: Act) =>
@@ -355,10 +390,11 @@ function Actions({ game, frame, body, acts }: { game: Game; frame: Frame; body: 
   return (
     <div class="actions">
       {rest.map(card)}
-      {hostile.length ? (
+      {hostile.length || strike ? (
         <>
           <Label class="section-label section-label--hostile">Hostile</Label>
           {hostile.map(card)}
+          {strike}
         </>
       ) : null}
     </div>
@@ -444,6 +480,7 @@ const TRANSIT_TITLE: Record<Transit["kind"], string> = {
   raid: "Raid en route",
   assault: "Assault force en route",
   fleet: "Fleet en route",
+  strike: "Salvo in flight",
 };
 
 const TRANSIT_NOTE: Record<Transit["kind"], string> = {
@@ -453,6 +490,7 @@ const TRANSIT_NOTE: Record<Transit["kind"], string> = {
   raid: "The relay is cut when it lands.",
   assault: "Strength meets defence when it lands.",
   fleet: "It joins the forces there when it arrives.",
+  strike: "Its warheads meet the world's interception when it arrives.",
 };
 
 /** What your fleet does on arrival, by what waits there. */
@@ -471,6 +509,7 @@ const RIVAL_TITLE: Record<Transit["kind"], string> = {
   raid: "Rival raid inbound",
   assault: "Rival assault inbound",
   fleet: "Rival fleet inbound",
+  strike: "Rival salvo inbound",
 };
 
 function TransitCard({ game, frame, transit }: { game: Game; frame: Frame; transit: Transit }) {
@@ -493,7 +532,12 @@ function TransitCard({ game, frame, transit }: { game: Game; frame: Frame; trans
         </span>
       </div>
       <Bar value={p} tone={threat ? "alert" : theirs ? "rival" : transit.kind === "claim" ? "empire" : HOSTILE.has(transit.kind) ? "alert" : undefined} />
-      {transit.forces && hasForces(transit.forces) ? (
+      {transit.kind === "strike" && transit.strike ? (
+        <p class="action__aboard small">
+          <Glyph name="warhead" size={12} /> <span class="num">{transit.strike.warheads}</span> {transit.strike.warheads === 1 ? "warhead" : "warheads"},{" "}
+          {YIELD_NAME[transit.strike.yield].toLowerCase()} yield
+        </p>
+      ) : transit.forces && hasForces(transit.forces) ? (
         <p class="action__aboard small">
           Aboard <ForcesInline forces={transit.forces} class={theirs ? "forces--rival" : "forces--you"} />
         </p>
@@ -538,6 +582,7 @@ function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body
           )}
         </div>
       ) : null}
+      <LocalStockBlock game={game} frame={frame} body={body} />
       <Traits body={body} compact skirmish={isMatch(frame.match.mode)} />
       {body.pacifying_ticks !== null ? (
         <p class="settling">
@@ -549,6 +594,9 @@ function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body
         </p>
       ) : null}
       <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} />
+      <OverdriveBlock game={game} frame={frame} body={body} />
+      <ArsenalBlock game={game} frame={frame} body={body} />
+      <InterceptionLine frame={frame} body={body} />
       <ForcesBlock game={game} frame={frame} body={body} />
       <RelocateBlock game={game} frame={frame} body={body} />
       <InfraLists game={game} frame={frame} body={body} active={active} passive={passive} />
@@ -650,7 +698,7 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
             </>
           ) : null}
         </div>
-      ) : (infra.description || INFRA_PURPOSE[infra.kind]) && isMatch(frame.match.mode) ? (
+      ) : (infra.description || INFRA_PURPOSE[infra.kind]) && isMatch(frame.match.mode) && !isOutage(infra.description) ? (
         <div class="infra__effect infra__purpose muted">
           {!built ? "Not built. " : null}
           {infra.description || INFRA_PURPOSE[infra.kind]}
@@ -678,6 +726,10 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
           {body.relay.restore_ticks !== null ? <> in <span class="num">{fmtEta(body.relay.restore_ticks)}</span></> : null}
           {infra.repair ? ", or can be repaired now." : "."}
         </div>
+      ) : cond === "offline" && isOutage(infra.description) ? (
+        <div class="infra__warn infra__warn--offline infra__warn--outage">
+          <Glyph name="incident" size={12} /> {infra.description}
+        </div>
       ) : cond === "degraded" || cond === "offline" ? (
         <div class={`infra__warn infra__warn--${cond}`}>
           {cond === "offline" ? "Offline: producing nothing until repaired." : "Degraded: output reduced until repaired."}
@@ -688,7 +740,7 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
       ) : action && !frame.match.outcome ? (
         <div class="infra__action">
           <span class="infra__cost">
-            <Cost cost={action.option.cost} have={frame.stockpiles} />
+            <Cost cost={action.option.cost} have={purseFor(frame, body.id).have} />
             <span class="infra__time">
               <Glyph name="clock" size={11} />
               <span class="num">{fmtDuration(action.option.ticks)}</span>
@@ -737,6 +789,7 @@ const CRAFT: Record<Transit["kind"], string> = {
   raid: "raid",
   assault: "assault",
   fleet: "fleet",
+  strike: "salvo",
 };
 
 function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
@@ -745,8 +798,9 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
   const groups: Array<{ key: string; title: string; bodies: Body[] }> = [
     { key: "owned", title: "Your worlds", bodies: frame.bodies.filter((b) => b.intel === "owned") },
     { key: "rival", title: frame.rival?.name ?? "Rival", bodies: frame.bodies.filter((b) => b.owner === "rival") },
-    { key: "surveyed", title: "Surveyed", bodies: frame.bodies.filter((b) => b.intel === "surveyed" && unheld(b)) },
-    { key: "obscured", title: "Obscured", bodies: frame.bodies.filter((b) => b.intel === "obscured" && unheld(b)) },
+    { key: "surveyed", title: "Surveyed", bodies: frame.bodies.filter((b) => b.intel === "surveyed" && unheld(b) && !b.destroyed) },
+    { key: "obscured", title: "Obscured", bodies: frame.bodies.filter((b) => b.intel === "obscured" && unheld(b) && !b.destroyed) },
+    { key: "dead", title: "Destroyed", bodies: frame.bodies.filter((b) => b.destroyed) },
   ];
   const mine = new Map<number, Transit>();
   const theirs = new Map<number, Transit>();
@@ -780,8 +834,14 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                           {b.site ? <Glyph name="site" size={11} class="dir__site" /> : null}
                         </span>
                         <span class="dir__meta">
-                          {inbound && b.owner === "you" && HOSTILE.has(inbound.kind) ? (
+                          {b.destroyed ? (
+                            <span class="t-dead">destroyed</span>
+                          ) : inbound && b.owner === "you" && inbound.kind === "strike" ? (
+                            <span class="t-alert">salvo inbound</span>
+                          ) : inbound && b.owner === "you" && HOSTILE.has(inbound.kind) ? (
                             <span class="t-alert">rival {CRAFT[inbound.kind]} inbound</span>
+                          ) : b.owner === "you" && b.disconnected ? (
+                            <span class="t-alert">cut off</span>
                           ) : b.relay?.status === "cut" ? (
                             <span class="t-alert">relay cut</span>
                           ) : tr ? (

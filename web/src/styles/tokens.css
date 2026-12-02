@@ -95,6 +95,32 @@
   --hostile-hatch: rgba(239, 103, 92, 0.18);
   --hold-ms: 700ms; /* how long a hostile order is held before it is sent */
 
+  /* ---- Escalation: strategic strikes ---------------------------------------- */
+  /* A salvo is drawn in white heat, not in either side's colour: it is the one
+     thing in the sky that ends things for whoever is under it. The route keeps
+     its owner's colour; the head and the crosshair at the target are --strike. */
+  --strike: #ffe2d4; /* a warhead's head, a target's crosshair */
+  --strike-glow: rgba(255, 150, 120, 0.42);
+  --strike-glow-hex: #ff9678; /* the same glow for the map canvas */
+  --strike-soft: rgba(255, 190, 165, 0.1);
+  --hold-strike-ms: 1600ms; /* a strike is held longer than any other order */
+  --hold-destroy-ms: 2600ms; /* and a destroying strike longest of all */
+  /* A dead world: ash. Nothing else uses it. */
+  --dead: #6d675e;
+  --dead-line: rgba(160, 150, 136, 0.32);
+
+  /* ---- Friction: overdrive, incidents, cut-off worlds ------------------------ */
+  /* Overdrive is the energy amber run hot: the same hue, a stronger fill. */
+  --overdrive: var(--energy);
+  --overdrive-soft: rgba(237, 178, 90, 0.22);
+  --overdrive-hatch: rgba(237, 178, 90, 0.3);
+  /* An incident's clock is alert; the card itself stays quiet ink. */
+  --incident: var(--alert);
+  --incident-soft: var(--alert-soft);
+  /* A world on its own stock: ivory, boxed, never a new hue. */
+  --local: var(--ivory-1);
+  --local-line: rgba(238, 231, 214, 0.42);
+
   /* ---- Map pigments (canvas only) ---------------------------------------- */
   --star-core: #fff4d6;
   --star-glow: #ffcf7a;

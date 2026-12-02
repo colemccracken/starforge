@@ -54,6 +54,11 @@ and a line here.
 | Research share | `--alloc-research-bg` | iris at 22% | the research segment's dotted ground |
 | Shed | `--shed-fill` / `--shed-edge` | alert at 9% / 72% | a load the sim has shed: dashed ghost past the coupling cursor |
 | **Ascension** | `--ascend` (`-glow`, `-soft`) | `#d9ccff` iris raised toward white | the ascension only: its site mark, beam, plate, tracker and the last beat |
+| **Strike** | `--strike` (`-glow`, `-glow-hex`, `-soft`) | `#ffe2d4` white-hot, glow `#ff9678` | warheads only: a salvo's head and tail, a target's crosshair, the rack's ready slots, the strike composer's edge |
+| Dead | `--dead` / `--dead-line` | `#6d675e` ash | a destroyed world: its broken ring, its chip, the destruction plate |
+| Overdrive | `--overdrive` (= `--energy`) with `--overdrive-hatch` | solar amber | a world running overdriven: its rim arc, chip, switch and the top-bar sign; always with the hatched edge |
+| Incident | `--incident` (= `--alert`) | signal red | an incident card's edge, mark and urgent clock |
+| Local stock | `--local` / `--local-line` | ivory, dashed | a world cut off and running on its own stock |
 
 Throughput is the hue that belongs to neither energy nor capacity. It exists
 only where the two meet. Agents and research are shares *of* throughput, so
@@ -62,6 +67,13 @@ The ascension's light is the same iris lifted toward white: it is what all
 that throughput is finally for. Degraded uses amber because it is a warning;
 offline and stalled use alert. Map pigments (`--pigment-*`, `--star-*`) are
 for the canvas only and stay muted.
+
+A warhead is not a fleet, so it is not drawn in an owner's hue: the arc
+and the tail carry the owner's colour, the head is `--strike`, a white-hot
+point that nothing else on the map uses. Overdrive is energy pushed past its
+mark, so it is energy's amber, hatched like anything risky you chose. A dead
+world is ash, not red: red is for something happening now, and a destroyed
+world is past.
 
 The rival's teal sits between volatiles and capacity, so it was chosen by
 distance, not taste. The first candidate (`#3fb3b5`) was only ΔE2000 8.6 from
@@ -501,6 +513,113 @@ are drawn as unknowns, and anything hostile is held to send.
   the same unit finishing at the same world, and the alerts about one rival
   fleet fold into one line with a count.
 
+## Escalation (`src/ui/Strike.tsx`, `src/lib/strike.ts`)
+
+Strategic strikes are the gravest order in the game, and a destroyed world
+never comes back. Everything here is louder, slower to send and more
+explicit than war, and every number is still the frame's.
+
+- **The arsenal rack.** A world with an arsenal shows **Strategic arsenal**
+  as a rack: one slot per warhead of capacity, filled (`--strike` on its
+  soft ground) when ready, a slot filling from the bottom while a warhead is
+  built, dashed when empty; "2 of 4 warheads". Under it, the warhead's build
+  card (cost, time, Build or Cancel, and the sim's reason: "A warhead is
+  already under construction.", "The arsenal is full."), then **Plan a
+  strike…** and how many rival worlds are in reach. A world that could hold
+  one shows the arsenal row with the sim's gate ("Research Strategic Ordnance
+  and develop a working level-three datacenter here.").
+- **Interception wherever defence is shown.** A world's panel says
+  "Interception 2 warheads per salvo" next to its forces, with "as last
+  surveyed" when the figure is old; a lattice, ground-defence or shipyard row
+  keeps the sim's sentence on what it intercepts.
+- **On a rival world**, the two yields side by side: name, "needs 3 · you
+  have 4", the sim's effect sentence, and the sim's reason when it cannot
+  go. Destroy's name is in alert.
+- **The strike composer** takes the fleet composer's drawer, with a
+  white-hot edge (alert, thicker, for destroy). From and At are buttons; At
+  is picked on the map. Two yield cards (cripple, destroy) carry "N to get
+  through" and the sim's sentence. A warhead stepper "of 4". Then, from the
+  `launch_strike` preview: "Lands in 3:06", the forecast as one pip per
+  warhead (solid through, struck out stopped) with Launched / Intercepted /
+  Landing, and the sim's sentence ("The world and all forces there will be
+  destroyed."). A forecast on an old survey's interception draws its
+  through-pips open, opens its verdict with "By an old survey," and says in
+  amber that the count assumes nothing changed. Choosing destroy adds the
+  **permanence** block (alert, hatched top edge): "Destruction is permanent.
+  Antares and all forces there would be gone for the rest of the match.
+  Nothing could be built, claimed or mined there again, by anyone." Every
+  strike says "Every player sees this launch, its target and when it lands,
+  the moment it leaves." The launch row stays pinned at the bottom of the
+  drawer. The hold is longer than any other (`--hold-strike-ms`, 1.6 s), and
+  destroy's is longest (`--hold-destroy-ms`, 2.6 s), its note "This destroys
+  the world for good. Salvos cannot be recalled."
+- **Salvos in flight** are a point of white heat with a burning tail on an
+  arc in the owner's colour, a count on the head, and a turning crosshair on
+  the target (it beats when the target is yours). They are drawn over
+  fleets and never look like one.
+- **A rival salvo at a world of yours** is the heaviest plate after the
+  collapse: alert top edge, hatched, a white-hot mark. "Sovereign 2 launched
+  a strategic strike", "Helios, your capital in 2:27", what is coming and its
+  yield, the sim's sentence for that yield, then Coming / You stop / Would
+  land in large mono. Below, every answer the frame offers (raise the
+  lattice, build the ground defences, repair, station warships from another
+  world), each with its time against the clock ("in time" or "too late"),
+  its cost and a button; or "Nothing you can order now finishes before it
+  lands." If its defences already stop all of it, it says so and lists
+  nothing. Only a newer salvo, your collapse or its own landing replace it.
+  Dismissed, it leaves a **countdown row** at the top of the map (alert,
+  "Salvo at Helios · 3 · cripple · 2 land · 2:19"), which reopens it.
+- **Your own salvo** is a quiet row in the same place ("Your salvo ·
+  Tempest · 3 · destroy · 3:02") and a "Salvo in flight" card in the
+  target's panel. A rival salvo at anything else is a log line and its map
+  mark.
+- **What landed.** Stopped is small and plain: "Your salvo was stopped ·
+  Stopped: 2 of 2" and the sim's sentence. Crippled is news: "Your strike
+  landed · 2 of 3 stopped", "Tempest crippled", the sim's sentence, with an
+  alert edge when it is your world. Destroyed is a real beat: a flash and a
+  slow ring of ash on the map, then the plate, larger, in ash, "Tempest is
+  gone", for 14 s. The body stays on the map as a ring broken twice, its
+  name dimmed; its panel says who destroyed it and when, and what it was.
+- **The advisor** names the salvo at you first, in numbers: "Sovereign 2's
+  salvo reaches Helios in 2:17. 2 of 3 would get through its defences as
+  they stand: raise its interception before it lands."
+
+## Friction (`src/ui/Friction.tsx`, `src/lib/friction.ts`)
+
+- **Incidents** get one card, never more, at the foot of the map column
+  (beside the drawer when one is open), never a modal and never a camera
+  move. It has the clock in large mono and a draining hairline, "Incident ·
+  Helios · Datacenter", the title in serif, the sim's cause, and each answer
+  as the sim's effect sentence with its cost and a button named by the sim.
+  The default is dashed and marked "if nothing is done", last; the foot
+  says "If nobody answers in time, continue operation applies." When an
+  agent will answer, the card goes quiet: the agent's share colour on the
+  edge, the clock in grey, the agent's note in a band ("The Maintenance
+  Overseer will order a controlled shutdown in 2 ticks."), and the effect
+  sentences folded into tips. Under 8 ticks the clock turns alert. After,
+  one log line says what happened ("Rime: no answer in time. The
+  installation will return to service in 36 ticks."); the installation's
+  row carries the sim's outage sentence.
+- **Overdrive** is a switch on an owned world that states the bargain in
+  the sim's words before it is flipped (the sentence brightens on hover or
+  focus of the switch). On, the block is hatched amber with an `ON` chip and
+  **Return to normal**; the world's header has an `OVERDRIVE` chip, the map
+  a hot arc on its rim, and the top bar a hatched amber sign beside
+  throughput with the count of overdriven worlds (the word "Overdrive"
+  joins it from 1500 px); pressing it opens the world. The advisor suggests
+  overdrive only when the next run is short of throughput and its limiter
+  line has had its say, only on a world whose switch the frame enables (the
+  one producing most), and never while a world runs it or an incident is
+  open: "Still 120 throughput short. Overdrive at Helios: " and the sim's
+  sentence.
+- **Cut off.** A world out of your network says so in a dashed block: its
+  own stock per material, what it banks a second from its own extraction,
+  "Orders here are paid from this stock, not your pool.", what happens to
+  the rest on reconnection or capture, and what it is building. Every cost
+  shown for that world (upgrades, repairs, units, warheads, incident
+  answers) is checked against that stock, not the pool. A small boxed store
+  sits on its rim on the map.
+
 ## The ascension
 
 The last run of a full match, and the best thing in the interface. It is
@@ -576,3 +695,11 @@ Terse, concrete, a little dry, like an engineer's log.
 | Show a shed load where it would sit, dashed | Hide a paused project or a suspended agent from the dial |
 | Mark a forecast from an old survey as stale, and say "No defence known" | Show 0 defence for a world you have not seen lately |
 | Put a fight on hold-to-send, and a move between your own worlds on a plain button | Make every fleet order a hold, or any fight a click |
+| Hold a strike longer than any fight, and a destroying strike longest | Give a warhead the same hold as a raid |
+| Say destruction is permanent wherever destroy is chosen | Let "destroy" read as a stronger cripple |
+| Draw a salvo as a white-hot point with a tail | Draw a salvo with a fleet's glyph or in plain owner colour |
+| Draw a forecast on an old survey as a guess (open pips, "By an old survey") | Promise "2 of 2 get through" on an interception you have not seen lately |
+| Keep one incident card, at the foot of the map, with its clock | Open a modal or move the camera for an incident |
+| Mark the default answer and say it applies if nothing is done | Hide what happens when the clock runs out |
+| Check a cut-off world's costs against its own stock | Show a cut-off world's costs against the empire's pool |
+| Keep the overdrive sign up for as long as any world runs it | Let overdrive be a setting you forget you left on |

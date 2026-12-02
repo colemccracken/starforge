@@ -1,3 +1,4 @@
+import { purseFor } from "./friction";
 import type {
   AgentKind,
   AssaultOption,
@@ -12,7 +13,7 @@ import type {
   Resources,
   TrackKind,
 } from "../sim/contract";
-import { fragilityLine, reserve, shedFirst, splitOf, worstExposure, type ReservationPreview } from "./allocation";
+import { fragilityLine, reserve, shedFirst, splitOf, worstExposure, type ReservationPreview, newestAgent } from "./allocation";
 import { MATERIALS, STAT_NAME, countWord, fmtDuration, fmtInt, type Material } from "./format";
 
 /** The expeditions a world can be the target of. Raid and assault are the hostile ones. */
@@ -197,6 +198,7 @@ function mindPreview(frame: Frame, action: MindAction): ActionPreview {
         research: action.kind === "research" || (!!project && !project.paused),
         agents: running + (action.kind === "deploy" ? 1 : 0),
         newAgent: action.kind === "deploy" ? agent?.name ?? null : null,
+        newest: newestAgent(frame.agents),
         training: action.kind === "train" || !!frame.training,
         ascension: action.kind === "train" ? frame.training_option?.kind === "ascension" : frame.training?.kind === "ascension",
       });
@@ -240,7 +242,9 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
     const now = opt?.owned_worlds ?? frame.bodies.filter(b => b.connected).length;
     worlds = { now, after: now + 1, required: opt?.required_worlds ?? null };
   }
-  const paid = payment(frame.stockpiles, frame.income, action.option.cost);
+  // a world cut off from the network pays from its own stock
+  const purse = purseFor(frame, action.bodyId);
+  const paid = payment(purse.have, purse.income, action.option.cost);
   let verdict: string;
   if (action.kind === "assault" && "strength" in action.option) {
     verdict = assaultVerdict(action.option);

@@ -20,6 +20,7 @@ import type { Counter } from "../lib/ascension";
 
 const picker = new Picker();
 const HIDE_RUN: ReadonlySet<Observation["kind"]> = new Set(["rival_run"]);
+const HIDE_SALVO: ReadonlySet<Observation["kind"]> = new Set(["salvo"]);
 const NONE: ReadonlySet<Observation["kind"]> = new Set();
 let session: { seed: number; tick: number } | null = null;
 
@@ -47,6 +48,29 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
   });
   const rival = f.rival?.name ?? "The rival";
   switch (o.kind) {
+    case "salvo": {
+      const eta = fmtEta(Math.max(0, o.transit.arrive_tick - t));
+      const { landing, coming, stops } = o.odds;
+      return {
+        tone: "alert",
+        text: (
+          <>
+            {rival}&rsquo;s salvo reaches <strong>{o.target.name}</strong> in <span class="num">{eta}</span>.{" "}
+            {landing === 0 ? (
+              <>Its defences stop all of it as they stand.</>
+            ) : landing !== null && coming !== null && stops !== null ? (
+              <>
+                <span class="num">{landing}</span> of <span class="num">{coming}</span> would get through its defences as they stand: raise its{" "}
+                <Term k="interception">interception</Term> before it lands.
+              </>
+            ) : (
+              <>What gets through is not known.</>
+            )}
+          </>
+        ),
+        action: { label: "Defend…", run: () => game.showSalvo(o.transit.id) },
+      };
+    }
     case "collapse": {
       const fallen = fallenCapital(f, game.log.value, "you");
       const rel = game.relocation.value;
@@ -134,6 +158,7 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
           ) : (
             <>
               <strong>{o.body.name}</strong> is blockaded: its <Term k="relay">relay</Term> is cut while they hold orbit.
+              {o.body.local_stock ? <> It runs on its own stock.</> : null}
             </>
           ),
         action: from ? { label: "Relieve…", run: () => game.openComposer({ target: o.body.id, origin: from.body.id }) } : show(o.body.id, `Show ${o.body.name}`),
@@ -226,7 +251,8 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
                 for <span class="num">{fmtEta(o.restore)}</span>
               </>
             ) : null}
-            .{o.stalled ? (f.training?.kind === "ascension" ? " The ascension is interrupted." : " Training has stalled.") : null}
+            .{o.body.local_stock ? " It runs on its own stock." : null}
+            {o.stalled ? (f.training?.kind === "ascension" ? " The ascension is interrupted." : " Training has stalled.") : null}
           </>
         ),
         action: show(o.body.id, `Show ${o.body.name}`),
@@ -254,17 +280,26 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         action: home ? show(home.id, `Show ${home.name}`) : undefined,
       };
     }
-    case "stalled":
+    case "stalled": {
+      const why = f.training?.interruption ?? null;
+      // the sim's reason, when it gives one; raising a side only helps when compute is what is short
+      const short = !why || /compute|throughput/i.test(why);
       return {
         tone: "alert",
         text: (
           <>
-            {f.training?.kind === "ascension" ? "The ascension has" : "Training has"} stalled: throughput fell short. Raise{" "}
-            <strong class={`t-${o.side}`}>{o.side}</strong> and it resumes.
+            {f.training?.kind === "ascension" ? "The ascension has" : "Training has"} stalled: {why ? lower(why.replace(/\.$/, "")) : "throughput fell short"}.
+            {short ? (
+              <>
+                {" "}
+                Raise <strong class={`t-${o.side}`}>{o.side}</strong> and it resumes.
+              </>
+            ) : null}
           </>
         ),
-        action: o.focus ? show(o.focus.body.id, "Show", o.focus.infra) : undefined,
+        action: o.focus && short ? show(o.focus.body.id, "Show", o.focus.infra) : undefined,
       };
+    }
     case "window": {
       const verb = o.action === "survey" ? "probe" : o.action === "claim" ? "colony package" : "pacification force";
       return {
@@ -304,6 +339,17 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         action: o.focus
           ? show(o.focus.body.id, `${o.focus.body.name} ${INFRA_NAME[o.focus.infra].toLowerCase()}`, o.focus.infra)
           : undefined,
+      };
+    case "overdrive":
+      // said only after the limiter line has retired, and only where the frame offers the switch; the bargain is the sim's sentence
+      return {
+        text: (
+          <>
+            Still <span class="num">{fmtInt(Math.max(0, o.need - o.have))}</span> <Term k="throughput">throughput</Term> short.{" "}
+            <Term k="overdrive">Overdrive</Term> at <strong>{o.body.name}</strong>: {o.body.overdrive?.effect}
+          </>
+        ),
+        action: show(o.body.id, o.body.name),
       };
   }
 }
@@ -458,7 +504,8 @@ export function Advisor({ game }: { game: Game }) {
   session = { seed: f.seed, tick: f.tick };
   // what the plate is already saying, the line does not repeat
   const plate = game.announcement.value;
-  const o = picker.pick(f, f.tick, plate?.side === "rival" && plate.kind === "training" ? HIDE_RUN : NONE);
+  const hide = plate?.side === "rival" && plate.kind === "training" ? HIDE_RUN : plate?.kind === "salvo" ? HIDE_SALVO : NONE;
+  const o = picker.pick(f, f.tick, hide);
   const line = o ? lineFor(game, f, o) : null;
   return (
     <div

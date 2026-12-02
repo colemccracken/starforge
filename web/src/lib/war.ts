@@ -7,7 +7,7 @@
  * Unknown stays unknown: NaN (normalize's "not stated") and null read as
  * nothing to say, never as zero.
  */
-import type { BattleForecast, Body, Contest, Forces, Frame, Owner, StageForecast, Transit } from "../sim/contract";
+import type { BattleForecast, Body, Contest, Forces, Frame, Owner, StageForecast, StrikeForecast, Transit } from "../sim/contract";
 
 export const known = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
 
@@ -26,17 +26,23 @@ export function manifest(f: Forces): string {
   return `${ships} and ${troops}`;
 }
 
-/** A forecast with something in it. An old engine's assault carries an empty placeholder (no stages, no summary): that is none. */
-export function forecastOf(f: BattleForecast | null | undefined): BattleForecast | null {
-  if (!f) return null;
+/** A strike forecast (launch_strike) rather than a battle: it counts warheads, not stages. */
+export function isStrikeForecast(f: BattleForecast | StrikeForecast | null | undefined): f is StrikeForecast {
+  return !!f && "launched" in f && "landing" in f;
+}
+
+/** A battle forecast with something in it. An old engine's assault carries an empty placeholder (no stages, no summary): that is none, and so is a strike's. */
+export function forecastOf(f: BattleForecast | StrikeForecast | null | undefined): BattleForecast | null {
+  if (!f || isStrikeForecast(f)) return null;
   if (!f.orbit && !f.surface && !f.summary) return null;
   return f;
 }
 
 /**
- * What a fleet order is for, from where it goes. The engine reuses its
+ * What a fleet order is for, from where it goes. Older engines reused their
  * forecast results for raids ("blockade" when one lands) and for relief
  * ("occupation" with no hold when it succeeds), so the verdict needs this.
+ * Newer engines say so outright ("relay_cut", "relieved", "blockade_broken").
  */
 export type Purpose = "attack" | "relief" | "reinforce" | "withdraw" | "flyby";
 
@@ -62,32 +68,29 @@ export interface Verdict {
   title: string;
 }
 
-/** The plain verdict of a forecast, by what the order is for. */
+/**
+ * The plain verdict of a forecast, by what the order is for. The explicit
+ * results come first; the older, reused ones are still read for engines that
+ * send them.
+ */
 export function verdictOf(f: BattleForecast, purpose: Purpose | "raid"): Verdict {
-  if (purpose === "raid") {
-    return f.result === "repelled_in_orbit" ? { tone: "loss", title: "The raid is turned back" } : { tone: "win", title: "The raid lands" };
-  }
-  if (purpose === "relief") {
-    switch (f.result) {
-      case "occupation":
-        return { tone: "win", title: "Relieves the world" };
-      case "blockade":
-        return { tone: "win", title: "Wins back orbit" };
-      case "repelled_on_surface":
-        return { tone: "partial", title: "Wins back orbit; they keep the surface" };
-      case "repelled_in_orbit":
-        return { tone: "loss", title: "Lost in orbit" };
-    }
-  }
   switch (f.result) {
-    case "occupation":
-      return { tone: "win", title: "Lands; the hold begins" };
-    case "blockade":
-      return { tone: "partial", title: "Takes orbit; a blockade, no landing" };
-    case "repelled_on_surface":
-      return { tone: "partial", title: "Takes orbit; the landing fails" };
+    case "relay_cut":
+      return { tone: "win", title: "The raid lands; the relay is cut" };
+    case "relieved":
+      return { tone: "win", title: "Relieves the world" };
+    case "blockade_broken":
+      return { tone: "partial", title: "Breaks the blockade; their troops stay ashore" };
     case "repelled_in_orbit":
-      return { tone: "loss", title: "Lost in orbit" };
+      return purpose === "raid" ? { tone: "loss", title: "The raid is turned back" } : { tone: "loss", title: "Lost in orbit" };
+    case "occupation":
+      if (purpose === "raid") return { tone: "win", title: "The raid lands" };
+      return purpose === "relief" ? { tone: "win", title: "Relieves the world" } : { tone: "win", title: "Lands; the hold begins" };
+    case "blockade":
+      if (purpose === "raid") return { tone: "win", title: "The raid lands" };
+      return purpose === "relief" ? { tone: "win", title: "Wins back orbit" } : { tone: "partial", title: "Takes orbit; a blockade, no landing" };
+    case "repelled_on_surface":
+      return purpose === "relief" ? { tone: "partial", title: "Wins back orbit; they keep the surface" } : { tone: "partial", title: "Takes orbit; the landing fails" };
   }
 }
 

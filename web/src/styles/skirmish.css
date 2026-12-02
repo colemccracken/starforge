@@ -495,6 +495,12 @@
   stroke: currentColor;
   stroke-dasharray: 0 100;
 }
+.btn--hold-strike {
+  --hold-ms: var(--hold-strike-ms);
+}
+.btn--hold-destroy {
+  --hold-ms: var(--hold-destroy-ms);
+}
 .btn--hold.is-holding .hold__fill {
   stroke-dasharray: 100 100;
   transition: stroke-dasharray var(--hold-ms) linear;

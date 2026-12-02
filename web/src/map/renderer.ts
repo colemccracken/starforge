@@ -23,8 +23,15 @@ import {
   complexMark,
   craftPath,
   drawAscensionMark,
+  drawCrosshair,
   drawCutRelay,
+  drawDead,
+  drawDeathBeat,
+  drawHitBeat,
+  drawIsolated,
+  drawOverdrive,
   drawRipple,
+  drawSalvoHead,
   drawSensors,
   drawSiege,
   drawTag,
@@ -62,9 +69,18 @@ export interface RenderInput {
   /** Start screen: no labels, no marks, just the instrument turning. */
   attract: boolean;
   /** A rival training run (or either side's ascension) was just announced: ripple out from its homeworld or site. */
-  announce?: { home: number | null; site?: number | null; kind?: "training" | "ascension" | "incoming" | "collapse"; side?: "you" | "rival"; at: number } | null;
+  announce?: {
+    home: number | null;
+    site?: number | null;
+    kind?: "training" | "ascension" | "incoming" | "collapse" | "salvo" | "impact";
+    side?: "you" | "rival";
+    at: number;
+    /** "salvo" and "impact": the world under it. */
+    body?: number;
+    impact?: { result: "destroyed" | "crippled" | "stopped" | "disarmed" };
+  } | null;
   /** The fleet being composed: its route is drawn, and while it picks, worlds answer the pointer. */
-  composer?: { origin: number | null; target: number | null; picking: "origin" | "target" | null } | null;
+  composer?: { kind?: "fleet" | "strike"; origin: number | null; target: number | null; picking: "origin" | "target" | null } | null;
   /** The longest hold seen per contested world, for the draining ring. */
   holds?: ReadonlyMap<number, number>;
 }
@@ -400,6 +416,14 @@ export class MapRenderer {
         const ringR = this.proj.orbitRadius(this.proj.outer) * this.cam.scale + 22;
         drawRipple(ctx, origin, ringR, star, heavy ? this.pal.ascend : this.owners.rival, input.now - a.at, input.reducedMotion, heavy);
       }
+      if (a && a.kind === "impact" && a.body !== undefined && a.impact) {
+        const at = byId.get(a.body);
+        if (at) {
+          const el = input.now - a.at;
+          if (a.impact.result === "destroyed") drawDeathBeat(ctx, at, at.r, pal.strike, pal.dead, el, input.reducedMotion);
+          else drawHitBeat(ctx, at, at.r, a.impact.result === "crippled" ? pal.strike : pal.ivory1, el, input.reducedMotion, a.impact.result !== "crippled");
+        }
+      }
       this.drawLabels(input, byId, star);
     }
     this.world?.render(prepared, winput);
@@ -731,7 +755,9 @@ export class MapRenderer {
     for (const tr of frame.transits) {
       const a = this.proj.screen(tr.origin, tr.depart_tick, this.cam);
       const b = this.proj.screen(tr.destination, tr.arrive_tick, this.cam);
-      const c = transferControl(a, b, star, 0.16);
+      const salvo = tr.kind === "strike";
+      // a salvo flies a high ballistic arc, never a transfer orbit's gentle curve
+      const c = transferControl(a, b, star, salvo ? 0.42 : 0.16);
       const span = Math.max(1, tr.arrive_tick - tr.depart_tick);
       const p = clamp((input.t - tr.depart_tick) / span, 0, 1);
       const look = transitLook(tr, frame, pal, this.owners, input.t);
@@ -761,7 +787,9 @@ export class MapRenderer {
       // intercept: where the destination will be on arrival
       const dest = byId.get(tr.destination);
       const dr = dest ? dest.r : 5;
-      if (look.threat) {
+      if (salvo) {
+        drawCrosshair(ctx, b, dr, look.threat ? pal.alert : pal.strike, input.now, input.reducedMotion, look.threat);
+      } else if (look.threat) {
         drawThreatRing(ctx, b, dr, pal.alert, input.now, input.reducedMotion);
       } else {
         ctx.setLineDash([1.5, 3]);
@@ -777,12 +805,16 @@ export class MapRenderer {
       const ang = Math.atan2(tan.y, tan.x);
       ctx.translate(pos.x, pos.y);
       ctx.rotate(ang);
-      ctx.fillStyle = col;
-      ctx.strokeStyle = pal.ink0;
-      ctx.lineWidth = 1.5;
-      craftPath(ctx, tr.kind);
-      ctx.stroke();
-      ctx.fill();
+      if (salvo) {
+        drawSalvoHead(ctx, pal.strike, pal.strikeGlow, pal.ink0, tr.strike?.warheads ?? 1);
+      } else {
+        ctx.fillStyle = col;
+        ctx.strokeStyle = pal.ink0;
+        ctx.lineWidth = 1.5;
+        craftPath(ctx, tr.kind);
+        ctx.stroke();
+        ctx.fill();
+      }
       ctx.restore();
       // ETA tag
       const label = look.label;
@@ -807,7 +839,8 @@ export class MapRenderer {
       // screen still shows: a pointer at the edge of the view, with its tag.
       if (this.worldness > 0.5) {
         const viewed = this.focusId ?? this.leaving;
-        if (viewed !== null && (tr.origin === viewed || tr.destination === viewed)) this.edgeTag(pos, label, look.tag);
+        // a salvo shows from anywhere: it is public, and it can end a world
+        if (viewed !== null && (salvo || tr.origin === viewed || tr.destination === viewed)) this.edgeTag(pos, label, look.tag);
       }
     }
   }
@@ -879,7 +912,8 @@ export class MapRenderer {
       const dx = star.x - p.x;
       const dy = star.y - p.y;
       const d = Math.hypot(dx, dy) || 1;
-      let develop = b.intel === "obscured" ? 0 : 1;
+      // a dead world keeps only its outline: no colour comes back
+      let develop = b.destroyed ? 0.12 : b.intel === "obscured" ? 0 : 1;
       const rs = this.reveals.get(b.id);
       if (rs !== undefined) {
         const e = (input.now - rs) / (input.reducedMotion ? 300 : REVEAL_MS);
@@ -903,7 +937,7 @@ export class MapRenderer {
           r: p.r,
           k,
           star,
-          scan: rs !== undefined && b.intel !== "obscured" ? develop : null,
+          scan: b.destroyed ? 0.12 : rs !== undefined && b.intel !== "obscured" ? develop : null,
           focus: b.id === viewed,
         });
       }
@@ -951,7 +985,7 @@ export class MapRenderer {
         ctx.strokeStyle = rgba(ownCol, 0.85 - 0.4 * gk);
         ctx.lineWidth = 1;
         // a cut relay breaks the holder's ring too; a world still settling after capture wears it dotted
-        if (relayCut(b)) ctx.setLineDash([2.5, 3]);
+        if (relayCut(b) || (b.disconnected && owner === "you")) ctx.setLineDash([2.5, 3]);
         else if (b.pacifying_ticks !== null) ctx.setLineDash([0.8, 2.6]);
         ctx.beginPath();
         ctx.arc(p.x, p.y, rr, -Math.PI / 2, -Math.PI / 2 + TAU * sweep);
@@ -972,6 +1006,13 @@ export class MapRenderer {
           ctx.stroke();
         }
       }
+      if (b.destroyed) {
+        drawDead(ctx, p, p.r + gap, pal.dead);
+        ctx.restore();
+        continue;
+      }
+      if (b.overdrive?.on && owner === "you") drawOverdrive(ctx, p, p.r + gap, pal.energy, input.now, input.reducedMotion);
+      if (b.disconnected && owner === "you" && b.local_stock) drawIsolated(ctx, p, p.r + gap, ownCol ?? pal.ivory1, pal.ink0);
       const asc = channelling.get(b.id);
       if (asc) drawAscensionMark(ctx, p, p.r + gap, pal.ascend, asc.progress, asc.stalled, input.now, input.reducedMotion);
       this.drawWar(input, p, gap);
@@ -1085,10 +1126,11 @@ export class MapRenderer {
     const t = c.target === null ? null : byId.get(c.target) ?? null;
     const target = c.target === null ? null : input.frame.bodies.find((b) => b.id === c.target) ?? null;
     const attack = target?.owner === "rival";
-    const col = attack ? pal.alert : this.owners.you;
+    const strike = c.kind === "strike";
+    const col = strike ? pal.strike : attack ? pal.alert : this.owners.you;
     ctx.save();
     if (o && t) {
-      const ctl = transferControl(o, t, star, 0.16);
+      const ctl = transferControl(o, t, star, strike ? 0.42 : 0.16);
       ctx.setLineDash([5, 5]);
       ctx.lineDashOffset = input.reducedMotion ? 0 : -input.now / 60;
       ctx.strokeStyle = rgba(col, 0.75);
@@ -1253,6 +1295,7 @@ export class MapRenderer {
 
 function subline(b: Body, f: Frame): string {
   const cls = KIND_NAME[b.kind].toUpperCase();
+  if (b.destroyed) return `DESTROYED · ${cls}`;
   const owner = ownerOf(b);
   const asc = ascensions(f).find((a) => a.site?.id === b.id);
   if (asc) return asc.side === "you" ? `ASCENDING${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}` : `RIVAL ASCENSION${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}`;
@@ -1260,6 +1303,8 @@ function subline(b: Body, f: Frame): string {
   if (owner === "you") {
     if (b.contest) return `${b.contest.stage === "hold" ? "OCCUPIED" : "BLOCKADED"} · ${cls}`;
     if (b.pacifying_ticks !== null) return `SETTLING · ${cls}`;
+    if (b.disconnected && b.local_stock) return `${cap ? "CAPITAL · " : ""}CUT OFF · ${cls}`;
+    if (b.overdrive?.on) return `${cap ? "CAPITAL · " : ""}OVERDRIVE · ${cls}`;
     return cap ? (b.is_home ? `CAPITAL · ${cls}` : `NEW CAPITAL · ${cls}`) : b.is_home ? `HOMEWORLD · ${cls}` : relayCut(b) ? `RELAY CUT · ${cls}` : `YOURS · ${cls}`;
   }
   if (owner === "rival") {

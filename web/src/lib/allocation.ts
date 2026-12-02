@@ -97,10 +97,18 @@ export type ShedFirst = { kind: "research" } | { kind: "agent"; name: string | n
  * say which that is, so an agent is named only when it is the one just
  * being deployed (it is then the most recent).
  */
-export function shedFirst(opts: { research: boolean; agents: number; newAgent?: string | null; training: boolean; ascension?: boolean }): ShedFirst {
+export function shedFirst(opts: {
+  research: boolean;
+  agents: number;
+  newAgent?: string | null;
+  /** The running agent deployed last (highest `deploy_order`), when the sim says. */
+  newest?: string | null;
+  training: boolean;
+  ascension?: boolean;
+}): ShedFirst {
   if (opts.research) return { kind: "research" };
   if (opts.newAgent) return { kind: "agent", name: opts.newAgent };
-  if (opts.agents > 0) return { kind: "agent", name: null };
+  if (opts.agents > 0) return { kind: "agent", name: opts.newest ?? null };
   if (opts.training) return { kind: "training", ascension: !!opts.ascension };
   return null;
 }
@@ -175,4 +183,14 @@ export function reserve(c: Compute, part: SplitKey, amount: number): Reservation
   const before = splitOf(c);
   const after = { ...before, [part]: before[part] + amount, free: before.free - amount };
   return { before, after, part, delta: amount };
+}
+
+/** The running agent deployed last, which the sim sheds first; null when the frame does not say. */
+export function newestAgent(agents: readonly Pick<Agent, "name" | "active" | "suspended" | "deploy_order">[]): string | null {
+  let best: { name: string; order: number } | null = null;
+  for (const a of agents) {
+    if (!a.active || a.suspended || a.deploy_order === null) continue;
+    if (!best || a.deploy_order > best.order) best = { name: a.name, order: a.deploy_order };
+  }
+  return best?.name ?? null;
 }

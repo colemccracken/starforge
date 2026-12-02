@@ -95,6 +95,7 @@ const FAMILY_COLOUR: Record<InfraKind, "energy" | "capacity" | "owner" | "ivory2
   sensor_array: "owner",
   compute_platform: "capacity",
   harvest_platform: "ivory2",
+  strategic_arsenal: "ivory2",
 };
 
 const NO_SPECKS: readonly Speck[] = Object.freeze([]);
@@ -850,10 +851,19 @@ export class WorldView {
     }
     const b = p.item.body;
     const owner = p.owner;
-    const state =
-      owner === "you" ? (b.is_home ? "Homeworld" : "Yours") : owner === "rival" ? "Rival" : b.intel === "surveyed" ? "Surveyed" : "Obscured";
+    const state = b.destroyed
+      ? "Destroyed"
+      : owner === "you"
+        ? b.is_home
+          ? "Homeworld"
+          : "Yours"
+        : owner === "rival"
+          ? "Rival"
+          : b.intel === "surveyed"
+            ? "Surveyed"
+            : "Obscured";
     // the state's colour class: the holder when there is one, else what we know
-    const tone = owner === "rival" ? "rival" : owner === "you" ? "owned" : b.intel;
+    const tone = b.destroyed ? "dead" : owner === "rival" ? "rival" : owner === "you" ? "owned" : b.intel;
     const key = `${b.id}:${state}:${tone}`;
     if (key !== this.captionKey) {
       this.captionKey = key;

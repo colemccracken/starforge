@@ -134,6 +134,43 @@ describe("normalizeFrame, the war", () => {
     expect(n.bodies.find((x) => x.raid)!.raid!.strength).toBe(6);
   });
 
+  it("gives a frame from before escalation and friction neutral values, and ignores fields from later stages", () => {
+    const sim = new MockSim();
+    applyPreset(sim, "fr-combined", PRESET_SEED);
+    const raw = structuredClone(sim.frame(0)) as unknown as Record<string, unknown>;
+    delete raw.incidents;
+    for (const b of raw.bodies as Array<Record<string, unknown>>) {
+      for (const k of ["destroyed", "arsenal", "strike", "interception", "disconnected", "local_stock", "overdrive", "feeds_rival_compute", "known_rival_arsenal"]) delete b[k];
+      b.owner_id = 1;
+    }
+    for (const t of raw.transits as Array<Record<string, unknown>>) delete t.strike;
+    for (const e of raw.events as Array<Record<string, unknown>>) delete e.agent;
+    for (const a of raw.agents as Array<Record<string, unknown>>) delete a.deploy_order;
+    const run = raw.training as Record<string, unknown> | null;
+    if (run) delete run.interruption;
+    // later stages add these; this stage does not read them
+    raw.you = 1;
+    raw.players = [{ id: 1 }];
+    raw.exchange = { offers: [] };
+    const n = normalizeFrame(raw as unknown as RawFrame);
+    expect(n.incidents).toEqual([]);
+    for (const b of n.bodies) {
+      expect(b.destroyed).toBe(false);
+      expect(b.arsenal).toBeNull();
+      expect(b.strike).toBeNull();
+      expect(b.interception).toBeNull();
+      expect(b.disconnected).toBe(false);
+      expect(b.local_stock).toBeNull();
+      expect(b.overdrive).toBeNull();
+      expect(b.feeds_rival_compute).toBeNull();
+      expect(b.known_rival_arsenal).toBeNull();
+    }
+    for (const t of n.transits) expect(t.strike).toBeNull();
+    for (const e of n.events) expect(e.agent).toBeNull();
+    for (const a of n.agents) expect(a.deploy_order).toBeNull();
+    if (n.training) expect(n.training.interruption).toBeNull();
+  });
+
   it("makes a preview whole", () => {
     const p = normalizePreview({ enabled: false, cost: { common: 0, volatiles: 0, rare: 0 } } as Parameters<typeof normalizePreview>[0]);
     expect(p.reason).toBeNull();

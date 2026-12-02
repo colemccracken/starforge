@@ -24,10 +24,13 @@ export const WAR = {
   sensorPerLevel: 95,
   computePerLevel: 38,
   harvestPerLevel: 2,
-  holdTicks: 36,
-  capitalHoldTicks: 72,
+  /** Escalation retune: holds of 96 (capital 132), collapse 220 (were 36, 72, 130). */
+  holdTicks: 96,
+  capitalHoldTicks: 132,
+  /** Retaking your own fallen seat: one tick after orbit and surface are won. */
+  retakeHoldTicks: 1,
   pacifyTicks: 90,
-  collapseTicks: 130,
+  collapseTicks: 220,
   /** Energy and capacity during a collapse, in percent. */
   collapsePct: 75,
   relocateCost: { common: 680, volatiles: 280, rare: 400 } as Resources,
@@ -164,11 +167,11 @@ export function battle(
       attacker_losses: wins ? { ships: winnerLosses(defence, att.ship, fleet.ships), troops: 0 } : { ships: fleet.ships, troops: fleet.troops },
       defender_losses: wins ? { ships: def.ships, troops: 0 } : { ships: winnerLosses(attack, dfs.ship, def.ships), troops: 0 },
     };
-    if (!wins) return { orbit, surface: null, result: "repelled_in_orbit", hold_ticks: null };
+    if (!wins) return { orbit, surface: null, result: "repelled_in_orbit", hold_ticks: null, cut_ticks: null };
   } else if (fleet.ships === 0) {
-    return { orbit: null, surface: null, result: "repelled_in_orbit", hold_ticks: null };
+    return { orbit: null, surface: null, result: "repelled_in_orbit", hold_ticks: null, cut_ticks: null };
   }
-  if (fleet.troops === 0) return { orbit, surface: null, result: "blockade", hold_ticks: null };
+  if (fleet.troops === 0) return { orbit, surface: null, result: "blockade", hold_ticks: null, cut_ticks: null };
   const landing = fleet.troops * att.troop;
   const held = def.troops * dfs.troop + def.fixed;
   const wins = landing > held;
@@ -179,7 +182,9 @@ export function battle(
     attacker_losses: wins ? { ships: 0, troops: winnerLosses(held, att.troop, fleet.troops) } : { ships: 0, troops: fleet.troops },
     defender_losses: wins ? { ships: 0, troops: def.troops } : { ships: 0, troops: winnerLosses(landing, dfs.troop, def.troops) },
   };
-  return wins ? { orbit, surface, result: "occupation", hold_ticks: holdTicks } : { orbit, surface, result: "repelled_on_surface", hold_ticks: null };
+  return wins
+    ? { orbit, surface, result: "occupation", hold_ticks: holdTicks, cut_ticks: null }
+    : { orbit, surface, result: "repelled_on_surface", hold_ticks: null, cut_ticks: null };
 }
 
 /** What survives a battle on the attacking side. */

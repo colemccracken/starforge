@@ -1,0 +1,1037 @@
+/*
+ * Escalation and friction: the arsenal and its rack, interception, the strike
+ * composer, the salvo plate and its countdown rows, what a salvo did, dead
+ * worlds; incidents, overdrive and worlds cut off on their own stock. Same
+ * tokens, lines and motion as everything else; see web/DESIGN.md
+ * ("Escalation" and "Friction").
+ */
+
+/* ---- the arsenal: a rack of warheads ------------------------------------------- */
+
+.arsenal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: var(--hair) solid var(--line-1);
+}
+.arsenal__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.arsenal__head .label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.arsenal__count {
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+  white-space: nowrap;
+}
+.arsenal__count .num {
+  color: var(--ivory-0);
+}
+.rack {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rack__slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 32px;
+  overflow: hidden;
+  border: var(--hair) dashed var(--line-2);
+  border-radius: var(--radius);
+  color: var(--ivory-4);
+}
+.rack__slot .glyph {
+  position: relative;
+  z-index: 1;
+}
+.rack__slot.is-ready {
+  border-style: solid;
+  border-color: var(--strike-glow);
+  background: var(--strike-soft);
+  color: var(--strike);
+}
+.rack__slot.is-forging {
+  border-style: solid;
+  border-color: var(--alert-line);
+  color: var(--ivory-2);
+}
+.rack__fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: bottom;
+  background: var(--strike-soft);
+  border-top: 1px solid var(--strike-glow);
+  transition: transform 1s linear;
+}
+.arsenal__strike {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* ---- interception: what one salvo loses to a world's defences ------------------ */
+
+.intercept {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+}
+.intercept > .glyph {
+  color: var(--ivory-2);
+}
+.intercept .num {
+  color: var(--ivory-0);
+}
+.intercept > .muted {
+  margin-left: auto;
+}
+.intercept--stale {
+  color: var(--ivory-2);
+}
+.intercept--stale > .glyph {
+  opacity: 0.6;
+}
+
+/* ---- on a rival world: what each yield would take ------------------------------ */
+
+.yields {
+  list-style: none;
+  margin: var(--sp-2) 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.yield {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 2px var(--sp-2);
+  padding: 6px var(--sp-2);
+  border: var(--hair) solid var(--line-1);
+  border-radius: var(--radius);
+}
+.yield__name {
+  font-weight: 600;
+  color: var(--ivory-0);
+}
+.yield--destroy .yield__name {
+  color: var(--alert);
+}
+.yield__need {
+  justify-self: end;
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.yield__need .num {
+  color: var(--ivory-0);
+}
+.yield__effect,
+.yield__why {
+  grid-column: 1 / -1;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+}
+.yield.is-off .yield__effect {
+  color: var(--ivory-3);
+}
+
+/* ---- the strike composer: the fleet composer's drawer, gravest order in the game - */
+
+.composer--strike {
+  border-right: 2px solid var(--strike-glow);
+  box-shadow:
+    0 0 0 1px var(--strike-soft),
+    0 18px 50px var(--shadow);
+}
+.composer--strike .composer__mark {
+  color: var(--strike);
+}
+.composer--destroy {
+  border-right: 3px solid var(--alert);
+  box-shadow:
+    0 0 0 1px var(--alert-soft),
+    0 18px 60px var(--shadow);
+}
+.composer--destroy .composer__mark {
+  color: var(--alert);
+}
+.yield-pick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.yield-pick__opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: var(--sp-2);
+  text-align: left;
+  font: inherit;
+  color: var(--ivory-1);
+  background: transparent;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-1) var(--ease-out),
+    background var(--dur-1) var(--ease-out);
+}
+.yield-pick__opt:hover {
+  border-color: var(--line-3);
+}
+.yield-pick__opt:focus-visible {
+  outline: 1px solid var(--ivory-1);
+  outline-offset: 2px;
+}
+.yield-pick__opt.is-on {
+  border-color: var(--strike-glow);
+  background: var(--strike-soft);
+  box-shadow: inset 0 0 0 1px var(--strike-glow);
+}
+.yield-pick__opt--destroy.is-on {
+  border-color: var(--alert);
+  background: var(--alert-soft);
+  box-shadow: inset 0 0 0 1px var(--alert-line);
+}
+.yield-pick__name {
+  font-weight: 600;
+  color: var(--ivory-0);
+}
+.yield-pick__opt--destroy .yield-pick__name {
+  color: var(--alert);
+}
+.yield-pick__need {
+  font-size: var(--fs-label);
+  color: var(--ivory-2);
+}
+.yield-pick__need .num {
+  color: var(--ivory-0);
+}
+.yield-pick__effect {
+  font-size: var(--fs-small);
+  line-height: 1.35;
+  color: var(--ivory-2);
+}
+.permanence {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: var(--hair) solid var(--alert-line);
+  border-left: 3px solid var(--alert);
+  border-radius: var(--radius);
+  background:
+    repeating-linear-gradient(135deg, var(--hostile-hatch) 0 2px, transparent 2px 9px) top / 100% 3px no-repeat,
+    var(--alert-soft);
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  color: var(--ivory-1);
+}
+.permanence p {
+  margin: 0;
+}
+.permanence > .glyph {
+  flex: none;
+  margin-top: 1px;
+  color: var(--alert);
+}
+.permanence strong {
+  color: var(--alert);
+  font-weight: 600;
+}
+.permanence--certain {
+  border-color: var(--alert);
+}
+.public {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.public > .glyph {
+  flex: none;
+  margin-top: 2px;
+}
+/* the launch row stays in reach however long the forecast runs */
+.composer--strike .composer__send {
+  position: sticky;
+  bottom: calc(-1 * var(--sp-3));
+  z-index: 1;
+  margin: 0 calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3));
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  background: var(--veil-deep);
+}
+.btn--strike {
+  border-color: var(--strike-glow);
+}
+.btn--destroy {
+  border-color: var(--alert);
+  background: var(--alert-soft);
+  color: var(--ivory-0);
+}
+
+/* the strike forecast: one pip per warhead, through or stopped */
+.salvo-pips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0;
+}
+.salvo-pips i {
+  display: block;
+  width: 10px;
+  height: 16px;
+  border-radius: 2px;
+}
+.salvo-pips .is-through {
+  background: var(--strike);
+  box-shadow: 0 0 6px var(--strike-glow);
+}
+.salvo-pips .is-through.is-guess {
+  background: transparent;
+  border: 1px dashed var(--strike);
+  box-shadow: none;
+}
+/* a forecast on an old survey's interception: a guess, not a promise */
+.forecast--stale .forecast__verdict {
+  color: var(--ivory-1);
+}
+.forecast--stale .forecast__stale {
+  align-items: flex-start;
+  color: var(--energy);
+}
+.forecast--stale .forecast__stale .glyph {
+  flex: none;
+  margin-top: 2px;
+}
+.salvo-pips .is-stopped {
+  border: var(--hair) solid var(--line-3);
+  background: linear-gradient(135deg, transparent 44%, var(--ivory-3) 44% 56%, transparent 56%);
+}
+.strike-nums {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--sp-2);
+  margin: 0;
+}
+.strike-nums div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.strike-nums dt {
+  font-size: var(--fs-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--ivory-3);
+}
+.strike-nums dd {
+  margin: 0;
+  font-size: var(--fs-num);
+  color: var(--ivory-0);
+}
+
+/* ---- the salvo plate: a rival salvo bound for a world of yours ----------------- */
+
+.announce--salvo {
+  width: min(580px, 100%);
+  padding: var(--sp-4);
+  border-color: var(--alert-line);
+  border-top: 3px solid var(--alert);
+  background:
+    repeating-linear-gradient(135deg, var(--hostile-hatch) 0 2px, transparent 2px 9px) top / 100% 3px no-repeat,
+    linear-gradient(var(--alert-soft), transparent 80%),
+    var(--veil-deep);
+  box-shadow:
+    0 0 0 1px var(--alert-soft),
+    0 0 40px var(--strike-soft),
+    0 24px 70px var(--shadow);
+}
+.announce--salvo .announce__mark {
+  color: var(--strike);
+  filter: drop-shadow(0 0 6px var(--strike-glow));
+  padding-top: 0;
+}
+.announce--salvo .announce__kicker {
+  color: var(--alert);
+}
+.announce--salvo .announce__title {
+  color: var(--ivory-0);
+}
+.announce--salvo .announce__eta .num {
+  color: var(--alert);
+}
+.salvo__what {
+  color: var(--ivory-1);
+}
+.salvo__what .num {
+  color: var(--ivory-0);
+}
+.salvo__odds {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-4);
+  row-gap: 2px;
+  margin: var(--sp-2) 0;
+  padding: 6px 0;
+  border-top: var(--hair) solid var(--line-1);
+  border-bottom: var(--hair) solid var(--line-1);
+}
+.salvo__odds > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.salvo__odds .num {
+  font-size: var(--fs-num-l);
+  color: var(--ivory-0);
+}
+.salvo__odds .t-alert .num {
+  color: var(--alert);
+}
+.salvo__odds .t-success .num {
+  color: var(--success);
+}
+.answers {
+  list-style: none;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.answer {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 0;
+  border-top: var(--hair) solid var(--line-1);
+  font-size: var(--fs-small);
+}
+.answer:first-child {
+  border-top: 0;
+}
+.answer__glyph {
+  color: var(--ivory-2);
+}
+.answer.is-timely .answer__glyph {
+  color: var(--success);
+}
+.answer__what {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--ivory-1);
+}
+.answer.is-late .answer__what {
+  color: var(--ivory-2);
+}
+.answer__note {
+  font-size: var(--fs-label);
+  color: var(--ivory-3);
+}
+.answer__why {
+  font-size: var(--fs-label);
+  color: var(--energy);
+}
+.answer__time {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  white-space: nowrap;
+}
+.answer__time .num {
+  color: var(--ivory-0);
+}
+.answer__verdict {
+  font-size: var(--fs-label);
+}
+.answer .cost {
+  font-size: var(--fs-label);
+}
+.answers__none {
+  padding-top: 6px;
+  border-top: var(--hair) solid var(--line-1);
+  font-size: var(--fs-small);
+  color: var(--alert);
+}
+
+/* ---- salvos in flight: slim countdown rows beside the plates --------------------- */
+
+.salvo-track {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: min(480px, 100%);
+  margin: var(--sp-2) auto 0;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--veil-deep);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.salvo-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, auto) minmax(40px, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 34px;
+  padding: 5px var(--sp-2) 5px var(--sp-3);
+  color: var(--strike);
+}
+.salvo-row + .salvo-row {
+  border-top: var(--hair) solid var(--line-1);
+}
+.salvo-row--incoming {
+  color: var(--alert);
+  box-shadow: inset 2px 0 0 var(--alert);
+}
+.salvo-row__who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.salvo-row__name {
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.salvo-row__what {
+  font-size: var(--fs-label);
+  color: var(--ivory-3);
+  white-space: nowrap;
+}
+.salvo-row__bar {
+  position: relative;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line-1);
+  overflow: hidden;
+}
+.salvo-row__bar i {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
+.salvo-row__eta {
+  font-size: var(--fs-num-s);
+  color: var(--ivory-0);
+}
+.salvo-row--incoming .salvo-row__eta {
+  color: var(--alert);
+}
+.salvo-row__go {
+  width: 24px;
+  height: 24px;
+}
+.centre__stage--drawer > .salvo-track {
+  margin-left: calc(var(--drawer-w) + var(--sp-3));
+  margin-right: 0;
+  width: auto;
+  max-width: calc(100% - var(--drawer-w) - var(--sp-3));
+}
+.centre__stage--composer > .salvo-track,
+.centre__stage--composer > .asc-track {
+  margin-right: calc(var(--composer-w) + var(--sp-3));
+  margin-left: 0;
+  width: auto;
+  max-width: calc(100% - var(--composer-w) - var(--sp-3));
+}
+
+/* ---- what a salvo did ------------------------------------------------------------- */
+
+.announce--impact {
+  border-color: var(--line-2);
+  border-top-color: var(--strike);
+  background: var(--veil-deep);
+}
+.announce--impact .announce__mark {
+  color: var(--strike);
+}
+.announce--impact .announce__kicker {
+  color: var(--ivory-2);
+}
+/* a stopped salvo: small and plain */
+.announce--stopped {
+  width: min(400px, 100%);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 2px solid var(--success);
+}
+.announce--stopped.announce--mine {
+  border-top-color: var(--ivory-3);
+}
+.announce--stopped .announce__mark {
+  color: var(--success);
+}
+.announce--stopped.announce--mine .announce__mark {
+  color: var(--ivory-3);
+}
+.announce--stopped .announce__title {
+  font-size: var(--fs-h2);
+  margin: 0 0 2px;
+}
+/* a crippled world: news */
+.announce--crippled.announce--theirs {
+  border-color: var(--alert-line);
+  border-top: 2px solid var(--alert);
+  background: linear-gradient(var(--alert-soft), transparent 70%), var(--veil-deep);
+}
+.announce--crippled.announce--theirs .announce__kicker {
+  color: var(--alert);
+}
+/* a destroyed world: the real beat, in ash */
+.announce--destroyed {
+  width: min(560px, 100%);
+  padding: var(--sp-4);
+  gap: var(--sp-4);
+  border-color: var(--dead-line);
+  border-top: 3px solid var(--dead);
+  background: linear-gradient(var(--dead-line), transparent 85%), var(--veil-deep);
+  box-shadow:
+    0 0 0 1px var(--dead-line),
+    0 24px 70px var(--shadow);
+  animation: death-in 1.4s var(--ease-out);
+}
+.announce--destroyed .announce__mark {
+  color: var(--dead);
+  padding-top: 0;
+}
+.announce--destroyed .announce__kicker {
+  color: var(--ivory-2);
+}
+.announce--destroyed .announce__title {
+  font-size: calc(var(--fs-h1) * 1.3);
+  color: var(--ivory-0);
+  animation: death-title 2.2s var(--ease-out);
+}
+@keyframes death-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  30% {
+    opacity: 1;
+  }
+}
+@keyframes death-title {
+  from {
+    letter-spacing: 0.08em;
+    opacity: 0.2;
+  }
+}
+
+/* ---- dead worlds ------------------------------------------------------------------- */
+
+.world--dead .world__name {
+  color: var(--ivory-2);
+}
+.world--dead::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: var(--dead);
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.chip--dead {
+  color: var(--ivory-2);
+  border-color: var(--dead-line);
+  background: transparent;
+}
+.chip--dead .glyph {
+  color: var(--dead);
+}
+.t-dead {
+  color: var(--dead);
+}
+.dead {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.dead__lede {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  color: var(--ivory-1);
+}
+.dead__lede > .glyph {
+  flex: none;
+  margin-top: 2px;
+  color: var(--dead);
+}
+.dead__was {
+  margin: 0;
+}
+.world-caption__state--dead {
+  color: var(--dead);
+}
+
+/* ---- incidents: one card at the foot of the map, its clock always in sight -------- */
+
+.incident {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: min(360px, 100%);
+  max-height: calc(100% - var(--sp-2));
+  overflow-y: auto;
+  padding: var(--sp-3);
+  background: var(--veil-deep);
+  border: var(--hair) solid var(--line-2);
+  border-left: 2px solid var(--incident);
+  border-radius: var(--radius);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 18px 50px var(--shadow);
+  animation: incident-in var(--dur-3) var(--ease-out);
+}
+@keyframes incident-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.centre__stage--drawer > .incident {
+  left: calc(var(--drawer-w) + var(--sp-3));
+  width: min(360px, calc(100% - var(--drawer-w) - var(--sp-3)));
+}
+.centre__stage--composer > .incident {
+  width: min(360px, calc(100% - var(--composer-w) - var(--sp-3)));
+}
+.incident--agent {
+  border-left-color: var(--alloc-agent);
+}
+.incident__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.incident__mark {
+  flex: none;
+  margin-top: 2px;
+  color: var(--incident);
+}
+.incident--agent .incident__mark {
+  color: var(--alloc-agent);
+}
+.incident__titles {
+  flex: 1;
+  min-width: 0;
+}
+.incident__title {
+  margin: 2px 0 0;
+  font: 500 var(--fs-h2) / var(--lh-tight) var(--font-serif);
+  color: var(--ivory-0);
+}
+.incident__clock {
+  flex: none;
+}
+.incident__clock .num {
+  font-size: var(--fs-num-l);
+  color: var(--ivory-0);
+}
+.incident--urgent .incident__clock .num {
+  color: var(--incident);
+}
+.incident--agent .incident__clock .num {
+  color: var(--ivory-2);
+}
+.incident__bar {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--line-1);
+  overflow: hidden;
+}
+.incident__bar i {
+  display: block;
+  height: 100%;
+  background: var(--incident);
+  transform-origin: left;
+  transition: transform 1s linear;
+}
+.incident--agent .incident__bar i {
+  background: var(--ivory-3);
+}
+.incident__cause {
+  margin: 0;
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  color: var(--ivory-1);
+}
+.incident__agent {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 6px var(--sp-2);
+  border-radius: var(--radius);
+  background: var(--throughput-soft);
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+}
+.incident__agent > .glyph {
+  flex: none;
+  margin-top: 2px;
+  color: var(--alloc-agent);
+}
+.incident__answers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.incident__answer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px var(--sp-2);
+  border: var(--hair) solid var(--line-1);
+  border-radius: var(--radius);
+}
+.incident__answer.is-default {
+  border-style: dashed;
+}
+.incident__answer.is-off {
+  opacity: 0.8;
+}
+.incident__effect {
+  margin: 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-1);
+}
+.incident__row,
+.incident__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.incident__row .btn {
+  margin-left: auto;
+}
+.incident__row .cost,
+.incident__row .chip {
+  white-space: nowrap;
+}
+/* an agent will answer: the card keeps its clock and choices, and drops the long sentences (they stay in the tips) */
+.incident--agent .incident__effect {
+  display: none;
+}
+.incident--agent .incident__answer {
+  padding: 4px var(--sp-2);
+}
+.incident__lapse {
+  color: var(--ivory-1);
+}
+.chip--quiet {
+  color: var(--ivory-3);
+  border-color: var(--line-2);
+  background: transparent;
+}
+
+/* an incident outage on the installation itself */
+.infra__warn--outage {
+  color: var(--incident);
+}
+
+/* ---- overdrive: a switch that states the bargain first ------------------------------ */
+
+.overdrive {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) 0 0;
+  border-top: var(--hair) solid var(--line-1);
+}
+.overdrive--on {
+  padding: var(--sp-2);
+  border: var(--hair) solid var(--overdrive-soft);
+  border-left: 2px solid var(--overdrive);
+  border-radius: var(--radius);
+  background:
+    repeating-linear-gradient(135deg, var(--overdrive-hatch) 0 2px, transparent 2px 9px) top / 100% 2px no-repeat,
+    linear-gradient(90deg, var(--overdrive-soft), transparent 70%);
+}
+.overdrive__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.overdrive__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+}
+.overdrive__name > .glyph {
+  color: var(--overdrive);
+}
+.chip--overdrive {
+  color: var(--overdrive);
+  border-color: var(--overdrive);
+  background: var(--overdrive-soft);
+}
+.overdrive__effect {
+  margin: 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-1);
+  transition: color var(--dur-1) var(--ease-out);
+}
+.overdrive__effect.is-quiet {
+  color: var(--ivory-3);
+}
+.btn--overdrive {
+  border-color: var(--overdrive);
+  color: var(--overdrive);
+}
+/* the lasting sign: in the top bar beside throughput, for as long as any world runs it */
+.topbar__overdrive {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  border: var(--hair) solid var(--overdrive);
+  border-radius: var(--radius);
+  background:
+    repeating-linear-gradient(135deg, var(--overdrive-hatch) 0 2px, transparent 2px 7px) bottom / 100% 2px no-repeat,
+    var(--overdrive-soft);
+  color: var(--overdrive);
+  font: inherit;
+  cursor: pointer;
+}
+.topbar__overdrive:hover {
+  background: var(--overdrive-soft);
+  border-color: var(--ivory-1);
+}
+.topbar__overdrive:focus-visible {
+  outline: 1px solid var(--ivory-1);
+  outline-offset: 2px;
+}
+.topbar__overdrive .label {
+  color: var(--overdrive);
+}
+.topbar__overdrive .num {
+  color: var(--ivory-0);
+}
+/* the bar is full at laptop widths: the glyph and the count carry it there */
+@media (max-width: 1499px) {
+  .topbar__overdrive-word {
+    display: none;
+  }
+}
+.btn--overdrive-off {
+  border-color: var(--line-3);
+}
+
+/* ---- cut off: a world running on its own stock -------------------------------------- */
+
+.local {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: var(--sp-2);
+  padding: var(--sp-2);
+  border: var(--hair) dashed var(--local-line);
+  border-radius: var(--radius);
+}
+.local__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.local__head > .glyph {
+  color: var(--local);
+}
+.local__stock {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.local__line {
+  margin: 0;
+  line-height: 1.4;
+}
+.local__work {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+}
+.local__work li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.local__work li .num:last-child {
+  margin-left: auto;
+  color: var(--ivory-0);
+}
+.local__rival {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: var(--sp-2) 0 0;
+  color: var(--ivory-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .announce--destroyed,
+  .announce--destroyed .announce__title,
+  .incident {
+    animation: none;
+  }
+  .rack__fill,
+  .incident__bar i {
+    transition: none;
+  }
+}

@@ -86,6 +86,8 @@ export function counters(f: Pick<Frame, "rival" | "bodies">, a: Ascension | null
   for (const b of f.bodies) {
     if (b.owner !== "rival" || b.id === site?.id || !b.raid) continue;
     if (b.relay?.status === "cut") continue;
+    // when the sim says which worlds feed the rival's compute, only those are counters
+    if (b.feeds_rival_compute === false) continue;
     feeders.push({ kind: "raid", body: b, atSite: false, option: b.raid, strength: raidStrength(b.raid) });
   }
   feeders.sort((x, y) => Number(y.option.enabled) - Number(x.option.enabled) || x.option.ticks - y.option.ticks);
@@ -106,6 +108,16 @@ export function latestAscensionNote(log: readonly GameEvent[], side: Owner): Gam
     return e;
   }
   return null;
+}
+
+/**
+ * Why a run is not progressing, in the sim's words: the run's own
+ * `interruption` when the sim sends it, else the reason half of the latest
+ * interruption event ("Ascension interrupted on X. <reason>").
+ */
+export function runInterruption(run: { interruption: string | null } | null | undefined, e: GameEvent | null): string | null {
+  if (run?.interruption) return run.interruption;
+  return interruptionReason(e);
 }
 
 /** The reason half of an interruption ("Ascension interrupted on X. <reason>"), in the sim's words. */

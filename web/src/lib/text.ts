@@ -31,7 +31,13 @@ export type GlossaryKey =
   | "agents"
   | "research"
   | "shed"
-  | "ascension";
+  | "ascension"
+  | "interception"
+  | "salvo"
+  | "arsenal"
+  | "overdrive"
+  | "incident"
+  | "cutoff";
 
 export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   throughput: {
@@ -134,6 +140,30 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
     term: "The rival",
     text: "Another sovereign model in this system. What you know of it comes from sensors and surveys.",
   },
+  interception: {
+    term: "Interception",
+    text: "How many warheads of one salvo a world's defences stop. Yours exactly; a rival's as far as your sensors or last survey know.",
+  },
+  salvo: {
+    term: "Salvo",
+    text: "Strategic warheads launched together at one world. Every player sees the launch, its target and when it lands.",
+  },
+  arsenal: {
+    term: "Strategic arsenal",
+    text: "Builds strategic warheads one at a time and holds the finished ones until they are launched.",
+  },
+  overdrive: {
+    term: "Overdrive",
+    text: "Pushes a world's energy producers and datacenters past their rating: more output now, faster wear and incident risk.",
+  },
+  incident: {
+    term: "Incident",
+    text: "A fault at one of your installations, with a clock. If nobody answers in time, the sim applies the answer that costs nothing.",
+  },
+  cutoff: {
+    term: "Cut off",
+    text: "A world out of your network runs on its own: it banks its own extraction and pays for its own orders. On reconnection the rest joins your pool; if it is captured, the captor takes it.",
+  },
 };
 
 /** Tier names, for naming a tier the frame has not reached yet (the winning tier). The frame's own name wins. */
@@ -235,6 +265,7 @@ const RIVAL_CRAFT: Record<Transit["kind"], string> = {
   raid: "raid",
   assault: "assault force",
   fleet: "fleet",
+  strike: "salvo",
 };
 
 /**
@@ -281,9 +312,42 @@ export function eventTone(e: Pick<GameEvent, "kind" | "actor" | "tone" | "body">
     case "rival_collapse_averted":
     case "rival_incoming":
       return "warn";
+    // escalation: the sim's tone is plain for all of these; who acted says which way it went
+    case "rival_strike_launched": {
+      const body = e.body === null ? undefined : bodies.find((b) => b.id === e.body);
+      return body?.owner === "you" ? "bad" : "warn";
+    }
+    case "strike_launched":
+      return theirs ? "bad" : "info";
+    case "strike_intercepted":
+      return mine ? "warn" : theirs ? "good" : e.tone;
+    case "strike_landed":
+    case "world_crippled":
+    case "world_destroyed":
+      return mine ? "good" : theirs ? "bad" : e.tone;
+    case "incident_opened":
+    case "incident_defaulted":
+    case "world_disconnected":
+      return "warn";
+    case "world_reconnected":
+    case "local_stock_delivered":
+      return "good";
     default:
       return e.tone;
   }
+}
+
+/** The sim's sentence without the world's name in front ("Antares. 4 intercepted, 4 penetrated." → "4 intercepted, 4 penetrated."). */
+export function afterName(text: string, name: string | null): string {
+  const t = text.trim();
+  if (name && t.startsWith(`${name}.`)) return t.slice(name.length + 1).trim();
+  return t;
+}
+
+/** "8 warheads launched with cripple yield. Arrival at tick 2912." → 8 and "cripple", when the sim's sentence says so. */
+export function launchOf(text: string): { warheads: number; yield: string } | null {
+  const m = /(\d+) warheads? launched with (\w+) yield/i.exec(text);
+  return m ? { warheads: Number(m[1]), yield: m[2]!.toLowerCase() } : null;
 }
 
 export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Frame, "rival" | "transits" | "match"> | null): string {
@@ -355,6 +419,53 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Fr
     case "ascension_resumed":
       // the sim's sentence names the site and why; nothing to add
       return fallback;
+    // ---- escalation and friction ----
+    case "warhead_built":
+      return name ? `Warhead ready at ${name}.` : fallback;
+    case "strike_launched":
+    case "rival_strike_launched": {
+      if (!name) return fallback;
+      const l = launchOf(e.text);
+      const what = l ? `${l.warheads} ${l.warheads === 1 ? "warhead" : "warheads"}, ${l.yield} yield` : null;
+      if (theirs || e.kind === "rival_strike_launched") {
+        const yours = body?.owner === "you";
+        return `Rival strike launched at ${yours ? "your world " : ""}${name}${what ? `: ${what}` : ""}.`;
+      }
+      return `Strike launched at ${name}${what ? `: ${what}` : ""}.`;
+    }
+    case "strike_intercepted":
+      if (!name) return fallback;
+      return `${theirs ? "Rival salvo" : "Your salvo"} at ${name} stopped. ${sentence(afterName(e.text, name))}`;
+    case "strike_landed":
+      if (!name) return fallback;
+      return `${theirs ? "Rival salvo" : "Your salvo"} hit ${name}: ${afterName(e.text, name).replace(/\.$/, "")}.`;
+    case "strike_disarmed":
+      return name ? `Salvo at ${name} disarmed: the world changed hands.` : fallback;
+    case "world_crippled":
+      return name ? `${name} crippled. ${sentence(afterName(e.text, name))}` : fallback;
+    case "world_destroyed": {
+      if (!name) return fallback;
+      // the sim's sentence ("The capital was destroyed.") adds only what kind of world it was
+      const rest = afterName(e.text, name);
+      const extra = /capital/i.test(rest) ? " It was a capital." : /destroyed/i.test(rest) || !rest ? "" : ` ${sentence(rest)}`;
+      return `${name} destroyed${theirs ? " by the rival" : ""}.${extra}`;
+    }
+    case "overdrive_on":
+      return name ? `Overdrive on at ${name}.` : fallback;
+    case "overdrive_off":
+      return name ? `${name} back to normal operation.` : fallback;
+    case "incident_opened":
+      return name ? `Incident at ${name}: ${sentence(afterName(e.text, name))}` : fallback;
+    case "incident_resolved":
+      return name ? `${name}: ${sentence(afterName(e.text, name))}` : fallback;
+    case "incident_defaulted":
+      return name ? `${name}: no answer in time. ${sentence(afterName(e.text, name))}` : fallback;
+    case "world_disconnected":
+      return name ? `${name} cut off. ${sentence(afterName(e.text, name))}` : fallback;
+    case "world_reconnected":
+      return name ? `${name} reconnected.` : fallback;
+    case "local_stock_delivered":
+      return name ? `${name}: ${sentence(afterName(e.text, name))}` : fallback;
     case "match_won":
     case "match_lost": {
       const o = frame?.match.outcome;

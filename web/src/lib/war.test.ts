@@ -116,6 +116,12 @@ describe("what an order is for", () => {
     expect(verdictOf(forecast({ result: "repelled_in_orbit" }), "attack").tone).toBe("loss");
   });
 
+  it("reads the engine's explicit results as they are", () => {
+    expect(verdictOf(forecast({ result: "relay_cut" }), "raid")).toEqual({ tone: "win", title: "The raid lands; the relay is cut" });
+    expect(verdictOf(forecast({ result: "relieved" }), "relief")).toEqual({ tone: "win", title: "Relieves the world" });
+    expect(verdictOf(forecast({ result: "blockade_broken" }), "relief").tone).toBe("partial");
+  });
+
   it("lays a forecast out by stage", () => {
     const won = forecast({
       orbit: null,
@@ -207,6 +213,7 @@ describe("the war in the log", () => {
     tone: "info",
     actor,
     transit,
+    agent: null,
   });
 
   it("folds the same craft reported again, and a queue's units at one world", () => {

@@ -18,8 +18,10 @@ import { MATERIALS, type Material } from "./format";
 import { raiseTarget, sideToRaise } from "./guide";
 import { isMatch } from "./mode";
 import { ascensionOf, counters, type Counter } from "./ascension";
+import { incomingSalvos, oddsAt, type Odds } from "./strike";
 
 export type Observation =
+  | { kind: "salvo"; key: string; transit: Transit; target: Body; odds: Odds }
   | { kind: "collapse"; key: string; remaining: number }
   | { kind: "inbound"; key: string; transit: Transit; target: Body }
   | { kind: "besieged"; key: string; body: Body; stage: "blockade" | "hold"; remaining: number | null }
@@ -31,12 +33,14 @@ export type Observation =
   | { kind: "stalled"; key: string; side: "energy" | "capacity"; focus: { body: Body; infra: InfraKind } | null }
   | { kind: "window"; key: string; body: Body; action: WindowAction; now: number; best: number; wait: number }
   | { kind: "scarce"; key: string; material: Material; source: Body | null }
-  | { kind: "limiter"; key: string; side: "energy" | "capacity"; have: number; need: number; focus: { body: Body; infra: InfraKind } | null };
+  | { kind: "limiter"; key: string; side: "energy" | "capacity"; have: number; need: number; focus: { body: Body; infra: InfraKind } | null }
+  | { kind: "overdrive"; key: string; body: Body; have: number; need: number };
 
 export type WindowAction = "survey" | "claim" | "pacify";
 
 /** Lower is more urgent. */
 const PRIORITY: Record<Observation["kind"], number> = {
+  salvo: -1,
   collapse: 0,
   inbound: 1,
   besieged: 2,
@@ -49,6 +53,7 @@ const PRIORITY: Record<Observation["kind"], number> = {
   window: 9,
   scarce: 10,
   limiter: 11,
+  overdrive: 12,
 };
 
 /**
@@ -56,7 +61,7 @@ const PRIORITY: Record<Observation["kind"], number> = {
  * A rival run is urgent only when finishing it wins the match: an earlier
  * run is announced, said once, and then left to the rival strip.
  */
-const URGENT: ReadonlySet<Observation["kind"]> = new Set(["collapse", "inbound", "besieged", "rival_ascension", "relay_cut", "rival_collapse", "stalled"]);
+const URGENT: ReadonlySet<Observation["kind"]> = new Set(["salvo", "collapse", "inbound", "besieged", "rival_ascension", "relay_cut", "rival_collapse", "stalled"]);
 
 /** Ticks advice is shown before it retires, and ticks it then stays quiet. */
 export const ADVICE_HOLD = 30;
@@ -85,6 +90,10 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
   const out: Observation[] = [];
   if (!isMatch(f.match.mode) || f.match.outcome) return out;
 
+  for (const s of incomingSalvos(f)) {
+    if (!s.target) continue;
+    out.push({ kind: "salvo", key: `salvo:${s.transit.id}`, transit: s.transit, target: s.target, odds: oddsAt(s.target, s.warheads) });
+  }
   if (f.collapse) out.push({ kind: "collapse", key: "collapse", remaining: f.collapse.remaining_ticks });
   if (f.rival?.collapse) out.push({ kind: "rival_collapse", key: "rival_collapse", remaining: f.rival.collapse.remaining_ticks });
 
@@ -145,12 +154,28 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
   if (opt && opt.owned_worlds >= opt.required_worlds && opt.available_throughput < opt.required_throughput && f.compute.limiter !== "balanced") {
     const side = f.compute.limiter;
     out.push({ kind: "limiter", key: `limiter:${side}`, side, have: opt.available_throughput, need: opt.required_throughput, focus: raiseTarget(f, side) });
+    const od = overdriveCandidate(f);
+    if (od) out.push({ kind: "overdrive", key: `overdrive:${od.id}`, body: od, have: opt.available_throughput, need: opt.required_throughput });
   }
 
   return out.filter((o) => !hide.has(o.kind)).sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind]);
 }
 
 const NONE: ReadonlySet<Observation["kind"]> = new Set();
+
+/**
+ * A world where the frame offers overdrive now (its switch is enabled), when
+ * no world runs it yet and no incident is open: the one that produces the
+ * most energy and capacity, so the bargain is worth the most there.
+ */
+export function overdriveCandidate(f: Pick<Frame, "bodies" | "incidents">): Body | null {
+  if (f.incidents.length) return null;
+  const mine = f.bodies.filter((b) => b.owner === "you" && !b.destroyed);
+  if (mine.some((b) => b.overdrive?.on)) return null;
+  const ready = mine.filter((b) => b.overdrive?.enabled && !b.overdrive.on);
+  const worth = (b: Body) => (b.output ? b.output.energy + b.output.capacity : 0);
+  return ready.sort((a, b) => worth(b) - worth(a) || a.id - b.id)[0] ?? null;
+}
 
 /** Launch windows about to open on worlds worth reaching, soonest first. */
 export function windowsSoon(f: Frame): Extract<Observation, { kind: "window" }>[] {

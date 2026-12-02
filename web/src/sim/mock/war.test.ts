@@ -9,6 +9,7 @@ import type { Body, Frame } from "../contract";
 import { MockSim } from "./mock";
 import { PRESET_SEED, applyPreset } from "./presets";
 import * as W from "./war";
+import { forecastOf } from "../../lib/war";
 
 function preset(name: string): MockSim {
   return presetWith(name).sim;
@@ -59,7 +60,7 @@ describe("a fleet order", () => {
     const p = sim.preview(cmd);
     expect(p.ok).toBe(true);
     if (!p.ok) return;
-    const fc = p.preview.forecast!;
+    const fc = forecastOf(p.preview.forecast)!;
     expect(fc.result).toBe("occupation");
     expect(fc.stale).toBe(false);
     expect(p.preview.cost).toEqual({ common: 0, volatiles: 0, rare: 0 });
@@ -84,7 +85,7 @@ describe("a fleet order", () => {
     const cmd = { type: "send_fleet" as const, origin: h.id, target: target.id, ships: 4, troops: 6 };
     const p = sim.preview(cmd);
     if (!p.ok) throw new Error(p.message);
-    expect(p.preview.forecast!.result).toBe("repelled_in_orbit");
+    expect(forecastOf(p.preview.forecast)!.result).toBe("repelled_in_orbit");
     sim.command(cmd);
     sim.runUntil(() => !sim.debugState.transits.some((t) => t.kind === "fleet" && t.owner === "you"), 600);
     expect(body(sim, target.id).contest).toBeNull();
@@ -231,6 +232,8 @@ describe("orbit", () => {
     expect(Number.isFinite(r.defence)).toBe(true);
     const p = sim.preview({ type: "raid", target: raided.id });
     if (!p.ok) throw new Error(p.message);
-    expect(p.preview.forecast!.result).toBe(r.strength > r.defence ? "blockade" : "repelled_in_orbit");
+    const fc = forecastOf(p.preview.forecast)!;
+    expect(fc.result).toBe(r.strength > r.defence ? "relay_cut" : "repelled_in_orbit");
+    expect(fc.cut_ticks).toBe(r.strength > r.defence ? r.cut_ticks : null);
   });
 });

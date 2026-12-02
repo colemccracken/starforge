@@ -116,6 +116,7 @@ const WORD: Record<Transit["kind"], string> = {
   raid: "RAID",
   assault: "ASSAULT",
   fleet: "FLEET",
+  strike: "SALVO",
 };
 
 /** A fleet's manifest as a tag: warships · ground forces, or nothing when the sensors cannot read it. */
@@ -127,6 +128,14 @@ export function forcesTag(f: Forces | null): string {
 export function transitLook(tr: Transit, frame: Frame, pal: Palette, owners: OwnerColours, t: number): TransitLook {
   const theirs = tr.owner === "rival";
   const dest = frame.bodies.find((b) => b.id === tr.destination);
+  if (tr.kind === "strike") {
+    // a salvo: its route in its owner's colour (yours hostile red), its head and its tag white-hot; at you, the tag is alert
+    const threat = theirs && dest?.owner === "you";
+    const col = theirs ? owners.rival : pal.alert;
+    const eta = fmtEta(Math.max(0, tr.arrive_tick - t));
+    const n = tr.strike ? ` ${tr.strike.warheads}` : "";
+    return { col, tag: threat ? pal.alert : pal.strike, label: `${theirs ? "RIVAL " : ""}SALVO${n}  ${eta}`, threat, theirs };
+  }
   const fleetAttack = tr.kind === "fleet" && !!dest?.owner && dest.owner !== tr.owner;
   const hostile = tr.kind === "raid" || tr.kind === "assault" || fleetAttack;
   // a rival probe surveying your world is watched, not feared: only raids, assaults and attacking fleets threaten
@@ -188,6 +197,167 @@ export function craftPath(ctx: Ctx, kind: Transit["kind"]): void {
       ctx.lineTo(-4, 4);
       ctx.closePath();
   }
+}
+
+/**
+ * A salvo's head: a bright point with a short burning tail along its arc,
+ * unlike any craft. Drawn at the origin pointing along +x.
+ */
+export function drawSalvoHead(ctx: Ctx, head: string, glow: string, ink: string, n: number): void {
+  ctx.save();
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 9);
+  g.addColorStop(0, rgba(glow, 0.55));
+  g.addColorStop(1, rgba(glow, 0));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, 9, 0, TAU);
+  ctx.fill();
+  // the tail: as many short strokes as warheads (up to six), fanned behind
+  const k = Math.max(1, Math.min(6, n));
+  ctx.strokeStyle = rgba(head, 0.75);
+  ctx.lineWidth = 1;
+  for (let i = 0; i < k; i++) {
+    const off = (i - (k - 1) / 2) * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-2, off * 0.6);
+    ctx.lineTo(-10 - (i % 2) * 2, off);
+    ctx.stroke();
+  }
+  ctx.fillStyle = head;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(5, 0);
+  ctx.lineTo(0, -2.6);
+  ctx.lineTo(-2.4, 0);
+  ctx.lineTo(0, 2.6);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Where a salvo will land: a crosshair on the target, quietly turning; it beats when the target is yours. */
+export function drawCrosshair(ctx: Ctx, at: Vec, r: number, colour: string, now: number, reduced: boolean, beat: boolean): void {
+  const pulse = reduced || !beat ? 0.5 : 0.5 + 0.5 * Math.sin(now / 300);
+  const rot = reduced ? 0 : now / 5000;
+  ctx.save();
+  ctx.strokeStyle = rgba(colour, 0.55 + 0.4 * pulse);
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, r + 7, rot, rot + TAU);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  for (let k = 0; k < 4; k++) {
+    const a = rot + Math.PI / 4 + (k * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(at.x + Math.cos(a) * (r + 3), at.y + Math.sin(a) * (r + 3));
+    ctx.lineTo(at.x + Math.cos(a) * (r + 13), at.y + Math.sin(a) * (r + 13));
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** A dead world: an ashen ring broken twice, and nothing else. */
+export function drawDead(ctx: Ctx, p: Vec, r: number, colour: string): void {
+  ctx.save();
+  ctx.strokeStyle = rgba(colour, 0.9);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r + 4.5, -Math.PI * 0.42, Math.PI * 0.38);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r + 4.5, Math.PI * 0.62, Math.PI * 1.42);
+  ctx.stroke();
+  // a short slash across the gap: struck out
+  ctx.beginPath();
+  ctx.moveTo(p.x - (r + 8) * 0.6, p.y + (r + 8) * 0.8);
+  ctx.lineTo(p.x - (r + 1) * 0.2, p.y + (r + 1) * 0.35);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** The moment a world is destroyed: a flash, then a slow ring of ash running out. */
+export const DEATH_MS = 3600;
+export function drawDeathBeat(ctx: Ctx, p: Vec, r: number, flash: string, ash: string, elapsed: number, reduced: boolean): void {
+  if (elapsed < 0 || elapsed > DEATH_MS) return;
+  const e = clamp(elapsed / DEATH_MS, 0, 1);
+  ctx.save();
+  if (!reduced) {
+    const f = clamp(1 - elapsed / 500, 0, 1);
+    if (f > 0) {
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r + 40);
+      g.addColorStop(0, rgba(flash, 0.9 * f));
+      g.addColorStop(1, rgba(flash, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r + 40, 0, TAU);
+      ctx.fill();
+    }
+  }
+  for (let i = 0; i < 2; i++) {
+    const k = clamp(e - i * 0.18, 0, 1);
+    if (k <= 0 || k >= 1) continue;
+    ctx.strokeStyle = rgba(i === 0 ? flash : ash, 0.75 * (1 - k));
+    ctx.lineWidth = i === 0 ? 1.6 : 1;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r + 4 + (reduced ? 8 : easeOutCubic(k) * 120), 0, TAU);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** A salvo landed without destroying: a short shudder of rings. Stopped salvos get a small spark at the rim. */
+export function drawHitBeat(ctx: Ctx, p: Vec, r: number, colour: string, elapsed: number, reduced: boolean, stopped: boolean): void {
+  const span = stopped ? 1400 : 2200;
+  if (elapsed < 0 || elapsed > span) return;
+  const e = clamp(elapsed / span, 0, 1);
+  ctx.save();
+  ctx.strokeStyle = rgba(colour, 0.8 * (1 - e));
+  ctx.lineWidth = 1.2;
+  const rings = stopped ? 1 : 3;
+  for (let i = 0; i < rings; i++) {
+    const k = clamp(e - i * 0.12, 0, 1);
+    if (k <= 0 || k >= 1) continue;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r + (stopped ? 14 : 5) + (reduced ? 4 : easeOutCubic(k) * (stopped ? 10 : 46)), 0, TAU);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Overdrive: a short hot arc on the rim at one o'clock, flickering slowly. */
+export function drawOverdrive(ctx: Ctx, p: Vec, r: number, colour: string, now: number, reduced: boolean): void {
+  const flick = reduced ? 0.8 : 0.65 + 0.35 * Math.sin(now / 260 + p.x);
+  ctx.save();
+  ctx.strokeStyle = rgba(colour, flick);
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r + 4.5, -Math.PI * 0.42, -Math.PI * 0.08);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** A world of yours on its own stock: a small boxed store on the rim at four o'clock. */
+export function drawIsolated(ctx: Ctx, p: Vec, r: number, colour: string, ink: string): void {
+  const a = Math.PI * 0.2;
+  const x = p.x + Math.cos(a) * (r + 4.5);
+  const y = p.y + Math.sin(a) * (r + 4.5);
+  ctx.save();
+  ctx.fillStyle = ink;
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.rect(x - 3, y - 3, 6, 6);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x - 3, y - 0.5);
+  ctx.lineTo(x + 3, y - 0.5);
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** A threat on one of your worlds: a solid ring at the intercept that beats slowly. */

@@ -19,8 +19,20 @@
  * come through as NaN ("not stated"), and an assault without a forecast gets
  * an empty one (no stages, no summary). The readers in lib/war.ts treat both
  * as unknown and say nothing.
+ *
+ * And for escalation and friction: a build that predates them has no dead
+ * worlds, arsenals, strike options, interception figures, local stockpiles,
+ * overdrive or incidents, and no strike salvos in flight. `disconnected` is
+ * false unless the sim says otherwise: an older engine's cut world does not
+ * run on its own, so the UI must not say it does (the cut relay still shows
+ * through `relay` and `connected`). A forecast without the explicit raid and
+ * relief results keeps its old result and no `cut_ticks`; lib/war.ts reads
+ * both. Agents have no deploy order, events no agent and runs no
+ * interruption: the readers fall back to what they did before.
  */
 import type {
+  Agent,
+  Arsenal,
   AssaultOption,
   BattleForecast,
   Body,
@@ -31,14 +43,21 @@ import type {
   Forces,
   Frame,
   GameEvent,
+  Incident,
+  IncidentResponse,
   Infra,
   LaunchWindow,
   Match,
   Model,
+  Overdrive,
+  ProjectOption,
   RaidOption,
   Rival,
   RivalTraining,
   StageForecast,
+  StrikeForecast,
+  StrikeOption,
+  StrikeOptions,
   TierStep,
   Transit,
   TrainingOption,
@@ -62,17 +81,30 @@ type RawAssault = Omit<AssaultOption, "window" | "forces" | "forecast"> & {
   forecast?: Maybe<RawForecast>;
 };
 type RawStage = Optional<StageForecast, "attacker_losses" | "defender_losses">;
-export type RawForecast = Omit<BattleForecast, "orbit" | "surface" | "hold_ticks" | "summary" | "stale"> & {
+export type RawForecast = Omit<BattleForecast, "orbit" | "surface" | "hold_ticks" | "summary" | "stale" | "cut_ticks"> & {
   orbit?: Maybe<RawStage>;
   surface?: Maybe<RawStage>;
   hold_ticks?: Maybe<number>;
   summary?: Maybe<string>;
   stale?: Maybe<boolean>;
+  cut_ticks?: Maybe<number>;
 };
+export type RawStrikeForecast = Optional<StrikeForecast, "effect" | "stale" | "intercepted">;
 export type RawPreview = Omit<CommandPreview, "forecast" | "ticks" | "reason"> & {
-  forecast?: Maybe<RawForecast>;
+  forecast?: Maybe<RawForecast | RawStrikeForecast>;
   ticks?: Maybe<number>;
   reason?: Maybe<string>;
+};
+type RawProjectOption = Optional<ProjectOption, "reason">;
+type RawArsenal = Omit<Arsenal, "build" | "remaining_ticks"> & { build: RawProjectOption; remaining_ticks?: Maybe<number> };
+type RawStrikeOption = Optional<StrikeOption, "reason" | "stale">;
+type RawStrikeOptions = { cripple: RawStrikeOption; destroy: RawStrikeOption };
+type RawOverdrive = Optional<Overdrive, "reason">;
+type RawResponse = Optional<IncidentResponse, "reason">;
+export type RawIncident = Omit<Incident, "infra" | "agent_note" | "responses"> & {
+  infra?: Maybe<string>;
+  agent_note?: Maybe<string>;
+  responses?: Maybe<RawResponse[]>;
 };
 type RawUnit = Optional<UnitOption, "remaining_ticks" | "supported" | "queued" | "reason">;
 type RawContest = Optional<Contest, "remaining_ticks" | "forces">;
@@ -91,9 +123,20 @@ type SkirmishBodyKeys =
   | "survey"
   | "claim"
   | "infrastructure"
-  | WarBodyKeys;
+  | WarBodyKeys
+  | FrictionBodyKeys;
 
 type WarBodyKeys = "is_capital" | "forces" | "orbital_slots" | "units" | "contest" | "relocate" | "pacifying_ticks";
+type FrictionBodyKeys =
+  | "destroyed"
+  | "arsenal"
+  | "strike"
+  | "interception"
+  | "disconnected"
+  | "local_stock"
+  | "overdrive"
+  | "feeds_rival_compute"
+  | "known_rival_arsenal";
 
 export type RawBody = Omit<Body, SkirmishBodyKeys> & {
   owner?: Maybe<Body["owner"]>;
@@ -115,18 +158,28 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
   contest?: Maybe<RawContest>;
   relocate?: Maybe<Body["relocate"]>;
   pacifying_ticks?: Maybe<number>;
+  destroyed?: Maybe<boolean>;
+  arsenal?: Maybe<RawArsenal>;
+  strike?: Maybe<RawStrikeOptions>;
+  interception?: Maybe<number>;
+  disconnected?: Maybe<boolean>;
+  local_stock?: Maybe<Body["local_stock"]>;
+  overdrive?: Maybe<RawOverdrive>;
+  feeds_rival_compute?: Maybe<boolean>;
+  known_rival_arsenal?: Maybe<boolean>;
 };
 
-export type RawTransit = Optional<Transit, "owner" | "forces">;
-export type RawEvent = Optional<GameEvent, "actor" | "transit">;
+export type RawTransit = Optional<Transit, "owner" | "forces" | "strike">;
+export type RawEvent = Optional<GameEvent, "actor" | "transit" | "agent">;
+export type RawAgent = Optional<Agent, "deploy_order">;
 
 type Optional<T, K extends keyof T> = Omit<T, K> & { [P in K]?: Maybe<T[P]> };
 
 export type RawModel = Optional<Model, "benefits" | "next_benefits">;
 export type RawCompute = Optional<Compute, "agents" | "research">;
-export type RawTrainingRun = Optional<TrainingRun, "kind" | "site">;
+export type RawTrainingRun = Optional<TrainingRun, "kind" | "site" | "interruption">;
 export type RawTrainingOption = Optional<TrainingOption, "kind" | "site" | "cost">;
-export type RawRivalTraining = Optional<RivalTraining, "kind" | "site">;
+export type RawRivalTraining = Optional<RivalTraining, "kind" | "site" | "interruption">;
 export type RawRival = Omit<Rival, "model" | "training" | "personality" | "collapse"> & {
   model: RawModel;
   training: Maybe<RawRivalTraining>;
@@ -151,10 +204,12 @@ export type RawFrame = Omit<
   | "research"
   | "collapse"
   | "path"
+  | "incidents"
 > & {
   bodies: RawBody[];
   transits: RawTransit[];
   events: RawEvent[];
+  incidents?: Maybe<RawIncident[]>;
   opening?: Maybe<Frame["opening"]>;
   match?: Maybe<Partial<Match>>;
   rival?: Maybe<RawRival>;
@@ -162,7 +217,7 @@ export type RawFrame = Omit<
   compute: RawCompute;
   training: Maybe<RawTrainingRun>;
   training_option: Maybe<RawTrainingOption>;
-  agents?: Maybe<Frame["agents"]>;
+  agents?: Maybe<RawAgent[]>;
   research?: Maybe<Frame["research"]>;
   collapse?: Maybe<Frame["collapse"]>;
   path?: Maybe<RawStep[]>;
@@ -203,6 +258,7 @@ export const EMPTY_FORECAST: BattleForecast = {
   hold_ticks: null,
   summary: "",
   stale: false,
+  cut_ticks: null,
 };
 
 export function normalizeForecast(f: RawForecast): BattleForecast {
@@ -213,15 +269,31 @@ export function normalizeForecast(f: RawForecast): BattleForecast {
     hold_ticks: f.hold_ticks ?? null,
     summary: f.summary ?? "",
     stale: f.stale ?? false,
+    cut_ticks: f.cut_ticks ?? null,
+  };
+}
+
+/** A strike forecast carries `launched` and `landing`; a battle forecast never does. */
+export function isRawStrikeForecast(f: RawForecast | RawStrikeForecast): f is RawStrikeForecast {
+  return "launched" in f && "landing" in f;
+}
+
+export function normalizeStrikeForecast(f: RawStrikeForecast): StrikeForecast {
+  return {
+    ...f,
+    intercepted: f.intercepted ?? Math.max(0, f.launched - f.landing),
+    effect: f.effect ?? "",
+    stale: f.stale ?? false,
   };
 }
 
 export function normalizePreview(p: RawPreview): CommandPreview {
+  const f = p.forecast;
   return {
     ...p,
     reason: p.reason ?? null,
     ticks: p.ticks ?? null,
-    forecast: p.forecast ? normalizeForecast(p.forecast) : null,
+    forecast: !f ? null : isRawStrikeForecast(f) ? normalizeStrikeForecast(f) : normalizeForecast(f),
   };
 }
 
@@ -273,6 +345,38 @@ export function normalizeBody(b: RawBody): Body {
     contest: contest(b.contest),
     relocate: b.relocate ?? null,
     pacifying_ticks: b.pacifying_ticks ?? null,
+    destroyed: b.destroyed ?? false,
+    arsenal: arsenal(b.arsenal),
+    strike: strike(b.strike),
+    interception: b.interception ?? null,
+    disconnected: b.disconnected ?? false,
+    local_stock: b.local_stock ?? null,
+    overdrive: b.overdrive ? { ...b.overdrive, reason: b.overdrive.reason ?? null } : null,
+    feeds_rival_compute: b.feeds_rival_compute ?? null,
+    known_rival_arsenal: b.known_rival_arsenal ?? null,
+  };
+}
+
+function arsenal(a: Maybe<RawArsenal>): Arsenal | null {
+  if (!a) return null;
+  return { ...a, build: { ...a.build, reason: a.build.reason ?? null }, remaining_ticks: a.remaining_ticks ?? null };
+}
+
+function strikeOption(o: RawStrikeOption): StrikeOption {
+  return { ...o, reason: o.reason ?? null, stale: o.stale ?? false };
+}
+
+function strike(s: Maybe<RawStrikeOptions>): StrikeOptions | null {
+  if (!s) return null;
+  return { cripple: strikeOption(s.cripple), destroy: strikeOption(s.destroy) };
+}
+
+function incident(i: RawIncident): Incident {
+  return {
+    ...i,
+    infra: i.infra ?? null,
+    agent_note: i.agent_note ?? null,
+    responses: (i.responses ?? []).map((r) => ({ ...r, reason: r.reason ?? null })),
   };
 }
 
@@ -293,7 +397,7 @@ function compute(c: RawCompute): Compute {
 }
 
 function training(t: Maybe<RawTrainingRun>): TrainingRun | null {
-  return t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null } : null;
+  return t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null, interruption: t.interruption ?? null } : null;
 }
 
 function trainingOption(o: Maybe<RawTrainingOption>): TrainingOption | null {
@@ -307,7 +411,7 @@ function rival(r: Maybe<RawRival>): Rival | null {
   return {
     ...r,
     model: model(r.model),
-    training: t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null } : null,
+    training: t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null, interruption: t.interruption ?? null } : null,
     personality: r.personality ?? "easy",
     collapse: r.collapse ?? null,
   };
@@ -327,12 +431,13 @@ export function normalizeFrame(raw: RawFrame | Frame): Frame {
     training: training(f.training),
     training_option: trainingOption(f.training_option),
     bodies: f.bodies.map(normalizeBody),
-    transits: f.transits.map((t) => ({ ...t, owner: t.owner ?? "you", forces: t.forces ?? null })),
-    events: f.events.map((e) => ({ ...e, actor: e.actor ?? null, transit: e.transit ?? null })),
+    transits: f.transits.map((t) => ({ ...t, owner: t.owner ?? "you", forces: t.forces ?? null, strike: t.strike ?? null })),
+    events: f.events.map((e) => ({ ...e, actor: e.actor ?? null, transit: e.transit ?? null, agent: e.agent ?? null })),
+    incidents: f.incidents ? f.incidents.map(incident) : [],
     opening: f.opening ?? null,
     match: match(f.match),
     rival: rival(f.rival),
-    agents: f.agents ?? [],
+    agents: f.agents ? f.agents.map((a) => ({ ...a, deploy_order: a.deploy_order ?? null })) : [],
     research: f.research ?? null,
     collapse: f.collapse ?? null,
     path: f.path ? f.path.map(step) : [],

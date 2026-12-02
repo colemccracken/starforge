@@ -4,11 +4,12 @@
  * rules; it steps the sim, reads frames and forwards commands.
  */
 import { batch, signal } from "@preact/signals";
-import type { Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Outcome, Owner, Personality } from "../sim/contract";
+import type { Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Outcome, Owner, Personality, StrikeYield } from "../sim/contract";
 import type { PreviewResult, SimClient } from "../sim/client";
 import { normalizeFrame } from "../sim/normalize";
 import { isMatch } from "../lib/mode";
 import { availableAt, clampFleet, defaultOrigin, incoming, isCapital, purposeOf } from "../lib/war";
+import { arsenals, clampWarheads, incomingSalvos, interceptCount, openingCount, optionFor } from "../lib/strike";
 import { localSaveStore, saveKey, type SaveRecord, type SaveStore } from "./save";
 
 export type Speed = 0 | 1 | 2 | 4;
@@ -39,8 +40,10 @@ export interface Announcement {
   /**
    * "incoming": a rival attack on one of your worlds came into sight.
    * "collapse": a side lost its capital and the countdown began.
+   * "salvo": a rival strike was launched at one of your worlds. The heaviest plate.
+   * "impact": a salvo arrived: a world destroyed, crippled, or the salvo stopped.
    */
-  kind: "training" | "ascension" | "incoming" | "collapse";
+  kind: "training" | "ascension" | "incoming" | "collapse" | "salvo" | "impact";
   targetTier: number;
   targetName: string;
   /** Completing this run wins the match. */
@@ -53,9 +56,23 @@ export interface Announcement {
   line: string | null;
   /** performance.now() when it was announced. */
   at: number;
-  /** "incoming": the craft and the world it is bound for. */
+  /** "incoming" and "salvo": the craft and the world it is bound for. "impact": the world it hit. */
   transit?: number;
   body?: number;
+  /** "impact": what happened, in the sim's words and counts. */
+  impact?: Impact;
+}
+
+/** A salvo's arrival, read from the events that report it. */
+export interface Impact {
+  /** Whose salvo it was. */
+  by: Owner;
+  result: "destroyed" | "crippled" | "stopped" | "disarmed";
+  /** Warheads stopped and sent, when the sim's sentence says. */
+  stopped: number | null;
+  of: number | null;
+  /** The sim's sentence for the result. */
+  line: string;
 }
 
 /**
@@ -64,12 +81,17 @@ export interface Announcement {
  * target ("attack" / "reinforce"); the map picks the other end.
  */
 export interface Composer {
+  /** A fleet order, or a strategic strike (the same drawer, the gravest order). */
+  kind: "fleet" | "strike";
   origin: number | null;
   target: number | null;
   ships: number;
   troops: number;
   /** Which end the next map click sets, if either. */
   picking: "origin" | "target" | null;
+  /** Strikes: the yield and how many warheads to send. */
+  yield: StrikeYield;
+  warheads: number;
 }
 
 /** The player's own capital relocation, remembered from the order (the frame carries only the destination's disabled option). */
@@ -120,6 +142,19 @@ const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "collapse_started",
   "collapse_averted",
   "rival_collapse_started",
+  "warhead_built",
+  "strike_launched",
+  "rival_strike_launched",
+  "strike_intercepted",
+  "strike_landed",
+  "world_crippled",
+  "world_destroyed",
+  "overdrive_on",
+  "overdrive_off",
+  "incident_opened",
+  "incident_resolved",
+  "world_disconnected",
+  "world_reconnected",
 ]);
 
 type FrameListener = (now: number) => void;
@@ -373,7 +408,7 @@ export class Game {
         }
       }
       this.refresh(true);
-      if (ok && (cmd.type === "start_training" || cmd.type === "claim" || cmd.type === "send_fleet" || cmd.type === "relocate_capital")) this.autosave(true);
+      if (ok && (cmd.type === "start_training" || cmd.type === "claim" || cmd.type === "send_fleet" || cmd.type === "relocate_capital" || cmd.type === "launch_strike")) this.autosave(true);
     });
     return ok;
   }
@@ -419,10 +454,40 @@ export class Game {
     // one drawer at a time: the composer takes the centre stage from the mind
     this.mind.value = null;
     this.composer.value = {
+      kind: "fleet",
       origin,
       target,
       ...fleet,
       picking: target === null ? "target" : origin === null ? "origin" : null,
+      yield: "cripple",
+      warheads: 0,
+    };
+  }
+
+  /**
+   * Open the strike composer: from a rival world ("strike this world"), or
+   * from an arsenal (then the map picks the target). The arsenal defaults to
+   * the one the sim names for the target; the count to what the sim says gets
+   * through, within what the arsenal holds.
+   */
+  openStrike(at: { origin?: number; target?: number; yield?: StrikeYield }): void {
+    const f = this.frame.peek();
+    if (!f || this.over) return;
+    const target = at.target === undefined ? null : f.bodies.find((b) => b.id === at.target) ?? null;
+    const y: StrikeYield = at.yield ?? "cripple";
+    const opt = optionFor(target, y);
+    const origin = at.origin ?? opt?.origin ?? arsenals(f)[0]?.id ?? null;
+    const available = f.bodies.find((b) => b.id === origin)?.arsenal?.warheads ?? 0;
+    this.mind.value = null;
+    this.composer.value = {
+      kind: "strike",
+      origin,
+      target: target?.id ?? null,
+      ships: 0,
+      troops: 0,
+      picking: target === null ? "target" : null,
+      yield: y,
+      warheads: openingCount(opt, available),
     };
   }
 
@@ -432,6 +497,15 @@ export class Game {
     const f = this.frame.peek();
     if (!c || !f) return;
     const next = { ...c, ...patch };
+    if (c.kind === "strike") {
+      const available = f.bodies.find((b) => b.id === next.origin)?.arsenal?.warheads ?? 0;
+      const target = next.target === null ? null : f.bodies.find((b) => b.id === next.target) ?? null;
+      // a new target or yield: open at what the sim says gets through
+      const retarget = (patch.target !== undefined && patch.target !== c.target) || (patch.yield !== undefined && patch.yield !== c.yield);
+      const want = retarget && patch.warheads === undefined ? openingCount(optionFor(target, next.yield), available) : next.warheads;
+      this.composer.value = { ...next, warheads: clampWarheads(want, available) };
+      return;
+    }
     if (patch.origin !== undefined && patch.origin !== c.origin && patch.ships === undefined) {
       // a new origin: offer what it has, the same way the composer opened
       const have = availableAt(f, next.origin);
@@ -446,6 +520,7 @@ export class Game {
   pick(id: number): boolean {
     const c = this.composer.peek();
     if (!c?.picking) return false;
+    if (c.kind === "strike" && c.picking === "origin" && !this.frame.peek()?.bodies.find((b) => b.id === id)?.arsenal) return true;
     if (c.picking === "target") this.setComposer({ target: id === c.origin ? c.target : id, picking: null });
     else this.setComposer({ origin: id, picking: c.target === null ? "target" : null });
     return true;
@@ -459,7 +534,10 @@ export class Game {
   sendComposer(): boolean {
     const c = this.composer.peek();
     if (!c || c.origin === null || c.target === null) return false;
-    const ok = this.command({ type: "send_fleet", origin: c.origin, target: c.target, ships: c.ships, troops: c.troops });
+    const ok =
+      c.kind === "strike"
+        ? this.command({ type: "launch_strike", origin: c.origin, target: c.target, warheads: c.warheads, yield: c.yield })
+        : this.command({ type: "send_fleet", origin: c.origin, target: c.target, ships: c.ships, troops: c.troops });
     if (ok) this.composer.value = null;
     return ok;
   }
@@ -624,12 +702,21 @@ export class Game {
     const theirs = f.rival?.training ?? null;
     const was = prev?.rival?.training ?? null;
     const startedEvent = (kind: GameEvent["kind"]) => fresh.find((e) => e.kind === kind)?.text ?? null;
-    if (prev && theirs?.kind === "ascension" && was?.kind !== "ascension") {
+    const impact = prev ? this.impactOf(fresh) : null;
+    // a rival salvo's plate, while that salvo is still in flight, gives way only to a newer salvo, your collapse, or its own landing
+    const holding = this.holdsSalvo(f);
+    if (prev && this.newSalvo(prev, f)) {
+      // a rival strike at one of your worlds: the heaviest plate, announced inside newSalvo
+    } else if (impact && !holding) {
+      this.announceImpact(impact.body, impact.impact);
+    } else if (prev && !prev.collapse && f.collapse) {
+      this.announceCollapse("you", startedEvent("collapse_started"));
+    } else if (holding) {
+      // the salvo plate stays until it lands or is dismissed; what else happened is in the log
+    } else if (prev && theirs?.kind === "ascension" && was?.kind !== "ascension") {
       this.announceAscension(f, "rival", startedEvent("rival_ascension_started"));
     } else if (prev && f.training?.kind === "ascension" && prev.training?.kind !== "ascension") {
       this.announceAscension(f, "you", startedEvent("ascension_started"));
-    } else if (prev && !prev.collapse && f.collapse) {
-      this.announceCollapse("you", startedEvent("collapse_started"));
     } else if (prev && !prev.rival?.collapse && f.rival?.collapse) {
       this.announceCollapse("rival", startedEvent("rival_collapse_started"));
     } else if (prev && theirs && (!was || was.target_tier !== theirs.target_tier)) {
@@ -661,9 +748,16 @@ export class Game {
     }
   }
 
+  /** Whether a rival salvo's plate is up and its salvo still in flight. */
+  private holdsSalvo(f: Frame): boolean {
+    const a = this.announcement.peek();
+    return !!a && a.kind === "salvo" && f.transits.some((t) => t.id === a.transit);
+  }
+
   /** Whether an announcement still describes the frame. */
   private stillTrue(a: Announcement, f: Frame): boolean {
-    if (a.kind === "incoming") return f.transits.some((t) => t.id === a.transit);
+    if (a.kind === "incoming" || a.kind === "salvo") return f.transits.some((t) => t.id === a.transit);
+    if (a.kind === "impact") return true; // a beat: it leaves by itself
     if (a.kind === "collapse") return a.side === "you" ? !!f.collapse : !!f.rival?.collapse;
     const run = a.side === "you" ? f.training : f.rival?.training ?? null;
     return !!run && run.target_tier === a.targetTier && run.kind === a.kind;
@@ -678,15 +772,103 @@ export class Game {
     const fresh = incoming(f).find((i) => !before.has(i.transit.id));
     if (!fresh) return false;
     const a = this.announcement.peek();
-    if (a && (a.kind === "collapse" || a.kind === "ascension" || (a.kind === "training" && a.wins))) return true;
+    if (a && (a.kind === "collapse" || a.kind === "ascension" || a.kind === "salvo" || (a.kind === "training" && a.wins))) return true;
     this.announceIncoming(f, fresh);
     return true;
+  }
+
+  /** A rival salvo bound for one of your worlds appeared: nothing outranks it. */
+  private newSalvo(prev: Frame, f: Frame): boolean {
+    const before = new Set(incomingSalvos(prev).map((s) => s.transit.id));
+    const fresh = incomingSalvos(f).find((s) => !before.has(s.transit.id));
+    if (!fresh) return false;
+    this.announceSalvo(fresh.transit.id, fresh.transit.destination);
+    return true;
+  }
+
+  private announceSalvo(transit: number, body: number): void {
+    this.announcement.value = {
+      id: (this.announcement.peek()?.id ?? 0) + 1,
+      side: "rival",
+      kind: "salvo",
+      targetTier: 0,
+      targetName: "",
+      wins: true,
+      home: null,
+      site: null,
+      line: null,
+      at: performance.now(),
+      transit,
+      body,
+    };
+  }
+
+  /** Show a salvo's plate again (from its countdown row). */
+  showSalvo(transit: number): void {
+    const s = incomingSalvos(this.frame.peek() ?? { bodies: [], transits: [] }).find((x) => x.transit.id === transit);
+    if (s) this.announceSalvo(s.transit.id, s.transit.destination);
+  }
+
+  /**
+   * A salvo arrived: what it did, from the events that report it. The
+   * gravest result wins when several arrive at once.
+   */
+  private impactOf(fresh: GameEvent[]): { body: number; impact: Impact } | null {
+    const at = (kind: GameEvent["kind"]) => fresh.find((e) => e.kind === kind && e.body !== null) ?? null;
+    const counts = (body: number) => {
+      const e = fresh.find((x) => (x.kind === "strike_landed" || x.kind === "strike_intercepted") && x.body === body);
+      return e ? interceptCount(e.text) : null;
+    };
+    const by = (e: GameEvent): Owner => e.actor ?? "you";
+    const strip = (text: string) => text.replace(/^[^.]+\.\s+/, "");
+    const destroyed = at("world_destroyed");
+    if (destroyed) {
+      const c = counts(destroyed.body!);
+      return { body: destroyed.body!, impact: { by: by(destroyed), result: "destroyed", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(destroyed.text) } };
+    }
+    const crippled = at("world_crippled");
+    if (crippled) {
+      const c = counts(crippled.body!);
+      return { body: crippled.body!, impact: { by: by(crippled), result: "crippled", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(crippled.text) } };
+    }
+    const stopped = at("strike_intercepted");
+    if (stopped) {
+      const c = interceptCount(stopped.text);
+      return { body: stopped.body!, impact: { by: by(stopped), result: "stopped", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(stopped.text) } };
+    }
+    const disarmed = at("strike_disarmed");
+    if (disarmed) return { body: disarmed.body!, impact: { by: by(disarmed), result: "disarmed", stopped: null, of: null, line: strip(disarmed.text) } };
+    return null;
+  }
+
+  private announceImpact(body: number, impact: Impact): void {
+    const a = this.announcement.peek();
+    // a collapse plate outranks everything but a destruction (which may be what caused it)
+    if (a && a.kind === "collapse" && impact.result !== "destroyed") return;
+    // a rival salvo still in the air keeps its plate unless this impact is the gravest news
+    if (a && a.kind === "salvo" && impact.result !== "destroyed" && this.frame.peek()?.transits.some((t) => t.id === a.transit)) return;
+    this.announcement.value = {
+      id: (a?.id ?? 0) + 1,
+      side: impact.by,
+      kind: "impact",
+      targetTier: 0,
+      targetName: "",
+      wins: impact.result === "destroyed",
+      home: null,
+      site: null,
+      line: impact.line,
+      at: performance.now(),
+      body,
+      impact,
+    };
   }
 
   /** On loading a match mid-war the standing plates come back: a collapse first, then an attack in sight. */
   private resumePlates(f: Frame): boolean {
     if (f.match.outcome) return false;
-    if (f.collapse) this.showCollapse("you");
+    const salvo = incomingSalvos(f)[0];
+    if (salvo) this.announceSalvo(salvo.transit.id, salvo.transit.destination);
+    else if (f.collapse) this.showCollapse("you");
     else if (f.rival?.collapse) this.showCollapse("rival");
     else {
       const first = incoming(f)[0];

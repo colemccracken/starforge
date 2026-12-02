@@ -1,3 +1,4 @@
+import { purseFor } from "../lib/friction";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { Frame } from "../sim/contract";
@@ -58,11 +59,20 @@ function PlainButton({ frame, action, class: cls, children, onGo }: ButtonProps)
   );
 }
 
-/** How long a held order is held, from the --hold-ms token. */
-function holdMs(): number {
-  if (typeof document === "undefined") return 700;
-  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hold-ms"));
-  return Number.isFinite(v) && v > 0 ? v : 700;
+/** The hold lengths: ordinary hostile orders, strikes, and strikes that destroy. Each is a token. */
+export type HoldWeight = "hostile" | "strike" | "destroy";
+const HOLD_TOKEN: Record<HoldWeight, { token: string; fallback: number }> = {
+  hostile: { token: "--hold-ms", fallback: 700 },
+  strike: { token: "--hold-strike-ms", fallback: 1600 },
+  destroy: { token: "--hold-destroy-ms", fallback: 2600 },
+};
+
+/** How long a held order is held, from its token. */
+function holdMs(weight: HoldWeight = "hostile"): number {
+  const { token, fallback } = HOLD_TOKEN[weight];
+  if (typeof document === "undefined") return fallback;
+  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token));
+  return Number.isFinite(v) && v > 0 ? v : fallback;
 }
 
 type HoldState = "idle" | "holding" | "armed";
@@ -73,7 +83,7 @@ type HoldState = "idle" | "holding" | "armed";
  * two-step instead: the first activation arms the button, a second within a
  * few seconds sends it.
  */
-function useHold(enabled: boolean, onGo: () => void) {
+function useHold(enabled: boolean, onGo: () => void, weight: HoldWeight = "hostile") {
   const [state, setState] = useState<HoldState>("idle");
   const timer = useRef(0);
   const pressed = useRef(false);
@@ -92,7 +102,7 @@ function useHold(enabled: boolean, onGo: () => void) {
       pressed.current = false;
       setState("idle");
       onGo();
-    }, holdMs()) as unknown as number;
+    }, holdMs(weight)) as unknown as number;
   };
   const cancel = () => {
     if (!pressed.current) return;
@@ -133,7 +143,7 @@ function useHold(enabled: boolean, onGo: () => void) {
       } else setState("armed");
     },
   };
-  const cls = `btn--hold${state === "holding" ? " is-holding" : ""}${state === "armed" ? " is-armed" : ""}`;
+  const cls = `btn--hold${weight !== "hostile" ? ` btn--hold-${weight}` : ""}${state === "holding" ? " is-holding" : ""}${state === "armed" ? " is-armed" : ""}`;
   return { state, handlers, cls };
 }
 
@@ -214,6 +224,7 @@ export function HoldConfirm({
   id,
   enabled = true,
   describedBy,
+  weight = "hostile",
 }: {
   class: string;
   children: ComponentChildren;
@@ -223,8 +234,10 @@ export function HoldConfirm({
   /** False holds nothing: the button stays, greyed, with the sim's reason beside it. */
   enabled?: boolean;
   describedBy?: string;
+  /** How heavy the order is: a strike is held longer, a destroying strike longest. */
+  weight?: HoldWeight;
 }) {
-  const hold = useHold(enabled, onGo);
+  const hold = useHold(enabled, onGo, weight);
   return (
     <>
       <button
@@ -247,7 +260,8 @@ export function HoldConfirm({
 export function ActionReason({ frame, action }: { frame: Frame; action: PreviewAction }) {
   const { option } = action;
   if (option.enabled || !option.reason) return null;
-  const wait = costBlocked(option) ? payment(frame.stockpiles, frame.income, option.cost).wait : 0;
+  const purse = purseFor(frame, action.bodyId);
+  const wait = costBlocked(option) ? payment(purse.have, purse.income, option.cost).wait : 0;
   return (
     <p class="reason" id={`${descriptionId(action)}-reason`}>
       {option.reason}

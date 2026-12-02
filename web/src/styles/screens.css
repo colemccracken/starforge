@@ -434,6 +434,8 @@
   transform: translateX(-50%);
   z-index: 70;
   width: 460px;
+  max-height: calc(100vh - 52px);
+  overflow-y: auto;
   padding: var(--sp-3);
   background: var(--ink-1);
   border: var(--hair) dashed var(--line-3);

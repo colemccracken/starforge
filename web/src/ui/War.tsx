@@ -6,6 +6,7 @@ import { forecastOf, hasForces, holdProgress, isCapital, known, origins, support
 import { ForcesInline, ForecastView } from "./Forecast";
 import { Glyph } from "./Glyph";
 import { HoldConfirm } from "./PreviewButton";
+import { purseFor } from "../lib/friction";
 import { Bar, Cost, Label, Ring } from "./bits";
 
 /** Ticks still to run on a countdown the frame gave at `frame.tick`, at the interpolated clock. */
@@ -267,7 +268,7 @@ function UnitRow({ game, frame, body, u, over }: { game: Game; frame: Frame; bod
             </button>
           </span>
           <span class="unit__total">
-            {!isFree(cost) ? <Cost cost={cost} have={frame.stockpiles} /> : null}
+            {!isFree(cost) ? <Cost cost={cost} have={purseFor(frame, body.id).have} /> : null}
             <span class="infra__time">
               <Glyph name="clock" size={11} />
               <span class="num">{fmtDuration(ticks)}</span>

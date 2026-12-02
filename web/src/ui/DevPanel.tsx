@@ -8,6 +8,7 @@ import { PRESETS, applyPreset, type PresetResult } from "../sim/mock/presets";
 export function adoptPreset(game: Game, res: PresetResult): void {
   game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce, mind: res.mind });
   if (res.composer) game.openComposer(res.composer);
+  if (res.strike) game.openStrike(res.strike);
   if (res.relocation) {
     const tick = game.frame.peek()?.tick ?? 0;
     game.relocation.value = { body: res.relocation.body, from: tick - res.relocation.done, ticks: res.relocation.ticks };
@@ -16,6 +17,9 @@ export function adoptPreset(game: Game, res: PresetResult): void {
     game.chooseMode(res.start);
     game.phase.value = "start";
   }
+  // what the next ticks bring (a salvo landing) arrives as it would in play
+  if (res.after) game.stepNow(res.after);
+  if (res.pause) game.setSpeed(0);
 }
 
 export function DevPanel({ game, note }: { game: Game; note: string | null }) {
@@ -54,7 +58,7 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
           </div>
           {note ? <p class="dev__note">{note}</p> : null}
           {mock
-            ? (["opening", "skirmish", "mind", "war", "full"] as const).map((group) => (
+            ? (["opening", "skirmish", "mind", "war", "full", "escalation", "friction"] as const).map((group) => (
                 <div key={group}>
                   <div class="dev__group label">{group}</div>
                   <div class="dev__grid">
