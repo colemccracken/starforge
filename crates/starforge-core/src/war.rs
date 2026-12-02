@@ -3,8 +3,18 @@ use crate::{InfrastructureKind, PlayerId, ResourceStockpiles, TickId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+fn fleet_signature() -> u32 {
+    4
+}
+fn attack_warning() -> u32 {
+    40
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WarRules {
+    #[serde(default = "fleet_signature")]
+    pub fleet_signature: u32,
+    #[serde(default = "attack_warning")]
+    pub attack_warning: u32,
     pub warship: UnitRule,
     pub ground_force: UnitRule,
     pub lattice: u32,
@@ -113,12 +123,16 @@ pub struct Garrison {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Siege {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_ticks: Option<u32>,
     pub attacker: PlayerId,
     pub forces: Forces,
     pub capture_at: Option<TickId>,
 }
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intel {
+    #[serde(default)]
+    pub observed_tick: Option<u64>,
     /// The blockading fleet as last observed, independent of the surface owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orbital_holder: Option<OrbitalHolder>,
@@ -143,6 +157,7 @@ pub struct Intel {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StageForecast {
+    pub defence_known: bool,
     pub attack: u32,
     pub defence: u32,
     pub attacker_wins: bool,
@@ -152,6 +167,7 @@ pub struct StageForecast {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultStage {
+    Unknown,
     RelayCut,
     Relieved,
     BlockadeBroken,
@@ -193,6 +209,7 @@ fn stage(
         (attack / defence_unit.saturating_mul(2).max(1)).min(defenders)
     };
     StageForecast {
+        defence_known: true,
         attack,
         defence,
         attacker_wins,
@@ -238,16 +255,17 @@ pub fn forecast(
     if let Some(s) = &surface {
         summary += &format!("Landing {} against {}. ", s.attack, s.defence);
     }
-    summary += &match result {
-        ResultStage::RelayCut | ResultStage::Relieved | ResultStage::BlockadeBroken => {
+    summary += match result {
+        ResultStage::Unknown
+        | ResultStage::RelayCut
+        | ResultStage::Relieved
+        | ResultStage::BlockadeBroken => {
             unreachable!("ordinary invasion")
         }
-        ResultStage::Occupation => format!("Hold for {hold} ticks to capture."),
-        ResultStage::RepelledInOrbit => "The fleet will be lost with all embarked troops.".into(),
-        ResultStage::Blockade => "The fleet will blockade the relay.".into(),
-        ResultStage::RepelledOnSurface => {
-            "The landing will fail. Surviving ships will blockade.".into()
-        }
+        ResultStage::Occupation => "Hold orbit and surface to capture.",
+        ResultStage::RepelledInOrbit => "The fleet will be lost with all embarked troops.",
+        ResultStage::Blockade => "The fleet will blockade the relay.",
+        ResultStage::RepelledOnSurface => "The landing will fail. Surviving ships will blockade.",
     };
     summary += " Flights cannot be recalled.";
     BattleForecast {
@@ -258,6 +276,27 @@ pub fn forecast(
         hold_ticks: (result == ResultStage::Occupation).then_some(hold),
         summary,
         stale,
+    }
+}
+impl BattleForecast {
+    pub(crate) fn unknown(f: Forces, strength: Forces) -> Self {
+        let stage = |attack| StageForecast {
+            attack,
+            defence_known: false,
+            defence: 0,
+            attacker_wins: false,
+            attacker_losses: Forces::default(),
+            defender_losses: Forces::default(),
+        };
+        Self {
+            orbit: Some(stage(f.ships.saturating_mul(strength.ships))),
+            surface: (f.troops > 0).then(|| stage(f.troops.saturating_mul(strength.troops))),
+            result: ResultStage::Unknown,
+            cut_ticks: None,
+            hold_ticks: None,
+            stale: false,
+            summary: "Defences are unknown. Survey this world to forecast the battle.".into(),
+        }
     }
 }
 impl InfrastructureKind {
@@ -302,11 +341,13 @@ pub enum WarEvent {
     OrbitLost,
     BlockadeStarted,
     BlockadeLifted,
+    #[strum(serialize = "blockade_lifted")]
+    BlockadeWithdrawn,
     LandingWon,
     LandingLost,
     OccupationStarted,
     OccupationBroken,
-    #[strum(serialize = "occupation_broken")]
+    #[strum(serialize = "siege_withdrawn")]
     OccupationWithdrawn,
     CapitalLost,
     CapitalRelocated,
@@ -363,6 +404,7 @@ pub struct UnitOption {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Collapse {
+    pub penalty: String,
     pub remaining_ticks: u64,
 }
 impl Collapse {
@@ -370,6 +412,7 @@ impl Collapse {
         match p.collapse {
             crate::CommandCollapseState::Collapsing { ticks_remaining } => Some(Self {
                 remaining_ticks: ticks_remaining,
+                penalty: "Energy and datacenter capacity are down 25%.".into(),
             }),
             _ => None,
         }
@@ -382,6 +425,7 @@ pub struct Slots {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contest {
+    pub hold_ticks: Option<u32>,
     pub attacker_id: PlayerId,
     pub attacker: crate::frame::Owner,
     pub stage: String,

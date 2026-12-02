@@ -19,7 +19,24 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     {
         return None;
     }
-    choose_order(frame, tuning).or_else(|| shortage_exchange(frame))
+    let order = choose_order(frame, tuning).or_else(|| shortage_exchange(frame))?;
+    if let Command::Raid { target }
+    | Command::Assault { target }
+    | Command::SendFleet { target, .. } = order
+        && let Some(b) = frame
+            .bodies
+            .iter()
+            .find(|b| b.id == target && b.owner == Some(crate::frame::Owner::Rival))
+        && b.defence.is_none()
+        && frame.bodies.iter().any(|home| home.units.is_some())
+    {
+        return b
+            .survey
+            .as_ref()
+            .filter(|o| o.enabled)
+            .map(|_| Command::Survey { target });
+    }
+    Some(order)
 }
 
 // Buy only the missing component of a productive order, when extraction cannot supply it.
@@ -100,9 +117,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
                         .events
                         .iter()
                         .rev()
-                        .find(|e| {
-                            e.kind == "capital_lost" && e.actor == Some(crate::frame::Owner::You)
-                        })
+                        .find(|e| e.kind == "capital_lost" && e.target_id == Some(frame.you))
                         .is_some_and(|e| e.body == Some(b.id))
         })
     {
@@ -240,10 +255,12 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         && frame.training.is_none()
         && (failed_campaign
             || frame.model.tier >= 3
-            || frame
-                .events
-                .iter()
-                .any(|e| matches!(e.kind.as_str(), "occupation_broken" | "collapse_averted")));
+            || frame.events.iter().any(|e| {
+                matches!(
+                    e.kind.as_str(),
+                    "occupation_broken" | "siege_withdrawn" | "collapse_averted"
+                )
+            }));
     if war
         && !rebuilding
         && (!failed_campaign
@@ -724,7 +741,7 @@ fn campaign_target(f: &Frame, aggressive: bool) -> Option<Command> {
                     && b.relay.as_ref().is_some_and(|r| r.status == "online")
             })
             .filter_map(|b| Some((b, b.raid.as_ref()?)))
-            .filter(|(_, o)| o.enabled && o.strength > o.defence)
+            .filter(|(_, o)| o.enabled && o.strength.zip(o.defence).is_some_and(|(a, d)| a > d))
             .min_by_key(|(b, o)| (Some(b.id) != run.site, o.ticks))
     {
         return Some(Command::Raid { target: target.id });
@@ -1225,11 +1242,9 @@ fn raid_order(
             .iter()
             .any(|t| t.kind == "raid" && t.owner == Owner::You)
     {
-        let contact = frame
-            .events
-            .iter()
-            .rev()
-            .find(|e| e.kind == "rival_sighted" && e.infra.as_deref() == Some("relay_uplink"));
+        let contact = frame.events.iter().rev().find(|e| {
+            e.kind == "training_relay_located" && e.infra.as_deref() == Some("relay_uplink")
+        });
         if let Some(target) = contact.and_then(|e| e.body)
             && frame.bodies.iter().any(|b| {
                 b.id == target
@@ -1537,7 +1552,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
             || threat
             || f.rival.as_ref().is_some_and(|r| {
                 level(home, "defense_lattice") > 0
-                    && r.personality == crate::config::Personality::Aggressor
+                    && r.personality == Some(crate::config::Personality::Aggressor)
             }))
     {
         let reserve = reserve_base(f, home);
@@ -1604,9 +1619,9 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                 .iter()
                 .filter(|b| {
                     b.owner_id == f.rival.as_ref().map(|r| r.id)
-                        && b.raid
-                            .as_ref()
-                            .is_some_and(|o| o.enabled && o.strength > o.defence)
+                        && b.raid.as_ref().is_some_and(|o| {
+                            o.enabled && o.strength.zip(o.defence).is_some_and(|(a, d)| a > d)
+                        })
                         && b.relay.as_ref().is_some_and(|r| r.status == "online")
                 })
                 .min_by_key(|b| {

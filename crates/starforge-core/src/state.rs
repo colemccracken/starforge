@@ -370,6 +370,8 @@ impl GameState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worlds_at_defeat: Option<usize>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_incident_tick: u64,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -415,6 +417,7 @@ impl PlayerState {
         Self {
             player_id,
             next_incident_tick: 0,
+            worlds_at_defeat: None,
             treasury: Default::default(),
             capital: None,
             relocating: None,
@@ -760,6 +763,8 @@ pub struct ThroughputBudget {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainingRunState {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub exposure_used: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stalled: bool,
     pub target_tier: u8,

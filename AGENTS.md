@@ -181,4 +181,26 @@ cli=target/release/starforge-cli
 
 The browser accepts `rivals: ["easy", "standard", "aggressor"]`. The harness
 stops at 3,600 ticks in skirmish and 4,800 in full. Use `make wasm-smoke` for
-the 18 packaged playthroughs.
+the 19 packaged playthroughs, including relocation while the capital is blockaded.
+
+## Hosting a browser match
+
+From the repository root, start a local lobby or share a LAN lobby with other browsers.
+
+```bash
+make host ARGS="--mode skirmish --seed 42 --humans 2 --port 7777"
+make host ARGS="--mode full --seed 42 --humans 2 --bots standard,aggressor --port 7777 --lan --web web/dist"
+make host-smoke
+```
+
+The host serves an existing web build from `web/dist` by default. The build must support
+the hosted protocol. The startup block prints the local URL and, for LAN games,
+the address and join code to share. The first person to join controls the clock.
+Start fills empty human seats with Standard bots. A seat token reconnects the same
+player after a reload, including after defeat. Polling stops counting as connected
+after six seconds. The clock continues if the host disconnects. Only the returning
+host can pause, resume or change speed. Ctrl-C ends the match and discards its tokens.
+
+`make host-smoke` needs loopback sockets. It starts the release CLI on a kernel-assigned
+port with a temporary web root, joins two scripted humans, issues surveys, checks their
+private events and frames, checks clock and pause, and stops the server.

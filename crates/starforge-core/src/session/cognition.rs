@@ -6,7 +6,12 @@ use crate::{
 
 impl GameSession {
     pub(crate) fn raid_strength(&self, target: u32) -> u32 {
-        if self.public_sequence_site(target)
+        if self
+            .state
+            .players
+            .iter()
+            .filter_map(|p| p.training.as_ref())
+            .any(|r| r.ascension_site_location_id == Some(target) && !r.exposure_used)
             && let Some(rules) = &self.config.balance.mind
         {
             return rules.ascension_raid_strength;

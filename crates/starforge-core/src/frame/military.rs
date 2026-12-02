@@ -148,6 +148,9 @@ impl GameSession {
         i: &Intel,
         stale: bool,
     ) -> BattleForecast {
+        if i.observed_tick.is_none() {
+            return BattleForecast::unknown(f, self.strengths(id));
+        }
         let f = l
             .military
             .siege
@@ -198,7 +201,7 @@ impl GameSession {
                             r#yield: *r#yield,
                             warheads: *warheads,
                         }
-                        .forecast(n, !b.in_sensor_range),
+                        .forecast(n, b.intel_tick.is_some_and(|t| t < frame.tick)),
                     ));
                 }
             }
@@ -248,8 +251,24 @@ impl GameSession {
                 ships,
                 troops,
             } => {
-                p.ticks = self.fleet_ticks(id, *origin, *target);
+                p.ticks = self
+                    .location_state(*origin)
+                    .ok()
+                    .filter(|l| self.available_forces(id, l).is_some())
+                    .and_then(|_| self.fleet_ticks(id, *origin, *target));
                 if self.config().balance.war().is_some()
+                    && let Some(b) = body(*target)
+                    && b.owner != Some(Owner::You)
+                    && b.defence.is_none()
+                {
+                    p.forecast = Some(Forecast::Battle(BattleForecast::unknown(
+                        Forces {
+                            ships: *ships,
+                            troops: *troops,
+                        },
+                        self.strengths(id),
+                    )));
+                } else if self.config().balance.war().is_some()
                     && let Some(b) = body(*target)
                     && (b.owner == Some(Owner::Rival) || b.contest.is_some())
                     && let Ok(l) = self.location_state(*target)
@@ -263,7 +282,7 @@ impl GameSession {
                             troops: *troops,
                         },
                         &i,
-                        !b.in_sensor_range,
+                        b.intel_tick.is_some_and(|t| t < frame.tick),
                     )));
                 }
             }
@@ -271,6 +290,19 @@ impl GameSession {
                 if let Some(o) = body(*target).and_then(|b| b.assault.as_ref()) {
                     quote(&o.expedition.cost, o.expedition.ticks);
                     p.forecast = o.forecast.clone().map(Forecast::Battle);
+                } else if self.config().balance.war().is_some()
+                    && let Ok(CommandKind::SendFleet {
+                        origin,
+                        target,
+                        ships,
+                        troops,
+                    }) = self.resolve_frame_command(id, command.clone())
+                {
+                    p.ticks = self.fleet_ticks(id, origin, target);
+                    p.forecast = Some(Forecast::Battle(BattleForecast::unknown(
+                        Forces { ships, troops },
+                        self.strengths(id),
+                    )));
                 }
             }
             Command::Survey { target }
@@ -284,19 +316,41 @@ impl GameSession {
                         Command::Pacify { .. } => &b.pacify,
                         _ => &b.raid,
                     };
-                    let repeat = if matches!(command, Command::Survey { .. }) && o.is_none() {
-                        self.expedition(self.player_state(id)?, *target, TransitKind::Survey)
-                    } else {
-                        None
-                    };
-                    if let Some(o) = o.as_ref().or(repeat.as_ref()) {
+                    let direct = match command {
+                        Command::Survey { .. } if o.is_none() => Some(TransitKind::Survey),
+                        Command::Raid { .. }
+                            if o.is_none()
+                                && b.intel == "surveyed"
+                                && b.owner == Some(Owner::Rival) =>
+                        {
+                            Some(TransitKind::Raid)
+                        }
+                        _ => None,
+                    }
+                    .and_then(|kind| self.expedition(self.player_state(id).ok()?, *target, kind));
+                    if let Some(o) = o.as_ref().or(direct.as_ref()) {
                         quote(&o.cost, o.ticks);
-                        if let (Some(attack), Some(defence)) = (o.strength, o.defence) {
+                        if matches!(command, Command::Raid { .. })
+                            && b.defence.is_none()
+                            && let Some(attack) = o.strength.or(o.raid_strength)
+                        {
+                            p.forecast = Some(Forecast::Battle(BattleForecast::unknown(
+                                Forces {
+                                    ships: 1,
+                                    troops: 0,
+                                },
+                                Forces {
+                                    ships: attack,
+                                    troops: 0,
+                                },
+                            )));
+                        } else if let (Some(attack), Some(defence)) = (o.strength, o.defence) {
                             let wins = attack > defence;
                             let cut = o.cut_ticks.unwrap_or(0);
                             p.forecast = Some(Forecast::Battle(BattleForecast {
                                 orbit: (defence > 0).then_some(StageForecast {
                                     attack,
+                                    defence_known: b.defence.is_some(),
                                     defence,
                                     attacker_wins: wins,
                                     attacker_losses: Default::default(),
@@ -312,14 +366,14 @@ impl GameSession {
                                 hold_ticks: None,
                                 summary: if wins {
                                     format!(
-                                        "Raid strength {attack} beats orbital defence {defence}. The relay goes dark for {cut} ticks."
+                                        "Raid strength {attack} beats orbital defence {defence}. The relay goes dark."
                                     )
                                 } else {
                                     format!(
                                         "Orbital defence {defence} repels this strength {attack} raid."
                                     )
                                 },
-                                stale: !b.in_sensor_range,
+                                stale: b.intel_tick.is_some_and(|t| t < frame.tick),
                             }));
                         }
                     }
@@ -374,6 +428,16 @@ impl GameSession {
                 }
                 .into(),
             );
+            if self.muster_window(id, target) > 0
+                && self
+                    .travel_time_for_transit(origin, target, &TransitKind::Fleet)
+                    .is_ok_and(|flight| flight < ticks)
+            {
+                p.detail
+                    .as_mut()
+                    .unwrap()
+                    .push_str(" The fleet musters at its origin before departure.");
+            }
         }
         Ok(p)
     }

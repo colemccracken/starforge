@@ -74,6 +74,54 @@ impl GameSession {
 
     pub fn from_snapshot(snapshot: Snapshot) -> Self {
         let mut state = snapshot.state;
+        // Older saves neutralized defeated holdings without keeping their count. Replay ownership
+        // changes only for those eliminated seats, stopping before their worlds became remnants.
+        for p in state.players.iter_mut().filter(|p| {
+            p.collapse == crate::CommandCollapseState::Defeated && p.worlds_at_defeat.is_none()
+        }) {
+            let id = p.player_id;
+            let mut worlds: BTreeSet<_> = snapshot
+                .scenario
+                .starting_locations
+                .iter()
+                .filter(|l| l.controller == Some(id))
+                .map(|l| l.location_id)
+                .collect();
+            for event in &snapshot.event_log {
+                match event.kind {
+                    EventKind::PlayerDefeated { player_id, .. } if player_id == id => {
+                        p.worlds_at_defeat = Some(worlds.len());
+                        break;
+                    }
+                    EventKind::LocationClaimed {
+                        location_id,
+                        player_id,
+                    }
+                    | EventKind::LocationCaptured {
+                        location_id,
+                        attacker_id: player_id,
+                        ..
+                    } => {
+                        if player_id == id {
+                            worlds.insert(location_id);
+                        } else {
+                            worlds.remove(&location_id);
+                        }
+                    }
+                    EventKind::War {
+                        action: crate::war::WarEvent::WorldDestroyed,
+                        body,
+                        ..
+                    }
+                    | EventKind::LocationDestroyed {
+                        location_id: body, ..
+                    } => {
+                        worlds.remove(&body);
+                    }
+                    _ => {}
+                }
+            }
+        }
         for transit in state
             .transits
             .iter_mut()
@@ -176,6 +224,37 @@ impl GameSession {
         self.state.next_random_u64()
     }
 
+    /// Finalize lobby assignments before the first hosted tick. Validate the entire list before applying it.
+    pub fn fill_vacant_seats(&mut self, seats: &[PlayerId]) -> Result<(), ValidationError> {
+        if self.current_tick().0 != 0
+            || !self
+                .config
+                .balance
+                .skirmish
+                .as_ref()
+                .is_some_and(|s| s.hosted)
+        {
+            return Err(ValidationError::new(
+                "not_lobby",
+                "Only a hosted lobby can fill vacant seats.",
+            ));
+        }
+        for &id in seats {
+            self.player_state(id)?;
+        }
+        let config = self.config.balance.skirmish.as_mut().unwrap();
+        for &id in seats {
+            if !config.bot_players.contains(&id) {
+                config.bot_players.push(id);
+                config
+                    .personalities
+                    .insert(id, crate::config::Personality::Standard);
+            }
+        }
+        config.bot_players.sort_unstable();
+        Ok(())
+    }
+
     pub fn advance_tick(&mut self) {
         if self.skirmish_finished() {
             return;
@@ -219,6 +298,16 @@ impl GameSession {
                 let _ = self.issue_frame_command(player, command);
             }
         }
+    }
+
+    pub(crate) fn private_intel(&self) -> bool {
+        self.state.players.len() > 2
+            || self
+                .config
+                .balance
+                .skirmish
+                .as_ref()
+                .is_some_and(|s| s.hosted)
     }
 
     pub(crate) fn skirmish_finished(&self) -> bool {
@@ -344,7 +433,17 @@ impl GameSession {
             if self.skirmish_finished() {
                 break;
             }
+            let first = self.event_log.len();
+            let contacts = transit.contact_ids.clone();
             self.handle_arrived_transit(transit);
+            if self.config.balance.skirmish.is_some() {
+                self.seat_events
+                    .arrivals
+                    .push(crate::frame::ArrivalContacts {
+                        events: first..self.event_log.len(),
+                        contacts,
+                    });
+            }
         }
 
         if self.config.balance.skirmish.is_none() || self.config.balance.war().is_some() {
@@ -526,7 +625,7 @@ impl GameSession {
             .iter()
             .map(|location| {
                 let mut view = project_location_for_player(location, player_id, &player.visibility);
-                if self.state.players.len() > 2
+                if self.private_intel()
                     && self.config.balance.skirmish.is_some()
                     && location.controller != Some(player_id)
                 {
@@ -1593,6 +1692,7 @@ impl GameSession {
         let required_ticks = preview.required_ticks;
         let player = self.player_state_mut(player_id)?;
         player.training = Some(crate::TrainingRunState {
+            exposure_used: false,
             stalled: false,
             target_tier,
             progress_ticks: 0,
@@ -1722,6 +1822,24 @@ impl GameSession {
         }])
     }
 
+    // A seat can first see a fleet at impact. Allocate one local id for all the events
+    // it actually witnessed during that arrival, without exposing the global craft id.
+    pub(crate) fn arrival_contact(&mut self, event: usize, seat: usize) -> Option<u32> {
+        let arrival = self
+            .seat_events
+            .arrivals
+            .iter_mut()
+            .find(|a| a.events.contains(&event))?;
+        let viewer = &mut self.state.players[seat];
+        Some(
+            *arrival.contacts.entry(viewer.player_id).or_insert_with(|| {
+                let next = &mut viewer.visibility.last_contact_id;
+                *next = next.saturating_add(1);
+                *next
+            }),
+        )
+    }
+
     fn handle_arrived_transit(&mut self, transit: TransitState) {
         self.event_log.push(EventRecord {
             tick_id: self.state.tick_id,
@@ -1753,7 +1871,7 @@ impl GameSession {
                 if let Ok(events) =
                     self.resolve_pacification_arrival(transit.player_id, transit.destination_id)
                 {
-                    if self.state.players.len() > 2 {
+                    if self.private_intel() {
                         self.record_survey(transit.player_id, transit.destination_id);
                     }
                     for kind in events {
@@ -1767,7 +1885,7 @@ impl GameSession {
             }
             TransitKind::Claim => {
                 let result = self.resolve_claim_arrival(transit.player_id, transit.destination_id);
-                if self.state.players.len() > 2 {
+                if self.private_intel() {
                     self.record_survey(transit.player_id, transit.destination_id);
                 }
                 let events = match result {
@@ -1782,7 +1900,7 @@ impl GameSession {
                     if let EventKind::LocationClaimed { location_id, .. } = kind
                         && self.config.balance.skirmish.is_some()
                     {
-                        let crowd = self.state.players.len() > 2;
+                        let crowd = self.private_intel();
                         let witnesses: Vec<_> = self
                             .state
                             .players
@@ -1802,6 +1920,9 @@ impl GameSession {
                             .filter(|p| witnesses.contains(&p.player_id))
                         {
                             if let Some(i) = observer.visibility.surveys.get_mut(&location_id) {
+                                if i.owner != Some(transit.player_id) {
+                                    i.observed_tick = None;
+                                }
                                 i.owner = Some(transit.player_id);
                                 i.connected = true;
                             }
@@ -1908,7 +2029,9 @@ impl GameSession {
                         .visibility
                         .surveys
                         .get(&destination_location_id)
-                        .is_some_and(|i| i.owner.is_some_and(|p| p != player_id))
+                        .is_none_or(|i| {
+                            i.observed_tick.is_none() || i.owner.is_some_and(|p| p != player_id)
+                        })
                     && !self
                         .sensors(player_id)
                         .is_some_and(|s| self.sees_body(&s, destination_location_id)))
@@ -1990,7 +2113,7 @@ impl GameSession {
                     .visibility
                     .surveys
                     .get(&destination_location_id)
-                    .filter(|_| self.state.players.len() > 2);
+                    .filter(|_| self.private_intel());
                 let neutral = known.map_or(location.territory == TerritoryState::Neutral, |i| {
                     i.owner.is_none() && !i.destroyed
                 });
@@ -2034,7 +2157,7 @@ impl GameSession {
                     .visibility
                     .surveys
                     .get(&destination_location_id)
-                    .filter(|_| self.state.players.len() > 2);
+                    .filter(|_| self.private_intel());
                 let neutral = known.map_or(location.territory == TerritoryState::Neutral, |i| {
                     i.owner.is_none() && !i.destroyed
                 });
@@ -2465,7 +2588,7 @@ impl GameSession {
         for index in 0..self.state.players.len() {
             let id = self.state.players[index].player_id;
             let sensors = self.sensors(id).expect("skirmish has sensors");
-            if self.state.players.len() > 2 {
+            if self.config.balance.war().is_some() {
                 let observed = self
                     .state
                     .locations
@@ -2490,7 +2613,7 @@ impl GameSession {
                 {
                     continue;
                 }
-                if self.state.players.len() <= 2
+                if !self.private_intel()
                     && viewer
                         .visibility
                         .surveyed_location_ids
@@ -3000,6 +3123,16 @@ impl GameSession {
                             kind: EventKind::CommandCollapseRecovered { player_id },
                         });
                     } else if ticks_remaining <= 1 {
+                        self.state.players[index].worlds_at_defeat = Some(
+                            self.state
+                                .locations
+                                .iter()
+                                .filter(|l| {
+                                    l.controller == Some(player_id)
+                                        && l.territory == TerritoryState::Owned
+                                })
+                                .count(),
+                        );
                         self.state.players[index].collapse = crate::CommandCollapseState::Defeated;
                         self.state.players[index].training = None;
                         self.state.players[index].research.active_project = None;
@@ -3106,7 +3239,7 @@ impl GameSession {
             .retain(|transit| transit.player_id != player_id);
 
         let competitive = self.config.balance.war().is_some();
-        if self.state.players.len() > 2 {
+        if self.private_intel() {
             self.evacuate_blockades(player_id);
             for p in &mut self.state.players {
                 for intel in p

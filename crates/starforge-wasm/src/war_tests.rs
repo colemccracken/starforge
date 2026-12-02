@@ -354,8 +354,8 @@ fn stale_survey_does_not_see_new_units_or_raid_defence_and_contacts_use_stable_i
         .surveyed_location_ids
         .retain(|id| *id != 2);
     let mut g = GameSession::from_snapshot(s);
-    issue(&mut g, PLAYER, Command::Survey { target: 2 });
-    g.advance_ticks(100);
+    arrival(&mut g, PLAYER, Command::Survey { target: 2 });
+    g.advance_tick();
     let old = g.frame(PLAYER, 0).unwrap().bodies[1]
         .assault
         .clone()
@@ -423,6 +423,7 @@ fn retaking_or_relocating_ends_collapse_and_a_winning_run_resolves_first() {
     req.required_throughput = 1;
     req.minimum_worlds = 1;
     p.training = Some(starforge_core::TrainingRunState {
+        exposure_used: false,
         target_tier: 3,
         progress_ticks: 154,
         required_ticks: 155,
@@ -488,6 +489,7 @@ fn dispatch_golden_keys_include_preview_units_and_public_winning_run() {
     let mut s = game().snapshot();
     s.state.players[0].visibility.surveyed_location_ids.clear();
     s.state.players[1].training = Some(starforge_core::TrainingRunState {
+        exposure_used: false,
         target_tier: 3,
         progress_ticks: 37,
         required_ticks: 155,
@@ -543,6 +545,7 @@ fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
     );
     let mut s = armed.snapshot();
     s.state.locations[0].military.siege = Some(starforge_core::war::Siege {
+        hold_ticks: None,
         attacker: ENEMY,
         forces: forces(1, 0),
         capture_at: None,
@@ -588,14 +591,14 @@ fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() 
     );
     keys(
         &q["forecast"]["orbit"],
-        "attack defence attacker_wins attacker_losses defender_losses",
+        "defence_known attack defence attacker_wins attacker_losses defender_losses",
     );
     keys(&q["forecast"]["surface"]["attacker_losses"], "ships troops");
     arrival(&mut g, PLAYER, c);
     let f = serde_json::to_value(g.frame(ENEMY, 0).unwrap()).unwrap();
     keys(
         &f["bodies"][1]["contest"],
-        "attacker_id attacker stage remaining_ticks forces",
+        "hold_ticks attacker_id attacker stage remaining_ticks forces",
     );
     keys(&f["bodies"][1]["orbital_slots"], "used total");
     keys(
@@ -607,4 +610,202 @@ fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() 
         g.frame(ENEMY, 0).unwrap().r#match.outcome.unwrap().path,
         "conquest"
     );
+}
+
+#[test]
+fn warning_from_base_sensors_and_one_array_across_close_and_distant_launches() {
+    // Each row shares geometry and orders. The old profile uses probe range with no mustering.
+    for capital in [true, false] {
+        let mut samples = [Vec::new(), Vec::new(), Vec::new()];
+        for seed in 0..32 {
+            let mut base = new_game(seed, MatchMode::Skirmish).unwrap().snapshot();
+            base.config
+                .balance
+                .skirmish
+                .as_mut()
+                .unwrap()
+                .bot_players
+                .clear();
+            base.state.tick_id = starforge_core::TickId(seed * 19);
+            let target = if capital {
+                1
+            } else if seed % 2 == 0 {
+                3
+            } else {
+                7
+            };
+            if !capital {
+                base.state.locations[target as usize - 1].controller = Some(PLAYER);
+                base.state.locations[target as usize - 1].territory = TerritoryState::Owned;
+            }
+            let origin = match seed % 4 {
+                0 => 2,
+                1 => 5,
+                2 => 8 + seed as u32 % 6,
+                _ if capital => 3,
+                _ => 2,
+            };
+            base.state.locations[origin as usize - 1].controller = Some(ENEMY);
+            base.state.locations[origin as usize - 1].territory = TerritoryState::Owned;
+            base.state.locations[origin as usize - 1].military.forces = forces(2, 2);
+            base.state.players[1].visibility.mark_surveyed(target);
+            for (profile, results) in samples.iter_mut().enumerate() {
+                let mut s = base.clone();
+                if profile == 0 {
+                    let w = s
+                        .config
+                        .balance
+                        .skirmish
+                        .as_mut()
+                        .unwrap()
+                        .war
+                        .as_mut()
+                        .unwrap();
+                    w.fleet_signature = 1;
+                    w.attack_warning = 0;
+                } else if profile == 2 {
+                    s.state.locations[target as usize - 1]
+                        .infrastructure
+                        .push(facility(Kind::SensorArray, 1));
+                }
+                let mut g = GameSession::from_snapshot(s);
+                issue(&mut g, ENEMY, fleet(origin, target, 2, 2));
+                let eta = g.state().transits[0].eta_tick.0;
+                g.advance_ticks((eta - g.current_tick().0) as u32);
+                let warning = g
+                    .frame(PLAYER, 0)
+                    .unwrap()
+                    .events
+                    .into_iter()
+                    .find(|e| e.kind == "rival_incoming" && e.body == Some(target))
+                    .unwrap();
+                results.push(eta - warning.tick);
+            }
+        }
+        for list in &mut samples {
+            list.sort_unstable();
+        }
+        let summary = samples.map(|v| (v[0], (v[15] + v[16]) as f32 / 2., v[31]));
+        println!("Capital {capital}, min/median/max for old, current, array: {summary:?}");
+        assert!(summary[1].1 >= 60. && summary[2].1 > summary[1].1);
+        if capital {
+            assert!(summary[1].0 >= 40);
+        }
+    }
+}
+
+#[test]
+fn unobserved_old_save_and_refreshed_surveys_report_their_age() {
+    let mut snap = arm(game(), 0, forces(2, 3)).snapshot();
+    snap.config.balance.skirmish.as_mut().unwrap().sensor_radius = 120;
+    snap.state.players[0].visibility.surveys.remove(&2);
+    let g = GameSession::from_snapshot(snap);
+    let f = g.frame(PLAYER, 0).unwrap();
+    assert!(f.bodies[1].defence.is_none() && f.bodies[1].intel_tick.is_none());
+    let unknown = g
+        .preview(PLAYER, fleet(1, 2, 2, 3))
+        .unwrap()
+        .forecast
+        .unwrap()
+        .battle()
+        .unwrap();
+    assert_eq!(unknown.result, ResultStage::Unknown);
+    assert!(!unknown.stale && !unknown.orbit.unwrap().defence_known);
+    // A save can remember who held a world without a timestamped defence observation.
+    let mut snap = arm(game(), 0, forces(2, 3)).snapshot();
+    snap.config.balance.skirmish.as_mut().unwrap().sensor_radius = 120;
+    snap.state.players[0]
+        .visibility
+        .surveys
+        .get_mut(&2)
+        .unwrap()
+        .observed_tick = None;
+    let mut g = GameSession::from_snapshot(snap);
+    let f = g.frame(PLAYER, 0).unwrap();
+    let b = &f.bodies[1];
+    assert!(b.assault.is_none() && b.raid.is_none() && b.defence.is_none());
+    for order in [Command::Assault { target: 2 }, Command::Raid { target: 2 }] {
+        let forecast = g
+            .preview(PLAYER, order)
+            .unwrap()
+            .forecast
+            .unwrap()
+            .battle()
+            .unwrap();
+        assert!(!forecast.orbit.unwrap().defence_known);
+    }
+    arrival(&mut g, PLAYER, Command::Survey { target: 2 });
+    let seen = g.current_tick().0;
+    g.advance_ticks(5);
+    let f = g.frame(PLAYER, 0).unwrap();
+    assert_eq!(f.bodies[1].intel_tick, Some(seen));
+    assert_eq!(f.bodies[0].intel_tick, Some(f.tick));
+    assert!(f.bodies[1].defence.is_some());
+}
+
+#[test]
+fn an_isolated_relocation_destination_spends_only_its_local_stock() {
+    let mut snap = game().snapshot();
+    snap.state.locations[2].relay_status = RelayStatus::Disconnected;
+    snap.state.locations[2].stockpiles = snap.config.balance.war().unwrap().relocate_cost.clone();
+    let mut g = GameSession::from_snapshot(snap);
+    let before = g.frame(PLAYER, 0).unwrap();
+    assert_eq!(before.bodies[2].connected, Some(false));
+    assert!(before.bodies[2].relocate.as_ref().unwrap().enabled);
+    issue(&mut g, PLAYER, Command::RelocateCapital { body: 3 });
+    let after = g.frame(PLAYER, 0).unwrap();
+    assert_eq!(before.stockpiles, after.stockpiles);
+    assert_eq!(after.bodies[2].local_stock.as_ref().unwrap().common, 0);
+    assert_eq!(after.relocation.unwrap().destination, 3);
+}
+
+#[test]
+fn battle_contacts_and_withdrawals_are_relative_to_each_participant() {
+    let mut g = arm(game(), 0, forces(4, 7));
+    issue(&mut g, PLAYER, fleet(1, 2, 4, 7));
+    let first = g.frame(PLAYER, 0).unwrap().transits[0].clone();
+    let second = g.frame(ENEMY, 0).unwrap().transits[0].clone();
+    g.advance_ticks(first.arrive_tick as u32);
+    let siege = g.frame(ENEMY, 0).unwrap().bodies[1]
+        .contest
+        .clone()
+        .unwrap();
+    for (viewer, flight, tone) in [(PLAYER, first, "good"), (ENEMY, second, "bad")] {
+        let f = g.frame(viewer, 0).unwrap();
+        assert_eq!(
+            f.bodies[1].contest.as_ref().unwrap().hold_ticks,
+            Some(g.config().balance.war().unwrap().capital_hold)
+        );
+        for kind in [
+            "fleet_arrived",
+            "orbit_won",
+            "landing_won",
+            "occupation_started",
+        ] {
+            let event = f.events.iter().find(|e| e.kind == kind).unwrap();
+            assert_eq!(event.transit, Some(flight.id));
+            assert_eq!(
+                (event.actor_id, event.target_id),
+                (Some(PLAYER), Some(ENEMY))
+            );
+            if kind != "fleet_arrived" {
+                assert_eq!(event.tone, tone);
+            }
+        }
+    }
+    let troops = siege.forces.unwrap();
+    issue(&mut g, PLAYER, fleet(2, 1, troops.ships, troops.troops));
+    for (viewer, tone) in [(PLAYER, "bad"), (ENEMY, "good")] {
+        let f = g.frame(viewer, 0).unwrap();
+        let e = f
+            .events
+            .iter()
+            .find(|e| e.kind == "siege_withdrawn")
+            .unwrap();
+        assert_eq!(
+            (e.actor_id, e.target_id, e.tone.as_str()),
+            (Some(PLAYER), Some(ENEMY), tone)
+        );
+        assert!(!f.events.iter().any(|e| e.kind == "occupation_broken"));
+    }
 }

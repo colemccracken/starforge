@@ -167,7 +167,7 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     }
     assert.equal(result.winner, 'you');
     assert.equal(result.path, 'model');
-    if (rivals) assert.equal(result.tick, 1544);
+    if (rivals) assert.equal(result.tick, 1419);
     else if (counterAscension) assert.equal(result.tick, 3733);
     else if (mode === 'full') assert.equal(result.tick, 2281);
     else assert.equal(result.tick, mind ? 1193 : 1365);
@@ -451,6 +451,35 @@ function settled(save,index) {
     return b;
 }
 function facility(kind,tier=1) {return {kind,tier,wear:0,condition:'Operational'};}
+// Siege one capital with no landing party. Two surviving colonies jointly fund relocation.
+function relocateFromPool() {
+    const s = tacticalSave();
+    const home = s.state.locations[0];
+    const refuge = settled(s, 2);
+    const supplier = settled(s, 3);
+    const stock = (common_materials, volatiles, rare_materials) => ({common_materials, volatiles, rare_materials});
+    home.stockpiles = stock(17, 8, 2);
+    home.military.siege = {attacker:2, forces:{ships:1,troops:0}, capture_at:null};
+    refuge.stockpiles = stock(340, 140, 200);
+    supplier.stockpiles = stock(340, 140, 200);
+    refuge.infrastructure.push(facility('Datacenter'), facility('EnergyProducer'));
+    call({op:'load', snapshot:JSON.stringify(s)});
+    const f = frame();
+    const offer = f.bodies.find(b => b.id === refuge.location_id).relocate;
+    assert.ok(offer.enabled && f.compute.throughput > 0 && f.bodies[0].disconnected);
+    assert.deepEqual(f.stockpiles, offer.cost);
+    const local = f.bodies[0].local_stock;
+    command({type:'relocate_capital', body:refuge.location_id});
+    const paid = frame();
+    assert.deepEqual(paid.stockpiles, {common:0,volatiles:0,rare:0});
+    assert.deepEqual(paid.bodies[0].local_stock, local);
+    assert.deepEqual(paid.relocation, {destination:refuge.location_id, remaining_ticks:offer.ticks, required_ticks:offer.ticks});
+    step(offer.ticks);
+    assert.equal(frame().bodies.find(b=>b.id===refuge.location_id).is_capital,true);
+    assert.equal(frame().relocation,null);
+    console.log(`ABI blockaded capital kept local ${JSON.stringify(local)}; connected throughput ${f.compute.throughput}, paid ${JSON.stringify(offer.cost)}, relocated at ${frame().tick}.`);
+}
+relocateFromPool();
 function localProduction() {
     const s=tacticalSave(),home=s.state.locations[0],refuge=settled(s,2);
     home.stockpiles={common_materials:0,volatiles:0,rare_materials:0};

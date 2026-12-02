@@ -45,6 +45,33 @@ fn main() {
 fn run(cli: Cli) -> Result<(), DynError> {
     let Cli { api_base, command } = cli;
     match command {
+        CliCommand::Host {
+            mode,
+            seed,
+            humans,
+            bots,
+            port,
+            lan,
+            web,
+        } => {
+            use starforge_core::frame::MatchMode;
+            let mode = if mode == "full" {
+                MatchMode::Full
+            } else {
+                MatchMode::Skirmish
+            };
+            tokio::runtime::Runtime::new()?.block_on(starforge_api::host::serve(
+                starforge_api::host::HostConfig {
+                    mode,
+                    seed,
+                    humans,
+                    bots,
+                    port,
+                    lan,
+                    web,
+                },
+            ))
+        }
         CliCommand::Daemon(args) => tokio::runtime::Runtime::new()?.block_on(cmd_daemon(args)),
         command => match api_base.as_deref() {
             Some(api_base) => run_api(api_base, command),
@@ -303,7 +330,7 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             args.common.player,
             PlayerScopedCommand::Train(args.train),
         ),
-        CliCommand::Daemon(_) => unreachable!("handled before file mode"),
+        CliCommand::Daemon(_) | CliCommand::Host { .. } => unreachable!("handled before file mode"),
     }
 }
 
@@ -534,7 +561,7 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
             args.common.player,
             PlayerScopedCommand::Train(args.train),
         ),
-        CliCommand::Daemon(_) => unreachable!("handled before api mode"),
+        CliCommand::Daemon(_) | CliCommand::Host { .. } => unreachable!("handled before api mode"),
     }
 }
 

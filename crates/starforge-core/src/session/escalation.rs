@@ -7,6 +7,10 @@ use crate::{
 };
 use InfrastructureKind as K;
 
+const SHUTDOWN_TICKS: u32 = 8;
+const CASCADE_TICKS: u32 = 36;
+const OVERSEER_DELAY: u64 = 4;
+
 fn invalid(s: impl Into<String>) -> ValidationError {
     ValidationError::new("local_order", s)
 }
@@ -205,11 +209,12 @@ impl GameSession {
         let live = self
             .sensors(id)
             .is_some_and(|range| self.sees_body(&range, target));
-        if !p.visibility.surveyed_location_ids.contains(&target)
-            || !self
-                .known_defenders(id, self.location_state(target)?, live)
-                .is_some_and(|i| i.owner.is_some_and(|other| other != id) && !i.destroyed)
-        {
+        let intended_owner = self
+            .known_defenders(id, self.location_state(target)?, live)
+            .filter(|i| !i.destroyed)
+            .and_then(|i| i.owner)
+            .filter(|other| *other != id);
+        if !p.visibility.surveyed_location_ids.contains(&target) || intended_owner.is_none() {
             return Err(invalid("Survey a rival-held world first."));
         }
         if let Some(r) = self.salvo_blocker(id, l, s) {
@@ -238,12 +243,11 @@ impl GameSession {
         Ok(vec![notice(
             WarEvent::StrikeLaunched,
             target,
-            self.location_state(target)?.controller,
+            intended_owner,
             format!(
-                "{} warheads launched with {} yield. Arrival at tick {}.",
+                "{} warheads launched with {} yield.",
                 s.warheads,
-                <&str>::from(s.r#yield),
-                eta.0
+                <&str>::from(s.r#yield)
             ),
         )])
     }
@@ -484,9 +488,10 @@ impl GameSession {
                 let responses = vec![
                     IncidentResponse {
                         id: "shutdown".into(),
+                        outage_ticks: SHUTDOWN_TICKS,
                         label: "Controlled shutdown".into(),
                         effect:
-                            "Take this family offline for 8 ticks and remove its accumulated wear."
+                            "Briefly shut down this installation to remove its accumulated wear."
                                 .into(),
                         cost: (&r.incident_repair).into(),
                         enabled: reason.is_none(),
@@ -494,17 +499,21 @@ impl GameSession {
                     },
                     IncidentResponse {
                         id: "continue".into(),
+                        outage_ticks: CASCADE_TICKS,
                         label: "Continue operation".into(),
-                        effect: "Keep working. There is a one-in-three chance of a 36-tick outage."
-                            .into(),
+                        effect:
+                            "Keep working. There is a one-in-three chance of an extended outage."
+                                .into(),
                         cost: (&ResourceStockpiles::default()).into(),
                         enabled: ended.is_none(),
                         reason: ended,
                     },
                 ];
                 let now = self.current_tick().0;
-                let delay = (incident.opened + 4).saturating_sub(now);
+                let auto = self.overseer(id, l);
                 Some(Incident {
+                    agent_response_ticks: auto
+                        .then(|| (incident.opened + OVERSEER_DELAY).saturating_sub(now)),
                     id: incident.id,
                     body: l.location_id,
                     kind: kind.into(),
@@ -512,9 +521,8 @@ impl GameSession {
                     infra: Some(<&str>::from(&incident.family).into()),
                     text: incident.cause.clone(),
                     remaining_ticks: incident.deadline.saturating_sub(now),
-                    agent_note: self.overseer(id, l).then(|| {
-                        format!("The Maintenance Overseer will {action} in {delay} ticks.")
-                    }),
+                    agent_note: auto
+                        .then(|| format!("The Maintenance Overseer will {action} automatically.")),
                     default_response: "continue".into(),
                     responses,
                 })
@@ -562,9 +570,9 @@ impl GameSession {
                 b.wear = 0;
                 b.condition = InfrastructureCondition::Operational
             }
-            8
+            SHUTDOWN_TICKS
         } else if i.cascade {
-            36
+            CASCADE_TICKS
         } else {
             0
         };
@@ -581,9 +589,9 @@ impl GameSession {
             body,
             None,
             if outage == 0 {
-                "The crew kept the installation running.".into()
+                "The crew kept the installation running."
             } else {
-                format!("The installation will return to service in {outage} ticks.")
+                "The installation will return to service after the shutdown."
             },
         )])
     }
@@ -630,7 +638,7 @@ impl GameSession {
         }
         for (owner, body, id, opened, deadline) in orders {
             let l = self.location_state(body).unwrap();
-            let auto = self.overseer(owner, l) && now.0 >= opened + 4;
+            let auto = self.overseer(owner, l) && now.0 >= opened + OVERSEER_DELAY;
             if !auto && now.0 < deadline {
                 continue;
             }

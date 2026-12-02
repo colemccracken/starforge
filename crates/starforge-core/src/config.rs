@@ -230,6 +230,8 @@ impl SingularSite {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SkirmishConfig {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hosted: bool,
     pub war: Option<crate::war::WarRules>,
     pub strategic_home_datacenter: u8,
     pub foundation_datacenter_cap: Option<u8>,
@@ -307,6 +309,7 @@ impl Allocation {
 impl Default for SkirmishConfig {
     fn default() -> Self {
         Self {
+            hosted: false,
             war: None,
             strategic_home_datacenter: 0,
             foundation_datacenter_cap: None,

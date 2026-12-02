@@ -141,6 +141,7 @@ fn competitive_nested_identity_keys_all_sizes() {
                 .unwrap()
                 .military
                 .siege = Some(Siege {
+                hold_ticks: None,
                 attacker: PlayerId(last),
                 forces: Forces {
                     ships: 2,
@@ -159,7 +160,7 @@ fn competitive_nested_identity_keys_all_sizes() {
                 .unwrap();
             keys(
                 &c["contest"],
-                "attacker attacker_id stage forces remaining_ticks",
+                "attacker attacker_id stage forces remaining_ticks hold_ticks",
             );
             assert_eq!(c["contest"]["attacker_id"], last);
             assert_eq!(c["contest"]["attacker"], "rival");
@@ -176,7 +177,7 @@ fn competitive_nested_identity_keys_all_sizes() {
             };
             let g = GameSession::from_snapshot(snap);
             let out = serde_json::to_value(frame(&g, 1).r#match.outcome).unwrap();
-            keys(&out, "winner_id winner path tick");
+            keys(&out, "worlds winner_id winner path tick");
             assert_eq!(out["winner_id"], last);
             assert_eq!(out["winner"], "rival");
         }
@@ -195,6 +196,7 @@ fn last_survey_remembers_orbital_holder_until_observed_again() {
         .unwrap()
         .military
         .siege = Some(Siege {
+        hold_ticks: None,
         attacker: PlayerId(3),
         forces: Forces {
             ships: 6,
@@ -306,10 +308,10 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
 }
 
 #[test]
-fn two_seat_seed_42_hashes_match_committed_engine_at_tick_700() {
+fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
     for (mode, hash) in [
-        (MatchMode::Skirmish, 0xc66122dea4953fdd),
-        (MatchMode::Full, 0xc60d145c39408f29),
+        (MatchMode::Skirmish, 0xf8764e1c392b18e6),
+        (MatchMode::Full, 0x5061fe2a27312d60),
     ] {
         let mut g = game(mode, 2);
         g.advance_ticks(700);
@@ -379,6 +381,7 @@ fn survey_is_private_and_live_third_party_capture_requires_sensors() {
         l.territory = TerritoryState::Owned;
         l.controller = Some(PlayerId(2));
         l.military.siege = Some(Siege {
+            hold_ticks: None,
             attacker: PLAYER,
             forces: Forces {
                 ships: 2,
@@ -430,6 +433,7 @@ fn third_party_fights_orbital_holder_and_starts_a_fresh_surface_hold() {
             .find(|l| l.location_id == body)
             .unwrap();
         l.military.siege = Some(Siege {
+            hold_ticks: None,
             attacker: PLAYER,
             forces: Forces {
                 ships: 3,
@@ -581,6 +585,7 @@ fn defeat_cleanup_continuation_and_both_victory_paths() {
         .find(|l| l.location_id == target)
         .unwrap();
     l.military.siege = Some(Siege {
+        hold_ticks: None,
         attacker: PLAYER,
         forces: Forces {
             ships: 2,
@@ -596,6 +601,7 @@ fn defeat_cleanup_continuation_and_both_victory_paths() {
         .unwrap()
         .military
         .siege = Some(Siege {
+        hold_ticks: None,
         attacker: PlayerId(3),
         forces: Forces {
             ships: 3,
@@ -611,6 +617,7 @@ fn defeat_cleanup_continuation_and_both_victory_paths() {
         .find(|l| l.location_id == contested)
         .unwrap();
     l.military.siege = Some(Siege {
+        hold_ticks: None,
         attacker: PlayerId(4),
         forces: Forces {
             ships: 2,
@@ -703,6 +710,7 @@ fn defeat_cleanup_continuation_and_both_victory_paths() {
     r.required_throughput = 0;
     r.minimum_worlds = 1;
     s.state.players[3].training = Some(starforge_core::TrainingRunState {
+        exposure_used: false,
         stalled: false,
         target_tier: 3,
         progress_ticks: 9,

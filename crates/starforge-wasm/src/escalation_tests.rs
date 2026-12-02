@@ -246,8 +246,7 @@ fn launch_is_public_stock_is_private_and_a_stale_survey_can_be_wrong() {
         enemy
             .events
             .iter()
-            .any(|e| e.kind == "rival_strike_launched"
-                && e.text.contains(&t.arrive_tick.to_string()))
+            .any(|e| e.kind == "rival_strike_launched" && e.transit == Some(t.id))
     );
     order(
         &mut g,
@@ -285,6 +284,7 @@ fn arrival_matches_forecast_and_destruction_erases_the_siege_and_starts_collapse
             troops: 4,
         };
         l.military.siege = Some(Siege {
+            hold_ticks: None,
             attacker: PLAYER,
             forces: Forces {
                 ships: 1,
@@ -354,6 +354,7 @@ fn isolated_world_pays_locally_delivers_once_and_changes_hands_with_its_stock() 
     let l = &mut s.state.locations[0];
     l.infrastructure.push(installation(K::MilitaryWorks, 2));
     l.military.siege = Some(Siege {
+        hold_ticks: None,
         attacker: RIVAL,
         forces: Forces {
             ships: 2,
@@ -519,9 +520,12 @@ fn every_fault_has_a_costed_response_and_a_bounded_default_and_obeys_agent_scope
         let val = serde_json::to_value(i).unwrap();
         keys(
             &val,
-            "id kind body infra title text remaining_ticks responses default_response agent_note",
+            "agent_response_ticks id kind body infra title text remaining_ticks responses default_response agent_note",
         );
-        keys(&val["responses"][0], "id label effect cost enabled reason");
+        keys(
+            &val["responses"][0],
+            "outage_ticks id label effect cost enabled reason",
+        );
         assert_eq!(
             i.kind,
             [
@@ -619,6 +623,7 @@ fn both_penetrating_yields_cancel_the_active_sequence_on_impact() {
             .infrastructure
             .push(installation(K::AscensionComplex, 1));
         snap.state.players[1].training = Some(starforge_core::TrainingRunState {
+            exposure_used: false,
             target_tier: 5,
             progress_ticks: 1,
             required_ticks: 1000,
@@ -695,6 +700,7 @@ fn a_stockpiled_standard_or_aggressor_uses_the_right_yield_against_a_fortified_t
                 .infrastructure
                 .push(installation(K::AscensionComplex, 1));
             snap.state.players[1].training = Some(starforge_core::TrainingRunState {
+                exposure_used: false,
                 target_tier: 5,
                 progress_ticks: 0,
                 required_ticks: 600,

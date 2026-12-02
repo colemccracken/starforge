@@ -53,6 +53,8 @@ balance:
     war:
       warship: { cost: { common_materials: 135, volatiles: 85, rare_materials: 85 }, ticks: 28, strength: 10, support: 4 }
       ground_force: { cost: { common_materials: 85, volatiles: 30, rare_materials: 45 }, ticks: 19, strength: 12, support: 6 }
+      fleet_signature: 4
+      attack_warning: 40
       lattice: 22
       sensor: 95
       capacity: 38

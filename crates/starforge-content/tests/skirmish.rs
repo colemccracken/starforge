@@ -1532,7 +1532,9 @@ fn training_intel_and_the_bot_rank_only_surveyed_exposed_relays() {
         f.events
             .iter()
             .rev()
-            .find(|e| e.kind == "rival_sighted" && e.infra.as_deref() == Some("relay_uplink"))
+            .find(|e| {
+                e.kind == "training_relay_located" && e.infra.as_deref() == Some("relay_uplink")
+            })
             .and_then(|e| e.body)
     };
     assert_eq!(latest(&game.frame(HUMAN, 0).unwrap()), None);

@@ -168,6 +168,7 @@ pub struct IncidentState {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Incident {
+    pub agent_response_ticks: Option<u64>,
     pub id: u32,
     pub kind: String,
     pub body: u32,
@@ -181,6 +182,7 @@ pub struct Incident {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IncidentResponse {
+    pub outage_ticks: u32,
     pub id: String,
     pub label: String,
     pub effect: String,

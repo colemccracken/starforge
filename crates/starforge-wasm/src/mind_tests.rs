@@ -109,7 +109,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         let f = &wire(&mut sim, json!({"op":"frame","events_from":0}))["frame"];
         keys(
             f,
-            "you players exchange incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+            "relocation you players exchange incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
         );
         keys(&f["model"], "tier tier_name benefits next_benefits");
         keys(
@@ -1016,5 +1016,154 @@ fn a_funded_channel_only_needs_its_site_after_launch() {
     assert_eq!(
         (run.site, run.progress_ticks, run.stalled),
         (Some(4), 1, false)
+    );
+}
+
+#[test]
+fn successive_raids_against_a_fortified_sequence() {
+    for (levels, repeat_exposure) in [(1, false), (1, true), (3, false)] {
+        let mut s = ascension_ready();
+        let rival = PlayerId(2);
+        s.issue_frame_command(rival, Command::Survey { target: 4 })
+            .unwrap();
+        s.advance_ticks(110);
+        let mut snap = s.snapshot();
+        let run = snap.config.balance.training_tiers.get_mut(&5).unwrap();
+        run.required_ticks = 500;
+        run.required_throughput = 110;
+        snap.state.locations[3]
+            .infrastructure
+            .push(build(Kind::DefenseLattice, levels));
+        let mut s = GameSession::from_snapshot(snap);
+        issue(&mut s, Command::StartTraining);
+        let start = s.current_tick().0;
+        let mut strengths = Vec::new();
+        for _ in 0..3 {
+            if repeat_exposure {
+                // Paired control for the historical rule: expose the same running sequence again.
+                let mut snap = s.snapshot();
+                snap.state.players[0]
+                    .training
+                    .as_mut()
+                    .unwrap()
+                    .exposure_used = false;
+                s = GameSession::from_snapshot(snap);
+            }
+            s.issue_frame_command(rival, Command::Raid { target: 4 })
+                .unwrap();
+            let t = s
+                .state()
+                .transits
+                .iter()
+                .find(|t| t.player_id == rival && t.kind == starforge_core::TransitKind::Raid)
+                .unwrap();
+            strengths.push(t.force.unwrap());
+            s.advance_ticks((t.eta_tick.0 - s.current_tick().0) as u32);
+            if let Some(remaining) = frame(&s).bodies[3].relay.as_ref().unwrap().restore_ticks {
+                s.advance_ticks(remaining);
+            }
+        }
+        let f = frame(&s);
+        let cuts = f
+            .events
+            .iter()
+            .filter(|e| e.tick >= start && e.kind == "relay_cut")
+            .count();
+        println!(
+            "Lattice {levels}, repeat exposure {repeat_exposure}: strengths {strengths:?}, {cuts} cuts, {} progress after {} ticks",
+            f.training.unwrap().progress_ticks,
+            f.tick - start
+        );
+        assert_eq!(
+            cuts,
+            if repeat_exposure {
+                3
+            } else {
+                usize::from(levels == 1)
+            }
+        );
+        s.advance_ticks(600);
+        assert_eq!(frame(&s).r#match.outcome.unwrap().winner, Owner::You);
+    }
+}
+
+#[test]
+fn standard_finishes_under_continuous_ascension_site_raids() {
+    let mut raids = 0;
+    let mut cuts = 0;
+    let mut repelled = 0;
+    let mut finish = Vec::new();
+    for seed in 0..12 {
+        let mut snap = new_game_with_rival(
+            seed,
+            MatchMode::Full,
+            starforge_core::config::Personality::Standard,
+        )
+        .unwrap()
+        .snapshot();
+        snap.state.players[0].treasury = Stock {
+            common_materials: 100000,
+            volatiles: 100000,
+            rare_materials: 100000,
+        };
+        let mut s = GameSession::from_snapshot(snap);
+        let targets: Vec<_> = s
+            .state()
+            .locations
+            .iter()
+            .filter(|b| b.controller != Some(PLAYER))
+            .map(|b| b.location_id)
+            .collect();
+        for target in targets {
+            issue(&mut s, Command::Survey { target });
+        }
+        // Patrol the actual announced site. Never give the defender a voluntary quiet interval.
+        let mut seen_site = None;
+        while s.current_tick().0 < 4800
+            && s.state().victory == starforge_core::VictoryState::Ongoing
+        {
+            if let Some(site) = s.state().players[1]
+                .training
+                .as_ref()
+                .and_then(|r| r.ascension_site_location_id)
+                && !s
+                    .state()
+                    .transits
+                    .iter()
+                    .any(|t| t.player_id == PLAYER && t.kind == starforge_core::TransitKind::Raid)
+            {
+                seen_site = Some(site);
+                if s.issue_frame_command(PLAYER, Command::Raid { target: site })
+                    .is_ok()
+                {
+                    raids += 1;
+                } else if !s
+                    .state()
+                    .transits
+                    .iter()
+                    .any(|t| t.player_id == PLAYER && t.kind == starforge_core::TransitKind::Survey)
+                {
+                    let _ = s.issue_frame_command(PLAYER, Command::Survey { target: site });
+                }
+            }
+            s.advance_tick();
+        }
+        let f = frame(&s);
+        assert!(seen_site.is_some());
+        assert_eq!(f.r#match.outcome.unwrap().path, "model");
+        cuts += f
+            .events
+            .iter()
+            .filter(|e| e.kind == "relay_cut" && e.actor_id == Some(PLAYER))
+            .count();
+        repelled += f
+            .events
+            .iter()
+            .filter(|e| e.kind == "raid_repelled" && e.actor_id == Some(PLAYER))
+            .count();
+        finish.push(f.tick);
+    }
+    println!(
+        "Standard under continuous raids: {raids} launches, {cuts} cuts, {repelled} repulses, finishes {finish:?}"
     );
 }

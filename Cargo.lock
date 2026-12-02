@@ -1310,15 +1310,20 @@ name = "starforge-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "getrandom 0.3.4",
+ "percent-encoding",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "starforge-content",
  "starforge-core",
  "starforge-taxonomy",
+ "subtle",
  "tempfile",
  "tokio",
  "tower",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

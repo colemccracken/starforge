@@ -70,6 +70,23 @@ pub(crate) struct Cli {
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub(crate) enum Command {
     Daemon(DaemonArgs),
+    /// Host one browser match on this machine.
+    Host {
+        #[arg(long, default_value="skirmish", value_parser=["skirmish","full"])]
+        mode: String,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long, default_value_t=2, value_parser=clap::value_parser!(u8).range(2..=4))]
+        humans: u8,
+        #[arg(long, value_delimiter=',', value_parser=parse_personality)]
+        bots: Vec<starforge_core::config::Personality>,
+        #[arg(long, default_value_t = 7777)]
+        port: u16,
+        #[arg(long)]
+        lan: bool,
+        #[arg(long)]
+        web: Option<std::path::PathBuf>,
+    },
     New(NewArgs),
     Status(SessionPlayerArgs),
     Frame(FrameArgs),

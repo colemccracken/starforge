@@ -5,6 +5,7 @@ use crate::{GameSession, PlayerId, TerritoryState, TransitState, orbit};
 type Point = (i64, i64);
 
 pub(crate) struct Sensors {
+    capital: Option<u32>,
     centers: Vec<(Point, u32)>,
 }
 
@@ -59,16 +60,35 @@ impl GameSession {
                 ))
             })
             .collect();
-        Some(Sensors { centers })
+        let capital = self.player_state(viewer).ok()?.capital.filter(|id| {
+            self.location_state(*id)
+                .is_ok_and(|l| l.controller == Some(viewer))
+        });
+        Some(Sensors { centers, capital })
     }
 
     pub(crate) fn sees_body(&self, sensors: &Sensors, id: u32) -> bool {
         self.position_at(id, self.current_tick().0)
-            .is_some_and(|p| sensors.contains(p))
+            .is_some_and(|p| sensors.contains(p, 1))
     }
 
     pub(crate) fn sees_craft(&self, sensors: &Sensors, transit: &TransitState) -> bool {
-        let Some(a) = self.position_at(transit.origin_id, transit.depart_tick.0) else {
+        let war = self
+            .config()
+            .balance
+            .war()
+            .filter(|_| transit.kind == crate::TransitKind::Fleet);
+        if war.is_some_and(|w| {
+            sensors.capital == Some(transit.destination_id)
+                && transit.eta_tick.0.saturating_sub(self.current_tick().0)
+                    <= u64::from(w.attack_warning)
+        }) {
+            return true;
+        }
+        let Some(a) = self.position_at(
+            transit.origin_id,
+            transit.depart_tick.0.min(self.current_tick().0),
+        ) else {
             return false;
         };
         let Some(b) = self.position_at(transit.destination_id, transit.eta_tick.0) else {
@@ -96,19 +116,24 @@ impl GameSession {
                 i128::from(32 * sign * perpendicular) * i128::from(t) * i128::from(1000000 - t);
             start + ((end - start) * t / 1000000) + (bend / 100000000000000) as i64
         };
-        sensors.contains((
-            coordinate(a.0, b.0, normal.0),
-            coordinate(a.1, b.1, normal.1),
-        ))
+        // A fleet's drive plume is visible at four times normal sensor range.
+        let signature = war.map_or(1, |w| w.fleet_signature);
+        sensors.contains(
+            (
+                coordinate(a.0, b.0, normal.0),
+                coordinate(a.1, b.1, normal.1),
+            ),
+            signature,
+        )
     }
 }
 
 impl Sensors {
-    fn contains(&self, p: Point) -> bool {
+    fn contains(&self, p: Point, signature: u32) -> bool {
         self.centers.iter().any(|&(c, radius)| {
             let dx = i128::from(c.0) - i128::from(p.0);
             let dy = i128::from(c.1) - i128::from(p.1);
-            dx * dx + dy * dy <= i128::from(radius).pow(2)
+            dx * dx + dy * dy <= (i128::from(radius) * i128::from(signature)).pow(2)
         })
     }
 }

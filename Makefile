@@ -40,3 +40,11 @@ wasm: wasm-module
 
 wasm-smoke: wasm-module
 	node crates/starforge-wasm/smoke.mjs "$(WASM_DIR)/starforge.wasm"
+
+.PHONY: host host-smoke
+host:
+	cargo run --offline --release -p starforge-cli -- host $(ARGS)
+
+host-smoke:
+	cargo build --offline --release -p starforge-cli
+	node crates/starforge-cli/host-smoke.mjs "$(CARGO_TARGET_DIR)/release/starforge-cli"

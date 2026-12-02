@@ -96,10 +96,20 @@ pub fn configure_rivals(
     scenario: &mut ScenarioDocument,
     rivals: &[starforge_core::config::Personality],
 ) -> Result<(), ContentError> {
-    if !(1..=3).contains(&rivals.len()) {
-        return Err(ContentError::Validation(
-            "Choose one to three rivals.".into(),
-        ));
+    let seats = std::iter::once(None)
+        .chain(rivals.iter().copied().map(Some))
+        .collect::<Vec<_>>();
+    configure_seats(rules, scenario, &seats)
+}
+
+/// None is a command-driven seat. The district layout depends on the seed and seat count only.
+pub fn configure_seats(
+    rules: &mut RulesetDocument,
+    scenario: &mut ScenarioDocument,
+    seats: &[Option<starforge_core::config::Personality>],
+) -> Result<(), ContentError> {
+    if !(2..=4).contains(&seats.len()) {
+        return Err(ContentError::Validation("Choose two to four seats.".into()));
     }
     let config = rules
         .balance
@@ -109,14 +119,18 @@ pub fn configure_rivals(
     scenario.players.truncate(1);
     config.bot_players.clear();
     config.personalities.clear();
-    for (i, &personality) in rivals.iter().enumerate() {
-        let id = PlayerId(i as u8 + 2);
-        scenario.players.push(PlayerSlotDocument {
-            id,
-            homeworld_name: Some(["Antares", "Vega", "Altair"][i].into()),
-        });
-        config.bot_players.push(id);
-        config.personalities.insert(id, personality);
+    for (index, personality) in seats.iter().enumerate() {
+        let id = PlayerId(index as u8 + 1);
+        if index > 0 {
+            scenario.players.push(PlayerSlotDocument {
+                id,
+                homeworld_name: Some(["Antares", "Vega", "Altair"][index - 1].into()),
+            });
+        }
+        if let Some(personality) = personality {
+            config.bot_players.push(id);
+            config.personalities.insert(id, *personality);
+        }
     }
     Ok(())
 }

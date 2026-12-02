@@ -226,7 +226,21 @@ impl GameSession {
         let tick = self.current_tick();
         let conquered_home = target.homeworld_of == Some(defender_id);
         let result = if flight.kind == TransitKind::Raid {
-            if force
+            // Strength is quoted at launch. A concurrent boosted flight cannot take
+            // a second exposure bonus once another raid has cut this running sequence.
+            let spent = self
+                .player_state(defender_id)
+                .ok()
+                .and_then(|p| p.training.as_ref())
+                .is_some_and(|run| {
+                    run.ascension_site_location_id == Some(location_id) && run.exposure_used
+                });
+            let strength = if spent {
+                force.min(rules.raid_strength)
+            } else {
+                force
+            };
+            if strength
                 <= if self.config.balance.war().is_some() {
                     self.military_intel(target)
                         .orbital_defence_against(attacker_id)
@@ -253,6 +267,14 @@ impl GameSession {
                         .unwrap()
                         .friction
                         .damaged_until = tick.0 + 120;
+                }
+                if let Some(run) = self
+                    .player_state_mut(defender_id)
+                    .ok()
+                    .and_then(|p| p.training.as_mut())
+                    .filter(|r| r.ascension_site_location_id == Some(location_id))
+                {
+                    run.exposure_used = true;
                 }
                 let target = self.location_state_mut(location_id).unwrap();
                 target.relay_status = RelayStatus::Disconnected;

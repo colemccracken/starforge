@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frame {
+    pub relocation: Option<Relocation>,
     pub you: PlayerId,
     pub players: Vec<Player>,
     pub exchange: Option<Vec<crate::session::exchange::ExchangeOffer>>,
@@ -68,15 +69,32 @@ pub struct Match {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcome {
+    pub worlds: Vec<WorldCount>,
     pub winner_id: PlayerId,
     pub winner: Owner,
     pub path: String,
     pub tick: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldCount {
+    pub id: PlayerId,
+    pub worlds: usize,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relocation {
+    pub destination: u32,
+    pub remaining_ticks: u64,
+    pub required_ticks: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Defence {
+    pub orbital: u32,
+    pub surface: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rival {
     pub id: PlayerId,
-    pub personality: crate::config::Personality,
+    pub personality: Option<crate::config::Personality>,
     pub collapse: Option<Collapse>,
     pub name: String,
     pub model: Model,
@@ -213,6 +231,8 @@ pub struct Traits {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
+    pub intel_tick: Option<u64>,
+    pub defence: Option<Defence>,
     pub owner_id: Option<PlayerId>,
     pub destroyed: bool,
     pub disconnected: bool,
@@ -260,6 +280,8 @@ pub struct BodyOutput {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Infra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outage_ticks: Option<u32>,
     pub orbital: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -323,6 +345,8 @@ pub struct Transit {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ticks: Option<u64>,
     pub actor_id: Option<PlayerId>,
     pub target_id: Option<PlayerId>,
     pub agent: Option<crate::mind::AgentKind>,
@@ -459,14 +483,52 @@ fn tier_name(tier: u8) -> String {
     }
     .into()
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ArrivalContacts {
+    pub events: std::ops::Range<usize>,
+    pub contacts: std::collections::BTreeMap<PlayerId, u32>,
+}
+
 // The browser cursor counts only events that seat could see when they happened.
 // Store the projection with the snapshot so a later sensor footprint cannot rewrite history.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeatEvents {
+    #[serde(skip)]
+    pub(crate) arrivals: Vec<ArrivalContacts>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) witnessed: std::collections::BTreeMap<PlayerId, Vec<usize>>,
     scanned: usize,
     by_player: std::collections::BTreeMap<PlayerId, Vec<GameEvent>>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SeatCall {
+    Frame { events_from: usize },
+    Preview { command: Command },
+    Command { command: Command },
+}
+
+impl SeatCall {
+    pub fn dispatch(
+        self,
+        game: &mut GameSession,
+        seat: PlayerId,
+    ) -> Result<serde_json::Value, ValidationError> {
+        use serde_json::json;
+        match self {
+            Self::Frame { events_from } => {
+                Ok(json!({"ok":true,"frame":game.frame(seat,events_from)?}))
+            }
+            Self::Preview { command } => {
+                Ok(json!({"ok":true,"preview":game.preview(seat,command)?}))
+            }
+            Self::Command { command } => {
+                game.issue_frame_command(seat, command)?;
+                Ok(json!({"ok":true}))
+            }
+        }
+    }
 }
 
 impl Command {
@@ -719,7 +781,12 @@ impl GameSession {
             || 5.max(now.div_ceil(5)),
             |w| w.window_min.max((now * w.window_percent).div_ceil(100)),
         );
-        let floor = self.flight_ticks(Some(player), 0, kind);
+        let muster = if *kind == TransitKind::Fleet {
+            self.muster_window(player, target)
+        } else {
+            0
+        };
+        let floor = self.flight_ticks(Some(player), 0, kind).max(muster);
         if now.saturating_sub(floor) < threshold {
             return None;
         }
@@ -748,7 +815,7 @@ impl GameSession {
             let dest = self.position_at(target, tick)?;
             for &(origin, owner) in &origins {
                 let distance = orbit::distance(self.position_at(origin, tick)?, dest);
-                let ticks = self.flight_ticks(owner, distance, kind);
+                let ticks = self.flight_ticks(owner, distance, kind).max(muster);
                 if ticks < best.best_ticks {
                     best = LaunchWindow {
                         best_ticks: ticks,
@@ -814,15 +881,15 @@ impl GameSession {
             let remnant = intel
                 .as_ref()
                 .and_then(|i| i.remnant)
-                .unwrap_or(l.hostile_remnant.is_some());
-            let neutral = if self.state().players.len() > 2 {
+                .unwrap_or_else(|| !self.private_intel() && l.hostile_remnant.is_some());
+            let neutral = if self.private_intel() {
                 intel
                     .as_ref()
                     .is_some_and(|i| i.owner.is_none() && !i.destroyed)
             } else {
                 l.territory == TerritoryState::Neutral
             };
-            let announced = if self.state().players.len() > 2 {
+            let announced = if self.private_intel() {
                 self.public_sequence_site(l.location_id)
             } else {
                 p.visibility.announced_sites.contains(&l.location_id)
@@ -855,7 +922,13 @@ impl GameSession {
             } else {
                 l.site
             };
+            let observed = intel.as_ref().filter(|i| i.observed_tick.is_some());
             bodies.push(Body {
+                intel_tick: observed.and_then(|i| i.observed_tick),
+                defence: observed.map(|i| Defence {
+                    orbital: i.orbital_defence_against(id),
+                    surface: i.surface_defence(),
+                }),
                 owner_id,
                 destroyed: intel.as_ref().is_some_and(|i| i.destroyed),
                 disconnected: if owned {
@@ -871,17 +944,22 @@ impl GameSession {
                     .as_ref()
                     .filter(|_| owner == Some(Owner::Rival))
                     .map(|i| i.connected && i.contribution > 0),
-                interception: intel.as_ref().and_then(|i| i.interception),
-                known_rival_arsenal: intel
-                    .as_ref()
+                interception: observed.and_then(|i| i.interception),
+                known_rival_arsenal: observed
                     .filter(|_| owner == Some(Owner::Rival))
                     .map(|i| i.arsenal),
                 arsenal: owned.then(|| self.arsenal(id, l)).flatten(),
-                strike: target
-                    .and_then(|_| self.strike_options(id, l, intel.as_ref()?, !in_sensor_range)),
+                strike: target.and_then(|_| {
+                    self.strike_options(
+                        id,
+                        l,
+                        observed?,
+                        observed?.observed_tick != Some(self.current_tick().0),
+                    )
+                }),
                 overdrive: owned.then(|| self.overdrive(l)).flatten(),
                 is_capital,
-                forces: intel.as_ref().map(|i| i.forces),
+                forces: observed.map(|i| i.forces),
                 orbital_slots: (surveyed || owned).then(|| Slots {
                     total: l.orbital_slots,
                     used: intel.as_ref().map_or_else(
@@ -900,6 +978,23 @@ impl GameSession {
                         .collect()
                 }),
                 contest: siege.map(|s| Contest {
+                    hold_ticks: s.capture_at.and_then(|_| {
+                        s.hold_ticks.or_else(|| {
+                            war.map(|w| {
+                                if self
+                                    .player_state(s.attacker)
+                                    .is_ok_and(|a| a.capital == Some(l.location_id))
+                                    && self.config().balance.friction.is_some()
+                                {
+                                    1
+                                } else if is_capital {
+                                    w.capital_hold
+                                } else {
+                                    w.hold
+                                }
+                            })
+                        })
+                    }),
                     attacker_id: s.attacker,
                     attacker: Owner::from_seat(id, s.attacker),
                     stage: if s.capture_at.is_some() {
@@ -937,7 +1032,16 @@ impl GameSession {
                     status: if siege.is_some_and(|s| s.forces.ships > 0)
                         || intel
                             .as_ref()
-                            .map_or(l.relay_restore_at, |i| i.restore_at)
+                            .map_or_else(
+                                || {
+                                    if war.is_none() {
+                                        l.relay_restore_at
+                                    } else {
+                                        None
+                                    }
+                                },
+                                |i| i.restore_at,
+                            )
                             .is_some_and(|t| t > self.current_tick())
                     {
                         "cut"
@@ -947,7 +1051,16 @@ impl GameSession {
                     .into(),
                     restore_ticks: intel
                         .as_ref()
-                        .map_or(l.relay_restore_at, |i| i.restore_at)
+                        .map_or_else(
+                            || {
+                                if war.is_none() {
+                                    l.relay_restore_at
+                                } else {
+                                    None
+                                }
+                            },
+                            |i| i.restore_at,
+                        )
                         .filter(|t| *t > self.current_tick())
                         .map(|t| {
                             t.0.saturating_sub(self.current_tick().0)
@@ -955,13 +1068,13 @@ impl GameSession {
                         }),
                 }),
                 garrison: conflict
-                    .filter(|_| owned || surveyed && (owner.is_some() || remnant))
-                    .map(|c| {
-                        intel
-                            .as_ref()
-                            .map_or_else(|| self.garrison(c, l), |i| i.surface_defence())
-                    }),
+                    .filter(|_| {
+                        (war.is_none() || observed.is_some())
+                            && (owned || surveyed && (owner.is_some() || remnant))
+                    })
+                    .map(|c| observed.map_or_else(|| self.garrison(c, l), |i| i.surface_defence())),
                 raid: target
+                    .filter(|_| war.is_none() || observed.is_some())
                     .filter(|_| {
                         war.is_some()
                             || l.homeworld_of.is_none()
@@ -971,14 +1084,22 @@ impl GameSession {
                         let mut o = self.expedition(p, l.location_id, TransitKind::Raid)?;
                         if let Some(i) = &intel {
                             o.strength = o.raid_strength.take();
-                            o.defence = Some(i.orbital_defence_against(id));
+                            o.defence = observed.map(|i| i.orbital_defence_against(id));
                             o.cut_ticks = Some(i.cut_ticks);
                         }
                         Some(o)
                     }),
                 assault: target.and_then(|c| {
-                    if let Some(i) = &intel {
-                        return self.assault_option(p, l, i, !in_sensor_range);
+                    if let Some(i) = observed {
+                        return self.assault_option(
+                            p,
+                            l,
+                            i,
+                            i.observed_tick.is_some_and(|t| t < self.current_tick().0),
+                        );
+                    }
+                    if war.is_some() {
+                        return None;
                     }
                     Some(AssaultOption {
                         forces: None,
@@ -1044,9 +1165,12 @@ impl GameSession {
                         .collect()
                 }),
                 survey: (!owned
-                    && (!surveyed || war.is_some() && owner == Some(Owner::Rival) && !live))
-                    .then(|| self.expedition(p, l.location_id, TransitKind::Survey))
-                    .flatten(),
+                    && (!surveyed
+                        || war.is_some()
+                            && !live
+                            && (owner == Some(Owner::Rival) || observed.is_none())))
+                .then(|| self.expedition(p, l.location_id, TransitKind::Survey))
+                .flatten(),
                 claim: (surveyed && !owned && neutral)
                     .then(|| self.expedition(p, l.location_id, TransitKind::Claim))
                     .flatten(),
@@ -1224,11 +1348,13 @@ impl GameSession {
             });
         let rival = leader.map(|r| Rival {
             id: r.id,
-            personality: r.personality.unwrap_or_default(),
+            personality: r
+                .personality
+                .or_else(|| (!skirmish.is_some_and(|s| s.hosted)).then_some(Default::default())),
             collapse: r.collapse.clone(),
             name: r.name.clone(),
             model: self.model(r.model.tier),
-            worlds: if players.len() == 2 {
+            worlds: if players.len() == 2 && !self.private_intel() {
                 self.state()
                     .locations
                     .iter()
@@ -1237,15 +1363,42 @@ impl GameSession {
             } else {
                 r.worlds
             },
-            home: if players.len() == 2 {
+            home: if players.len() == 2 && !self.private_intel() {
                 p.visibility.rival_home
             } else {
                 r.home
             },
             training: r.training.clone(),
         });
+        let world_counts = |terminal: bool| {
+            self.state()
+                .players
+                .iter()
+                .map(|s| WorldCount {
+                    id: s.player_id,
+                    worlds: if terminal || s.player_id == id {
+                        s.worlds_at_defeat.unwrap_or_else(|| {
+                            self.state()
+                                .locations
+                                .iter()
+                                .filter(|l| {
+                                    l.controller == Some(s.player_id)
+                                        && l.territory == TerritoryState::Owned
+                                })
+                                .count()
+                        })
+                    } else {
+                        bodies
+                            .iter()
+                            .filter(|b| b.owner_id == Some(s.player_id))
+                            .count()
+                    },
+                })
+                .collect()
+        };
         let elimination = players.iter().find(|r| r.you && r.defeated).and_then(|r| {
             Some(Outcome {
+                worlds: world_counts(false),
                 winner: Owner::Rival,
                 winner_id: leader?.id,
                 path: "conquest".into(),
@@ -1253,6 +1406,13 @@ impl GameSession {
             })
         });
         Ok(Frame {
+            relocation: p.relocating.and_then(|(destination, end)| {
+                Some(Relocation {
+                    destination,
+                    remaining_ticks: end.0.saturating_sub(self.current_tick().0),
+                    required_ticks: self.config().balance.war()?.relocate_ticks,
+                })
+            }),
             you: id,
             players,
             exchange: self.exchange_offers(p),
@@ -1288,6 +1448,7 @@ impl GameSession {
                 },
                 outcome: match self.state().victory {
                     VictoryState::Won { winner } if skirmish.is_some() => Some(Outcome {
+                        worlds: world_counts(true),
                         winner_id: winner,
                         winner: Owner::from_seat(id, winner),
                         path: self.victory_path().unwrap_or("model").into(),
@@ -1341,7 +1502,8 @@ impl GameSession {
                     .find(|b| b.owner_id == Some(id) && b.is_capital)
                     .map(|b| b.id)
                     .or_else(|| {
-                        (self.state().players.len() == 2
+                        (!self.private_intel()
+                            && self.state().players.len() == 2
                             && seat.collapse == CommandCollapseState::Stable)
                             .then_some(viewer.visibility.rival_home)
                             .flatten()
@@ -1522,17 +1684,17 @@ impl GameSession {
                     )
                 })
         };
+        let outage_ticks = l
+            .friction
+            .outage
+            .as_ref()
+            .filter(|(family, _)| family == kind)
+            .map(|(_, ticks)| *ticks);
         Some(Infra {
+            outage_ticks,
             orbital: kind.orbital(),
-            description: if let Some((_, remaining)) = &l
-                .friction
-                .outage
-                .as_ref()
-                .filter(|(family, _)| family == kind)
-            {
-                Some(format!(
-                    "The incident took this installation offline. Service returns in {remaining} ticks."
-                ))
+            description: if outage_ticks.is_some() {
+                Some("The incident took this installation temporarily offline.".into())
             } else {
                 self.installation_description(kind)
             },
@@ -1580,7 +1742,7 @@ impl GameSession {
                         | EventKind::AssaultRepelled { .. }
                         | EventKind::LocationCaptured { .. }
                 );
-                if self.state().players.len() > 2 && record.player_id != Some(id) {
+                if self.private_intel() && record.player_id != Some(id) {
                     let seen = |body| {
                         self.sensors(id)
                             .is_some_and(|range| self.sees_body(&range, body))
@@ -1601,10 +1763,12 @@ impl GameSession {
                                 | WarEvent::OrbitLost
                                 | WarEvent::BlockadeStarted
                                 | WarEvent::BlockadeLifted
+                                | WarEvent::BlockadeWithdrawn
                                 | WarEvent::LandingWon
                                 | WarEvent::LandingLost
                                 | WarEvent::OccupationStarted
-                                | WarEvent::OccupationBroken,
+                                | WarEvent::OccupationBroken
+                                | WarEvent::OccupationWithdrawn,
                             body,
                             ..
                         } => seen(body),
@@ -1639,17 +1803,42 @@ impl GameSession {
                 });
                 if !public
                     && owner != Some(id)
-                    && !matches!(record.kind,EventKind::War{other:Some(other),..} if other==id)
+                    && !matches!(record.kind,EventKind::War{other:Some(other),action,..} if other==id && !matches!(action,WarEvent::AttackLaunched|WarEvent::FleetLaunched))
                 {
                     continue;
                 }
                 if let Some(mut event) = self.frame_event(id, 0, record) {
-                    if self.state().players.len() > 2 && owner != Some(id) {
+                    if matches!(
+                        record.kind,
+                        EventKind::War {
+                            action: WarEvent::StrikeLaunched
+                                | WarEvent::AttackLaunched
+                                | WarEvent::FleetLaunched,
+                            ..
+                        } | EventKind::TransitDispatched { .. }
+                    ) {
+                        event.transit = self
+                            .state()
+                            .transits
+                            .iter()
+                            .filter(|t| {
+                                Some(t.player_id) == record.player_id
+                                    && event.body == Some(t.destination_id)
+                                    && t.depart_tick >= record.tick_id
+                            })
+                            .max_by_key(|t| t.transit_id)
+                            .and_then(|t| t.contact_ids.get(&id))
+                            .copied();
+                    }
+                    if self.private_intel() && owner != Some(id) {
                         self.seat_events
                             .witnessed
                             .entry(id)
                             .or_default()
                             .push(index);
+                    }
+                    if let Some(contact) = self.arrival_contact(index, seat) {
+                        event.transit = Some(contact);
                     }
                     let events = self.seat_events.by_player.entry(id).or_default();
                     event.index = events.len();
@@ -1658,9 +1847,27 @@ impl GameSession {
             }
         }
         self.seat_events.scanned = self.event_log().len();
+        self.seat_events.arrivals.clear();
     }
 
     pub(crate) fn knows_capital(&self, viewer: PlayerId, player: Option<PlayerId>) -> bool {
+        if self
+            .config()
+            .balance
+            .skirmish
+            .as_ref()
+            .is_some_and(|s| s.hosted)
+        {
+            return player.is_some_and(|owner| {
+                self.player_state(viewer).is_ok_and(|v| {
+                    v.visibility.surveys.iter().any(|(body, intel)| {
+                        intel.capital
+                            && intel.owner == Some(owner)
+                            && v.visibility.surveyed_location_ids.contains(body)
+                    })
+                })
+            });
+        }
         player
             .and_then(|p| self.player_state(p).ok()?.capital)
             .is_some_and(|home| {
@@ -1752,9 +1959,7 @@ impl GameSession {
                     )
                 }
             }
-            CommandCollapseStarted {
-                ticks_remaining, ..
-            } => (
+            CommandCollapseStarted { .. } => (
                 if rival {
                     "rival_collapse_started"
                 } else {
@@ -1762,13 +1967,9 @@ impl GameSession {
                 },
                 "warn",
                 if rival {
-                    format!(
-                        "The rival has {ticks_remaining} ticks to recover its capital or relocate. Its energy and capacity fall by 25%."
-                    )
+                    "The rival must retake its capital or relocate before command collapses.".into()
                 } else {
-                    format!(
-                        "Your capital fell. Retake it or relocate within {ticks_remaining} ticks. Your energy and capacity fall by 25%."
-                    )
+                    "Your capital fell. Retake it or relocate before command collapses.".into()
                 },
             ),
             CommandCollapseRecovered { .. } => (
@@ -1853,7 +2054,7 @@ impl GameSession {
                 },
                 "warn",
                 format!(
-                    "Ascension began on {}. Raids against its exposed relay launch with strength {}.",
+                    "Ascension began on {}. The relay is exposed to strength {} raids until the first successful cut.",
                     world(*location_id),
                     self.config()
                         .balance
@@ -1886,7 +2087,7 @@ impl GameSession {
                 infra = Some("relay_uplink".into());
                 let strength = self.config().balance.conflict()?.raid_strength;
                 (
-                    "rival_sighted",
+                    "training_relay_located",
                     "info",
                     format!(
                         "{} supplies the most compute of the surveyed colonies vulnerable to your raid (strength {strength}).",
@@ -1996,18 +2197,15 @@ impl GameSession {
                     },
                 )
             }
-            RelayCut {
-                location_id,
-                duration,
-            } => {
+            RelayCut { location_id, .. } => {
                 let name = world(*location_id);
                 (
                     "relay_cut",
                     if rival { "bad" } else { "good" },
                     if rival {
-                        format!("The rival cut your relay on {name} for {duration} ticks")
+                        format!("The rival cut your relay on {name}")
                     } else {
-                        format!("Your raid cut the relay on {name} for {duration} ticks")
+                        format!("Your raid cut the relay on {name}")
                     },
                 )
             }
@@ -2223,6 +2421,7 @@ impl GameSession {
             _ => return None,
         };
         let target_id = match record.kind {
+            CraftSighted { incoming: true, .. } => Some(viewer),
             War { other, .. } => other.filter(|t| Some(*t) != record.player_id),
             LocationCaptured { defender_id, .. } | AssaultRepelled { defender_id, .. } => {
                 Some(defender_id)
@@ -2237,7 +2436,7 @@ impl GameSession {
             Owner::Rival if record.player_id != Some(viewer) => record.player_id,
             Owner::Rival => match record.kind {
                 CraftSighted { source, .. } => source,
-                TrainingRelayLocated { location_id } if self.state().players.len() > 2 => {
+                TrainingRelayLocated { location_id } if self.private_intel() => {
                     self.player_state(viewer)
                         .ok()?
                         .visibility
@@ -2261,10 +2460,67 @@ impl GameSession {
                 })
             }),
         });
-        let (actor_id, target_id) = if kind == "foreign_capital_fell" {
+        let (actor_id, target_id) = if matches!(
+            record.kind,
+            War {
+                action: WarEvent::CapitalLost,
+                ..
+            }
+        ) {
             (target_id, actor_id)
         } else {
             (actor_id, target_id)
+        };
+        let actor = actor_id.map(|id| Owner::from_seat(viewer, id));
+        let favours_actor = match kind {
+            "orbit_won"
+            | "landing_won"
+            | "blockade_started"
+            | "occupation_started"
+            | "occupation_broken"
+            | "capital_lost"
+            | "foreign_capital_fell"
+            | "capital_relocated"
+            | "relay_cut"
+            | "strike_landed"
+            | "world_destroyed"
+            | "world_crippled"
+            | "collapse_averted"
+            | "rival_collapse_averted" => Some(true),
+            "orbit_lost"
+            | "landing_lost"
+            | "siege_withdrawn"
+            | "raid_repelled"
+            | "assault_repelled"
+            | "strike_intercepted"
+            | "collapse_started"
+            | "rival_collapse_started"
+            | "player_defeated" => Some(false),
+            "blockade_lifted" => Some(!matches!(
+                &record.kind,
+                War {
+                    action: WarEvent::BlockadeWithdrawn,
+                    ..
+                }
+            )),
+            "rival_incoming" | "rival_strike_launched" if target_id == Some(viewer) => Some(true),
+            "unit_built" | "world_reconnected" | "local_stock_delivered" | "relay_restored" => {
+                Some(true)
+            }
+            "world_disconnected" | "incident_opened" => Some(false),
+            _ => None,
+        };
+        let tone = match (
+            favours_actor,
+            actor_id == Some(viewer),
+            target_id == Some(viewer),
+        ) {
+            (Some(true), true, _) | (Some(false), _, true) => "good",
+            (Some(false), true, _) | (Some(true), _, true) => "bad",
+            (Some(_), _, _) => "info",
+            _ if kind == "match_won" => "good",
+            _ if kind == "match_lost" => "bad",
+            _ => tone,
         };
         let foreign_relay = target_id.is_some_and(|p| p != viewer) && rival;
         let text = if foreign_relay && kind == "relay_cut" {
@@ -2281,6 +2537,13 @@ impl GameSession {
             text
         };
         Some(GameEvent {
+            duration_ticks: match record.kind {
+                RelayCut { duration, .. } => Some(u64::from(duration)),
+                CommandCollapseStarted {
+                    ticks_remaining, ..
+                } => Some(ticks_remaining),
+                _ => None,
+            },
             actor_id,
             target_id,
             agent: match record.kind {

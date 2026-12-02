@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use starforge_content::{compile_scenario_bundle, parse_ruleset_document, parse_scenario_document};
 use starforge_core::{
     GameSession, MatchSeed, PlayerId, SessionId, ValidationError,
-    frame::{Command, MatchMode},
+    frame::{Command, MatchMode, SeatCall},
 };
 
 const PLAYER: PlayerId = PlayerId(1);
@@ -122,7 +122,7 @@ impl Simulator {
     fn handle(&mut self, seat: PlayerId, request: Request) -> Result<Value, ValidationError> {
         match request {
             Request::Preview { command } => {
-                Ok(json!({"ok":true,"preview":self.game()?.preview(seat,command)?}))
+                SeatCall::Preview { command }.dispatch(self.game()?, seat)
             }
             Request::NewGame {
                 seed,
@@ -196,8 +196,7 @@ impl Simulator {
                 Ok(json!({"ok":true,"snapshot":snapshot}))
             }
             Request::Frame { events_from } => {
-                let frame = self.game()?.frame(seat, events_from)?;
-                Ok(json!({"ok":true,"frame":frame}))
+                SeatCall::Frame { events_from }.dispatch(self.game()?, seat)
             }
             Request::Step { ticks } => {
                 let session = self.game()?;
@@ -233,8 +232,7 @@ impl Simulator {
                 Ok(json!({"ok":true,"tick":session.current_tick().0}))
             }
             Request::Command { command } => {
-                self.game()?.issue_frame_command(seat, command)?;
-                Ok(json!({"ok":true}))
+                SeatCall::Command { command }.dispatch(self.game()?, seat)
             }
         }
     }

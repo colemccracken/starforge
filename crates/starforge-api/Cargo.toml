@@ -13,8 +13,18 @@ starforge-content = { path = "../starforge-content" }
 starforge-core = { path = "../starforge-core" }
 starforge-taxonomy = { path = "../starforge-taxonomy" }
 tokio.workspace = true
+getrandom = "0.3.4"
+subtle = "2.6"
+percent-encoding = "2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.4", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 reqwest.workspace = true
 tempfile = "3"
 tower = { version = "0.5.2", features = ["util"] }

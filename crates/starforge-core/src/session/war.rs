@@ -130,8 +130,9 @@ impl GameSession {
                 strength: self.strengths(s.attacker).ships,
             });
         Intel {
+            observed_tick: Some(self.current_tick().0),
             orbital_holder,
-            remnant: (self.state.players.len() > 2).then_some(l.hostile_remnant.is_some()),
+            remnant: self.private_intel().then_some(l.hostile_remnant.is_some()),
             interception: Some(l.interception()),
             arsenal: l.working_level(InfrastructureKind::StrategicArsenal) > 0,
             destroyed: l.territory == TerritoryState::Destroyed,
@@ -332,6 +333,24 @@ impl GameSession {
         }
     }
     pub(crate) fn fleet_ticks(&self, id: PlayerId, origin: u32, target: u32) -> Option<u32> {
+        Some(
+            self.fleet_cruise_ticks(id, origin, target)?
+                .max(self.muster_window(id, target)),
+        )
+    }
+    // Short outward missions muster at their origin. Friendly reinforcements and withdrawals fly immediately.
+    // This depends only on whether the destination is ours and cannot reveal a hidden enemy capital.
+    pub(crate) fn muster_window(&self, id: PlayerId, target: u32) -> u32 {
+        if self
+            .location_state(target)
+            .is_ok_and(|l| l.controller == Some(id))
+        {
+            0
+        } else {
+            self.config.balance.war().map_or(0, |w| w.attack_warning)
+        }
+    }
+    fn fleet_cruise_ticks(&self, id: PlayerId, origin: u32, target: u32) -> Option<u32> {
         let now = self.current_tick().0;
         Some(self.flight_ticks(
             self.flight_owner(id, self.location_state(origin).ok()?),
@@ -430,18 +449,18 @@ impl GameSession {
             l.military.forces = l.military.forces.minus(f);
         } else if let Some(s) = &mut l.military.siege {
             s.forces = s.forces.minus(f);
-            if s.forces.troops == 0 && s.capture_at.take().is_some() {
+            if (s.forces.troops == 0 && s.capture_at.take().is_some()) || s.forces.ships == 0 {
                 events.push(notice(
                     WarEvent::OccupationWithdrawn,
                     origin,
                     l.controller,
-                    "The occupation ended as the troops withdrew.".into(),
+                    "The besieging fleet withdrew its forces.".into(),
                 ));
             }
             if s.forces.ships == 0 {
                 l.military.siege = None;
                 events.push(notice(
-                    WarEvent::BlockadeLifted,
+                    WarEvent::BlockadeWithdrawn,
                     origin,
                     l.controller,
                     "The last blockading ship withdrew.".into(),
@@ -459,15 +478,29 @@ impl GameSession {
             WarEvent::FleetLaunched
         };
         let manifest = f.manifest();
-        events.push(notice(action,target,None,format!("Fleet launched with {manifest}. Arrival in {travel} ticks. Flights cannot be recalled.")));
+        let known_owner = self
+            .known_defenders(
+                id,
+                self.location_state(target)?,
+                self.sensors(id).is_some_and(|s| self.sees_body(&s, target)),
+            )
+            .and_then(|i| i.owner);
+        events.push(notice(
+            action,
+            target,
+            known_owner,
+            format!("Fleet launched with {manifest}. Flights cannot be recalled."),
+        ));
         self.state.recompute_economy(&self.config.balance);
         Ok(events)
     }
     fn launch_flight(&mut self, id: PlayerId, origin: u32, target: u32, f: Forces, ticks: u32) {
+        let muster =
+            ticks.saturating_sub(self.fleet_cruise_ticks(id, origin, target).unwrap_or(ticks));
         self.state.transits.push(TransitState {
             transit_id: self.state.next_transit_id(),
             contact_ids: Default::default(),
-            depart_tick: self.current_tick(),
+            depart_tick: TickId(self.current_tick().0 + u64::from(muster)),
             eta_tick: TickId(self.current_tick().0 + u64::from(ticks)),
             origin_id: origin,
             destination_id: target,
@@ -565,7 +598,10 @@ impl GameSession {
             if l.controller == Some(id) {
                 plan.hold_ticks = None;
                 plan.summary = match plan.result {
-                    ResultStage::RelayCut | ResultStage::Relieved | ResultStage::BlockadeBroken => {
+                    ResultStage::Unknown
+                    | ResultStage::RelayCut
+                    | ResultStage::Relieved
+                    | ResultStage::BlockadeBroken => {
                         unreachable!("ordinary invasion")
                     }
                     ResultStage::RepelledInOrbit => "Relief fails in orbit.",
@@ -835,21 +871,21 @@ impl GameSession {
                 l.military.siege = Some(Siege {
                     attacker: id,
                     forces: f,
+                    hold_ticks: if prior.is_some() {
+                        friendly.and_then(|s| s.hold_ticks).or(plan.hold_ticks)
+                    } else {
+                        plan.hold_ticks
+                    },
                     capture_at: deadline,
                 });
-                if prior.is_none()
-                    && let Some(t) = deadline
-                {
+                if prior.is_none() && deadline.is_some() {
                     self.log_war(
                         id,
                         notice(
                             WarEvent::OccupationStarted,
                             body,
                             owner,
-                            format!(
-                                "Occupation began. Hold orbit and surface for {} ticks.",
-                                t.0 - now
-                            ),
+                            "Occupation began. Hold orbit and surface to capture.".into(),
                         ),
                     );
                 }
@@ -866,16 +902,12 @@ impl GameSession {
         }
         let reason = if self.skirmish_finished() {
             Some("The match has ended.".into())
-        } else if let Some((_, t)) = p.relocating {
-            Some(format!(
-                "Capital relocation underway. {} ticks left.",
-                t.0.saturating_sub(self.current_tick().0)
-            ))
-        } else if !l.economy.connected_to_empire {
+        } else if p.relocating.is_some() {
+            Some("Capital relocation is underway.".into())
+        } else if !l.economy.connected_to_empire && self.config.balance.friction.is_none() {
             Some("Reconnect the destination relay.".into())
         } else {
-            p.economy
-                .connected_stockpiles
+            self.available_stock(id, l)
                 .shortfall(&w.relocate_cost)
                 .map(|e| e.message)
         };
@@ -900,7 +932,8 @@ impl GameSession {
         }
         let cost = w.relocate_cost.clone();
         let end = TickId(self.current_tick().0 + u64::from(offer.ticks));
-        self.pay_project_cost(id, body, true, &cost, "relocation")?;
+        let connected = self.location_state(body)?.economy.connected_to_empire;
+        self.pay_project_cost(id, body, connected, &cost, "relocation")?;
         self.player_state_mut(id)?.relocating = Some((body, end));
         self.state.recompute_economy(&self.config.balance);
         Ok(vec![])
