@@ -75,4 +75,5 @@ export const INFRA_PURPOSE: Partial<Record<InfraKind, string>> = {
   military_works: "Builds assault strength, pooled from every connected world.",
   ground_defense_site: "The garrison. Holds the world against raids and assaults.",
   shipyard_ring: "Builds and launches craft.",
+  ascension_complex: "Channels the ascension. The sequence holds only while this world stays connected and yours.",
 };

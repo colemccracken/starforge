@@ -24,7 +24,15 @@ export function App({ game, seed, note }: { game: Game; seed: number; note: stri
         game.setSpeed(Number(e.key) as 1 | 2 | 4);
       } else if (e.key === "Escape") {
         if (game.celebration.peek()) return;
+        if (game.mind.peek()) {
+          game.openMind(null);
+          return;
+        }
         game.select(null);
+      } else if (e.key === "a" || e.key === "A" || e.key === "r" || e.key === "R") {
+        const f = game.frame.peek();
+        if (!f || (!f.agents.length && !f.research)) return;
+        game.openMind(e.key.toLowerCase() === "a" ? "agents" : "research", true);
       }
     };
     addEventListener("keydown", onKey);

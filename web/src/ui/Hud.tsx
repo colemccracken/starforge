@@ -6,13 +6,15 @@ import { Announcement } from "./Announcement";
 import { EventLog } from "./EventLog";
 import { Glyph } from "./Glyph";
 import { Guidance } from "./Guidance";
+import { MindDrawer } from "./Mind";
+import { isMatch } from "../lib/mode";
 import { ModelPanel } from "./ModelPanel";
 import { TopBar } from "./TopBar";
 import { WorldPanel } from "./WorldPanel";
 import { freeRect, rectOf, sameRect } from "./layout";
 
 export function Hud({ game }: { game: Game }) {
-  const skirmish = game.frame.value?.match.mode === "skirmish";
+  const skirmish = isMatch(game.frame.value?.match.mode);
   const centre = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = centre.current;
@@ -36,8 +38,11 @@ export function Hud({ game }: { game: Game }) {
       </aside>
       <div class="centre" ref={centre}>
         {skirmish ? <Advisor game={game} /> : <Guidance game={game} />}
-        <Announcement game={game} />
-        <Toast game={game} />
+        <div class={`centre__stage${game.mind.value ? " centre__stage--drawer" : ""}`}>
+          <MindDrawer game={game} />
+          <Announcement game={game} />
+          <Toast game={game} />
+        </div>
         <div class="map-controls" role="group" aria-label="Map controls">
           <button class="icon-btn" onClick={() => mapControls.zoomIn()} aria-label="Zoom in" data-tip="Zoom in (+)">
             <Glyph name="plus" size={14} />

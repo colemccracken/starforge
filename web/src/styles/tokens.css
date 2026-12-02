@@ -39,6 +39,23 @@
   --throughput-hi: #cbbbff; /* hover on throughput fills */
   --energy-line: rgba(237, 178, 90, 0.45);
 
+  /* ---- The mind: shares of throughput ------------------------------------- */
+  /* All iris (they are all throughput), told apart by texture: upkeep deep,
+     training solid, agents beaded, research dotted, free hatched. Shed load is
+     a dashed alert ghost. */
+  --alloc-agent: #9887e6; /* a running agent's bead */
+  --alloc-research-bg: rgba(185, 164, 255, 0.22);
+  --alloc-gap: var(--ink-1); /* the cut between beads */
+  --alloc-incoming: #e2d9ff; /* a share a hovered choice would take */
+  --shed-fill: rgba(239, 103, 92, 0.09);
+  --shed-edge: rgba(239, 103, 92, 0.72);
+  --drawer-w: 372px; /* the mind drawer */
+
+  /* ---- Ascension: the end of a full match ------------------------------- */
+  --ascend: #d9ccff; /* the sequence's light: iris raised toward white */
+  --ascend-glow: rgba(217, 204, 255, 0.5);
+  --ascend-soft: rgba(217, 204, 255, 0.12);
+
   /* ---- Materials: quiet hues, always paired with a glyph ---------------- */
   --common: #afa797; /* stone */
   --volatiles: #86bdb6; /* sea glass */

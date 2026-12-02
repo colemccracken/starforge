@@ -1,0 +1,242 @@
+/**
+ * The mind's display logic, pure and frame-only: allocation and shed state,
+ * reservation previews, the ascension readers and the log's folding.
+ */
+import { describe, expect, it } from "vitest";
+import type { Body, Compute, Frame, GameEvent } from "../sim/contract";
+import { MockSim } from "../sim/mock/mock";
+import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
+import { normalizeFrame, type RawFrame } from "../sim/normalize";
+import { fragilityLine, reserve, shedFirst, shedOf, shedSentence, splitOf, worstExposure } from "./allocation";
+import { ascensionOf, ascensions, counters, interruptionReason, latestAscensionNote, raidStrength } from "./ascension";
+import { agentOf, foldable, foldedLine, logEntries, FOLD_WINDOW } from "./log";
+import { findMindAction, previewAction, resolveAction } from "./previewMath";
+import { observations } from "./advisor";
+
+function preset(name: string): Frame {
+  const sim = new MockSim(PRESET_SEED);
+  applyPreset(sim, name);
+  return sim.frame(0);
+}
+
+const C: Compute = { energy: 500, capacity: 400, throughput: 400, limiter: "capacity", upkeep: 20, training: 100, agents: 80, research: 55, free: 145 };
+
+describe("allocation", () => {
+  it("splits throughput in the contract's five parts and sums back", () => {
+    const s = splitOf(C);
+    expect(Object.values(s).reduce((a, b) => a + b, 0)).toBe(C.throughput);
+  });
+
+  it("previews a reservation as a move out of free", () => {
+    const r = reserve(C, "agents", 54);
+    expect(r.after.agents).toBe(134);
+    expect(r.after.free).toBe(91);
+    expect(r.delta).toBe(54);
+    const back = reserve(C, "agents", -32);
+    expect(back.after.free).toBe(177);
+  });
+
+  it("names what sheds first in the contract's order", () => {
+    expect(shedFirst({ research: true, agents: 2, training: true })).toEqual({ kind: "research" });
+    expect(shedFirst({ research: false, agents: 2, newAgent: "Scout Director", training: true })).toEqual({ kind: "agent", name: "Scout Director" });
+    expect(shedFirst({ research: false, agents: 1, training: true })).toEqual({ kind: "agent", name: null });
+    expect(shedFirst({ research: false, agents: 0, training: true, ascension: true })).toEqual({ kind: "training", ascension: true });
+    expect(shedFirst({ research: false, agents: 0, training: false })).toBeNull();
+  });
+
+  it("says nothing about fragility while the worst cut still fits", () => {
+    const body = { name: "Rime" } as Body;
+    expect(fragilityLine(100, { body, loss: 60 }, { kind: "research" })).toBeNull();
+    expect(fragilityLine(40, { body, loss: 60 }, { kind: "research" })).toBe("A cut relay on Rime would pause research first.");
+    expect(fragilityLine(40, { body, loss: 60 }, { kind: "training", ascension: true })).toBe("A cut relay on Rime would interrupt the ascension first.");
+  });
+
+  it("reads shed state from the frame, last first", () => {
+    const paused = preset("mind-paused");
+    const s = shedOf(paused);
+    expect(s.researchPaused).toBe(true);
+    expect(s.research).toBeGreaterThan(0);
+    expect(shedSentence(paused)).toMatch(/^Research paused\./);
+
+    const suspended = preset("mind-suspended");
+    const t = shedOf(suspended);
+    expect(t.agents).toHaveLength(1);
+    expect(shedSentence(suspended)).toContain("suspended");
+
+    expect(shedSentence(preset("mind-agents"))).toBeNull();
+  });
+
+  it("finds the world whose cut relay would cost the most throughput", () => {
+    const f = preset("mind-agents");
+    const w = worstExposure(f);
+    expect(w).not.toBeNull();
+    expect(w!.body.owner).toBe("you");
+    expect(w!.loss).toBeGreaterThan(0);
+    expect(w!.loss).toBeLessThanOrEqual(f.compute.throughput);
+  });
+});
+
+describe("mind previews", () => {
+  it("previews a deploy as free throughput moving to agents", () => {
+    const f = preset("mind-agents");
+    const action = findMindAction(f, "deploy", "scout_director")!;
+    expect(action).not.toBeNull();
+    const p = previewAction(f, action);
+    expect(p.allocation!.after.agents - p.allocation!.before.agents).toBe(24);
+    expect(p.verdict).toMatch(new RegExp(`^Free ${f.compute.free} → ${f.compute.free - 24}\\.`));
+  });
+
+  it("a retire frees the agent's throughput, or nothing while it is suspended", () => {
+    const f = preset("mind-suspended");
+    const running = f.agents.find((a) => a.active && !a.suspended)!;
+    const asleep = f.agents.find((a) => a.active && a.suspended)!;
+    const r = previewAction(f, findMindAction(f, "retire", running.kind)!);
+    expect(r.allocation!.after.free).toBe(f.compute.free + running.throughput);
+    const s = previewAction(f, findMindAction(f, "retire", asleep.kind)!);
+    expect(s.allocation!.delta).toBe(0);
+    expect(s.verdict).toBe("Suspended, it holds no throughput now.");
+  });
+
+  it("resolves pins for mind actions and refuses unknown ones", () => {
+    const f = preset("mind-research");
+    expect(resolveAction(f, { bodyId: null, kind: "research", name: "power_systems" })).not.toBeNull();
+    expect(resolveAction(f, { bodyId: null, kind: "deploy", name: "nobody" })).toBeNull();
+    expect(resolveAction(f, { bodyId: null, kind: "retire", name: "battle_coordinator" })).toBeNull();
+  });
+});
+
+describe("the ascension, read from the frame", () => {
+  it("knows your sequence and where it channels", () => {
+    const f = preset("full-ascending");
+    const a = ascensionOf(f, "you")!;
+    expect(a.site?.id).toBe(f.training!.site);
+    expect(a.progress).toBeGreaterThan(0);
+    expect(a.stalled).toBe(false);
+  });
+
+  it("an interrupted sequence says why, in the sim's words", () => {
+    const sim = new MockSim(PRESET_SEED);
+    applyPreset(sim, "full-interrupted");
+    const f = sim.frame(0);
+    expect(ascensionOf(f, "you")!.stalled).toBe(true);
+    const note = latestAscensionNote(f.events, "you");
+    expect(note?.kind).toBe("ascension_interrupted");
+    expect(interruptionReason(note)).toBe("Reconnect the site to resume.");
+  });
+
+  it("lists the frame's own options against the rival's sequence, site first", () => {
+    const f = preset("full-rival-asc");
+    const a = ascensionOf(f, "rival")!;
+    expect(a.site).not.toBeNull();
+    const list = counters(f, a);
+    expect(list.length).toBeGreaterThan(0);
+    expect(list[0]!.body.id).toBe(a.site!.id);
+    expect(list.every((c) => c.option === (c.kind === "raid" ? c.body.raid : c.body.assault))).toBe(true);
+    // never against your own sequence
+    expect(counters(f, ascensionOf(preset("full-ascending"), "you"))).toEqual([]);
+  });
+
+  it("reads a raid's strength only when the sim sends a number", () => {
+    const base = { cost: { common: 1, volatiles: 1, rare: 1 }, ticks: 1, origin: 1, enabled: true, reason: null, window: null };
+    expect(raidStrength({ ...base, raid_strength: 52 } as typeof base)).toBe(52);
+    expect(raidStrength(base)).toBeNull();
+    expect(raidStrength({ ...base, raid_strength: "52" } as unknown as typeof base)).toBeNull();
+    expect(raidStrength(null)).toBeNull();
+  });
+
+  it("the advisor holds the rival's ascension above everything but an inbound strike", () => {
+    const f = preset("full-rival-asc");
+    const kinds = observations(f).map((o) => o.kind);
+    expect(kinds).toContain("rival_ascension");
+    expect(kinds).not.toContain("rival_run");
+    expect(observations(f, new Set(["rival_ascension"])).map((o) => o.kind)).not.toContain("rival_ascension");
+  });
+
+  it("is empty outside an ascension", () => {
+    expect(ascensions(preset("mind-agents"))).toEqual([]);
+  });
+});
+
+describe("the log", () => {
+  const ev = (index: number, tick: number, kind: GameEvent["kind"], text: string, body: number | null = null, infra: GameEvent["infra"] = null): GameEvent => ({
+    index,
+    tick,
+    kind,
+    tone: "warn",
+    body,
+    infra,
+    actor: "rival",
+    text,
+  });
+  const bodies = [{ id: 1, owner: "you" }, { id: 2, owner: "rival" }] as Body[];
+
+  it("folds repeated expedition sightings but keeps first contact and news", () => {
+    const events = [
+      ev(0, 10, "rival_sighted", "Rival expedition sighted"),
+      ev(1, 20, "rival_sighted", "Rival expedition sighted"),
+      ev(2, 30, "rival_sighted", "Rival expedition sighted"),
+      ev(3, 35, "rival_sighted", "Rival colony sighted on Rime", 2),
+      ev(4, 40, "rival_sighted", "Rival expedition sighted"),
+      ev(5, 45, "rival_sighted", "Rival expedition sighted near home", 1),
+      ev(6, 50, "rival_sighted", "Rime supplies the most compute", 2, "relay_uplink"),
+    ];
+    const out = logEntries(events, bodies, 40, 0);
+    // newest first: relay target, your world, the fold of 4/2/1, the colony, first contact
+    expect(out.map((e) => [e.event.index, e.count])).toEqual([
+      [6, 1],
+      [5, 1],
+      [4, 3],
+      [3, 1],
+      [0, 1],
+    ]);
+    expect(foldedLine(out[2]!)).toBe("Rival expeditions sighted ×3.");
+    expect(out[2]!.since).toBe(20);
+    expect(foldedLine(out[0]!)).toBeNull();
+  });
+
+  it("starts a new fold after a quiet spell", () => {
+    const events = [ev(1, 0, "rival_sighted", "Rival expedition sighted"), ev(2, FOLD_WINDOW + 50, "rival_sighted", "Rival expedition sighted")];
+    expect(logEntries(events, bodies, 40, null).map((e) => e.count)).toEqual([1, 1]);
+    expect(foldable(events[0]!, bodies, 1)).toBe(false);
+  });
+
+  it("attributes an agent's act to the agent, keeping the sim's words", () => {
+    const agents = [{ kind: "maintenance_overseer" as const, name: "Maintenance Overseer" }];
+    const e = { ...ev(1, 1, "agent_acted", "Maintenance Overseer ordered repairs to the datacenter at Scoria."), actor: null };
+    expect(agentOf(e, agents)).toEqual({ agent: agents[0], act: "Ordered repairs to the datacenter at Scoria." });
+    expect(agentOf({ ...e, kind: "relay_cut" }, agents)).toBeNull();
+  });
+});
+
+describe("normalize: the mind's fields", () => {
+  it("fills neutral defaults for a module that predates agents and research", () => {
+    const f = preset("mind-agents");
+    const raw = structuredClone(f) as unknown as Record<string, unknown>;
+    delete raw.agents;
+    delete raw.research;
+    const model = raw.model as Record<string, unknown>;
+    delete model.benefits;
+    delete model.next_benefits;
+    const compute = raw.compute as Record<string, unknown>;
+    delete compute.agents;
+    delete compute.research;
+    const opt = raw.training_option as Record<string, unknown> | null;
+    if (opt) {
+      delete opt.kind;
+      delete opt.cost;
+      delete opt.site;
+    }
+    const n = normalizeFrame(raw as unknown as RawFrame);
+    expect(n.agents).toEqual([]);
+    expect(n.research).toBeNull();
+    expect(n.model.benefits).toEqual([]);
+    expect(n.model.next_benefits).toEqual([]);
+    expect(n.compute.agents).toBe(0);
+    expect(n.compute.research).toBe(0);
+    if (n.training_option) {
+      expect(n.training_option.kind).toBe("training");
+      expect(n.training_option.site).toBeNull();
+      expect(n.training_option.cost).toEqual({ common: 0, volatiles: 0, rare: 0 });
+    }
+  });
+});

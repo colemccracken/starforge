@@ -27,7 +27,11 @@ export type GlossaryKey =
   | "pacify"
   | "raid"
   | "assault"
-  | "rival";
+  | "rival"
+  | "agents"
+  | "research"
+  | "shed"
+  | "ascension";
 
 export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   throughput: {
@@ -52,7 +56,23 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   free: {
     term: "Free throughput",
-    text: "Throughput not yet committed to upkeep or training. A training run draws from this.",
+    text: "Throughput not yet committed. Training, agents and research all draw from it.",
+  },
+  agents: {
+    term: "Agents",
+    text: "Roles the model runs for you. Each reserves throughput while it runs and does nothing while suspended.",
+  },
+  research: {
+    term: "Research",
+    text: "One project at a time. It reserves throughput while it runs; its progress freezes while paused.",
+  },
+  shed: {
+    term: "Shed load",
+    text: "When throughput falls short the sim sheds load, last first: research pauses, then agents suspend (newest first), then training stalls. Everything resumes by itself.",
+  },
+  ascension: {
+    term: "Ascension",
+    text: "The last run of a full match, channelled through an ascension complex. Its site is public; it stops while the site is cut or throughput is short, and ends if the site is taken. Completing it wins.",
   },
   limiter: {
     term: "Limiter",
@@ -122,6 +142,7 @@ export const TIER_NAME: Record<number, string> = {
   2: "Analytical",
   3: "Strategic",
   4: "Transcendent",
+  5: "Superintelligence",
 };
 
 export function tierName(tier: number): string {
@@ -282,10 +303,19 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Fr
     }
     case "rival_training_stalled":
       return "The rival's training has stalled.";
+    case "ascension_interrupted":
+    case "rival_ascension_interrupted":
+    case "ascension_started":
+    case "rival_ascension_started":
+    case "ascension_resumed":
+      // the sim's sentence names the site and why; nothing to add
+      return fallback;
     case "match_won":
     case "match_lost": {
       const o = frame?.match.outcome;
       if (!o) return e.kind === "match_won" ? "Match won." : "Match lost.";
+      if (o.path === "model" && frame?.match.mode === "full")
+        return o.winner === "you" ? "Match won: your ascension completed." : "Match lost: the rival's ascension completed.";
       if (o.path === "model") return o.winner === "you" ? "Match won: your model got there first." : "Match lost: the rival's model got there first.";
       return o.winner === "you" ? "Match won: their homeworld is taken." : "Match lost: your homeworld is taken.";
     }

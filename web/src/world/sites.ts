@@ -59,6 +59,8 @@ export const KIND_INDEX: Readonly<Record<InfraKind, number>> = {
   ground_defense_site: 5,
   relay_uplink: 6,
   shipyard_ring: 7,
+  /** Not drawn by the shader: the landmark is drawn on the overlay (WorldView). */
+  ascension_complex: 8,
 };
 
 export interface GroundSite {

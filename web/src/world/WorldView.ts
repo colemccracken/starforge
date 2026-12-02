@@ -28,6 +28,7 @@ import {
 } from "./sites";
 import { SINGULAR_INDEX, furnaceGlow, singularLight, singularOf, type Singular } from "./singular";
 import { setActiveWorld, type SitePosition } from "./api";
+import { ascensions } from "../lib/ascension";
 
 type Ctx = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
@@ -89,6 +90,7 @@ const FAMILY_COLOUR: Record<InfraKind, "energy" | "capacity" | "owner" | "ivory2
   shipyard_ring: "owner",
   military_works: "ivory2",
   ground_defense_site: "ivory2",
+  ascension_complex: "owner",
 };
 
 const NO_SPECKS: readonly Speck[] = Object.freeze([]);
@@ -339,11 +341,13 @@ export class WorldView {
       this.gl?.clear();
       for (const p of [...prepared].sort((a, b) => b.item.r - a.item.r)) this.fallback.draw(fx, p, input);
     }
+    const channelling = ascensions(input.frame);
     for (const p of prepared) {
       this.drawLimbMarks(fx, p);
       this.drawRubble(fx, p, input, "front");
       this.drawOrbiters(fx, p, input, "front");
       this.drawGroundMarks(fx, p, input);
+      this.drawAscension(fx, p, input, channelling.find((a) => a.site?.id === p.item.body.id) ?? null);
       this.recordSites(p, input);
     }
     this.setCaption(prepared.find((p) => p.item.focus) ?? null, input, prepared);
@@ -672,7 +676,99 @@ export class WorldView {
     ctx.restore();
   }
 
-  private surfaceRing(ctx: Ctx, p: Prepared, c: Vec3, rad: number, progress: number, input: WorldInput): void {
+  /**
+   * The ascension complex as a landmark: a spire standing out of the ground
+   * beside the datacenter it needs. While a sequence channels through it, a
+   * beam rises from the spire and rings climb it; interrupted, the beam goes
+   * dark and dashed. The rival's site shows the beam alone (its industry is
+   * not ours to see).
+   */
+  private drawAscension(ctx: Ctx, p: Prepared, input: WorldInput, asc: { progress: number | null; stalled: boolean } | null): void {
+    if (!hasSurface(p.params.cls) || p.alpha < 0.05) return;
+    const built = p.looks.find((l) => l.kind === "ascension_complex" && l.level > 0);
+    if (!built && !asc) return;
+    const dc = p.ground.find((g) => g.kind === "datacenter") ?? p.ground[0];
+    if (!dc) return;
+    // a little way from the datacenter, toward the equator
+    const off: Vec3 = norm([dc.dir[0] * 0.94, dc.dir[1] * 0.8, dc.dir[2] * 0.94 + 0.18]);
+    const v = apply(p.bv, off);
+    const { item } = p;
+    const pal = this.tokens.map;
+    const col = pal.ascend;
+    const toScreen = (k: number) => ({ x: item.x + v[0] * item.r * k, y: item.y - v[1] * item.r * k });
+    const planar = Math.hypot(v[0], v[1]);
+    // where the radial line clears the disc when the base is on the far side
+    const k0 = v[2] >= 0 ? 1 : planar > 1e-3 ? Math.max(1, 1 / planar) : Infinity;
+    ctx.save();
+    ctx.globalAlpha = p.alpha;
+    ctx.lineCap = "round";
+    if (asc) {
+      const reach = 1.9;
+      if (k0 < reach) {
+        const a = toScreen(k0);
+        const b = toScreen(reach);
+        const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+        const strength = asc.stalled ? 0.25 : 0.75;
+        grad.addColorStop(0, rgba(col, strength));
+        grad.addColorStop(1, rgba(col, 0));
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = asc.stalled ? 1 : 2.2;
+        if (asc.stalled) ctx.setLineDash([3, 5]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (!asc.stalled && !input.reduced) {
+          // rings climbing the beam, foreshortened across it
+          const ang = Math.atan2(-(v[1]), v[0]);
+          for (let i = 0; i < 3; i++) {
+            const e = ((input.now / 2400 + i / 3) % 1 + 1) % 1;
+            const k = k0 + (reach - k0) * e;
+            const c = toScreen(k);
+            ctx.strokeStyle = rgba(col, 0.6 * (1 - e));
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.ellipse(c.x, c.y, 3 + 5 * (1 - e), (3 + 5 * (1 - e)) * Math.max(0.25, Math.abs(v[2])), ang + Math.PI / 2, 0, TAU);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+    if (built && v[2] > 0.05) {
+      // the spire: a short radial stroke with a lit tip, on a foreshortened base
+      const fade = Math.min(1, (v[2] - 0.05) / 0.2);
+      ctx.globalAlpha = p.alpha * fade;
+      const base = toScreen(1);
+      const tip = toScreen(1.16);
+      ctx.strokeStyle = rgba(pal.ink0, 0.8);
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.stroke();
+      ctx.strokeStyle = rgba(col, built.intensity > 0 ? 0.95 : 0.4);
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = rgba(col, built.intensity > 0 ? 1 : 0.4);
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 2.2, 0, TAU);
+      ctx.fill();
+      if (asc && !asc.stalled) {
+        ctx.fillStyle = rgba(col, 0.25);
+        ctx.beginPath();
+        ctx.arc(tip.x, tip.y, 6 + (input.reduced ? 0 : 2 * Math.sin(input.now / 500)), 0, TAU);
+        ctx.fill();
+      }
+      ctx.strokeStyle = rgba(col, 0.6);
+      ctx.lineWidth = 1;
+      this.surfaceRing(ctx, p, off, 0.07, asc?.progress ?? 1, input, col);
+      if (built.offline) this.alertTick(ctx, base.x, base.y, 4, item.x, item.y);
+    }
+    ctx.restore();
+  }
+
+  private surfaceRing(ctx: Ctx, p: Prepared, c: Vec3, rad: number, progress: number, input: WorldInput, colour?: string): void {
     const pal = this.tokens.map;
     const { item } = p;
     const ref: Vec3 = Math.abs(c[1]) < 0.95 ? [0, 1, 0] : [1, 0, 0];
@@ -689,7 +785,7 @@ export class WorldView {
     }
     const breathe = input.reduced ? 0.8 : 0.6 + 0.4 * (0.5 + 0.5 * Math.sin(input.now / 600));
     const stroke = (from: number, to: number, alpha: number, width: number) => {
-      ctx.strokeStyle = rgba(pal.ivory1, alpha * breathe);
+      ctx.strokeStyle = rgba(colour ?? pal.ivory1, alpha * breathe);
       ctx.lineWidth = width;
       ctx.beginPath();
       let pen = false;

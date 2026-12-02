@@ -45,6 +45,23 @@ const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "rival_training_completed",
   "match_won",
   "match_lost",
+  "agent_deployed",
+  "agent_retired",
+  "agent_suspended",
+  "agent_resumed",
+  "agent_acted",
+  "research_started",
+  "research_paused",
+  "research_resumed",
+  "research_completed",
+  "research_cancelled",
+  "training_cancelled",
+  "ascension_started",
+  "ascension_interrupted",
+  "ascension_resumed",
+  "rival_ascension_started",
+  "rival_ascension_interrupted",
+  "rival_research_completed",
 ]);
 
 const BODY_KEYS: ReadonlyArray<keyof Body> = [
@@ -178,7 +195,7 @@ function checkFrame(f: Frame, label: string): void {
   expect(normalizeFrame(f)).toEqual(f);
 }
 
-const SKIRMISH = PRESETS.filter((p) => p.mode === "skirmish");
+const SKIRMISH = PRESETS.filter((p) => p.group === "skirmish");
 
 describe("skirmish presets", () => {
   it("cover every state the brief asks for", () => {
@@ -273,6 +290,15 @@ describe("skirmish presets", () => {
         default:
           throw new Error(`no expectations for ${p.name}`);
       }
+    });
+  }
+
+  // the mind presets are skirmishes too; their states are checked in mind.test.ts
+  for (const p of PRESETS.filter((x) => x.group === "mind")) {
+    it(`${p.name} produces a contract-valid frame`, () => {
+      const sim = new MockSim(PRESET_SEED);
+      applyPreset(sim, p.name);
+      checkFrame(sim.frame(0), p.name);
     });
   }
 

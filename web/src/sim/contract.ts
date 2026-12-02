@@ -71,14 +71,26 @@ export type Command =
   /** Skirmish: send a raid to cut the relay uplink of a surveyed rival colony. */
   | { type: "raid"; target: number }
   /** Skirmish: send an assault to take a surveyed rival world. Taking the rival homeworld wins. */
-  | { type: "assault"; target: number };
+  | { type: "assault"; target: number }
+  /** Activate an agent. It reserves its throughput from free throughput while active. */
+  | { type: "deploy_agent"; agent: AgentKind }
+  /** Retire an active agent, freeing its throughput at once. */
+  | { type: "retire_agent"; agent: AgentKind }
+  /** Begin the next level of a research track. One project at a time. */
+  | { type: "start_research"; track: TrackKind }
+  /** Abandon the active research project. Progress is lost; materials are not refunded. */
+  | { type: "cancel_research" }
+  /** Abandon the active training run. Progress is lost; materials are not refunded. */
+  | { type: "cancel_training" };
 
 /**
  * "opening": one player, no rival, ends when the model reaches Analytical.
  * "skirmish": the player against one scripted rival in one system. The rival
  * runs inside the sim; `step` advances both sides.
+ * "full": the long match. The same systems as a skirmish, but the model path
+ * ends in the ascension sequence (winning_tier 5) instead of at Strategic.
  */
-export type MatchMode = "opening" | "skirmish";
+export type MatchMode = "opening" | "skirmish" | "full";
 
 // ---------------------------------------------------------------------------
 // Responses
@@ -128,6 +140,10 @@ export interface Frame {
   match: Match;
   /** What the player knows about the rival. Null in the opening. */
   rival: Rival | null;
+  /** Every agent role, deployed or not. Empty where agents do not exist (the opening). */
+  agents: Agent[];
+  /** Research state. Null where research does not exist (the opening). */
+  research: Research | null;
 }
 
 export interface Match {
@@ -165,6 +181,9 @@ export interface Rival {
 }
 
 export interface RivalTraining {
+  kind: "training" | "ascension";
+  /** The site of a rival ascension is public. Null for ordinary runs. */
+  site: number | null;
   target_tier: number;
   target_name: string;
   /** Known only once the rival homeworld is surveyed; null otherwise. */
@@ -180,15 +199,24 @@ export interface Resources {
 }
 
 export interface Model {
-  /** 1 Foundation, 2 Analytical, 3 Strategic, 4 Transcendent. */
+  /** 1 Foundation, 2 Analytical, 3 Strategic, 4 Transcendent. 5 (Superintelligent) ends a full match. */
   tier: number;
   tier_name: string;
+  /** What the current tier grants, one short line each, in the sim's words. */
+  benefits: string[];
+  /** What the next tier would add; empty at the top tier. */
+  next_benefits: string[];
 }
 
 /**
  * The compute economy. Energy and datacenter capacity are pooled across
  * relay-connected worlds; throughput is the lesser of the two.
- * Invariant: upkeep + training + free == throughput.
+ * Invariant: upkeep + training + agents + research + free == throughput.
+ *
+ * Training, agents and research all draw on the same free throughput. When
+ * throughput falls short the sim sheds load in a fixed order, last first:
+ * research pauses, then agents suspend (most recently deployed first), then
+ * training stalls. Upkeep is never shed. Everything resumes by itself.
  */
 export interface Compute {
   energy: number;
@@ -200,11 +228,26 @@ export interface Compute {
   upkeep: number;
   /** Throughput reserved by the active training run (0 if none). */
   training: number;
+  /** Throughput reserved by active, running agents. */
+  agents: number;
+  /** Throughput reserved by the active research project while it is running. */
+  research: number;
   /** Unreserved throughput. */
   free: number;
 }
 
+/**
+ * The ascension sequence is the final run of a full match: it is offered as
+ * the training option once the model is Transcendent and runs through these
+ * same shapes with `kind: "ascension"`. It is public, reveals its site, stops
+ * progressing while throughput is short or the site's relay is cut, and is
+ * lost if the site is captured.
+ */
 export interface TrainingRun {
+  /** "ascension" for the final sequence; "training" otherwise. */
+  kind: "training" | "ascension";
+  /** Ascension only: the body whose ascension complex the sequence channels through. */
+  site: number | null;
   target_tier: number;
   target_name: string;
   progress_ticks: number;
@@ -215,6 +258,11 @@ export interface TrainingRun {
 }
 
 export interface TrainingOption {
+  kind: "training" | "ascension";
+  /** Materials consumed when the run starts. */
+  cost: Resources;
+  /** Ascension only: the body holding the ascension complex; null if none exists yet. */
+  site: number | null;
   target_tier: number;
   target_name: string;
   required_throughput: number;
@@ -226,6 +274,93 @@ export interface TrainingOption {
   enabled: boolean;
   /** Human-readable reasons it cannot start, empty when enabled. */
   blockers: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Agents and research
+// ---------------------------------------------------------------------------
+
+export type AgentKind =
+  | "maintenance_overseer"
+  | "economic_optimizer"
+  | "logistics_coordinator"
+  | "scout_director"
+  | "research_director"
+  | "battle_coordinator";
+
+/** A deployable role that reserves throughput while it runs. There is no cap but throughput. */
+export interface Agent {
+  kind: AgentKind;
+  name: string;
+  /** Deployed by the player (whether or not it is currently running). */
+  active: boolean;
+  /** Deployed but shed for lack of throughput; it does nothing until throughput returns. */
+  suspended: boolean;
+  /** Throughput it reserves while running. */
+  throughput: number;
+  /** What it does at the current model tier, with the sim's numbers. */
+  effect: string;
+  /** What it would do at the next model tier; null at the top tier or when no different. */
+  next_effect: string | null;
+  /** Whether it can be deployed now. `enabled` is false when already active. */
+  deploy: Availability;
+}
+
+export interface Availability {
+  enabled: boolean;
+  /** Why not; null when enabled. */
+  reason: string | null;
+}
+
+export type TrackKind =
+  | "power_systems"
+  | "datacenter_systems"
+  | "reliability_systems"
+  | "extraction_and_industry"
+  | "propulsion_and_logistics"
+  | "sensors_and_intelligence"
+  | "orbital_warfare"
+  | "planetary_warfare"
+  | "strategic_ordnance";
+
+export interface Research {
+  /** The project in progress, if any. One at a time. */
+  active: ResearchProject | null;
+  /** Every track available in this ruleset, in a stable order. */
+  tracks: ResearchTrack[];
+}
+
+export interface ResearchTrack {
+  kind: TrackKind;
+  name: string;
+  level: number;
+  max_level: number;
+  /** What the track gives at its current level; null at level 0. */
+  effect: string | null;
+  /** The next level, or null at max level. */
+  next: ResearchOption | null;
+}
+
+export interface ResearchOption {
+  cost: Resources;
+  /** Productive ticks needed (ticks during which it holds its throughput). */
+  ticks: number;
+  /** Throughput it reserves while running. */
+  throughput: number;
+  /** What completing it gives, with numbers. */
+  effect: string;
+  enabled: boolean;
+  reason: string | null;
+}
+
+export interface ResearchProject {
+  track: TrackKind;
+  target_level: number;
+  progress_ticks: number;
+  required_ticks: number;
+  throughput: number;
+  /** True while shed for lack of throughput; progress is frozen. */
+  paused: boolean;
 }
 
 export type BodyKind =
@@ -366,7 +501,8 @@ export type InfraKind =
   | "relay_uplink"
   | "shipyard_ring"
   | "military_works"
-  | "ground_defense_site";
+  | "ground_defense_site"
+  | "ascension_complex";
 
 export type Condition = "operational" | "degraded" | "offline";
 
@@ -487,7 +623,25 @@ export type EventKind =
   | "rival_training_stalled"
   | "rival_training_completed"
   | "match_won"
-  | "match_lost";
+  | "match_lost"
+  // Agents, research, ascension
+  | "agent_deployed"
+  | "agent_retired"
+  | "agent_suspended"
+  | "agent_resumed"
+  | "agent_acted"
+  | "research_started"
+  | "research_paused"
+  | "research_resumed"
+  | "research_completed"
+  | "research_cancelled"
+  | "training_cancelled"
+  | "ascension_started"
+  | "ascension_interrupted"
+  | "ascension_resumed"
+  | "rival_ascension_started"
+  | "rival_ascension_interrupted"
+  | "rival_research_completed";
 
 export interface GameEvent {
   index: number;

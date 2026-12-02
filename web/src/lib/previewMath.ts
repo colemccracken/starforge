@@ -1,4 +1,18 @@
-import type { AssaultOption, Body, Compute, ExpeditionOption, Frame, Infra, InfraEffect, InfraKind, ProjectOption, Resources } from "../sim/contract";
+import type {
+  AgentKind,
+  AssaultOption,
+  Body,
+  Compute,
+  ExpeditionOption,
+  Frame,
+  Infra,
+  InfraEffect,
+  InfraKind,
+  ProjectOption,
+  Resources,
+  TrackKind,
+} from "../sim/contract";
+import { fragilityLine, reserve, shedFirst, splitOf, worstExposure, type ReservationPreview } from "./allocation";
 import { MATERIALS, STAT_NAME, countWord, fmtDuration, fmtInt, type Material } from "./format";
 
 /** The expeditions a world can be the target of. Raid and assault are the hostile ones. */
@@ -10,11 +24,76 @@ export function isExpedition(name: string): name is ExpeditionKind {
   return (EXPEDITIONS as readonly string[]).includes(name);
 }
 
-export type PreviewAction =
+/** What every option shares: a cost, and whether (and why not) it can be taken now. */
+export interface OptionLike {
+  cost: Resources;
+  enabled: boolean;
+  reason: string | null;
+}
+
+export type BodyAction =
   | { bodyId: number; kind: ExpeditionKind; option: ExpeditionOption }
   | { bodyId: number; kind: "upgrade" | "repair"; infra: InfraKind; option: ProjectOption; effect: InfraEffect | null };
 
-export function projectAction(body: Body, infra: Infra): PreviewAction | null {
+/** The mind's choices: each takes (or gives back) a share of free throughput. */
+export type MindAction =
+  | { bodyId: null; kind: "deploy" | "retire"; agent: AgentKind; option: OptionLike; throughput: number }
+  | { bodyId: null; kind: "research"; track: TrackKind; option: OptionLike; throughput: number }
+  | { bodyId: null; kind: "train"; option: OptionLike; throughput: number };
+
+export type PreviewAction = BodyAction | MindAction;
+
+const NO_COST: Resources = { common: 0, volatiles: 0, rare: 0 };
+
+export function isMindAction(a: PreviewAction): a is MindAction {
+  return a.bodyId === null;
+}
+
+/** The name that, with the kind, identifies an action: its family, agent, track or "next". */
+export function actionName(a: PreviewAction): string {
+  if ("infra" in a) return a.infra;
+  if ("agent" in a) return a.agent;
+  if ("track" in a) return a.track;
+  return a.kind === "train" ? "next" : a.kind;
+}
+
+/** The mind's actions as the frame offers them now, disabled ones included. */
+export function findMindAction(frame: Frame, kind: string, name: string): MindAction | null {
+  switch (kind) {
+    case "deploy":
+    case "retire": {
+      const a = frame.agents.find((x) => x.kind === name);
+      if (!a) return null;
+      if (kind === "retire") {
+        if (!a.active) return null;
+        return { bodyId: null, kind, agent: a.kind, throughput: a.throughput, option: { cost: NO_COST, enabled: true, reason: null } };
+      }
+      if (a.active) return null;
+      return { bodyId: null, kind, agent: a.kind, throughput: a.throughput, option: { cost: NO_COST, enabled: a.deploy.enabled, reason: a.deploy.reason } };
+    }
+    case "research": {
+      const t = frame.research?.tracks.find((x) => x.kind === name);
+      if (!t?.next) return null;
+      return { bodyId: null, kind, track: t.kind, throughput: t.next.throughput, option: t.next };
+    }
+    case "train": {
+      const o = frame.training_option;
+      if (!o) return null;
+      return { bodyId: null, kind, throughput: o.required_throughput, option: { cost: o.cost, enabled: o.enabled, reason: o.enabled ? null : o.blockers[0] ?? null } };
+    }
+    default:
+      return null;
+  }
+}
+
+/** Re-read an action from a newer frame; null when it is no longer offered or changed kind. */
+export function resolveAction(frame: Frame, a: { bodyId: number | null; kind: string; name: string }): PreviewAction | null {
+  if (a.bodyId === null) return findMindAction(frame, a.kind, a.name);
+  const live = findAction(frame, a.bodyId, a.name);
+  return live && live.kind === a.kind ? live : null;
+}
+
+export function projectAction(body: Body, infra: Infra): BodyAction | null {
   const option = infra.repair ?? infra.upgrade;
   if (!option || infra.project) return null;
   return {
@@ -27,7 +106,7 @@ export function projectAction(body: Body, infra: Infra): PreviewAction | null {
 }
 
 /** Resolve the action actually offered by the panel, including disabled options. */
-export function findAction(frame: Frame, bodyId: number, name: string): PreviewAction | null {
+export function findAction(frame: Frame, bodyId: number, name: string): BodyAction | null {
   const body = frame.bodies.find(b => b.id === bodyId);
   if (!body) return null;
   if (isExpedition(name)) {
@@ -76,7 +155,7 @@ export function payment(stock: Resources, income: Resources, cost: Resources): P
 }
 
 // Both sims put the first blocker in reason. The contract has no separate blocker code.
-export function costBlocked(option: Pick<ProjectOption, "enabled" | "reason">): boolean {
+export function costBlocked(option: Pick<OptionLike, "enabled" | "reason">): boolean {
   return !option.enabled && !!option.reason?.startsWith("Not enough ");
 }
 
@@ -88,10 +167,57 @@ export interface ActionPreview {
   income: { material: Material; now: number; after: number; change: number } | null;
   worlds: { now: number; after: number; required: number | null } | null;
   newlyMeetsThroughput: boolean;
+  /** How the split of throughput would change, when it would. */
+  allocation: ReservationPreview | null;
   verdict: string;
 }
 
+function mindPreview(frame: Frame, action: MindAction): ActionPreview {
+  const c = frame.compute;
+  const paid = payment(frame.stockpiles, frame.income, action.option.cost);
+  const agent = "agent" in action ? frame.agents.find((a) => a.kind === action.agent) : undefined;
+  let allocation: ReservationPreview;
+  if (action.kind === "retire") allocation = reserve(c, "agents", agent?.suspended ? 0 : -action.throughput);
+  else allocation = reserve(c, action.kind === "deploy" ? "agents" : action.kind === "research" ? "research" : "training", action.throughput);
+  const free = allocation.after.free;
+  let verdict: string;
+  if (!action.option.enabled && action.option.reason && !costBlocked(action.option)) {
+    verdict = action.option.reason;
+  } else if (action.kind === "retire") {
+    verdict = agent?.suspended ? "Suspended, it holds no throughput now." : `Free ${fmtInt(c.free)} → ${fmtInt(free)}.`;
+  } else {
+    verdict = `Free ${fmtInt(c.free)} → ${fmtInt(free)}.`;
+    if (paid.wait === null) verdict += " Current income cannot cover the cost.";
+    else if (paid.wait > 0) verdict += ` Affordable in ${fmtInt(paid.wait)} s.`;
+    else {
+      const running = frame.agents.filter((a) => a.active && !a.suspended).length;
+      const project = frame.research?.active;
+      const first = shedFirst({
+        research: action.kind === "research" || (!!project && !project.paused),
+        agents: running + (action.kind === "deploy" ? 1 : 0),
+        newAgent: action.kind === "deploy" ? agent?.name ?? null : null,
+        training: action.kind === "train" || !!frame.training,
+        ascension: action.kind === "train" ? frame.training_option?.kind === "ascension" : frame.training?.kind === "ascension",
+      });
+      const fragile = fragilityLine(free, worstExposure(frame), first);
+      if (fragile) verdict += ` ${fragile}`;
+    }
+  }
+  return {
+    cost: action.option.cost,
+    payment: paid,
+    compute: { energy: c.energy, capacity: c.capacity, throughput: c.throughput, limiter: c.limiter, free },
+    change: { energy: 0, capacity: 0, throughput: 0 },
+    income: null,
+    worlds: null,
+    newlyMeetsThroughput: false,
+    allocation,
+    verdict,
+  };
+}
+
 export function previewAction(frame: Frame, action: PreviewAction): ActionPreview {
+  if (isMindAction(action)) return mindPreview(frame, action);
   const c = frame.compute;
   const opt = frame.training_option;
   const effect = action.kind === "upgrade" ? action.effect : null;
@@ -147,6 +273,7 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
   } else {
     verdict = `Throughput stays ${fmtInt(throughput)}.`;
   }
+  const before = splitOf(c);
   return {
     cost: action.option.cost,
     payment: paid,
@@ -155,6 +282,7 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
     income,
     worlds,
     newlyMeetsThroughput: crosses,
+    allocation: change.throughput !== 0 ? { before, after: { ...before, free }, part: "free", delta: change.throughput } : null,
     verdict,
   };
 }

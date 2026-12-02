@@ -13,8 +13,13 @@ import { INFRA_NAME, KIND_NAME, MATERIAL_LONG, fmtDuration, fmtEta, fmtInt } fro
 import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
 import { Term } from "./bits";
+import { isMatch } from "../lib/mode";
+import { Sigil } from "./Sigil";
+import type { Counter } from "../lib/ascension";
 
 const picker = new Picker();
+const HIDE_RUN: ReadonlySet<Observation["kind"]> = new Set(["rival_run"]);
+const NONE: ReadonlySet<Observation["kind"]> = new Set();
 let session: { seed: number; tick: number } | null = null;
 
 interface Line {
@@ -62,6 +67,38 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         action: show(o.target.id, `Show ${o.target.name}`),
       };
     }
+    case "rival_ascension": {
+      const site = o.site;
+      const first = o.counters.find((c) => c.option.enabled) ?? o.counters[0] ?? null;
+      return {
+        tone: "alert",
+        text: (
+          <>
+            {site && site.relay?.status === "cut" ? (
+              <>
+                <strong>{site.name}</strong>&rsquo;s <Term k="relay">relay</Term> is cut: the ascension is frozen
+                {site.relay.restore_ticks !== null ? (
+                  <>
+                    {" "}
+                    for <span class="num">{fmtEta(site.relay.restore_ticks)}</span>
+                  </>
+                ) : null}
+                . Take {site.name} and it is lost.
+              </>
+            ) : site ? (
+              <>
+                Cut <strong>{site.name}</strong>&rsquo;s <Term k="relay">relay</Term> and the ascension freezes; take{" "}
+                {site.name} and it is lost.
+              </>
+            ) : (
+              <>Cut the site&rsquo;s relay and the ascension freezes; take the site and it is lost.</>
+            )}{" "}
+            {first ? <CounterNote c={first} /> : <>Nothing you hold can reach it yet.</>}
+          </>
+        ),
+        action: first ? show(first.body.id, `Show ${first.body.name}`) : site ? show(site.id, `Show ${site.name}`) : undefined,
+      };
+    }
     case "relay_cut":
       return {
         tone: "alert",
@@ -74,7 +111,7 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
                 for <span class="num">{fmtEta(o.restore)}</span>
               </>
             ) : null}
-            .{o.stalled ? " Training has stalled." : null}
+            .{o.stalled ? (f.training?.kind === "ascension" ? " The ascension is interrupted." : " Training has stalled.") : null}
           </>
         ),
         action: show(o.body.id, `Show ${o.body.name}`),
@@ -107,8 +144,8 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         tone: "alert",
         text: (
           <>
-            Training has stalled: throughput fell short. Raise <strong class={`t-${o.side}`}>{o.side}</strong> and it
-            resumes.
+            {f.training?.kind === "ascension" ? "The ascension has" : "Training has"} stalled: throughput fell short. Raise{" "}
+            <strong class={`t-${o.side}`}>{o.side}</strong> and it resumes.
           </>
         ),
         action: o.focus ? show(o.focus.body.id, "Show", o.focus.infra) : undefined,
@@ -156,6 +193,43 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
   }
 }
 
+/** One option against the rival's ascension, from the frame: what, from where, and whether it can go. */
+function CounterNote({ c }: { c: Counter }) {
+  const what = c.kind === "raid" ? "A raid" : "An assault";
+  const on = c.atSite ? "" : ` on ${c.body.name}, which feeds its compute,`;
+  if (!c.option.enabled) {
+    return (
+      <>
+        {what}
+        {on} cannot go yet: {lower(c.option.reason ?? "not available")}
+      </>
+    );
+  }
+  return (
+    <>
+      {what}
+      {on} can launch now: <span class="num">{fmtDuration(c.option.ticks)}</span>
+      {c.strength !== null ? (
+        <>
+          , strength <span class="num">{fmtInt(c.strength)}</span>
+        </>
+      ) : null}
+      {c.body.garrison !== null ? (
+        <>
+          {" "}
+          against <Term k="garrison">garrison</Term> <span class="num">{fmtInt(c.body.garrison)}</span>
+        </>
+      ) : null}
+      .
+    </>
+  );
+}
+
+function lower(s: string): string {
+  const t = s.charAt(0).toLowerCase() + s.slice(1);
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+
 function article(word: string): string {
   return /^[aeiou]/i.test(word) ? "an" : "a";
 }
@@ -168,20 +242,30 @@ function cap(s: string): string {
 function objective(f: Frame): ComponentChildren {
   const goal = tierName(f.match.winning_tier);
   const home = f.rival?.home != null ? f.bodies.find((b) => b.id === f.rival!.home) ?? null : null;
+  const take = home ? <strong>{home.name}</strong> : "the rival's homeworld";
+  if (f.match.mode === "full") {
+    return (
+      <>
+        First to complete the <Term k="ascension">ascension</Term> wins, or take {take}.
+      </>
+    );
+  }
   return (
     <>
-      First to <strong>{goal}</strong> wins, or take {home ? <strong>{home.name}</strong> : "the rival's homeworld"}.
+      First to <strong>{goal}</strong> wins, or take {take}.
     </>
   );
 }
 
 export function Advisor({ game }: { game: Game }) {
   const f = game.frame.value;
-  if (!f || f.match.mode !== "skirmish" || f.match.outcome) return null;
+  if (!f || !isMatch(f.match.mode) || f.match.outcome) return null;
   // a new match (or a load) starts the line afresh
   if (!session || session.seed !== f.seed || f.tick < session.tick) picker.reset();
   session = { seed: f.seed, tick: f.tick };
-  const o = picker.pick(f, f.tick);
+  // what the plate is already saying, the line does not repeat
+  const plate = game.announcement.value;
+  const o = picker.pick(f, f.tick, plate?.side === "rival" && plate.kind === "training" ? HIDE_RUN : NONE);
   const line = o ? lineFor(game, f, o) : null;
   return (
     <div
@@ -203,26 +287,24 @@ export function Advisor({ game }: { game: Game }) {
   );
 }
 
-/** Tier marks for both sides, side by side, up to the winning tier. */
+/** Both sides' tier sigils, side by side; a run's strokes fill as it progresses. */
 function Race({ f }: { f: Frame }) {
   const goal = f.match.winning_tier;
   const you = f.model.tier;
   const them = f.rival?.model.tier ?? 1;
-  const yourRun = f.training ? f.training.target_tier : null;
-  const theirRun = f.rival?.training ? f.rival.training.target_tier : null;
-  const row = (tier: number, run: number | null, who: "you" | "rival") => {
-    const marks = [];
-    for (let i = 1; i <= goal; i++) {
-      const cls = i <= tier ? "on" : i === run ? "next" : "";
-      marks.push(<i key={i} class={cls} />);
-    }
-    return <span class={`race__row race__row--${who}`}>{marks}</span>;
-  };
+  const mine = f.training;
+  const theirs = f.rival?.training ?? null;
+  const theirKnown = !!theirs && theirs.progress_ticks !== null && theirs.required_ticks !== null;
   const tip = `You: ${tierName(you)}. ${f.rival?.name ?? "Rival"}: ${tierName(them)}. ${tierName(goal)} wins.`;
   return (
     <span class="race" data-tip={tip} aria-label={tip} role="img">
-      {row(you, yourRun, "you")}
-      {row(them, theirRun, "rival")}
+      <Sigil tier={you} size={18} next={mine ? { tier: mine.target_tier, progress: mine.progress_ticks / Math.max(1, mine.required_ticks) } : null} />
+      <Sigil
+        tier={them}
+        size={18}
+        side="rival"
+        next={theirs ? { tier: theirs.target_tier, progress: theirKnown ? theirs.progress_ticks! / Math.max(1, theirs.required_ticks!) : null } : null}
+      />
     </span>
   );
 }

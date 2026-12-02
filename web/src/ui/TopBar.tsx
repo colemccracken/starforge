@@ -5,6 +5,8 @@ import { tierName } from "../lib/text";
 import { currentPreview } from "./preview";
 import { Glyph } from "./Glyph";
 import { Term } from "./bits";
+import { Sigil } from "./Sigil";
+import { isMatch } from "../lib/mode";
 
 const SPEEDS: Speed[] = [1, 2, 4];
 
@@ -15,21 +17,30 @@ export function TopBar({ game }: { game: Game }) {
   const c = f.compute;
   const preview = currentPreview(f);
   const flash = game.savedFlash.value;
-  const skirmish = f.match.mode === "skirmish";
+  const match = isMatch(f.match.mode);
   const outcome = f.match.outcome;
+  const run = f.training;
+  const top = match ? f.match.winning_tier : 4;
+  const modelTip = `Your sovereign model is at tier ${f.model.tier} of ${top}${
+    run ? `, ${run.kind === "ascension" ? "ascending" : `training for ${run.target_name}`}` : ""
+  }.`;
   return (
-    <header class={`topbar${skirmish ? " topbar--skirmish" : ""}`}>
+    <header class={`topbar${match ? " topbar--match" : ""}`}>
       <div class="topbar__brand">
         <Glyph name="mark" size={18} class="t-empire" />
         <span class="wordmark">Starforge</span>
       </div>
 
-      <div class="topbar__model" data-tip={`Your sovereign model is at tier ${f.model.tier} of 4.`}>
-        <span class="label">Model</span>
+      <div class="topbar__model" data-tip={modelTip}>
+        <Sigil
+          tier={f.model.tier}
+          size={20}
+          next={run ? { tier: run.target_tier, progress: run.progress_ticks / Math.max(1, run.required_ticks) } : null}
+        />
         <span class="topbar__tier">{f.model.tier_name}</span>
       </div>
 
-      {skirmish ? <RivalStrip game={game} f={f} /> : null}
+      {match ? <RivalStrip game={game} f={f} /> : null}
 
       <div class="topbar__stock" aria-label="Stockpiles">
         <span class="label">
@@ -141,14 +152,24 @@ function RivalStrip({ game, f }: { game: Game; f: Frame }) {
   const frac = known ? Math.min(1, run!.progress_ticks! / Math.max(1, run!.required_ticks!)) : 0;
   const left = known ? run!.required_ticks! - run!.progress_ticks! : null;
   const wins = !!run && run.target_tier >= f.match.winning_tier;
+  const ascending = run?.kind === "ascension";
+  const site = ascending && run.site !== null ? f.bodies.find((b) => b.id === run.site) : undefined;
+  const doing = ascending ? `ascending${site ? ` on ${site.name}` : ""}` : `training for ${run?.target_name ?? ""}`;
   const tip = run
-    ? `${r.name} is training for ${run.target_name}${wins ? ", which wins the match" : ""}. ${
+    ? `${r.name} is ${doing}${wins ? ", which wins the match" : ""}. ${
         known ? `${fmtEta(left!)} left${run.stalled ? ", stalled" : ""}.` : "Progress unknown until you survey its homeworld."
       }`
     : `${r.name}: ${r.model.tier_name}, ${r.worlds} ${r.worlds === 1 ? "world" : "worlds"}. Not training. ${tierName(f.match.winning_tier)} wins.`;
   return (
-    <div class={`rival${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}`} data-tip={tip} aria-label={tip} role="group">
-      <RunRing run={!!run} known={known} frac={frac} stalled={!!run?.stalled} />
+    <div
+      class={`rival${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}${ascending ? " rival--ascending" : ""}`}
+      data-tip={tip}
+      aria-label={tip}
+      role="group"
+    >
+      <span class={`rival__mark${run && !known ? " is-unknown" : ""}${run?.stalled ? " is-stalled" : ""}`} aria-hidden="true">
+        <Sigil tier={r.model.tier} side="rival" size={20} next={run ? { tier: run.target_tier, progress: known ? frac : null } : null} />
+      </span>
       <span class="rival__who" aria-hidden="true">
         <span class="rival__name label">{r.name}</span>
         <span class="rival__line">
@@ -163,7 +184,7 @@ function RivalStrip({ game, f }: { game: Game; f: Frame }) {
           <>
             <span class="rival__target">
               <Glyph name="arrow" size={11} />
-              {run.target_name}
+              {ascending ? "Ascension" : run.target_name}
             </span>
             <span class={`rival__left${known && !run.stalled ? " num" : ""}${wins && known && !run.stalled ? " rival__left--wins" : ""}`}>
               {run.stalled ? "stalled" : known ? `${fmtEta(left!)} left` : "progress unknown"}
@@ -174,21 +195,5 @@ function RivalStrip({ game, f }: { game: Game; f: Frame }) {
         )}
       </span>
     </div>
-  );
-}
-
-/** A small dial: full progress when known, a dashed ring when only the run is known. */
-function RunRing({ run, known, frac, stalled }: { run: boolean; known: boolean; frac: number; stalled: boolean }) {
-  const R = 7.5;
-  const C = 2 * Math.PI * R;
-  return (
-    <svg class={`rival__ring${run ? " is-run" : ""}${run && !known ? " is-unknown" : ""}${stalled ? " is-stalled" : ""}`} width="20" height="20" viewBox="-10 -10 20 20" aria-hidden="true">
-      <circle class="rival__track" r={R} />
-      {run && known ? (
-        <circle class="rival__arc" r={R} transform="rotate(-90)" style={{ strokeDasharray: `${C * frac} ${C}` }} />
-      ) : null}
-      {run && !known ? <circle class="rival__unknown" r={R} /> : null}
-      <path class="rival__core" d="M0 -3 3 0 0 3 -3 0z" />
-    </svg>
   );
 }

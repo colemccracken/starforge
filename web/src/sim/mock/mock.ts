@@ -9,8 +9,14 @@
  * roles, sensors, launch windows, singular sites, remnants, relay cuts and
  * the two win paths. The rival is a timeline, not an AI: good enough to see
  * every state the UI has to draw.
+ *
+ * Skirmish and full matches also have the mind (mind.ts): agents, research,
+ * training costs and the engine's allocation of free throughput. A full match
+ * (`"full"`) climbs to Transcendent and ends in the ascension sequence.
  */
 import type {
+  Agent,
+  AgentKind,
   AssaultOption,
   Body,
   BodyKind,
@@ -28,15 +34,18 @@ import type {
   Intel,
   LaunchWindow,
   MatchMode,
+  Model,
   Opening,
   OpeningStep,
   Orbit,
   Outcome,
   Owner,
   ProjectOption,
+  Research,
   Resources,
   Rival,
   SiteKind,
+  TrackKind,
   TrainingOption,
   TrainingRun,
   Traits,
@@ -46,7 +55,8 @@ import { SimError, type CommandResult, type SimClient } from "../client";
 import { absolutePosition, indexBodies, type Vec } from "../../lib/orbit";
 import { generateSystem } from "./system";
 import * as R from "./rules";
-import { SK, ROLES, furnacePct, generateSkirmish, maxLevel, minePerLevel, rivalPlan, scaled, travelTicks, type ExpeditionKind } from "./skirmish";
+import { SK, FULL, ROLES, furnacePct, generateSkirmish, maxLevel, minePerLevel, rivalPlan, scaled, travelTicks, type ExpeditionKind } from "./skirmish";
+import * as M from "./mind";
 
 interface MInfra {
   kind: InfraKind;
@@ -81,6 +91,28 @@ interface MTraining {
   target_tier: number;
   progress: number;
   stalled: boolean;
+  /** Absent in saves from before the ascension: an ordinary run. */
+  kind?: "training" | "ascension";
+  site?: number | null;
+}
+
+interface MProject {
+  track: TrackKind;
+  target_level: number;
+  progress: number;
+  required: number;
+  throughput: number;
+  paused: boolean;
+  /** Research Director bonus, in hundredths of a tick. */
+  carry: number;
+}
+
+/** Skirmish and full: agents and research. */
+interface MindState {
+  /** Deployed agents, in deployment order (the order they are served). */
+  agents: { kind: AgentKind; suspended: boolean }[];
+  levels: Partial<Record<TrackKind, number>>;
+  project: MProject | null;
 }
 
 interface MTransit extends Transit {
@@ -119,6 +151,7 @@ export interface MockState {
   training: MTraining | null;
   opening_completed: OpeningStep[];
   sk?: SkState;
+  mind?: MindState;
 }
 
 const STEPS: readonly OpeningStep[] = [
@@ -147,6 +180,15 @@ function shortfall(have: Resources, cost: Resources): string | null {
   return null;
 }
 
+function tierName(tier: number): string {
+  return R.TIER_NAMES[tier] ?? (tier >= 5 ? "Superintelligence" : `Tier ${tier}`);
+}
+
+/** A full match offers the ascension complex on every world the player holds (level 0 until built). */
+function complexInfra(): MInfra {
+  return { kind: "ascension_complex", level: 0, max_level: 1, condition: null, wear: 0, project: null };
+}
+
 function infra(kind: InfraKind, level: number, body?: BodyKind): MInfra {
   const buildable = R.BUILDABLE.includes(kind);
   return {
@@ -168,6 +210,7 @@ const INFRA_NAMES: Record<InfraKind, string> = {
   shipyard_ring: "Shipyard ring",
   military_works: "Military works",
   ground_defense_site: "Ground defences",
+  ascension_complex: "Ascension complex",
 };
 
 const TRANSIT_WORD: Record<ExpeditionKind, string> = {
@@ -194,7 +237,7 @@ export class MockSim implements SimClient {
   }
 
   static initialState(seed: number, mode: MatchMode = "opening"): MockState {
-    if (mode === "skirmish") return MockSim.skirmishState(seed);
+    if (mode === "skirmish" || mode === "full") return MockSim.skirmishState(seed, mode);
     const gen = generateSystem(seed);
     const bodies: MBody[] = gen.map((g) => ({
       ...g,
@@ -227,8 +270,8 @@ export class MockSim implements SimClient {
     };
   }
 
-  private static homeInfra(kind: BodyKind): MInfra[] {
-    return [
+  private static homeInfra(kind: BodyKind, full: boolean): MInfra[] {
+    const list = [
       infra("command_nexus", 1),
       infra("mining_site", 1, kind),
       infra("energy_producer", 1, kind),
@@ -236,9 +279,12 @@ export class MockSim implements SimClient {
       infra("relay_uplink", 1),
       infra("ground_defense_site", 2),
     ];
+    if (full) list.push(complexInfra());
+    return list;
   }
 
-  private static skirmishState(seed: number): MockState {
+  private static skirmishState(seed: number, mode: "skirmish" | "full" = "skirmish"): MockState {
+    const full = mode === "full";
     const gen = generateSkirmish(seed);
     const bodies: MBody[] = gen.map((g) => {
       const mine = g.owner === "you";
@@ -251,7 +297,7 @@ export class MockSim implements SimClient {
         is_home: g.is_home,
         intel: mine ? "owned" : "obscured",
         connected: g.owner !== null,
-        infra: g.owner ? MockSim.homeInfra(g.kind) : [],
+        infra: g.owner ? MockSim.homeInfra(g.kind, full) : [],
         owner: g.owner,
         site: g.site,
         garrison: g.garrison,
@@ -261,7 +307,7 @@ export class MockSim implements SimClient {
     });
     return {
       version: 1,
-      mode: "skirmish",
+      mode,
       seed,
       tick: 0,
       tier: 1,
@@ -278,6 +324,7 @@ export class MockSim implements SimClient {
         outcome: null,
         sighted: [],
       },
+      mind: { agents: [], levels: {}, project: null },
     };
   }
 
@@ -322,7 +369,7 @@ export class MockSim implements SimClient {
     return {
       tick: s.tick,
       seed: s.seed,
-      model: { tier: s.tier, tier_name: R.TIER_NAMES[s.tier] ?? `Tier ${s.tier}` },
+      model: this.model(s.tier),
       stockpiles: { ...s.stockpiles },
       income: this.income(),
       compute,
@@ -334,9 +381,11 @@ export class MockSim implements SimClient {
       next_event_index: s.next_event,
       opening: sk ? null : this.opening(),
       match: sk
-        ? { mode: "skirmish", winning_tier: SK.winningTier, outcome: sk.outcome ? { ...sk.outcome } : null }
+        ? { mode: this.full ? "full" : "skirmish", winning_tier: this.finalTier, outcome: sk.outcome ? { ...sk.outcome } : null }
         : { mode: "opening", winning_tier: 2, outcome: null },
       rival: sk ? this.rivalView() : null,
+      agents: this.agentsView(compute),
+      research: this.researchView(compute),
     };
   }
 
@@ -398,8 +447,70 @@ export class MockSim implements SimClient {
         const opt = this.trainingOption(this.compute());
         if (!opt) return fail("not_available", "No training run is available.");
         if (!opt.enabled) return fail("not_available", opt.blockers[0] ?? "Not ready.");
-        s.training = { target_tier: opt.target_tier, progress: 0, stalled: false };
-        this.emit("training_started", "info", null, null, `Training run toward ${opt.target_name} begun.`);
+        this.pay(opt.cost);
+        s.training = { target_tier: opt.target_tier, progress: 0, stalled: false, kind: opt.kind, site: opt.site };
+        if (opt.kind === "ascension" && opt.site !== null) {
+          const site = this.body(opt.site)!;
+          this.emit("ascension_started", "warn", site.id, "ascension_complex", this.ascensionStartText(site), "you");
+        } else {
+          this.emit("training_started", "info", null, null, `Training run toward ${opt.target_name} begun.`);
+        }
+        this.updateTrainingStall();
+        break;
+      }
+      case "cancel_training": {
+        const run = s.training;
+        if (!run) return fail("not_available", "No training run is under way.");
+        s.training = null;
+        if (run.kind === "ascension" && run.site != null) {
+          const site = this.body(run.site);
+          this.emit("ascension_interrupted", "warn", run.site, "ascension_complex", `Ascension interrupted on ${site?.name ?? "the site"}. The sequence was abandoned.`, "you");
+        }
+        this.emit("training_cancelled", "info", null, null, "Run abandoned. Progress and setup materials are lost.");
+        this.updateTrainingStall();
+        break;
+      }
+      case "deploy_agent": {
+        const mind = s.mind;
+        if (!mind) return fail("unavailable", "This match does not offer that action.");
+        const why = this.agentBlocker(command.agent, this.compute());
+        if (why) return fail("not_available", why);
+        mind.agents.push({ kind: command.agent, suspended: false });
+        this.emit("agent_deployed", "good", null, null, `${M.agentRule(command.agent).name} deployed.`);
+        this.updateTrainingStall();
+        break;
+      }
+      case "retire_agent": {
+        const mind = s.mind;
+        if (!mind) return fail("unavailable", "This match does not offer that action.");
+        const at = mind.agents.findIndex((a) => a.kind === command.agent);
+        if (at < 0) return fail("agent_inactive", "Deploy this agent first.");
+        mind.agents.splice(at, 1);
+        this.emit("agent_retired", "info", null, null, `${M.agentRule(command.agent).name} retired. Its compute is free.`);
+        this.updateTrainingStall();
+        break;
+      }
+      case "start_research": {
+        const mind = s.mind;
+        if (!mind) return fail("unavailable", "This match does not offer that action.");
+        const rule = M.trackRule(command.track);
+        const level = (mind.levels[command.track] ?? 0) + 1;
+        const lv = M.LEVELS[level - 1];
+        if (!rule || !lv || level > rule.values.length) return fail("research_unavailable", "This research level is unavailable.");
+        const why = this.researchBlocker(command.track, level, this.compute());
+        if (why) return fail("not_available", why);
+        this.pay(lv.cost);
+        mind.project = { track: command.track, target_level: level, progress: 0, required: lv.ticks, throughput: lv.throughput, paused: false, carry: 0 };
+        this.emit("research_started", "info", null, null, `${rule.name} level ${level} research began.`);
+        this.updateTrainingStall();
+        break;
+      }
+      case "cancel_research": {
+        const mind = s.mind;
+        if (!mind?.project) return fail("not_available", "No research project is under way.");
+        mind.project = null;
+        this.emit("research_cancelled", "info", null, null, "Research abandoned. Progress and setup materials are lost.");
+        this.updateTrainingStall();
         break;
       }
       default:
@@ -510,6 +621,69 @@ export class MockSim implements SimClient {
     this.pinnedWindows.set(`${bodyId}:${kind}`, { best_ticks: best, at: this.s.tick + wait });
   }
 
+  /** Presets: set the model tier directly. */
+  debugTier(tier: number): void {
+    this.s.tier = tier;
+    this.updateTrainingStall();
+  }
+
+  /** Presets: deploy agents without the rules (reservation checks), in this order. */
+  debugDeploy(kinds: readonly AgentKind[]): void {
+    const mind = this.s.mind;
+    if (!mind) return;
+    for (const kind of kinds) if (!mind.agents.some((a) => a.kind === kind)) mind.agents.push({ kind, suspended: false });
+    this.updateTrainingStall();
+  }
+
+  /** Presets: a research track already at a level. */
+  debugTrack(track: TrackKind, level: number): void {
+    if (this.s.mind) this.s.mind.levels[track] = level;
+  }
+
+  /** Presets: a research project under way at a given progress, without its cost. */
+  debugResearch(track: TrackKind, progress: number): void {
+    const mind = this.s.mind;
+    const rule = M.trackRule(track);
+    if (!mind || !rule) return;
+    const level = (mind.levels[track] ?? 0) + 1;
+    const lv = M.LEVELS[level - 1];
+    if (!lv) return;
+    mind.project = { track, target_level: level, progress, required: lv.ticks, throughput: lv.throughput, paused: false, carry: 0 };
+    this.updateTrainingStall();
+  }
+
+  /** Presets: a run under way (any kind) without its cost or blockers. */
+  debugRun(target: number, progress: number, site: number | null = null): void {
+    this.s.training = { target_tier: target, progress, stalled: false, kind: site === null ? "training" : "ascension", site };
+    this.updateTrainingStall();
+  }
+
+  /** Presets: a finished ascension complex on a world, on a datacenter that can hold it. */
+  debugComplex(bodyId: number): void {
+    const b = this.body(bodyId);
+    if (!b) return;
+    const dc = b.infra.find((f) => f.kind === "datacenter");
+    if (dc) {
+      dc.max_level = Math.max(dc.max_level, M.COMPLEX_DATACENTER);
+      dc.level = Math.max(dc.level, M.COMPLEX_DATACENTER);
+      dc.condition = "operational";
+    }
+    let c = b.infra.find((f) => f.kind === "ascension_complex");
+    if (!c) b.infra.push((c = complexInfra()));
+    c.level = 1;
+    c.condition = "operational";
+  }
+
+  /** Presets: the rival's ascension at a site, at a given progress. */
+  debugRivalAscension(site: number, progress: number, announce = true): void {
+    const sk = this.s.sk;
+    const b = this.body(site);
+    if (!sk || !b) return;
+    sk.rival.tier = Math.max(sk.rival.tier, this.finalTier - 1);
+    sk.rival.training = { target_tier: this.finalTier, progress, stalled: false, kind: "ascension", site };
+    if (announce) this.emit("rival_ascension_started", "warn", site, "ascension_complex", this.ascensionStartText(b), "rival");
+  }
+
   /** Presets: hold the rival's script still (no new claims or runs). */
   debugQuietRival(ticks = 100000): void {
     const sk = this.s.sk;
@@ -574,7 +748,7 @@ export class MockSim implements SimClient {
           continue; // no wear while work is under way
         }
         if (f.level > 0 && f.condition !== "offline") {
-          f.wear += R.wearPerTick(f.kind, f.level, b.traits.hazard);
+          f.wear += R.wearPerTick(f.kind, f.level, b.traits.hazard) * (1 - this.agentStrength("maintenance_overseer") / 100);
           const next: Condition = f.wear >= R.WEAR_OFFLINE ? "offline" : f.wear >= R.WEAR_DEGRADED ? "degraded" : "operational";
           if (next !== f.condition) {
             f.condition = next;
@@ -590,21 +764,22 @@ export class MockSim implements SimClient {
     s.stockpiles.volatiles += inc.volatiles;
     s.stockpiles.rare += inc.rare;
 
-    // Training
-    if (s.training) {
-      this.updateTrainingStall();
-      if (s.training && !s.training.stalled) {
-        s.training.progress += 1;
-        const spec = this.spec(s.training.target_tier)!;
-        if (s.training.progress >= spec.required_ticks) {
-          s.tier = s.training.target_tier;
-          const name = R.TIER_NAMES[s.tier] ?? `Tier ${s.tier}`;
-          s.training = null;
-          this.emit("training_completed", "good", null, null, `The sovereign model is now ${name}.`);
-          if (s.sk && s.tier >= SK.winningTier) this.finish("you", "model");
-        }
+    // Training (and the ascension, which is the last run of a full match)
+    this.checkAscensionSite();
+    this.updateTrainingStall();
+    if (s.training && !s.training.stalled) {
+      s.training.progress += 1;
+      const spec = this.spec(s.training.target_tier)!;
+      if (s.training.progress >= spec.required_ticks) {
+        s.tier = s.training.target_tier;
+        s.training = null;
+        this.emit("training_completed", "good", null, null, `The sovereign model is now ${tierName(s.tier)}.`);
+        if (s.sk && s.tier >= this.finalTier) this.finish("you", "model");
+        this.updateTrainingStall();
       }
     }
+    if (s.sk?.outcome) return;
+    this.mindTurn();
 
     if (s.sk && !s.sk.outcome) {
       this.rivalTurn();
@@ -614,6 +789,10 @@ export class MockSim implements SimClient {
   }
 
   private updateTrainingStall(): void {
+    if (this.s.mind) {
+      this.reallocate();
+      return;
+    }
     const s = this.s;
     if (!s.training) return;
     const spec = this.spec(s.training.target_tier)!;
@@ -651,7 +830,8 @@ export class MockSim implements SimClient {
         return;
       case "raid": {
         if (b.owner !== "rival") return;
-        if ((b.garrison ?? 0) >= 45) {
+        const exposed = s.sk?.rival.training?.kind === "ascension" && s.sk.rival.training.site === b.id;
+        if ((b.garrison ?? 0) >= (exposed ? M.ASCENSION_RAID_STRENGTH : 45)) {
           this.emit("raid_repelled", "bad", b.id, null, `Raid on ${b.name} repelled.`, "you");
           return;
         }
@@ -719,6 +899,7 @@ export class MockSim implements SimClient {
       infra("relay_uplink", 1),
       infra("ground_defense_site", 1),
     ];
+    if (this.full) list.push(complexInfra());
     return list;
   }
 
@@ -742,30 +923,55 @@ export class MockSim implements SimClient {
       }
       r.next_move = s.tick + 80;
     }
-    // training, announced to everyone
+    // training, announced to everyone; in a full match the last run is the ascension, with a public site
     if (!r.training) {
       const target = r.tier + 1;
-      const spec = SK.training[target];
+      const spec = target <= this.finalTier ? this.spec(target) : undefined;
       if (spec && worlds.length >= spec.required_worlds && s.tick >= r.next_run) {
-        r.training = { target_tier: target, progress: 0, stalled: false };
         r.raided_run = false;
-        this.announceRivalRun(target);
+        if (this.full && target === this.finalTier) {
+          // a complex needs a datacenter, so never a gas giant
+          const site = worlds.find((w) => !w.rival_home && w.connected && w.kind !== "gas_giant") ?? worlds.find((w) => w.rival_home) ?? worlds[0]!;
+          r.training = { target_tier: target, progress: 0, stalled: false, kind: "ascension", site: site.id };
+          this.emit("rival_ascension_started", "warn", site.id, "ascension_complex", this.ascensionStartText(site), "rival");
+        } else {
+          r.training = { target_tier: target, progress: 0, stalled: false };
+          this.announceRivalRun(target);
+        }
       }
     } else {
-      const stalled = worlds.some((w) => !w.connected);
+      const asc = r.training.kind === "ascension";
+      const site = asc && r.training.site != null ? this.body(r.training.site) : undefined;
+      if (asc && (!site || site.owner !== "rival")) {
+        this.emit(
+          "rival_ascension_interrupted",
+          "good",
+          site?.id ?? null,
+          "ascension_complex",
+          `Ascension interrupted on ${site?.name ?? "its site"}. The site or its complex was lost. Restart the sequence.`,
+          "rival",
+        );
+        r.training = null;
+        r.next_run = s.tick + 240;
+        return;
+      }
+      const stalled = site ? !site.connected : worlds.some((w) => !w.connected);
       if (stalled !== r.training.stalled) {
         r.training.stalled = stalled;
-        if (stalled) this.emit("rival_training_stalled", "good", null, null, "The rival's training has stalled.", "rival");
+        if (site) {
+          if (stalled) this.emit("rival_ascension_interrupted", "good", site.id, "ascension_complex", `Ascension interrupted on ${site.name}. Reconnect the site to resume.`, "rival");
+          else this.emit("ascension_resumed", "warn", site.id, "ascension_complex", `Ascension resumed on ${site.name}.`, "rival");
+        } else if (stalled) this.emit("rival_training_stalled", "good", null, null, "The rival's training has stalled.", "rival");
       }
       if (!r.training.stalled) {
         r.training.progress += 1;
-        const spec = SK.training[r.training.target_tier]!;
+        const spec = this.spec(r.training.target_tier)!;
         if (r.training.progress >= spec.required_ticks) {
           r.tier = r.training.target_tier;
           r.training = null;
           r.next_run = s.tick + 120;
-          this.emit("rival_training_completed", "warn", null, null, `The rival reached ${R.TIER_NAMES[r.tier]}.`, "rival");
-          if (r.tier >= SK.winningTier) this.finish("rival", "model");
+          this.emit("rival_training_completed", "warn", null, null, `The rival reached ${tierName(r.tier)}.`, "rival");
+          if (r.tier >= this.finalTier) this.finish("rival", "model");
         }
       }
     }
@@ -850,7 +1056,289 @@ export class MockSim implements SimClient {
     const sk = this.s.sk!;
     if (sk.outcome) return;
     sk.outcome = { winner, path, tick: this.s.tick };
-    this.emit(winner === "you" ? "match_won" : "match_lost", winner === "you" ? "good" : "bad", null, null, winner === "you" ? "Match won." : "Match lost.", winner);
+    const top = tierName(this.finalTier);
+    const text =
+      path === "model"
+        ? winner === "you"
+          ? `Your model reached ${top} first`
+          : `The rival reached ${top} first`
+        : winner === "you"
+          ? "You captured the rival homeworld command nexus"
+          : "The rival captured your homeworld command nexus";
+    this.emit(winner === "you" ? "match_won" : "match_lost", winner === "you" ? "good" : "bad", null, null, text, winner);
+  }
+
+  // --------------------------------------------------------------- the mind
+
+  private get full(): boolean {
+    return this.s.mode === "full";
+  }
+
+  /** The tier that wins: the end of the model path. */
+  private get finalTier(): number {
+    return this.s.sk ? (this.full ? FULL.winningTier : SK.winningTier) : 2;
+  }
+
+  private model(tier: number): Model {
+    const mind = !!this.s.mind;
+    return {
+      tier,
+      tier_name: tierName(tier),
+      benefits: mind ? M.benefits(tier) : [],
+      next_benefits: mind && tier < this.finalTier ? M.benefits(tier + 1) : [],
+    };
+  }
+
+  private trackValue(track: TrackKind): number {
+    const level = this.s.mind?.levels[track] ?? 0;
+    return level > 0 ? M.trackRule(track)?.values[level - 1] ?? 0 : 0;
+  }
+
+  /** A running (deployed, not suspended) agent's strength at the current tier; 0 otherwise. */
+  private agentStrength(kind: AgentKind): number {
+    const a = this.s.mind?.agents.find((x) => x.kind === kind);
+    if (!a || a.suspended) return 0;
+    return M.agentStrength(M.agentRule(kind), this.s.tier);
+  }
+
+  /** A connected world with an operational nexus and datacenter: where research and training happen. */
+  private researchSite(): boolean {
+    return this.owned().some((b) => {
+      const ok = (k: InfraKind) => b.infra.some((f) => f.kind === k && f.level > 0 && f.condition !== "offline");
+      return ok("command_nexus") && ok("datacenter");
+    });
+  }
+
+  /** The first connected world of yours with a working ascension complex. */
+  private ascensionSite(): number | null {
+    const b = this.owned().find((w) => w.infra.some((f) => f.kind === "ascension_complex" && f.level > 0 && f.condition !== "offline"));
+    return b ? b.id : null;
+  }
+
+  private ascensionStartText(site: MBody): string {
+    return `Ascension began on ${site.name}. Raids against its exposed relay launch with strength ${M.ASCENSION_RAID_STRENGTH}.`;
+  }
+
+  private allocation(c = this.computeBase()): M.Allocation {
+    const s = this.s;
+    const mind = s.mind!;
+    let training: M.AllocationInput["training"] = null;
+    if (s.training) {
+      const spec = this.spec(s.training.target_tier)!;
+      const site = s.training.kind === "ascension" && s.training.site != null ? this.body(s.training.site) : undefined;
+      const cut = !!site && !site.connected;
+      training = { required: spec.required_throughput, held: cut || this.owned().length < spec.required_worlds };
+    }
+    return M.allocate({
+      budget: c.throughput - c.upkeep,
+      training,
+      agents: mind.agents.map((a) => M.agentRule(a.kind).throughput),
+      research: mind.project ? { throughput: mind.project.throughput, site: this.researchSite() } : null,
+    });
+  }
+
+  /** The engine's allocate_mind: apply the allocation and say what changed, shed loads first (last shed first). */
+  private reallocate(): void {
+    const s = this.s;
+    const mind = s.mind;
+    if (!mind) return;
+    const a = this.allocation();
+    const shed: Array<() => void> = [];
+    const resume: Array<() => void> = [];
+    if (s.training && s.training.stalled !== a.trainingStalled) {
+      const run = s.training;
+      run.stalled = a.trainingStalled;
+      const site = run.kind === "ascension" && run.site != null ? this.body(run.site) : undefined;
+      if (site) {
+        const why = !site.connected ? "Reconnect the site to resume." : "Restore the required compute and worlds to resume.";
+        if (run.stalled) shed.push(() => this.emit("ascension_interrupted", "warn", site.id, "ascension_complex", `Ascension interrupted on ${site.name}. ${why}`, "you"));
+        else resume.push(() => this.emit("ascension_resumed", "good", site.id, "ascension_complex", `Ascension resumed on ${site.name}.`, "you"));
+      } else {
+        const c = this.computeBase();
+        const spec = this.spec(run.target_tier)!;
+        if (run.stalled) shed.push(() => this.emit("training_stalled", "bad", null, null, `Training stalled: throughput ${c.throughput}, needs ${spec.required_throughput + c.upkeep}.`));
+        else resume.push(() => this.emit("training_resumed", "good", null, null, "Training resumed."));
+      }
+    }
+    mind.agents.forEach((ag, i) => {
+      const now = a.suspended[i] ?? false;
+      if (ag.suspended === now) return;
+      ag.suspended = now;
+      const name = M.agentRule(ag.kind).name;
+      if (now) shed.push(() => this.emit("agent_suspended", "warn", null, null, `${name} suspended until more compute is available.`));
+      else resume.push(() => this.emit("agent_resumed", "good", null, null, `${name} is running again.`));
+    });
+    if (mind.project && mind.project.paused !== a.researchPaused) {
+      mind.project.paused = a.researchPaused;
+      if (a.researchPaused) shed.push(() => this.emit("research_paused", "warn", null, null, "Research paused until its site and compute are available."));
+      else resume.push(() => this.emit("research_resumed", "good", null, null, "Research resumed."));
+    }
+    for (const e of shed.reverse()) e();
+    for (const e of resume) e();
+  }
+
+  /** An ascension whose site was captured or whose complex fell is lost. */
+  private checkAscensionSite(): void {
+    const run = this.s.training;
+    if (run?.kind !== "ascension" || run.site == null) return;
+    const site = this.body(run.site);
+    const complex = site?.infra.find((f) => f.kind === "ascension_complex");
+    if (site && site.intel === "owned" && site.owner !== "rival" && complex && complex.level > 0 && complex.condition !== "offline") return;
+    this.s.training = null;
+    this.emit(
+      "ascension_interrupted",
+      "bad",
+      run.site,
+      "ascension_complex",
+      `Ascension interrupted on ${site?.name ?? "its site"}. The site or its complex was lost. Restart the sequence.`,
+      "you",
+    );
+  }
+
+  /** Research progress and what running agents do on their own. */
+  private mindTurn(): void {
+    const s = this.s;
+    const mind = s.mind;
+    if (!mind) return;
+    const p = mind.project;
+    if (p && !p.paused) {
+      p.progress += 1;
+      p.carry += this.agentStrength("research_director");
+      while (p.carry >= 100) {
+        p.carry -= 100;
+        p.progress += 1;
+      }
+      if (p.progress >= p.required) {
+        mind.levels[p.track] = p.target_level;
+        mind.project = null;
+        this.emit("research_completed", "good", null, null, `${M.trackRule(p.track)?.name ?? p.track} level ${p.target_level} is now in effect.`);
+        this.reallocate();
+      }
+    }
+    // the Maintenance Overseer orders repairs it can pay for, one at a time
+    if (this.agentStrength("maintenance_overseer") > 0 && s.tick % 15 === 0) {
+      for (const b of this.owned()) {
+        const f = b.infra.find((x) => x.level > 0 && (x.condition === "degraded" || x.condition === "offline") && !x.project);
+        if (!f) continue;
+        const opt = this.repairOption(b, f);
+        if (!opt?.enabled) continue;
+        this.pay(opt.cost);
+        f.project = { kind: "repair", remaining: opt.ticks, total: opt.ticks };
+        this.emit("project_started", "info", b.id, f.kind, `Repair of ${INFRA_NAMES[f.kind].toLowerCase()} started on ${b.name}.`);
+        this.emit("agent_acted", "info", b.id, f.kind, `Maintenance Overseer ordered repairs to the ${f.kind.replace(/_/g, " ")} at ${b.name}.`);
+        break;
+      }
+    }
+    // the Scout Director pays for a probe to the nearest unsurveyed world
+    const scout = this.agentStrength("scout_director");
+    if (scout > 0 && s.tick % M.scoutInterval(scout) === 0) {
+      let best: { b: MBody; opt: ExpeditionOption } | null = null;
+      for (const b of s.bodies) {
+        const opt = b.intel === "obscured" ? this.expeditionOption(b, "survey") : null;
+        if (opt?.enabled && (!best || opt.ticks < best.opt.ticks)) best = { b, opt };
+      }
+      if (best) {
+        this.pay(best.opt.cost);
+        this.launch("survey", best.opt.origin, best.b.id, best.opt.ticks, "you");
+        this.emit("survey_launched", "info", best.b.id, null, `Probe launched toward ${best.b.name}.`);
+        this.emit("agent_acted", "info", best.b.id, null, `Scout Director commissioned a survey at ${best.b.name}.`);
+      }
+    }
+  }
+
+  /** Engine order: waiting load counts as no room, so nothing jumps the queue. */
+  private waitingLoad(compute: Compute): boolean {
+    const mind = this.s.mind;
+    if (!mind) return false;
+    const t = this.s.training;
+    return mind.agents.some((a) => a.suspended) || (!!t && compute.training < this.spec(t.target_tier)!.required_throughput);
+  }
+
+  private agentBlocker(kind: AgentKind, compute: Compute): string | null {
+    const rule = M.agentRule(kind);
+    if (this.s.sk?.outcome) return ENDED;
+    if (M.agentStrength(rule, this.s.tier) === 0) return "Reach Analytical to deploy agents.";
+    if (this.s.mind?.agents.some((a) => a.kind === kind)) return "This agent is already deployed.";
+    if (compute.free < rule.throughput || this.waitingLoad(compute)) return `Needs ${rule.throughput} free throughput after existing reservations.`;
+    return null;
+  }
+
+  private researchBlocker(track: TrackKind, level: number, compute: Compute): string | null {
+    const lv = M.LEVELS[level - 1];
+    if (!lv || level > (M.trackRule(track)?.values.length ?? 0)) return "This research level is unavailable.";
+    if (this.s.sk?.outcome) return ENDED;
+    if (this.s.mind?.project) return "Finish or cancel the current research project.";
+    if (this.s.tier < lv.tier) return `Reach model tier ${lv.tier} to research this level.`;
+    if (this.waitingLoad(compute) || compute.free < lv.throughput) return `Needs ${lv.throughput} free throughput after higher-priority work.`;
+    if (!this.researchSite()) return "Connect a working nexus and datacenter on one world.";
+    return shortfall(this.s.stockpiles, lv.cost);
+  }
+
+  private agentsView(compute: Compute): Agent[] {
+    const mind = this.s.mind;
+    if (!mind) return [];
+    const tier = this.s.tier;
+    return M.AGENTS.map((rule) => {
+      const a = mind.agents.find((x) => x.kind === rule.kind);
+      const strength = M.agentStrength(rule, tier);
+      const next = M.agentStrength(rule, tier + 1);
+      const reason = this.agentBlocker(rule.kind, compute);
+      return {
+        kind: rule.kind,
+        name: rule.name,
+        active: !!a,
+        suspended: !!a?.suspended,
+        throughput: rule.throughput,
+        effect: M.agentEffect(rule.kind, strength),
+        next_effect: strength !== next && tier < this.finalTier ? M.agentEffect(rule.kind, next) : null,
+        deploy: { enabled: reason === null, reason },
+      };
+    });
+  }
+
+  private researchView(compute: Compute): Research | null {
+    const mind = this.s.mind;
+    if (!mind) return null;
+    const p = mind.project;
+    return {
+      active: p
+        ? { track: p.track, target_level: p.target_level, progress_ticks: p.progress, required_ticks: p.required, throughput: p.throughput, paused: p.paused }
+        : null,
+      tracks: M.TRACKS.map((t) => {
+        const level = mind.levels[t.kind] ?? 0;
+        const lv = level < t.values.length ? M.LEVELS[level] : undefined;
+        const reason = lv ? this.researchBlocker(t.kind, level + 1, compute) : null;
+        return {
+          kind: t.kind,
+          name: t.name,
+          level,
+          max_level: t.values.length,
+          effect: level > 0 ? M.trackEffect(t.kind, t.values[level - 1]!) : null,
+          next: lv
+            ? {
+                cost: { ...lv.cost },
+                ticks: lv.ticks,
+                throughput: lv.throughput,
+                effect: M.trackEffect(t.kind, t.values[level]!),
+                enabled: reason === null,
+                reason,
+              }
+            : null,
+        };
+      }),
+    };
+  }
+
+  private complexOption(b: MBody, f: MInfra): ProjectOption | null {
+    if (!this.full || f.level >= f.max_level) return null;
+    const cost = { ...M.ASCENSION_COMPLEX_COST };
+    const dc = b.infra.find((x) => x.kind === "datacenter")?.level ?? 0;
+    let reason: string | null = null;
+    if (this.s.sk?.outcome) reason = ENDED;
+    else if (f.project) reason = "Already under way.";
+    else if (this.s.tier < this.finalTier - 1 || dc < M.COMPLEX_DATACENTER) reason = `Reach Transcendent and build a level ${M.COMPLEX_DATACENTER} datacenter here.`;
+    else reason = shortfall(this.s.stockpiles, cost);
+    return { cost, ticks: M.ASCENSION_COMPLEX_TICKS, enabled: reason === null, reason };
   }
 
   // ------------------------------------------------------------- derivation
@@ -864,7 +1352,7 @@ export class MockSim implements SimClient {
   }
 
   private spec(target: number): { required_throughput: number; required_ticks: number; required_worlds: number } | undefined {
-    return this.s.sk ? SK.training[target] : R.TRAINING[target];
+    return this.s.sk ? (this.full ? FULL.training : SK.training)[target] : R.TRAINING[target];
   }
 
   private bodyOutput(b: MBody): { energy: number; capacity: number; income: Resources } {
@@ -919,14 +1407,35 @@ export class MockSim implements SimClient {
       energy += o.energy;
       capacity += o.capacity;
     }
+    if (this.s.mind) {
+      // tier efficiency and the two compute research tracks, as whole percentages
+      const eff = M.efficiency(this.s.tier);
+      energy = Math.floor((energy * (100 + eff + this.trackValue("power_systems"))) / 100);
+      capacity = Math.floor((capacity * (100 + eff + this.trackValue("datacenter_systems"))) / 100);
+    }
     const throughput = Math.min(energy, capacity);
-    const table = this.s.sk ? SK.upkeepByTier : R.UPKEEP_BY_TIER;
+    const table = this.s.sk ? (this.full ? FULL.upkeepByTier : SK.upkeepByTier) : R.UPKEEP_BY_TIER;
     const upkeep = Math.min(table[this.s.tier] ?? 10, throughput);
     return { energy, capacity, throughput, upkeep };
   }
 
   private compute(): Compute {
     const c = this.computeBase();
+    const limit = c.energy < c.capacity ? "energy" : c.capacity < c.energy ? "capacity" : "balanced";
+    if (this.s.mind) {
+      const a = this.allocation(c);
+      return {
+        energy: c.energy,
+        capacity: c.capacity,
+        throughput: c.throughput,
+        limiter: limit,
+        upkeep: c.upkeep,
+        training: a.training,
+        agents: a.agents,
+        research: a.research,
+        free: a.free,
+      };
+    }
     let training = 0;
     if (this.s.training) {
       const spec = this.spec(this.s.training.target_tier)!;
@@ -940,6 +1449,8 @@ export class MockSim implements SimClient {
       limiter,
       upkeep: c.upkeep,
       training,
+      agents: 0,
+      research: 0,
       free: c.throughput - c.upkeep - training,
     };
   }
@@ -949,32 +1460,44 @@ export class MockSim implements SimClient {
     if (!t) return null;
     const spec = this.spec(t.target_tier)!;
     return {
+      kind: t.kind ?? "training",
+      site: t.site ?? null,
       target_tier: t.target_tier,
-      target_name: R.TIER_NAMES[t.target_tier] ?? `Tier ${t.target_tier}`,
+      target_name: tierName(t.target_tier),
       progress_ticks: t.progress,
       required_ticks: spec.required_ticks,
       required_throughput: spec.required_throughput,
-      stalled: compute.throughput - compute.upkeep < spec.required_throughput,
+      stalled: this.s.mind ? t.stalled : compute.throughput - compute.upkeep < spec.required_throughput,
     };
   }
 
   private trainingOption(compute: Compute): TrainingOption | null {
     if (this.s.training) return null;
     const target = this.s.tier + 1;
-    if (this.s.sk && target > SK.winningTier) return null;
+    if (this.s.sk && target > this.finalTier) return null;
     const spec = this.spec(target);
     if (!spec) return null;
     const owned = this.owned().length;
     const available = compute.free;
+    const ascension = this.full && target === this.finalTier;
+    const site = ascension ? this.ascensionSite() : null;
+    const cost = this.s.mind ? { ...(M.TRAINING_COSTS[target] ?? zero()) } : zero();
     const blockers: string[] = [];
     if (this.s.sk?.outcome) blockers.push(ENDED);
     if (owned < spec.required_worlds) blockers.push(`Hold ${spec.required_worlds} connected worlds; you hold ${owned}.`);
     if (available < spec.required_throughput) {
       blockers.push(`Needs ${spec.required_throughput} free throughput; ${available} available.`);
     }
+    if (this.s.mind && !ascension && !this.researchSite()) blockers.push("Needs a working nexus and datacenter on one world");
+    const short = shortfall(this.s.stockpiles, cost);
+    if (short) blockers.push(short);
+    if (ascension && site === null) blockers.push("Build and connect an ascension complex on a developed world.");
     return {
+      kind: ascension ? "ascension" : "training",
+      cost,
+      site,
       target_tier: target,
-      target_name: R.TIER_NAMES[target] ?? `Tier ${target}`,
+      target_name: tierName(target),
       required_throughput: spec.required_throughput,
       available_throughput: available,
       required_ticks: spec.required_ticks,
@@ -1068,6 +1591,9 @@ export class MockSim implements SimClient {
   }
 
   private knowsOwner(b: MBody): boolean {
+    // the site of a rival ascension is public
+    const r = this.s.sk?.rival.training;
+    if (r?.kind === "ascension" && r.site === b.id) return true;
     return b.intel !== "obscured" || this.inRange(b);
   }
 
@@ -1158,6 +1684,7 @@ export class MockSim implements SimClient {
   }
 
   private upgradeOption(b: MBody, f: MInfra): ProjectOption | null {
+    if (f.kind === "ascension_complex") return this.complexOption(b, f);
     if (!R.BUILDABLE.includes(f.kind) || f.level >= f.max_level) return null;
     const target = f.level + 1;
     const cost = R.upgradeCost(f.kind, target);
@@ -1258,7 +1785,7 @@ export class MockSim implements SimClient {
       output: owned ? this.bodyOutput(b) : null,
       infrastructure: owned
         ? b.infra
-            .filter((f) => f.level > 0 || R.BUILDABLE.includes(f.kind))
+            .filter((f) => f.level > 0 || R.BUILDABLE.includes(f.kind) || f.kind === "ascension_complex")
             .map(
               (f): Infra => ({
                 kind: f.kind,
@@ -1283,16 +1810,18 @@ export class MockSim implements SimClient {
     const home = this.s.bodies.find((b) => b.rival_home);
     const homeKnown = !!home && (home.intel !== "obscured" || sk.sighted.includes(home.id) || home.owner === "you");
     const surveyed = !!home && home.intel !== "obscured";
-    const spec = r.training ? SK.training[r.training.target_tier] : undefined;
+    const spec = r.training ? this.spec(r.training.target_tier) : undefined;
     return {
       name: SK.rivalName,
-      model: { tier: r.tier, tier_name: R.TIER_NAMES[r.tier] ?? `Tier ${r.tier}` },
+      model: this.model(r.tier),
       worlds: this.rivalWorlds().length,
       home: homeKnown && home ? home.id : null,
       training: r.training
         ? {
+            kind: r.training.kind ?? "training",
+            site: r.training.kind === "ascension" ? r.training.site ?? null : null,
             target_tier: r.training.target_tier,
-            target_name: R.TIER_NAMES[r.training.target_tier] ?? `Tier ${r.training.target_tier}`,
+            target_name: tierName(r.training.target_tier),
             progress_ticks: surveyed ? r.training.progress : null,
             required_ticks: surveyed && spec ? spec.required_ticks : null,
             stalled: surveyed ? r.training.stalled : null,

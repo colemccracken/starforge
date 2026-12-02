@@ -31,6 +31,18 @@ export const SK = {
   travel: { base: 14, claimExtra: 3, speed: 15, min: 15, max: 100 },
 };
 
+/** A full match: the skirmish's systems, a longer climb and the ascension at tier 5. */
+export const FULL = {
+  winningTier: 5,
+  upkeepByTier: { 1: 10, 2: 20, 3: 42, 4: 70, 5: 90 } as Record<number, number>,
+  training: {
+    2: { required_throughput: 60, required_ticks: 240, required_worlds: 2 },
+    3: { required_throughput: 600, required_ticks: 90, required_worlds: 4 },
+    4: { required_throughput: 690, required_ticks: 270, required_worlds: 5 },
+    5: { required_throughput: 775, required_ticks: 365, required_worlds: 5 },
+  } as Record<number, { required_throughput: number; required_ticks: number; required_worlds: number }>,
+};
+
 export type ExpeditionKind = "survey" | "claim" | "pacify" | "raid" | "assault";
 
 export function travelTicks(distance: number, kind: ExpeditionKind): number {

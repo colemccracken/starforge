@@ -16,7 +16,22 @@ import { WorldView, type GlobeItem, type Prepared, type WorldInput } from "../wo
 import { globeness, worldZoom } from "../world/zoom";
 import { ownerOf } from "../world/params";
 import { ownerColour, readOwnerColours, type OwnerColours } from "../world/palette";
-import { RIPPLE_MS, craftPath, drawCutRelay, drawRipple, drawSensors, drawThreatRing, relayCut, siteMark, transitLook } from "./skirmish";
+import { isMatch } from "../lib/mode";
+import {
+  ASCENSION_RIPPLE_MS,
+  RIPPLE_MS,
+  complexMark,
+  craftPath,
+  drawAscensionMark,
+  drawCutRelay,
+  drawRipple,
+  drawSensors,
+  drawThreatRing,
+  relayCut,
+  siteMark,
+  transitLook,
+} from "./skirmish";
+import { ascensions } from "../lib/ascension";
 
 type Ctx = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
@@ -42,8 +57,8 @@ export interface RenderInput {
   reducedMotion: boolean;
   /** Start screen: no labels, no marks, just the instrument turning. */
   attract: boolean;
-  /** A rival training run was just announced: ripple out from its homeworld. */
-  announce?: { home: number | null; at: number } | null;
+  /** A rival training run (or either side's ascension) was just announced: ripple out from its homeworld or site. */
+  announce?: { home: number | null; site?: number | null; kind?: "training" | "ascension"; side?: "you" | "rival"; at: number } | null;
 }
 
 const REVEAL_MS = 1700;
@@ -352,7 +367,7 @@ export class MapRenderer {
     this.drawGraduation(star);
     this.drawBelt(frame, t, star);
     this.drawOrbits(input, byId, star);
-    if (!input.attract && frame.match.mode === "skirmish") {
+    if (!input.attract && isMatch(frame.match.mode)) {
       drawSensors(ctx, frame, t, { outer: this.proj.outer, toScreen: (x, y) => this.cam.toScreen(x, y) }, this.owners.you, 1 - this.worldness);
     }
     if (!input.attract) this.drawRelays(frame, byId, input);
@@ -368,10 +383,12 @@ export class MapRenderer {
     if (!input.attract) {
       this.drawMarks(input, byId);
       const a = input.announce;
-      if (a && input.now - a.at < RIPPLE_MS + 900) {
-        const origin = a.home === null ? null : byId.get(a.home) ?? null;
+      const heavy = a?.kind === "ascension";
+      if (a && input.now - a.at < (heavy ? ASCENSION_RIPPLE_MS : RIPPLE_MS) + 900) {
+        const from = heavy ? a.site ?? null : a.home;
+        const origin = from === null || from === undefined ? null : byId.get(from) ?? null;
         const ringR = this.proj.orbitRadius(this.proj.outer) * this.cam.scale + 22;
-        drawRipple(ctx, origin, ringR, star, this.owners.rival, input.now - a.at, input.reducedMotion);
+        drawRipple(ctx, origin, ringR, star, heavy ? this.pal.ascend : this.owners.rival, input.now - a.at, input.reducedMotion, heavy);
       }
       this.drawLabels(input, byId, star);
     }
@@ -899,6 +916,7 @@ export class MapRenderer {
     const ctx = this.ctx;
     const pal = this.pal;
     const destinations = new Set(input.frame.transits.filter((t) => t.owner !== "rival").map((t) => t.destination));
+    const channelling = new Map(ascensions(input.frame).filter((a) => a.site).map((a) => [a.site!.id, a] as const));
     for (const p of this.placed) {
       const b = p.body;
       if (p.x < -p.r * 2 - 60 || p.x > this.w + p.r * 2 + 60 || p.y < -p.r * 2 - 60 || p.y > this.h + p.r * 2 + 60) continue;
@@ -942,6 +960,12 @@ export class MapRenderer {
           ctx.arc(p.x, p.y, rr + easeOutCubic(ping) * 36, 0, TAU);
           ctx.stroke();
         }
+      }
+      const asc = channelling.get(b.id);
+      if (asc) drawAscensionMark(ctx, p, p.r + gap, pal.ascend, asc.progress, asc.stalled, input.now, input.reducedMotion);
+      if (b.infrastructure?.some((x) => x.kind === "ascension_complex" && x.level > 0)) {
+        const rr = p.r + 4.5 + gap;
+        complexMark(ctx, p.x - rr * 0.72, p.y + rr * 0.72, 3.4 + gk * 1.2, pal.ascend, pal.ink0);
       }
       // a singular site, and a remnant still holding its world: small, on the rim
       if (b.site && b.intel !== "obscured") {
@@ -1007,12 +1031,13 @@ export class MapRenderer {
     }
     const placedBoxes: LabelBox[] = [...this.tagBoxes];
     const destinations = new Set(input.frame.transits.map((t) => t.destination));
+    const ascSites = new Set(ascensions(input.frame).flatMap((a) => (a.site ? [a.site.id] : [])));
 
     const prio = (p: Placed): number => {
       const b = p.body;
       if (b.id === input.hovered) return 0;
       if (b.id === input.selected) return 1;
-      if (b.is_home) return 2;
+      if (b.is_home || ascSites.has(b.id)) return 2;
       if (destinations.has(b.id)) return 3;
       if (ownerOf(b)) return 4;
       if (b.intel === "surveyed") return 5;
@@ -1123,9 +1148,11 @@ export class MapRenderer {
 function subline(b: Body, f: Frame): string {
   const cls = KIND_NAME[b.kind].toUpperCase();
   const owner = ownerOf(b);
+  const asc = ascensions(f).find((a) => a.site?.id === b.id);
+  if (asc) return asc.side === "you" ? `ASCENDING${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}` : `RIVAL ASCENSION${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}`;
   if (owner === "you") return b.is_home ? `HOMEWORLD · ${cls}` : relayCut(b) ? `RELAY CUT · ${cls}` : `YOURS · ${cls}`;
   if (owner === "rival") return f.rival?.home === b.id ? `RIVAL HOMEWORLD · ${cls}` : `RIVAL · ${cls}`;
-  const dark = f.match.mode === "skirmish" && !b.in_sensor_range ? " · OUT OF RANGE" : "";
+  const dark = isMatch(f.match.mode) && !b.in_sensor_range ? " · OUT OF RANGE" : "";
   if (b.traits?.remnant) return `REMNANT · ${cls}${dark}`;
   if (b.intel === "surveyed") return `SURVEYED · ${cls}${dark}`;
   return `OBSCURED · ${cls}${dark}`;

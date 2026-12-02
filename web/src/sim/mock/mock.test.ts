@@ -11,7 +11,7 @@ const infra = (b: Body, kind: string) => b.infrastructure!.find((i) => i.kind ==
 
 function invariant(f: Frame) {
   const c = f.compute;
-  expect(c.upkeep + c.training + c.free).toBe(c.throughput);
+  expect(c.upkeep + c.training + c.agents + c.research + c.free).toBe(c.throughput);
   expect(c.throughput).toBe(Math.min(c.energy, c.capacity));
 }
 
@@ -44,7 +44,7 @@ describe("MockSim: the starting system", () => {
     expect(home(f).name).toBe("Helios");
     expect(home(f).intel).toBe("owned");
     expect(f.compute).toMatchObject({ energy: 40, capacity: 40, throughput: 40, upkeep: 10, training: 0, free: 30, limiter: "balanced" });
-    expect(f.model).toEqual({ tier: 1, tier_name: "Foundation" });
+    expect(f.model).toEqual({ tier: 1, tier_name: "Foundation", benefits: [], next_benefits: [] });
     invariant(f);
   });
 

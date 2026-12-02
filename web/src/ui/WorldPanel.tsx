@@ -20,6 +20,8 @@ import { fmtWindow } from "../lib/format";
 import { ActionReason, PreviewButton } from "./PreviewButton";
 import { Glyph } from "./Glyph";
 import { Bar, Cost, Label, LevelPips, Pips, Term } from "./bits";
+import { isMatch } from "../lib/mode";
+import { ascensionOf } from "../lib/ascension";
 
 export function WorldPanel({ game }: { game: Game }) {
   const f = game.frame.value;
@@ -32,7 +34,7 @@ export function WorldPanel({ game }: { game: Game }) {
     <section class={`panel world${holder === "rival" ? " world--rival" : ""}`} aria-labelledby="world-title" key={body.id}>
       <BodyHeader game={game} frame={f} body={body} />
       <div class="panel__body">
-        {f.match.mode === "skirmish" ? <RoleBlock frame={f} body={body} /> : null}
+        {isMatch(f.match.mode) ? <RoleBlock frame={f} body={body} /> : null}
         {body.site ? <SiteBlock body={body} /> : null}
         {body.intel === "obscured" ? <ObscuredView game={game} frame={f} body={body} /> : null}
         {body.intel === "surveyed" ? <SurveyedView game={game} frame={f} body={body} /> : null}
@@ -93,7 +95,7 @@ function parentName(frame: Frame, body: Body): string | null {
 function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const parent = parentName(frame, body);
   const status = body.is_home ? "Homeworld" : INTEL_NAME[body.intel];
-  const skirmish = frame.match.mode === "skirmish";
+  const skirmish = isMatch(frame.match.mode);
   const theirs = body.owner === "rival";
   const theirHome = theirs && frame.rival?.home === body.id;
   return (
@@ -237,7 +239,7 @@ function Traits({ body, compact, skirmish }: { body: Body; compact?: boolean; sk
 }
 
 function SurveyedView({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
-  const skirmish = frame.match.mode === "skirmish";
+  const skirmish = isMatch(frame.match.mode);
   return (
     <>
       {body.traits ? <p class="verdict-line">{verdict(body.traits)}</p> : null}
@@ -477,8 +479,8 @@ function TransitCard({ game, frame, transit }: { game: Game; frame: Frame; trans
 function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const out = body.output;
   const rows = body.infrastructure ?? [];
-  const active = rows.filter((r) => r.upgrade || r.repair || r.project);
-  const passive = rows.filter((r) => !(r.upgrade || r.repair || r.project));
+  const active = rows.filter((r) => r.upgrade || r.repair || r.project || featured(r));
+  const passive = rows.filter((r) => !(r.upgrade || r.repair || r.project || featured(r)));
   return (
     <>
       {out ? (
@@ -501,7 +503,7 @@ function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body
           )}
         </div>
       ) : null}
-      <Traits body={body} compact skirmish={frame.match.mode === "skirmish"} />
+      <Traits body={body} compact skirmish={isMatch(frame.match.mode)} />
       <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} />
       <Label class="section-label">Infrastructure</Label>
       <ul class="infra-list">
@@ -520,6 +522,11 @@ function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body
   );
 }
 
+/** A built ascension complex always keeps its full row: it is the match's last landmark. */
+function featured(r: Infra): boolean {
+  return r.kind === "ascension_complex" && r.level > 0;
+}
+
 function statClass(stat: string): string {
   return `t-${stat}`;
 }
@@ -532,7 +539,9 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
     if (lit) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [lit, hl?.at]);
 
-  const passive = !infra.upgrade && !infra.repair && !infra.project;
+  const passive = !infra.upgrade && !infra.repair && !infra.project && !featured(infra);
+  const channel = infra.kind === "ascension_complex" ? ascensionOf(frame, "you") : null;
+  const here = channel && channel.site?.id === body.id ? channel : null;
   const cond = infra.condition;
   const eff = infra.effect;
   const built = infra.level > 0;
@@ -564,13 +573,27 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
             </>
           ) : null}
         </div>
-      ) : INFRA_PURPOSE[infra.kind] && frame.match.mode === "skirmish" ? (
+      ) : INFRA_PURPOSE[infra.kind] && isMatch(frame.match.mode) ? (
         <div class="infra__effect infra__purpose muted">
           {!built ? "Not built. " : null}
           {INFRA_PURPOSE[infra.kind]}
         </div>
       ) : !built ? (
         <div class="infra__effect muted">Not built</div>
+      ) : null}
+      {here ? (
+        <div class={`infra__channel${here.stalled ? " is-stalled" : ""}`}>
+          <Bar value={here.progress ?? 0} tone="throughput" />
+          <span>
+            {here.stalled ? "Interrupted" : "Channelling the ascension"}
+            {here.remaining !== null && !here.stalled ? (
+              <>
+                {" "}
+                · <span class="num">{fmtEta(here.remaining)}</span> left
+              </>
+            ) : null}
+          </span>
+        </div>
       ) : null}
       {infra.kind === "relay_uplink" && body.relay?.status === "cut" ? (
         <div class="infra__warn infra__warn--offline">
@@ -639,7 +662,7 @@ const CRAFT: Record<Transit["kind"], string> = {
 };
 
 function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
-  const skirmish = frame.match.mode === "skirmish";
+  const skirmish = isMatch(frame.match.mode);
   const unheld = (b: Body) => b.owner !== "rival" && b.intel !== "owned";
   const groups: Array<{ key: string; title: string; bodies: Body[] }> = [
     { key: "owned", title: "Your worlds", bodies: frame.bodies.filter((b) => b.intel === "owned") },

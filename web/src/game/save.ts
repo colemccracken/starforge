@@ -45,7 +45,7 @@ export interface SaveStore {
 function isRecord(v: unknown): v is SaveRecord {
   if (!v || typeof v !== "object") return false;
   const r = v as Record<string, unknown>;
-  const modeOk = r.mode === undefined || r.mode === "opening" || r.mode === "skirmish";
+  const modeOk = r.mode === undefined || r.mode === "opening" || r.mode === "skirmish" || r.mode === "full";
   return r.v === 1 && (r.sim === "wasm" || r.sim === "mock") && modeOk && typeof r.snapshot === "string" && typeof r.tick === "number";
 }
 

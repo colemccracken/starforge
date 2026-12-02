@@ -189,27 +189,40 @@ export function drawThreatRing(ctx: Ctx, at: Vec, r: number, colour: string, now
 }
 
 export const RIPPLE_MS = 2600;
+/** An ascension's ripple runs longer and further: the heaviest beat. */
+export const ASCENSION_RIPPLE_MS = 4200;
 
 /**
  * The rival began a run: rings run out from its homeworld (or, before it is
  * found, the astrolabe ring itself takes the rival's colour for a moment).
  */
-export function drawRipple(ctx: Ctx, origin: Vec | null, ringR: number, star: Vec, colour: string, elapsed: number, reduced: boolean): void {
-  if (elapsed < 0 || elapsed > RIPPLE_MS + 900) return;
+export function drawRipple(
+  ctx: Ctx,
+  origin: Vec | null,
+  ringR: number,
+  star: Vec,
+  colour: string,
+  elapsed: number,
+  reduced: boolean,
+  heavy = false,
+): void {
+  const span = heavy ? ASCENSION_RIPPLE_MS : RIPPLE_MS;
+  if (elapsed < 0 || elapsed > span + 900) return;
   ctx.save();
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = heavy ? 1.5 : 1.2;
   if (origin) {
-    for (let i = 0; i < 3; i++) {
-      const e = clamp((elapsed - i * 300) / RIPPLE_MS, 0, 1);
+    const rings = heavy ? 5 : 3;
+    for (let i = 0; i < rings; i++) {
+      const e = clamp((elapsed - i * 300) / span, 0, 1);
       if (e <= 0 || e >= 1) continue;
-      const r = reduced ? 22 : 10 + easeOutCubic(e) * 150;
+      const r = reduced ? 22 + i * 6 : 10 + easeOutCubic(e) * (heavy ? 320 : 150);
       ctx.strokeStyle = rgba(colour, 0.7 * (1 - e));
       ctx.beginPath();
       ctx.arc(origin.x, origin.y, r, 0, TAU);
       ctx.stroke();
     }
   } else {
-    const e = clamp(elapsed / RIPPLE_MS, 0, 1);
+    const e = clamp(elapsed / span, 0, 1);
     ctx.strokeStyle = rgba(colour, 0.6 * (1 - e));
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -284,5 +297,83 @@ export function siteMark(ctx: Ctx, x: number, y: number, s: number, fill: string
   ctx.closePath();
   ctx.stroke();
   ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * An ascension channelling through a world, at map scale: a fine ring with
+ * four rays that turns slowly, and the sequence's progress as an arc over it
+ * (when it is known). Interrupted, it stops turning and goes dashed.
+ */
+export function drawAscensionMark(
+  ctx: Ctx,
+  at: Vec,
+  r: number,
+  colour: string,
+  progress: number | null,
+  stalled: boolean,
+  now: number,
+  reduced: boolean,
+): void {
+  const rr = r + 14;
+  const spin = reduced || stalled ? 0 : now / 9000;
+  const breathe = reduced || stalled ? 0.7 : 0.6 + 0.3 * (0.5 + 0.5 * Math.sin(now / 700));
+  ctx.save();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = rgba(colour, (stalled ? 0.35 : 0.5) * breathe + 0.1);
+  if (stalled) ctx.setLineDash([2, 4]);
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, rr, 0, TAU);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // four rays on the diagonals, turning
+  ctx.strokeStyle = rgba(colour, stalled ? 0.45 : 0.9);
+  ctx.lineWidth = 1.2;
+  for (let k = 0; k < 4; k++) {
+    const a = spin + Math.PI / 4 + (k * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(at.x + Math.cos(a) * (rr + 2), at.y + Math.sin(a) * (rr + 2));
+    ctx.lineTo(at.x + Math.cos(a) * (rr + 8), at.y + Math.sin(a) * (rr + 8));
+    ctx.stroke();
+  }
+  if (progress !== null && progress > 0) {
+    ctx.strokeStyle = rgba(colour, stalled ? 0.5 : 1);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, rr, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, progress));
+    ctx.stroke();
+  }
+  if (!stalled && !reduced) {
+    // a slow pulse outward, the sequence drawing on the system
+    const e = (now % 3200) / 3200;
+    ctx.strokeStyle = rgba(colour, 0.35 * (1 - e));
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, rr + 4 + easeOutCubic(e) * 26, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** A built ascension complex, at map scale: a small spire on the rim. */
+export function complexMark(ctx: Ctx, x: number, y: number, s: number, fill: string, ink: string): void {
+  ctx.save();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x, y + s * 0.7);
+  ctx.lineTo(x, y - s);
+  ctx.stroke();
+  ctx.strokeStyle = fill;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.arc(x, y - s, s * 0.32, 0, TAU);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(x, y + s * 0.7, s * 0.7, s * 0.25, 0, 0, TAU);
+  ctx.stroke();
   ctx.restore();
 }

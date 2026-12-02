@@ -1,0 +1,1130 @@
+/*
+ * The mind: the allocation queue on the gauge, the ledger beneath it, the
+ * tier sigil, the mind drawer (agents and research) and the training card's
+ * costs. Same tokens, lines and motion as everything else; see web/DESIGN.md.
+ */
+
+/* ---- the centre stage: the drawer and the plates sit under the advisor line --- */
+
+.centre__stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.centre__stage > * {
+  pointer-events: auto;
+}
+
+/* ---- tier sigil --------------------------------------------------------------- */
+
+.sigil {
+  flex: none;
+  display: block;
+  overflow: visible;
+}
+.sigil--you {
+  color: var(--empire);
+}
+.sigil--rival {
+  color: var(--rival);
+}
+.sigil__core {
+  fill: currentColor;
+  stroke: none;
+}
+.sigil__bead {
+  fill: currentColor;
+  stroke: none;
+}
+.sigil__fine {
+  stroke-dasharray: 0.012 0.022;
+  stroke-width: 0.8;
+}
+.sigil__s--ghost {
+  opacity: 0.28;
+  stroke-dasharray: 0.02 0.03;
+}
+.sigil__s--ghost.sigil__bead {
+  opacity: 0.22;
+}
+.sigil__progress .sigil__s--fill {
+  stroke-dasharray: var(--p) 1;
+}
+.sigil__progress .sigil__bead {
+  opacity: var(--p);
+}
+.sigil--draw .sigil__s {
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: 1;
+  animation: sigil-draw var(--dur-4) var(--ease-out) forwards;
+  animation-delay: calc(var(--i, 0) * 240ms + 200ms);
+}
+.sigil--draw .sigil__bead,
+.sigil--draw .sigil__core {
+  opacity: 0;
+  animation: sigil-bead var(--dur-3) var(--ease-out) forwards;
+  animation-delay: calc(var(--i, 0) * 240ms + 900ms);
+}
+.sigil--draw .sigil__core {
+  animation-delay: 120ms;
+}
+@keyframes sigil-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes sigil-bead {
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sigil--draw .sigil__s {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .sigil--draw .sigil__bead,
+  .sigil--draw .sigil__core {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+/* ---- model header in a match ----------------------------------------------------- */
+
+.model--match .model__title {
+  justify-content: flex-start;
+  gap: var(--sp-2);
+}
+.model__grants {
+  margin-top: 3px;
+  font-size: var(--fs-small);
+  line-height: 1.35;
+  color: var(--ivory-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  cursor: help;
+}
+
+/* ---- the queue on the band ---------------------------------------------------------- */
+
+.gauge .seg--agent {
+  stroke: var(--alloc-agent);
+}
+.gauge .dots-bg {
+  fill: var(--alloc-research-bg);
+}
+.gauge .dots {
+  fill: var(--throughput);
+}
+.gauge .seg--incoming {
+  stroke: var(--alloc-incoming);
+  animation: incoming 1.2s var(--ease-in-out) infinite alternate;
+}
+@keyframes incoming {
+  to {
+    opacity: 0.55;
+  }
+}
+.gauge .seg-outgoing path {
+  fill: none;
+  stroke: var(--ivory-2);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+.gauge .shed__fill {
+  fill: none;
+  stroke: var(--shed-fill);
+}
+.gauge .shed__edge {
+  fill: none;
+  stroke: var(--shed-edge);
+  stroke-width: 1;
+  stroke-dasharray: 2.5 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gauge .seg--incoming {
+    animation: none;
+  }
+}
+
+/* ---- the ledger: one cell per share, in the band's order --------------------------- */
+
+.ledger {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: var(--sp-3);
+}
+.ledger__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  padding: 0 2px 3px;
+  text-align: left;
+  color: var(--ivory-2);
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.ledger__cell--open {
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out);
+}
+.ledger__cell--open:hover {
+  background: var(--ink-2);
+}
+.ledger__cell--open:focus-visible {
+  outline: 1px solid var(--throughput);
+  outline-offset: -1px;
+}
+.ledger__label {
+  margin-top: 5px;
+  font: 400 var(--fs-num-s) / 1.25 var(--font-sans);
+  color: var(--ivory-3);
+  white-space: nowrap;
+}
+.ledger__label .term {
+  color: inherit;
+}
+.ledger__open {
+  border-bottom: var(--hair) dotted var(--ivory-4);
+}
+.ledger__cell--open:hover .ledger__open {
+  color: var(--ivory-1);
+  border-bottom-color: var(--ivory-2);
+}
+/* each cell wears its share's texture as a strip, echoing the band above */
+.ledger__sw {
+  display: block;
+  align-self: stretch;
+  height: 4px;
+}
+.ledger__sw--upkeep {
+  background: var(--throughput-deep);
+}
+.ledger__sw--training {
+  background: var(--throughput);
+}
+.ledger__sw--agents {
+  background: repeating-linear-gradient(90deg, var(--alloc-agent) 0 9px, transparent 9px 11px);
+}
+.ledger__sw--research {
+  background: radial-gradient(circle, var(--throughput) 0.9px, var(--alloc-research-bg) 1.1px) 0 0 / 3px 3px;
+}
+.ledger__sw--free {
+  background: repeating-linear-gradient(135deg, var(--throughput) 0 1px, var(--throughput-soft) 1px 3px);
+}
+.ledger__value {
+  font-size: var(--fs-num);
+  color: var(--ivory-1);
+}
+.ledger__value.is-changing {
+  color: var(--alloc-incoming);
+}
+.ledger__note {
+  height: 14px;
+  display: flex;
+  align-items: center;
+  font-size: var(--fs-num-s);
+  line-height: 1;
+  color: var(--ivory-3);
+}
+.ledger__delta {
+  color: var(--throughput);
+}
+.ledger__none,
+.ledger__running {
+  color: var(--ivory-4);
+}
+.ledger__cell.is-shed .ledger__value {
+  color: var(--alert);
+}
+.ledger__cell.is-shed .ledger__sw {
+  background: var(--shed-fill);
+  outline: 1px dashed var(--shed-edge);
+  outline-offset: -1px;
+}
+.ledger__cell.is-changing .ledger__sw {
+  box-shadow: 0 0 0 1px var(--alloc-incoming);
+}
+.beads {
+  display: inline-flex;
+  gap: 3px;
+}
+.beads i {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--alloc-agent);
+}
+.beads i.is-suspended {
+  background: none;
+  border: var(--hair) dashed var(--alert);
+}
+.ledger__bar {
+  display: block;
+  width: 100%;
+  max-width: 44px;
+  height: 2px;
+  background: var(--line-2);
+  overflow: hidden;
+}
+.ledger__bar i {
+  display: block;
+  height: 100%;
+  background: var(--throughput);
+  transform-origin: left;
+}
+.gauge-preview-verdict--shed {
+  color: var(--alert);
+}
+.gauge-preview-verdict--shed .num {
+  color: var(--alert);
+}
+
+/* ---- training card: what the next tier adds, and its price -------------------------- */
+
+.training__line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.adds {
+  margin: 2px 0 var(--sp-2);
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+}
+.adds li {
+  position: relative;
+  padding-left: 12px;
+}
+.adds li::before {
+  content: "+";
+  position: absolute;
+  left: 0;
+  color: var(--empire);
+}
+.reqs__cost .reqs__price {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.training__site {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.training__site .glyph {
+  flex: none;
+  color: var(--ascend);
+  transform: translateY(2px);
+}
+.training--ascension.training--ready {
+  border-color: var(--ascend);
+  box-shadow: 0 0 0 1px var(--ascend-soft), 0 0 36px var(--ascend-soft);
+}
+.linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ivory-1);
+  font: inherit;
+  border-bottom: var(--hair) dotted var(--ivory-3);
+  cursor: pointer;
+}
+.linkish:hover {
+  border-bottom-color: var(--ivory-1);
+}
+.run__abandon,
+.project__abandon {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: var(--hair) solid var(--line-1);
+}
+.run__abandon-note {
+  font-size: var(--fs-num-s);
+  color: var(--ivory-4);
+}
+.btn--danger {
+  color: var(--ivory-2);
+}
+.btn--danger:hover:not(:disabled) {
+  color: var(--alert);
+  border-color: var(--alert-line);
+}
+.btn--danger.btn--hold .hold__fill {
+  stroke: var(--alert);
+}
+
+/* ---- the mind drawer ------------------------------------------------------------ */
+
+.mind {
+  position: absolute;
+  z-index: 2;
+  top: var(--sp-2);
+  left: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--drawer-w), 100%);
+  max-height: calc(100% - var(--sp-2));
+  height: max-content;
+  background: var(--veil-deep);
+  border: var(--hair) solid var(--line-2);
+  border-left: 2px solid var(--throughput);
+  border-radius: var(--radius);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 18px 50px var(--shadow);
+  animation: mind-in var(--dur-2) var(--ease-out);
+}
+@keyframes mind-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+.mind__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 6px 0 var(--sp-3);
+  border-bottom: var(--hair) solid var(--line-2);
+}
+.mind__tabs {
+  display: flex;
+  gap: var(--sp-1);
+  margin-bottom: -1px;
+}
+.mind__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font: 500 var(--fs-label) / 1 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--ivory-3);
+  cursor: pointer;
+}
+.mind__tab:hover {
+  color: var(--ivory-1);
+}
+.mind__tab.is-on {
+  color: var(--ivory-1);
+  border-bottom-color: var(--throughput);
+}
+.mind__tab:focus-visible {
+  outline: 1px solid var(--throughput);
+  outline-offset: -2px;
+}
+.mind__count {
+  letter-spacing: 0;
+  color: var(--ivory-2);
+}
+.mind__count .t-alert {
+  margin-left: 2px;
+}
+.mind__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--throughput);
+}
+.mind__dot.is-shed {
+  background: none;
+  border: var(--hair) dashed var(--alert);
+}
+.mind__free {
+  margin-left: auto;
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+  white-space: nowrap;
+}
+.mind__free .num {
+  color: var(--throughput);
+}
+.mind__close {
+  flex: none;
+}
+.mind__body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-3);
+  scrollbar-width: thin;
+}
+.mind__intro {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-small);
+  line-height: var(--lh-body);
+  color: var(--ivory-3);
+}
+.mind__voice {
+  margin: 0 0 var(--sp-3);
+  padding: 6px 8px;
+  border-left: 2px solid var(--empire-line);
+  background: var(--ink-1);
+  font: italic 500 15px / 1.3 var(--font-serif);
+  color: var(--ivory-1);
+  animation: guide-in var(--dur-3) var(--ease-out);
+}
+.mind__voice .label {
+  display: block;
+  font-style: normal;
+  margin-bottom: 2px;
+}
+.mind__ago {
+  font: 400 var(--fs-num-s) var(--font-mono);
+  font-style: normal;
+  color: var(--ivory-4);
+}
+
+/* agents */
+.agents {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-top: var(--hair) solid var(--line-1);
+}
+.agent__mark svg {
+  display: block;
+  margin-top: 1px;
+}
+.agent__ring {
+  fill: none;
+  stroke: var(--ivory-4);
+  stroke-width: 1;
+  stroke-dasharray: 2 2.4;
+}
+.agent__core {
+  fill: none;
+  stroke: var(--ivory-4);
+  stroke-width: 1;
+}
+.agent--ready .agent__ring {
+  stroke: var(--ivory-2);
+}
+.agent--running .agent__ring {
+  stroke: var(--throughput);
+  stroke-dasharray: none;
+}
+.agent--running .agent__core {
+  fill: var(--alloc-agent);
+  stroke: none;
+}
+.agent--suspended .agent__ring {
+  stroke: var(--alert);
+}
+.agent--suspended .agent__core {
+  stroke: var(--alert);
+}
+.agent__top {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.agent__name {
+  font-weight: 500;
+  color: var(--ivory-1);
+}
+.agent--idle .agent__name,
+.agent--locked .agent__name {
+  color: var(--ivory-2);
+}
+.agent__state {
+  font: 500 var(--fs-label) / 1 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--throughput);
+}
+.agent__tp {
+  margin-left: auto;
+  color: var(--throughput);
+}
+.agent__tp::after {
+  content: " tp";
+  color: var(--ivory-4);
+  font-size: var(--fs-num-s);
+}
+.agent__effect {
+  margin: 2px 0 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+}
+.agent--locked .agent__effect {
+  color: var(--ivory-4);
+}
+.agent__next {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 3px 0 0;
+  font-size: var(--fs-num-s);
+  line-height: 1.4;
+  color: var(--ivory-3);
+}
+.agent__next .sigil {
+  margin-top: 1px;
+}
+.agent .reason {
+  margin-top: 3px;
+}
+.agent__act {
+  padding-top: 0;
+}
+.btn--mind {
+  border-color: var(--throughput);
+  color: var(--throughput);
+  background: var(--throughput-soft);
+}
+.btn--mind:hover:not(:disabled) {
+  background: var(--throughput);
+  color: var(--ink-0);
+  border-color: var(--throughput);
+}
+.btn--mind[aria-disabled="true"] {
+  border-style: dashed;
+  border-color: var(--line-3);
+  background: transparent;
+  color: var(--ivory-4);
+  cursor: not-allowed;
+}
+
+/* research */
+.project {
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-3);
+  border: var(--hair) solid var(--throughput);
+  border-radius: var(--radius);
+  background: var(--ink-1);
+}
+.project--paused {
+  border-color: var(--alert);
+  background: linear-gradient(var(--alert-soft), var(--alert-soft)), var(--ink-1);
+}
+.project__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.project__pct {
+  color: var(--throughput);
+}
+.project--paused .project__pct {
+  color: var(--alert);
+}
+.project__name {
+  margin: 2px 0 6px;
+  font: 500 var(--fs-h2) / 1.1 var(--font-serif);
+  color: var(--ivory-1);
+}
+.project__level {
+  font: 400 var(--fs-small) var(--font-sans);
+  color: var(--ivory-3);
+}
+.project__meta,
+.project__effect {
+  margin: 6px 0 0;
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.project__effect {
+  color: var(--ivory-1);
+}
+.tracks {
+  margin-top: var(--sp-2);
+}
+.tracks__head {
+  margin: 0 0 2px;
+}
+.tracks ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.track {
+  border-top: var(--hair) solid var(--line-1);
+}
+.track__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 64px 12px;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 30px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--ivory-1);
+  font: 400 var(--fs-body) / 1.2 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.track__row:hover {
+  background: var(--ink-2);
+}
+.track__row:focus-visible {
+  outline: 1px solid var(--throughput);
+  outline-offset: -1px;
+}
+.track.is-done .track__name {
+  color: var(--ivory-2);
+}
+.track__pips i.on {
+  background: var(--throughput);
+  border-color: var(--throughput);
+}
+.track__status {
+  justify-self: end;
+  font-size: var(--fs-num-s);
+  color: var(--ivory-4);
+}
+.track__status.is-ready {
+  color: var(--throughput);
+}
+.track.is-active .track__status {
+  color: var(--throughput);
+  font-family: var(--font-sans);
+}
+.track__chev {
+  color: var(--ivory-4);
+  transition: transform var(--dur-1) var(--ease-out);
+}
+.track.is-open .track__chev {
+  transform: rotate(90deg);
+  color: var(--ivory-2);
+}
+.track__detail {
+  padding: 2px 2px var(--sp-3) 2px;
+  animation: guide-in var(--dur-2) var(--ease-out);
+}
+.track__now,
+.track__next {
+  margin: 0 0 4px;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+}
+.track__next {
+  color: var(--ivory-1);
+}
+.track__now .label,
+.track__next .label {
+  display: inline;
+  margin-right: 4px;
+}
+.track__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--sp-3);
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.track__meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.track__go {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+/* ---- the ascension: plate and tracker ------------------------------------------------ */
+
+.announce--ascension {
+  width: min(600px, 100%);
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-4);
+  gap: var(--sp-4);
+  border-color: var(--ascend-glow);
+  border-top: 2px solid var(--ascend);
+  background: linear-gradient(var(--ascend-soft), transparent 75%), var(--veil-deep);
+  box-shadow:
+    0 0 0 1px var(--ascend-soft),
+    0 24px 70px var(--shadow),
+    0 0 60px var(--ascend-soft);
+  overflow: visible;
+}
+.announce--ascension.announce--rival {
+  border-top-color: var(--alert);
+}
+/* the map dims for a moment around the plate: the beat */
+.centre__stage > .asc-veil {
+  position: absolute;
+  inset: calc(-1 * var(--sp-2)) 0 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 20%, transparent 0 30%, var(--veil-deep) 75%);
+  opacity: 0;
+  animation: asc-veil 3.6s var(--ease-out) forwards;
+}
+@keyframes asc-veil {
+  12% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.announce--ascension .announce__mark {
+  padding-top: 0;
+}
+.announce--ascension.announce--you .announce__mark .sigil__s--ghost,
+.announce--ascension .announce__mark .sigil__s--ghost {
+  color: var(--ascend);
+  opacity: 0.55;
+  animation: asc-breathe 2.8s var(--ease-in-out) infinite;
+}
+@keyframes asc-breathe {
+  50% {
+    opacity: 0.25;
+  }
+}
+.announce--ascension .announce__kicker {
+  color: var(--ascend);
+}
+.announce--ascension.announce--rival .announce__kicker {
+  color: var(--rival-hi);
+}
+.announce--ascension .announce__title {
+  font-size: calc(var(--fs-h1) * 1.2);
+}
+.announce__line--sim {
+  color: var(--ivory-1);
+}
+/* a light runs once along the top edge as the plate lands */
+.announce--ascension::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 0;
+  width: 30%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--ivory-1), transparent);
+  animation: asc-sweep 1.8s var(--ease-out) 0.2s both;
+}
+@keyframes asc-sweep {
+  from {
+    transform: translateX(-100%);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(340%);
+    opacity: 0;
+  }
+}
+
+.asc-track {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: min(480px, 100%);
+  margin: var(--sp-2) auto 0;
+  border: var(--hair) solid var(--ascend-glow);
+  border-radius: var(--radius);
+  background: var(--veil-deep);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.asc-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(40px, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 5px var(--sp-2) 5px var(--sp-3);
+  min-height: 34px;
+}
+.asc-row + .asc-row {
+  border-top: var(--hair) solid var(--line-1);
+}
+.asc-row--you .sigil__s--ghost,
+.asc-row--rival .sigil__s--ghost {
+  color: var(--ascend);
+  opacity: 0.45;
+}
+.asc-row__who {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.asc-row__name {
+  font: 500 var(--fs-label) / 1 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--empire);
+}
+.asc-row--rival .asc-row__name {
+  color: var(--rival-hi);
+}
+.asc-row__where {
+  font: italic 500 15px / 1 var(--font-serif);
+  color: var(--ivory-1);
+}
+.asc-row__bar {
+  position: relative;
+  height: 3px;
+  background: var(--line-1);
+  overflow: hidden;
+}
+.asc-row__bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ascend);
+  box-shadow: 0 0 8px var(--ascend-glow);
+  transition: width var(--dur-3) var(--ease-out);
+}
+.asc-row__bar i.is-unknown {
+  width: 100%;
+  background: repeating-linear-gradient(90deg, var(--ascend-glow) 0 2px, transparent 2px 6px);
+  box-shadow: none;
+  opacity: 0.6;
+}
+.asc-row.is-stalled .asc-row__bar i {
+  background: var(--ivory-3);
+  box-shadow: none;
+}
+.asc-row__state {
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+  max-width: 15rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.asc-row__state .num {
+  font-size: var(--fs-num-s);
+  color: var(--ivory-1);
+}
+.asc-row__go {
+  width: 24px;
+  height: 24px;
+}
+/* with the drawer open, the plates move into the space beside it */
+.centre__stage--drawer > .announce,
+.centre__stage--drawer > .asc-track,
+.centre__stage--drawer > .toast {
+  margin-left: calc(var(--drawer-w) + var(--sp-3));
+  margin-right: 0;
+  width: auto;
+  max-width: calc(100% - var(--drawer-w) - var(--sp-3));
+}
+@media (prefers-reduced-motion: reduce) {
+  .asc-veil,
+  .announce--ascension::after {
+    animation: none;
+    opacity: 0;
+  }
+  .announce--ascension .announce__mark .sigil__s--ghost {
+    animation: none;
+  }
+}
+
+/* ---- the tier beat: the sigil draws, then what became possible ------------------------- */
+
+.beat__sigil {
+  margin: 0 auto 18px;
+  color: var(--empire);
+}
+.beat__sigil.sigil--draw .sigil__s {
+  animation-delay: calc(var(--i, 0) * 240ms + 500ms);
+}
+.beat__adds {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0;
+  max-width: 40ch;
+  display: grid;
+  gap: 6px;
+}
+.beat__adds li {
+  font: italic 500 17px / 1.3 var(--font-serif);
+  color: var(--ivory-1);
+  animation: rise 900ms var(--ease-out) both;
+  animation-delay: calc(2100ms + var(--i, 0) * 260ms);
+}
+.beat__adds li::before {
+  content: "+ ";
+  font-style: normal;
+  color: var(--throughput);
+}
+@media (prefers-reduced-motion: reduce) {
+  .beat__adds li {
+    animation: fade-in 400ms both;
+  }
+}
+
+/* ---- result cards ------------------------------------------------------------------- */
+
+.endcard--ascension {
+  border-top-color: var(--ascend);
+  box-shadow:
+    0 0 80px var(--ascend-soft),
+    0 30px 90px var(--shadow);
+}
+.endcard--ascension .endcard__kicker {
+  color: var(--ascend);
+}
+.endcard--ascension .endcard__mark {
+  color: var(--empire);
+}
+.endcard__mark .sigil {
+  margin: 0 auto;
+}
+.endcard__tier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---- the log: agents' own acts, folded sightings --------------------------------------- */
+
+.log__agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  font: 500 var(--fs-label) / 1 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--alloc-agent);
+  vertical-align: 1px;
+}
+.log__span {
+  font-size: var(--fs-num-s);
+  color: var(--ivory-4);
+}
+.log__item--folded .log__text {
+  color: var(--ivory-3);
+}
+
+/* ---- path to win, long (full match): stations wear their sigils ------------------------ */
+
+.path--long .path__track {
+  height: 40px;
+}
+.path__sigil {
+  margin-top: 7px;
+  color: var(--ivory-4);
+}
+.path__station.is-reached .path__sigil {
+  color: var(--empire);
+}
+.path--long .path__station--goal .path__sigil {
+  color: var(--ascend);
+}
+.path--long .path__name {
+  margin-top: 3px;
+}
+.path--long .path__station--goal .path__name {
+  color: var(--ascend);
+}
+
+/* ---- world panel: the ascension complex while it channels -------------------------------- */
+
+.infra__channel {
+  display: grid;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: var(--fs-small);
+  color: var(--ascend);
+}
+.infra__channel .bar__fill {
+  background: var(--ascend);
+}
+.infra__channel.is-stalled {
+  color: var(--alert);
+}
+.infra__channel.is-stalled .bar__fill {
+  background: var(--ivory-3);
+}
+
+/* a run's text wraps rather than running out of the card */
+.training--run .run__meta {
+  white-space: normal;
+}
+.training--run .training__name {
+  overflow-wrap: anywhere;
+}
+
+/* ---- the last beat: the ascension complete ------------------------------------------------ */
+
+.beat__name--long {
+  font-size: calc(var(--fs-display) * 0.7);
+}
+.beat--ascended .beat__fill,
+.beat--ascended .beat__ripple {
+  stroke: var(--ascend);
+}
+.beat--ascended .beat__fill {
+  filter: drop-shadow(0 0 14px var(--ascend-glow));
+}
+.beat--ascended .beat__kicker {
+  color: var(--ascend);
+}
+.beat--ascended .beat__stage::before {
+  background: radial-gradient(circle, var(--ascend-soft) 0%, transparent 66%);
+}
+.beat__ripple--4 {
+  animation-delay: 3050ms;
+}
+.beat__ripple--5 {
+  animation-delay: 3350ms;
+}
+.beat__halo {
+  stroke: var(--ascend-glow);
+  stroke-width: 0.6;
+  stroke-dasharray: 1 6;
+  transform-origin: center;
+  transform-box: fill-box;
+  animation:
+    fade-in 1800ms 2000ms var(--ease-out) both,
+    halo-turn 60s linear infinite;
+}
+@keyframes halo-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.beat--ascended .beat__sigil {
+  filter: drop-shadow(0 0 10px var(--ascend-glow));
+}
+@media (prefers-reduced-motion: reduce) {
+  .beat__halo {
+    animation: fade-in 400ms both;
+  }
+}

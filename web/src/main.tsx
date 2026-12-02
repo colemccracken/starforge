@@ -13,6 +13,7 @@ import "./styles/screens.css";
 import "./styles/world.css";
 import "./styles/preview.css";
 import "./styles/skirmish.css";
+import "./styles/mind.css";
 
 import { render } from "preact";
 import { Game } from "./game/game";
@@ -34,7 +35,7 @@ async function boot(): Promise<void> {
 
   if (state && sim instanceof MockSim) {
     const res = applyPreset(sim, state);
-    game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce });
+    game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce, mind: res.mind });
   }
 
   game.run();

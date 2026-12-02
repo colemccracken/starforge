@@ -42,7 +42,9 @@ export type GlyphName =
   | "sensor"
   | "site"
   | "relay_cut"
-  | "inbound";
+  | "inbound"
+  | "agent"
+  | "research";
 
 const P: Record<GlyphName, JSX.Element> = {
   // compute
@@ -122,6 +124,14 @@ const P: Record<GlyphName, JSX.Element> = {
   ),
   military_works: <path d="M3.5 9.6 8 5.4l4.5 4.2M3.5 13.4 8 9.2l4.5 4.2M8 1.8v2" />,
   ground_defense_site: <path d="M8 1.9 13 3.9v4.2c0 3-2.4 5.1-5 6-2.6-.9-5-3-5-6V3.9z" />,
+  /** A spire on its foundation ring, with a halo: the ascension complex. */
+  ascension_complex: (
+    <g>
+      <ellipse cx="8" cy="12.6" rx="5.8" ry="1.5" />
+      <path d="M8 12.6 6.7 6.2 8 1.8l1.3 4.4z" />
+      <ellipse cx="8" cy="6.4" rx="3.6" ry="1" stroke-opacity="0.6" />
+    </g>
+  ),
   // bodies
   habitable_planet: (
     <g>
@@ -301,6 +311,16 @@ const P: Record<GlyphName, JSX.Element> = {
       <path d="M11.4 4.6a4.8 4.8 0 0 1 0 6.8" stroke-opacity="0.6" />
     </g>
   ),
+  // the mind
+  /** An agent: a held core inside its reservation ring. */
+  agent: (
+    <g>
+      <circle cx="8" cy="8" r="5.8" stroke-dasharray="7.2 2" />
+      <circle cx="8" cy="8" r="1.7" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  /** Research: levels climbed. */
+  research: <path d="M2.6 13.2h3v-3.1h3V7h3V3.8h1.8" />,
 };
 
 export interface GlyphProps {

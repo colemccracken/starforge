@@ -1,14 +1,17 @@
 import type { Frame } from "../sim/contract";
 import type { Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, fmtPercent } from "../lib/format";
+import { isMatch } from "../lib/mode";
 import { TIER_LINE, tierName } from "../lib/text";
-import { largestPreviewRail, type ActionPreview } from "../lib/previewMath";
+import { costBlocked, findMindAction, largestPreviewRail, payment, type ActionPreview } from "../lib/previewMath";
 import { currentPreview } from "./preview";
 import { CouplingGauge } from "./CouplingGauge";
 import { Glyph } from "./Glyph";
-import { Label, Ring, Term } from "./bits";
+import { HoldConfirm, PreviewButton } from "./PreviewButton";
+import { Sigil } from "./Sigil";
+import { Cost, Label, Ring, Term } from "./bits";
 
-const MAX_TIER = 4;
+const OPENING_TIERS = 4;
 
 export function ModelPanel({ game }: { game: Game }) {
   const f = game.frame.value;
@@ -21,26 +24,46 @@ export function ModelPanel({ game }: { game: Game }) {
       : null;
   const preview = currentPreview(f);
   const target = training?.target_name ?? opt?.target_name ?? null;
+  const match = isMatch(f.match.mode);
+  const top = match ? f.match.winning_tier : OPENING_TIERS;
+  const t = game.clock.value;
+  const runProgress = training
+    ? Math.min(1, (training.progress_ticks + (training.stalled ? 0 : Math.max(0, Math.min(1, t - f.tick)))) / Math.max(1, training.required_ticks))
+    : null;
 
   return (
-    <section class="panel model" aria-labelledby="model-title">
+    <section class={`panel model${match ? " model--match" : ""}`} aria-labelledby="model-title">
       <header class="panel__head">
         <Label>
-          Sovereign model · <Term k="tier">tier</Term> {f.model.tier} of {MAX_TIER}
+          Sovereign model · <Term k="tier">tier</Term> {f.model.tier} of {top}
         </Label>
         <div class="model__title">
+          {match ? (
+            <Sigil
+              tier={f.model.tier}
+              size={30}
+              next={training ? { tier: training.target_tier, progress: runProgress } : null}
+              class="model__sigil"
+              title={`${f.model.tier_name} sigil`}
+            />
+          ) : null}
           <h2 id="model-title" class="model__tier">{f.model.tier_name}</h2>
-          <TierRings tier={f.model.tier} training={!!training} />
+          {match ? null : <TierRings tier={f.model.tier} training={!!training} />}
         </div>
+        {match && f.model.benefits.length ? (
+          <p class="model__grants" data-tip={f.model.benefits.join(" ")} data-tip-title={`${f.model.tier_name} grants`}>
+            {f.model.benefits.join(" ")}
+          </p>
+        ) : null}
       </header>
-      {f.match.mode === "skirmish" ? <RacePath game={game} f={f} /> : null}
+      {match ? <RacePath game={game} f={f} /> : null}
       <CouplingGauge
-        compute={compute}
+        frame={f}
         largestRail={largestPreviewRail(f)}
         preview={preview}
         need={need}
         needLabel={need !== null && target ? `${target} ${fmtInt(need)}` : null}
-        stalled={!!training?.stalled}
+        onOpen={(tab) => game.openMind(tab, true)}
       />
       <TrainingSection game={game} frame={f} preview={preview} />
     </section>
@@ -49,7 +72,7 @@ export function ModelPanel({ game }: { game: Game }) {
 
 function TierRings({ tier, training }: { tier: number; training: boolean }) {
   const items = [];
-  for (let i = 1; i <= MAX_TIER; i++) {
+  for (let i = 1; i <= OPENING_TIERS; i++) {
     const cls = i <= tier ? "on" : i === tier + 1 && training ? "next" : "";
     items.push(<i key={i} class={cls} />);
   }
@@ -62,6 +85,7 @@ function TierRings({ tier, training }: { tier: number; training: boolean }) {
 
 function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; preview: ActionPreview | null }) {
   const { training, training_option: opt, compute } = frame;
+  const match = isMatch(frame.match.mode);
   if (training) return <TrainingRun game={game} frame={frame} />;
   if (!opt) {
     return (
@@ -70,31 +94,70 @@ function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; p
         <p class="muted small">
           {frame.match.outcome
             ? "The match is decided."
-            : frame.model.tier >= MAX_TIER
+            : frame.model.tier >= (match ? frame.match.winning_tier : OPENING_TIERS)
               ? "The model is at its final tier."
               : "No further training run is offered yet."}
         </p>
       </div>
     );
   }
+  const ascension = opt.kind === "ascension";
   const freeOk = opt.available_throughput >= opt.required_throughput;
   const worldsOk = opt.owned_worlds >= opt.required_worlds;
+  const action = findMindAction(frame, "train", "next");
+  const paid = payment(frame.stockpiles, frame.income, opt.cost);
+  const costOk = paid.wait === 0;
+  const site = opt.site !== null ? frame.bodies.find((b) => b.id === opt.site) ?? null : null;
+  const adds = frame.model.next_benefits;
+  const label = ascension ? (
+    <>
+      Begin <Term k="ascension">ascension</Term>
+    </>
+  ) : (
+    <>
+      Next <Term k="training">training run</Term>
+    </>
+  );
   return (
-    <div class={`training${opt.enabled ? " training--ready" : ""}`} id="training-card">
+    <div class={`training${opt.enabled ? " training--ready" : ""}${ascension ? " training--ascension" : ""}`} id="training-card">
       <div class="training__head">
-        <Label>
-          Next <Term k="training">training run</Term>
-        </Label>
+        <Label>{label}</Label>
         <span class="training__dur">
           <Glyph name="clock" size={12} /> {fmtDuration(opt.required_ticks)}
         </span>
       </div>
       <div class="training__target">
-        <span class="training__name" data-tip={TIER_LINE[opt.target_tier] ?? undefined}>
-          {opt.target_name}
+        <span class="training__line">
+          {match ? <Sigil tier={opt.target_tier} size={20} class="training__sigil" /> : null}
+          <span class="training__name" data-tip={match ? undefined : TIER_LINE[opt.target_tier] ?? undefined}>
+            {opt.target_name}
+          </span>
         </span>
-        {frame.match.mode === "skirmish" ? <RunStakes frame={frame} target={opt.target_tier} /> : null}
+        {match ? <RunStakes frame={frame} target={opt.target_tier} /> : null}
       </div>
+      {match && adds.length ? (
+        <ul class="adds" aria-label={`What ${opt.target_name} adds`}>
+          {adds.map((a, i) => (
+            <li key={i}>{a}</li>
+          ))}
+        </ul>
+      ) : null}
+      {ascension ? (
+        <p class="training__site">
+          <Glyph name="ascension_complex" size={13} />
+          {site ? (
+            <span>
+              Channels through{" "}
+              <button class="linkish" onClick={() => game.focus(site.id, { infra: "ascension_complex" })}>
+                {site.name}
+              </button>
+              . Its site becomes public when it begins.
+            </span>
+          ) : (
+            <span class="muted">No ascension complex is connected yet.</span>
+          )}
+        </p>
+      ) : null}
       <ul class="reqs">
         <li class={freeOk ? "ok" : ""}>
           <Glyph name={freeOk ? "check" : "throughput"} size={13} />
@@ -118,27 +181,46 @@ function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; p
             {" / "}{fmtInt(opt.required_worlds)}
           </span>
         </li>
+        {match ? (
+          <li class={`reqs__cost${costOk ? " ok" : ""}`}>
+            <Glyph name={costOk ? "check" : "common"} size={13} />
+            <span>Setup</span>
+            <span class="reqs__price">
+              <Cost cost={opt.cost} have={frame.stockpiles} />
+              {paid.wait === null ? <span class="action-wait"> · no income to cover</span> : paid.wait > 0 ? <span class="action-wait num"> · in {fmtInt(paid.wait)} s</span> : null}
+            </span>
+          </li>
+        ) : null}
       </ul>
-      <button
-        class="btn btn--commit btn--block"
-        disabled={!opt.enabled}
-        onClick={() => game.command({ type: "start_training" })}
-      >
-        <Glyph name="throughput" size={15} />
-        Begin training · commit {fmtInt(opt.required_throughput)}
-      </button>
+      {action ? (
+        <PreviewButton
+          frame={frame}
+          action={action}
+          class="btn btn--commit btn--block"
+          hold={ascension}
+          onGo={() => game.command({ type: "start_training" })}
+        >
+          <Glyph name="throughput" size={15} />
+          {ascension ? "Begin ascension" : "Begin training"} · reserve {fmtInt(opt.required_throughput)}
+        </PreviewButton>
+      ) : null}
       {!opt.enabled && opt.blockers.length > 0 ? (
-        <ul class="reason reason--list">
+        <ul class="reason reason--list" id={action ? `action-preview-mind-next-train-reason` : undefined}>
           {opt.blockers.map((b, i) => (
-            <li key={i}>{b}</li>
+            <li key={i}>
+              {b}
+              {costBlocked({ enabled: false, reason: b }) && paid.wait ? <span class="action-wait num"> · in {fmtInt(paid.wait)} s</span> : null}
+            </li>
           ))}
         </ul>
       ) : opt.enabled ? (
         <p class="reason reason--ok">
-          Reserves {fmtInt(opt.required_throughput)} throughput until it completes. Keep it there or progress freezes.
+          {ascension
+            ? `Reserves ${fmtInt(opt.required_throughput)} throughput until it completes. It stops while the site is cut or throughput is short, and ends if the site is taken.`
+            : `Reserves ${fmtInt(opt.required_throughput)} throughput until it completes. Keep it there or progress freezes.`}
         </p>
       ) : null}
-      {!opt.enabled && compute.limiter !== "balanced" && opt.owned_worlds >= opt.required_worlds ? (
+      {!opt.enabled && compute.limiter !== "balanced" && opt.owned_worlds >= opt.required_worlds && !freeOk ? (
         <p class="hint">
           Throughput is held by <strong class={`t-${compute.limiter}`}>{compute.limiter}</strong>. Raise it first.
         </p>
@@ -154,20 +236,34 @@ function TrainingRun({ game, frame }: { game: Game; frame: Frame }) {
   const progress = Math.min(run.required_ticks, run.progress_ticks + frac) / Math.max(1, run.required_ticks);
   const remaining = run.required_ticks - run.progress_ticks - frac;
   const need = frame.compute.upkeep + run.required_throughput;
+  const match = isMatch(frame.match.mode);
+  const ascension = run.kind === "ascension";
+  const site = run.site !== null ? frame.bodies.find((b) => b.id === run.site) ?? null : null;
+  const siteCut = site?.relay?.status === "cut";
+  // held: it keeps its reservation but cannot progress (its site or worlds), not a throughput shortfall
+  const held = run.stalled && frame.compute.training >= run.required_throughput;
   const cut = frame.bodies.find((b) => b.intel === "owned" && b.relay?.status === "cut") ?? null;
+  const word = ascension ? (run.stalled ? "Ascension interrupted" : "Ascension") : run.stalled ? "Training stalled" : "Training";
   return (
-    <div class={`training training--run${run.stalled ? " training--stalled" : ""}`} aria-live="polite">
+    <div class={`training training--run${run.stalled ? " training--stalled" : ""}${ascension ? " training--ascension" : ""}`} aria-live="polite">
       <div class="run">
         <Ring value={progress} size={78} stroke={3} tone={run.stalled ? "alert" : "throughput"}>
           <span class="run__pct num">{fmtPercent(progress)}</span>
         </Ring>
         <div class="run__text">
-          <Label>{run.stalled ? "Training stalled" : "Training"}</Label>
+          <Label>{word}</Label>
           <div class="training__name">
-            {run.target_name}
-            {frame.match.mode === "skirmish" ? <RunStakes frame={frame} target={run.target_tier} /> : null}
+            {ascension && site ? `On ${site.name}` : run.target_name}
+            {match ? <RunStakes frame={frame} target={run.target_tier} /> : null}
           </div>
-          {run.stalled ? (
+          {run.stalled && ascension && siteCut && site ? (
+            <p class="reason reason--alert">
+              {site.name}&rsquo;s relay is cut. Progress is frozen until it reconnects
+              {site.relay?.restore_ticks != null ? <> in <span class="num">{fmtEta(site.relay.restore_ticks)}</span></> : null}.
+            </p>
+          ) : run.stalled && held ? (
+            <p class="reason reason--alert">Its reservation holds, but it cannot progress. Progress is frozen.</p>
+          ) : run.stalled ? (
             <p class="reason reason--alert">
               Throughput {fmtInt(frame.compute.throughput)} of {fmtInt(need)} needed. Progress is frozen until it recovers.
             </p>
@@ -179,16 +275,29 @@ function TrainingRun({ game, frame }: { game: Game; frame: Frame }) {
           )}
         </div>
       </div>
-      {run.stalled && cut ? (
+      {run.stalled && !held && cut ? (
         <p class="hint">
           <strong class="t-alert">{cut.name}</strong>&rsquo;s relay is cut, so its compute is out of the pool
           {cut.relay?.restore_ticks != null ? <> for <span class="num">{fmtEta(cut.relay.restore_ticks)}</span></> : null}. Raise
           throughput elsewhere, or wait for it.
         </p>
-      ) : run.stalled ? (
+      ) : run.stalled && !held ? (
         <p class="hint">
           Restore <strong class={`t-${frame.compute.limiter === "capacity" ? "capacity" : "energy"}`}>{frame.compute.limiter === "capacity" ? "capacity" : "energy"}</strong>: repair or build on any connected world.
         </p>
+      ) : null}
+      {match && !frame.match.outcome ? (
+        <div class="run__abandon">
+          <HoldConfirm
+            id="abandon-run"
+            class="btn btn--quiet btn--small btn--danger"
+            note="Progress is lost and its materials are not refunded."
+            onGo={() => game.command({ type: "cancel_training" })}
+          >
+            {ascension ? "Abandon ascension" : "Abandon run"}
+          </HoldConfirm>
+          <span class="run__abandon-note">Progress is lost; materials are not refunded.</span>
+        </div>
       ) : null}
     </div>
   );
@@ -225,19 +334,23 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
   const rivalBase = (r?.model.tier ?? 1) - 1;
   const them = Math.min(span, rivalBase + (known ? rr!.progress_ticks! / Math.max(1, rr!.required_ticks!) : 0));
   const pct = (x: number) => `${(x / span) * 100}%`;
+  // a long path (the full match) marks its stations with tier sigils, naming only the goal
+  const long = goal > 3;
+  const full = f.match.mode === "full";
   const stations = [];
   for (let i = 1; i <= goal; i++) {
-    const cls = `path__station${i === goal ? " path__station--goal" : ""}`;
+    const cls = `path__station${i === goal ? " path__station--goal" : ""}${i <= f.model.tier ? " is-reached" : ""}`;
     stations.push(
-      <span key={i} class={cls} style={{ left: pct(i - 1) }}>
+      <span key={i} class={cls} style={{ left: pct(i - 1) }} title={tierName(i)}>
         <i />
-        <span class="path__name">{tierName(i)}</span>
+        {long ? <Sigil tier={i} size={13} side={i <= f.model.tier ? "you" : "plain"} class="path__sigil" /> : null}
+        {!long || i === goal ? <span class="path__name">{full && i === goal ? "Ascension" : tierName(i)}</span> : null}
       </span>,
     );
   }
   const tip = `To win: ${tierName(goal)}. You: ${f.model.tier_name}${run ? `, training for ${run.target_name}` : ""}. ${r?.name ?? "Rival"}: ${r?.model.tier_name ?? "unknown"}${rr ? `, training for ${rr.target_name}${known ? "" : " (progress unknown)"}` : ""}.`;
   return (
-    <div class="path" data-tip={tip} role="img" aria-label={tip}>
+    <div class={`path${long ? " path--long" : ""}`} data-tip={tip} role="img" aria-label={tip}>
       <div class="path__head">
         <span class="label">Path to win</span>
         <span class="path__legend">

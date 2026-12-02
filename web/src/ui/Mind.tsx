@@ -1,0 +1,300 @@
+/**
+ * The mind: agents and research, in a drawer docked beside the model panel
+ * so the coupling gauge stays in view while choosing. Every line of effect
+ * is the sim's own sentence; every number is the frame's. Hovering or
+ * focusing Deploy, Retire or Start redraws the gauge as it would be after.
+ * Abandoning a project destroys its progress, so it is held, not clicked.
+ */
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { Game, MindTab } from "../game/game";
+import type { Agent, Frame, Research, ResearchTrack, TrackKind } from "../sim/contract";
+import { shedOf } from "../lib/allocation";
+import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
+import { findMindAction } from "../lib/previewMath";
+import { tierName } from "../lib/text";
+import { Glyph } from "./Glyph";
+import { ActionReason, HoldConfirm, PreviewButton } from "./PreviewButton";
+import { Sigil } from "./Sigil";
+import { Bar, Cost, Label, Pips, Term } from "./bits";
+
+const GROUPS: ReadonlyArray<{ name: string; tracks: readonly TrackKind[] }> = [
+  { name: "Compute", tracks: ["power_systems", "datacenter_systems", "reliability_systems"] },
+  { name: "Industry and reach", tracks: ["extraction_and_industry", "propulsion_and_logistics", "sensors_and_intelligence"] },
+  { name: "Conflict", tracks: ["orbital_warfare", "planetary_warfare", "strategic_ordnance"] },
+];
+
+export function MindDrawer({ game }: { game: Game }) {
+  const tab = game.mind.value;
+  const f = game.frame.value;
+  const ref = useRef<HTMLDivElement>(null);
+  const has = !!f && (f.agents.length > 0 || f.research !== null);
+  useEffect(() => {
+    if (tab && has) ref.current?.querySelector<HTMLElement>(`[data-tab="${tab}"]`)?.focus({ preventScroll: true });
+  }, [tab, has]);
+  if (!tab || !f || !has) return null;
+  const deployed = f.agents.filter((a) => a.active);
+  const suspended = deployed.filter((a) => a.suspended).length;
+  const project = f.research?.active ?? null;
+  const select = (t: MindTab) => game.openMind(t);
+  const onTabKey = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const next: MindTab = tab === "agents" ? "research" : "agents";
+    select(next);
+    ref.current?.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
+  };
+  return (
+    <div class="mind" ref={ref} role="dialog" aria-label="The mind: agents and research">
+      <header class="mind__head">
+        <div class="mind__tabs" role="tablist" aria-label="The mind" onKeyDown={onTabKey}>
+          <button
+            type="button"
+            role="tab"
+            data-tab="agents"
+            aria-selected={tab === "agents"}
+            tabIndex={tab === "agents" ? 0 : -1}
+            class={`mind__tab${tab === "agents" ? " is-on" : ""}${suspended ? " is-shed" : ""}`}
+            onClick={() => select("agents")}
+          >
+            <Glyph name="agent" size={13} />
+            Agents
+            <span class="num mind__count">
+              {deployed.length - suspended}
+              {suspended ? <span class="t-alert">+{suspended}</span> : null}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-tab="research"
+            aria-selected={tab === "research"}
+            tabIndex={tab === "research" ? 0 : -1}
+            class={`mind__tab${tab === "research" ? " is-on" : ""}${project?.paused ? " is-shed" : ""}`}
+            onClick={() => select("research")}
+          >
+            <Glyph name="research" size={13} />
+            Research
+            {project ? <span class={`mind__dot${project.paused ? " is-shed" : ""}`} aria-label={project.paused ? "paused" : "in progress"} /> : null}
+          </button>
+        </div>
+        <span class="mind__free" data-tip="Unreserved throughput: what a new agent or project can take.">
+          <Term k="free">Free</Term> <span class="num">{fmtInt(f.compute.free)}</span>
+        </span>
+        <button class="icon-btn mind__close" onClick={() => game.openMind(null)} aria-label="Close the mind (Esc)" data-tip="Close (Esc)">
+          <Glyph name="close" size={13} />
+        </button>
+      </header>
+      <div class="mind__body" role="tabpanel" aria-label={tab === "agents" ? "Agents" : "Research"} key={tab}>
+        {tab === "agents" ? <Agents game={game} f={f} /> : <ResearchTab game={game} f={f} research={f.research} />}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ agents
+
+function Agents({ game, f }: { game: Game; f: Frame }) {
+  const acts = game.log.value.filter((e) => e.kind === "agent_acted");
+  const last = acts.at(-1) ?? null;
+  return (
+    <>
+      <p class="mind__intro">
+        Each <Term k="agents">agent</Term> reserves its throughput while it runs. When throughput falls short the newest is
+        suspended first.
+      </p>
+      {last ? (
+        <p class="mind__voice" key={last.index}>
+          <span class="label">Latest act</span> {last.text}
+          <span class="num mind__ago"> · {fmtEta(f.tick - last.tick)} ago</span>
+        </p>
+      ) : null}
+      <ul class="agents">
+        {f.agents.map((a) => (
+          <AgentRow key={a.kind} game={game} f={f} a={a} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function AgentRow({ game, f, a }: { game: Game; f: Frame; a: Agent }) {
+  const state = a.active ? (a.suspended ? "suspended" : "running") : a.deploy.enabled ? "ready" : "idle";
+  const locked = !a.active && a.effect === "Unlocks at Analytical.";
+  const action = findMindAction(f, a.active ? "retire" : "deploy", a.kind);
+  const nextTier = f.model.tier + 1;
+  return (
+    <li class={`agent agent--${state}${locked ? " agent--locked" : ""}`}>
+      <span class="agent__mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="-11 -11 22 22">
+          <circle class="agent__ring" r="9" />
+          <circle class="agent__core" r="3.2" />
+        </svg>
+      </span>
+      <div class="agent__main">
+        <div class="agent__top">
+          <span class="agent__name">{a.name}</span>
+          {a.active ? <span class={`agent__state${a.suspended ? " t-alert" : ""}`}>{a.suspended ? "suspended" : "running"}</span> : null}
+          <span class="agent__tp num" data-tip="Throughput it reserves while it runs">
+            {fmtInt(a.throughput)}
+          </span>
+        </div>
+        <p class="agent__effect">{a.effect}</p>
+        {a.next_effect ? (
+          <p class="agent__next">
+            <Sigil tier={nextTier} size={12} />
+            <span>
+              At {tierName(nextTier)}: {a.next_effect}
+            </span>
+          </p>
+        ) : null}
+        {a.suspended ? <p class="reason reason--alert">Suspended until more compute is available.</p> : null}
+        {action && !a.active ? <ActionReason frame={f} action={action} /> : null}
+      </div>
+      <div class="agent__act">
+        {action ? (
+          <PreviewButton
+            frame={f}
+            action={action}
+            class={a.active ? "btn btn--quiet btn--small" : "btn btn--small btn--mind"}
+            onGo={() => game.command(a.active ? { type: "retire_agent", agent: a.kind } : { type: "deploy_agent", agent: a.kind })}
+          >
+            {a.active ? "Retire" : "Deploy"}
+          </PreviewButton>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------- research
+
+function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Research | null }) {
+  const active = research?.active ?? null;
+  const tracks = research?.tracks ?? [];
+  const firstOpen = tracks.find((t) => t.next?.enabled) ?? tracks.find((t) => t.next) ?? tracks[0];
+  const [open, setOpen] = useState<TrackKind | null>(active?.track ?? firstOpen?.kind ?? null);
+  if (!research) return <p class="mind__intro">There is no research in this match.</p>;
+  const byKind = new Map(tracks.map((t) => [t.kind, t]));
+  return (
+    <>
+      {active ? <Project game={game} f={f} research={research} /> : (
+        <p class="mind__intro">
+          One project at a time. It reserves its throughput while it runs, after training and agents, so it is the first
+          thing paused when throughput falls short.
+        </p>
+      )}
+      {GROUPS.map((g) => {
+        const list = g.tracks.map((k) => byKind.get(k)).filter((t): t is ResearchTrack => !!t);
+        if (!list.length) return null;
+        return (
+          <section class="tracks" key={g.name} aria-label={g.name}>
+            <h3 class="tracks__head label">{g.name}</h3>
+            <ul>
+              {list.map((t) => (
+                <TrackRow key={t.kind} game={game} f={f} t={t} open={open === t.kind} active={active?.track === t.kind} onToggle={() => setOpen(open === t.kind ? null : t.kind)} />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+function Project({ game, f, research }: { game: Game; f: Frame; research: Research }) {
+  const p = research.active!;
+  const track = research.tracks.find((t) => t.kind === p.track);
+  const t = game.clock.value;
+  const frac = p.paused ? 0 : Math.max(0, Math.min(1, t - f.tick));
+  const progress = Math.min(1, (p.progress_ticks + frac) / Math.max(1, p.required_ticks));
+  const shed = shedOf(f);
+  const ahead = shed.trainingStalled && shed.training > 0 ? "training" : shed.agents.length ? "suspended agents" : null;
+  let why: string;
+  if (f.compute.free < p.throughput) why = `It needs ${fmtInt(p.throughput)}; ${fmtInt(f.compute.free)} is free.`;
+  else if (ahead) why = `It waits behind ${ahead}, which come back first.`;
+  else why = "Paused until its site and compute are available.";
+  return (
+    <div class={`project${p.paused ? " project--paused" : ""}`} aria-live="polite">
+      <div class="project__head">
+        <Label>{p.paused ? "Research paused" : "Researching"}</Label>
+        <span class="project__pct num">{Math.floor(progress * 100)}%</span>
+      </div>
+      <div class="project__name">
+        {track?.name ?? p.track} <span class="project__level">level {p.target_level}</span>
+      </div>
+      <Bar value={progress} tone={p.paused ? "alert" : "throughput"} />
+      {p.paused ? (
+        <p class="reason reason--alert">{why}</p>
+      ) : (
+        <p class="project__meta">
+          <span class="num">{fmtEta((p.required_ticks - p.progress_ticks - frac))}</span> productive time left · reserving{" "}
+          <span class="num t-throughput">{fmtInt(p.throughput)}</span>
+        </p>
+      )}
+      {track?.next ? <p class="project__effect">{track.next.effect}</p> : null}
+      <div class="project__abandon">
+        <HoldConfirm
+          id="abandon-research"
+          class="btn btn--quiet btn--small btn--danger"
+          note="Progress is lost and its materials are not refunded."
+          onGo={() => game.command({ type: "cancel_research" })}
+        >
+          Abandon
+        </HoldConfirm>
+        <span class="run__abandon-note">Progress is lost; materials are not refunded.</span>
+      </div>
+    </div>
+  );
+}
+
+function TrackRow({ game, f, t, open, active, onToggle }: { game: Game; f: Frame; t: ResearchTrack; open: boolean; active: boolean; onToggle: () => void }) {
+  const action = findMindAction(f, "research", t.kind);
+  const done = !t.next;
+  const status = active ? "researching" : done ? "complete" : t.next?.enabled ? `+${fmtInt(t.next.throughput)}` : "";
+  const id = `track-${t.kind}`;
+  return (
+    <li class={`track${open ? " is-open" : ""}${active ? " is-active" : ""}${done ? " is-done" : ""}`}>
+      <button type="button" class="track__row" aria-expanded={open} aria-controls={id} onClick={onToggle}>
+        <span class="track__name">{t.name}</span>
+        <Pips value={t.level} max={t.max_level} class="track__pips" />
+        <span class={`track__status num${t.next?.enabled && !active ? " is-ready" : ""}`}>{status}</span>
+        <Glyph name="arrow" size={11} class="track__chev" />
+      </button>
+      {open ? (
+        <div class="track__detail" id={id}>
+          {t.effect ? (
+            <p class="track__now">
+              <span class="label">Now</span> {t.effect}
+            </p>
+          ) : null}
+          {t.next ? (
+            <>
+              <p class="track__next">
+                <span class="label">Level {t.level + 1}</span> {t.next.effect}
+              </p>
+              <p class="track__meta">
+                <span>
+                  <Glyph name="clock" size={11} /> <span class="num">{fmtDuration(t.next.ticks)}</span>
+                </span>
+                <span data-tip="Throughput it reserves while it runs">
+                  <Glyph name="throughput" size={11} /> <span class="num">{fmtInt(t.next.throughput)}</span>
+                </span>
+                <Cost cost={t.next.cost} have={f.stockpiles} />
+              </p>
+              {action && !active ? (
+                <div class="track__go">
+                  <PreviewButton frame={f} action={action} class="btn btn--small btn--mind" onGo={() => game.command({ type: "start_research", track: t.kind })}>
+                    Start level {t.level + 1}
+                  </PreviewButton>
+                  <ActionReason frame={f} action={action} />
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <p class="track__meta muted">Every level is in effect.</p>
+          )}
+        </div>
+      ) : null}
+    </li>
+  );
+}

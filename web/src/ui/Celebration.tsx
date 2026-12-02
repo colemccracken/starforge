@@ -10,6 +10,7 @@ import { countWord, fmtClock, fmtInt } from "../lib/format";
 import { TIER_LINE } from "../lib/text";
 import { resultCopy } from "../lib/outcome";
 import { Glyph } from "./Glyph";
+import { Sigil } from "./Sigil";
 
 export function Celebration({ game }: { game: Game }) {
   const c = game.celebration.value;
@@ -33,8 +34,16 @@ function TierBeat({ c, onDone }: { c: C; onDone: () => void }) {
   }, []);
   const R = 150;
   const circ = 2 * Math.PI * R;
+  // the last beat of a full match: the ascension completed
+  const ascended = !!c.outcome && c.outcome.winner === "you" && c.outcome.path === "model" && c.tier >= 5;
   return (
-    <div class="beat" role="dialog" aria-modal="true" aria-label={`Model advanced to ${c.tierName}`} onClick={onDone}>
+    <div
+      class={`beat${ascended ? " beat--ascended" : ""}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={ascended ? `The ascension is complete: ${c.tierName}` : `Model advanced to ${c.tierName}`}
+      onClick={onDone}
+    >
       <div class="beat__veil" />
       <div class="beat__stage">
         <svg class="beat__rings" viewBox="-200 -200 400 400" aria-hidden="true">
@@ -44,11 +53,31 @@ function TierBeat({ c, onDone }: { c: C; onDone: () => void }) {
           <circle class="beat__ripple beat__ripple--1" r={R} />
           <circle class="beat__ripple beat__ripple--2" r={R} />
           <circle class="beat__ripple beat__ripple--3" r={R} />
+          {ascended ? (
+            <>
+              <circle class="beat__ripple beat__ripple--4" r={R} />
+              <circle class="beat__ripple beat__ripple--5" r={R} />
+              <circle class="beat__halo" r={R + 26} />
+            </>
+          ) : null}
         </svg>
         <div class="beat__text">
-          <div class="beat__kicker">Model tier {c.tier}</div>
-          <div class="beat__name">{c.tierName}</div>
-          <div class="beat__line">{TIER_LINE[c.tier] ?? ""}</div>
+          <Sigil tier={c.tier} size={ascended ? 72 : 56} draw class="beat__sigil" />
+          <div class="beat__kicker">{ascended ? "The ascension is complete" : `Model tier ${c.tier}`}</div>
+          <div class={`beat__name${c.tierName.length > 12 ? " beat__name--long" : ""}`}>{c.tierName}</div>
+          {ascended ? (
+            <div class="beat__line">Nothing in the system thinks further.</div>
+          ) : c.added.length ? (
+            <ul class="beat__adds" aria-label="Now possible">
+              {c.added.map((line, i) => (
+                <li key={i} style={{ "--i": i }}>
+                  {line}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div class="beat__line">{TIER_LINE[c.tier] ?? ""}</div>
+          )}
         </div>
       </div>
       <div class="beat__skip">click to continue</div>
@@ -119,12 +148,22 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
   const copy = resultCopy(c.outcome, f);
   const mine = f.bodies.filter((b) => b.intel === "owned").length;
   const rival = f.rival;
-  const tone = copy.won ? (c.outcome.path === "conquest" ? "conquest" : "model") : "lost";
+  const tone = copy.won ? (c.outcome.path === "conquest" ? "conquest" : f.match.mode === "full" ? "ascension" : "model") : "lost";
+  const again = f.match.mode === "full" ? "New full match" : "New skirmish";
   return (
     <div class={`endcard-wrap endcard-wrap--${tone}`} role="dialog" aria-modal="true" aria-labelledby="end-title">
       <div class={`endcard endcard--result endcard--${tone}`}>
         <div class="endcard__mark" aria-hidden="true">
-          <Glyph name={copy.won ? "mark" : "rival"} size={22} />
+          {c.outcome.path === "model" ? (
+            <Sigil
+              tier={copy.won ? f.model.tier : rival?.model.tier ?? f.match.winning_tier}
+              side={copy.won ? "you" : "rival"}
+              size={copy.won ? 40 : 30}
+              draw={copy.won}
+            />
+          ) : (
+            <Glyph name={copy.won ? "mark" : "rival"} size={22} />
+          )}
         </div>
         <div class="label endcard__kicker">{copy.kicker}</div>
         <h2 id="end-title" class="endcard__title">
@@ -151,8 +190,16 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
           <div>
             <dt>Tiers</dt>
             <dd class="endcard__tiers">
-              <span class="t-empire">{f.model.tier_name}</span>
-              {rival ? <span class="t-rival">{rival.model.tier_name}</span> : null}
+              <span class="t-empire endcard__tier">
+                <Sigil tier={f.model.tier} size={14} />
+                {f.model.tier_name}
+              </span>
+              {rival ? (
+                <span class="t-rival endcard__tier">
+                  <Sigil tier={rival.model.tier} side="rival" size={14} />
+                  {rival.model.tier_name}
+                </span>
+              ) : null}
             </dd>
           </div>
           <div>
@@ -161,8 +208,8 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
           </div>
         </dl>
         <div class="endcard__actions">
-          <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), "skirmish")} autoFocus>
-            New skirmish
+          <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), f.match.mode)} autoFocus>
+            {again}
           </button>
           <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
             Look at the system

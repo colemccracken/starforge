@@ -14,6 +14,7 @@ export interface Palette {
   energy: string;
   capacity: string;
   throughput: string;
+  ascend: string;
   success: string;
   alert: string;
   empire: string;
@@ -51,6 +52,7 @@ const FALLBACK: Palette = {
   energy: "#edb25a",
   capacity: "#62a8e8",
   throughput: "#b9a4ff",
+  ascend: "#d9ccff",
   success: "#7acb9b",
   alert: "#ef675c",
   empire: "#e8d7a8",
@@ -88,6 +90,7 @@ const VARS: Record<keyof Palette, string> = {
   energy: "--energy",
   capacity: "--capacity",
   throughput: "--throughput",
+  ascend: "--ascend",
   success: "--success",
   alert: "--alert",
   empire: "--empire",

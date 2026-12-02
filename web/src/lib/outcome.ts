@@ -23,6 +23,21 @@ export function resultCopy(outcome: Outcome, f: Pick<Frame, "model" | "rival" | 
   const myHome = f.bodies.find((b) => b.is_home)?.name ?? "Your homeworld";
   const theirHome = f.bodies.find((b) => b.id === f.rival?.home)?.name ?? "The rival homeworld";
   const theirTier = f.rival?.model.tier_name;
+  if (outcome.path === "model" && f.match.mode === "full") {
+    return won
+      ? {
+          won,
+          kicker: "Match won · the ascension",
+          title: `${winning}.`,
+          line: theirTier ? `Your ascension completed while ${rival} stood at ${theirTier}.` : "Your ascension completed first.",
+        }
+      : {
+          won,
+          kicker: "Match lost · the ascension",
+          title: `${rival} has ascended.`,
+          line: `Its sequence ran to the end. Yours stands at ${f.model.tier_name}.`,
+        };
+  }
   if (outcome.path === "model") {
     return won
       ? {

@@ -7,7 +7,7 @@ import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
 import { freeRect, rectOf, sameRect } from "./layout";
 
-const MODES: readonly MatchMode[] = ["opening", "skirmish"];
+const MODES: readonly MatchMode[] = ["opening", "skirmish", "full"];
 const SEED_KEY = "starforge.seed.";
 
 function storedSeed(mode: MatchMode): number | null {
@@ -34,6 +34,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
   const [seeds, setSeeds] = useState<Record<MatchMode, number>>(() => ({
     opening: mode === "opening" ? initialSeed : storedSeed("opening") ?? initialSeed,
     skirmish: mode === "skirmish" ? initialSeed : storedSeed("skirmish") ?? randomSeed(),
+    full: mode === "full" ? initialSeed : storedSeed("full") ?? randomSeed(),
   }));
   const seed = seeds[mode];
   const [draft, setDraft] = useState(fmtSeed(seed));
@@ -75,10 +76,9 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
   };
 
   const shown = f && f.match.mode === mode ? f : null;
-  const worlds = countWord(shown?.bodies.length ?? (mode === "skirmish" ? 19 : 14));
+  const worlds = countWord(shown?.bodies.length ?? (mode === "opening" ? 14 : 19));
   const rivalName = shown?.rival?.name ?? "the rival";
   const goal = tierName(shown?.match.winning_tier ?? 3);
-  const skirmishReady = modes.includes("skirmish");
 
   return (
     <div class="start">
@@ -89,7 +89,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
         </div>
         <h1 class="start__title">Starforge</h1>
 
-        <ModePicker game={game} mode={mode} skirmishReady={skirmishReady} />
+        <ModePicker game={game} mode={mode} ready={modes} />
 
         {mode === "opening" ? (
           <>
@@ -100,6 +100,17 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
               Your sovereign model runs on <span class="t-throughput">throughput</span>: the lesser of your{" "}
               <span class="t-energy">energy</span> and your <span class="t-capacity">datacenter capacity</span>. Survey,
               claim, balance the two, and train the model to its next tier.
+            </p>
+          </>
+        ) : mode === "full" ? (
+          <>
+            <p class="start__premise">
+              One star, {worlds} worlds, and two minds racing past strategy toward something neither can take back.
+            </p>
+            <p class="start__sub">
+              Train through every tier, deploy <span class="t-throughput">agents</span>, research, and at Transcendent
+              build an <span class="t-throughput">ascension complex</span>. The first mind to complete its ascension wins;
+              so does whoever takes the other&rsquo;s homeworld. <span class="t-rival">{rivalName}</span> wants it too.
             </p>
           </>
         ) : (
@@ -117,7 +128,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
 
         <div class="start__actions">
           <button class="btn btn--primary btn--large" onClick={start} autoFocus>
-            {mode === "skirmish" ? "New skirmish" : "New game"}
+            {mode === "skirmish" ? "New skirmish" : mode === "full" ? "New full match" : "New game"}
           </button>
           <div class="seed">
             <label class="label" for="seed-input">
@@ -150,7 +161,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
               <span class="num">
                 {save.worlds} {save.worlds === 1 ? "world" : "worlds"} · {fmtClock(save.tick)}
               </span>
-              {save.mode === "skirmish" && save.rivalTierName ? (
+              {save.mode !== "opening" && save.rivalTierName ? (
                 <span class="continue__rival num">
                   rival {save.rivalTierName.toLowerCase()} · {save.rivalWorlds ?? 0}
                 </span>
@@ -187,16 +198,20 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
 
 const MODE_COPY: Record<MatchMode, { name: string; line: string }> = {
   opening: { name: "Opening", line: "Alone with the star. Learn the instrument." },
-  skirmish: { name: "Skirmish", line: "One rival. First to the top tier, or to its home." },
+  skirmish: { name: "Skirmish", line: "One rival. First to Strategic, or to its home." },
+  full: { name: "Full match", line: "The whole climb: agents, research, and the ascension." },
 };
 
-/** Two choices, a radio group: arrows move between them, the choice previews at once. */
-function ModePicker({ game, mode, skirmishReady }: { game: Game; mode: MatchMode; skirmishReady: boolean }) {
+/** A radio group: arrows move between the modes this build can play; the choice previews at once. */
+function ModePicker({ game, mode, ready }: { game: Game; mode: MatchMode; ready: readonly MatchMode[] }) {
   const onKey = (e: KeyboardEvent) => {
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : 0;
+    if (!step) return;
     e.preventDefault();
-    const next = mode === "opening" ? "skirmish" : "opening";
-    if (next === "skirmish" && !skirmishReady) return;
+    const open = MODES.filter((m) => ready.includes(m));
+    const at = open.indexOf(mode);
+    const next = open[(at + step + open.length) % open.length];
+    if (!next || next === mode) return;
     game.chooseMode(next);
     const el = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-mode="${next}"]`);
     el?.focus();
@@ -205,7 +220,7 @@ function ModePicker({ game, mode, skirmishReady }: { game: Game; mode: MatchMode
     <div class="modes" role="radiogroup" aria-label="Match" onKeyDown={onKey}>
       {MODES.map((m) => {
         const on = m === mode;
-        const off = m === "skirmish" && !skirmishReady;
+        const off = !ready.includes(m);
         return (
           <button
             key={m}
@@ -216,7 +231,7 @@ function ModePicker({ game, mode, skirmishReady }: { game: Game; mode: MatchMode
             tabIndex={on ? 0 : -1}
             class={`mode mode--${m}${on ? " is-on" : ""}${off ? " is-off" : ""}`}
             onClick={() => !off && game.chooseMode(m)}
-            data-tip={off ? "This simulation build cannot play a skirmish yet." : undefined}
+            data-tip={off ? `This simulation build cannot play ${m === "full" ? "a full match" : "a skirmish"} yet.` : undefined}
           >
             <span class="mode__name label">{MODE_COPY[m].name}</span>
             <span class="mode__line">{off ? "Not in this build yet." : MODE_COPY[m].line}</span>

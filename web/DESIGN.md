@@ -50,9 +50,16 @@ and a line here.
 | Empire | `--empire` | `#e8d7a8` brass ivory | your mark, owned rings, relay links, claim actions |
 | **Rival** | `--rival` (`-hi` for small text) | `#18a0b8` deep teal | everything the rival holds, sends or announces, and nothing else |
 | Hostile | `--hostile` (= `--alert`) with `--hostile-hatch` | `#ef675c` | your raids and assaults: always with the hatched edge and the hold ring |
+| Agent share | `--alloc-agent` | `#9887e6` | a running agent's bead on the band and in the ledger; an agent's name in the log |
+| Research share | `--alloc-research-bg` | iris at 22% | the research segment's dotted ground |
+| Shed | `--shed-fill` / `--shed-edge` | alert at 9% / 72% | a load the sim has shed: dashed ghost past the coupling cursor |
+| **Ascension** | `--ascend` (`-glow`, `-soft`) | `#d9ccff` iris raised toward white | the ascension only: its site mark, beam, plate, tracker and the last beat |
 
 Throughput is the hue that belongs to neither energy nor capacity. It exists
-only where the two meet. Degraded uses amber because it is a warning;
+only where the two meet. Agents and research are shares *of* throughput, so
+they are iris too, told apart by texture (beads, dots), never by a new hue.
+The ascension's light is the same iris lifted toward white: it is what all
+that throughput is finally for. Degraded uses amber because it is a warning;
 offline and stalled use alert. Map pigments (`--pigment-*`, `--star-*`) are
 for the canvas only and stay muted.
 
@@ -117,8 +124,11 @@ The rival is the other side, not an error state.
   Gauge values tween (640ms) when the frame changes.
 - Beats: a survey *develops* a body from its sunward limb with a single
   ping. A claim sweeps the owned ring, draws the relay link and pings once.
-  A tier advance draws a full-screen ring, ripples it three times and names
-  the tier. Each beat plays once and gets out of the way.
+  A tier advance draws a full-screen ring, draws the tier's sigil stroke by
+  stroke, ripples three times, names the tier and lists what it made
+  possible in the sim's words (`model.next_benefits` of the frame before).
+  An ascension starting is the heaviest beat (see The ascension). Each beat
+  plays once and gets out of the way.
 - `prefers-reduced-motion`: durations collapse, the star stops breathing,
   reticles stop turning, beats become fades.
 
@@ -131,7 +141,23 @@ Colour comes from `currentColor`. Families: nexus (ring and crosshair),
 mining (pick), energy (bolt), datacenter (rack), relay (mast and arcs),
 shipyard (ring and hull), military (chevrons), defences (shield). The
 materials are a cube, a droplet and a crystal. Each body class has its own
-glyph. No emoji, no icon font.
+glyph. No emoji, no icon font. The ascension complex is a spire on an
+ellipse with a halo; an agent is a dashed ring round a core; research is a
+stair.
+
+### The tier sigil (`src/ui/Sigil.tsx`)
+
+A mind's tier is one mark, used for you (brass) and the rival (teal)
+everywhere a tier is shown: the top bar, the rival strip, the advisor's race,
+the model header, the path to win, the training card, the tier beat, the
+plates and the result card. It is cumulative, so a higher tier contains the
+lower ones: Foundation a ring and a centre; Analytical an inner ring;
+Strategic four cardinal hairlines; Transcendent two counter-arcs with end
+beads; Superintelligence a fine outer ring, diagonal rays and a star core.
+While a run is under way the next tier's strokes are drawn faint and dashed,
+and fill (`stroke-dasharray` over `pathLength=1`) with its progress. When
+the rival's progress is unknown they stay faint and breathe; nothing is
+guessed.
 
 ## Map
 
@@ -183,6 +209,13 @@ glyph. No emoji, no icon font.
 - **The rival's training run** starts with three teal rings running out from
   its homeworld. Before the homeworld is known, the system's outer ring
   flushes teal instead. It plays once.
+- **An ascension** (either side) starts with five rings in `--ascend` running
+  out from its site, further and slower than a run's. While it channels,
+  the site wears a fine iris ring with four turning rays and, when progress
+  is known, a progress arc; a slow pulse breathes outward. Interrupted, the
+  rays stop and the ring goes dashed. The site's sub-line reads `ASCENDING`
+  or `RIVAL ASCENSION`, with `INTERRUPTED` when it is. A built complex on
+  your world gets a small iris spire on the rim.
 - **No reach ring.** Expedition range is not a radius: travel time depends
   on both bodies' orbits at launch, and every target already shows its own
   time and window. A ring would claim a precision the frame does not give.
@@ -204,17 +237,47 @@ sites are one-off landmarks: a dormant array's lattice, a deep vein's rose
 seam, a tidal furnace's hot band. The globe is never labelled; a small
 caption below gives class and what we know.
 
+The ascension complex is the last landmark, drawn on the overlay rather than
+by the shader: a spire standing out of the ground beside the datacenter it
+needs, its tip lit in `--ascend`, on a foreshortened ring that fills with
+the sequence's progress. While a sequence channels, a beam rises from it
+with rings climbing; interrupted, the beam goes dark and dashed. The
+rival's site shows the beam alone, because its industry is not ours to see.
+Worlds without ground (giants, clusters) show the map mark only.
+
 ## The coupling gauge
 
 This is the signature widget (`src/ui/CouplingGauge.tsx`). A 240° dial with:
 energy on the outer rail, capacity on the inner rail, and between them the
 throughput band. The band reaches only as far as the shorter rail. It is
-split into upkeep (deep iris), training (iris, or alert when stalled) and
-free (hatched iris). A radial cursor marks where coupling stops. Past it, the
-longer rail runs on as heavy dots ("idle") and the limiter's rail as fine
-dots ("shortfall"), so you can see the gap. A notch marks what the next
-training run needs. Corner readouts name the limiter. Keep this widget
-visible whenever compute is relevant, and never restyle its colours.
+split, in the sim's service order, into upkeep (deep iris), training (iris,
+or alert when stalled), agents (one bead per running agent, cut by a hairline
+of ink), research (iris dots on a faint ground) and free (hatched iris). A
+radial cursor marks where coupling stops. Past it, the longer rail runs on as
+heavy dots ("idle") and the limiter's rail as fine dots ("shortfall"), so you
+can see the gap. A notch marks what the next training run needs. Corner
+readouts name the limiter. Keep this widget visible whenever compute is
+relevant, and never restyle its colours.
+
+### The three-way choice: the ledger
+
+Under the dial in a match, a ledger of five cells in the band's order:
+Upkeep, Training (Ascend during the ascension), Agents, Research, Free. Each
+cell has a 4px strip in its segment's texture, a sentence-case label, the
+reserved number, and a note (running, stalled, interrupted; beads for agents;
+a progress hairline or paused/idle for research). Agents and Research are
+buttons that open the mind drawer on their tab. It is how training, agents
+and research compete without a pie chart: one band, one order, one ledger.
+
+**Shed load is state, not an event.** When the sim sheds, the shed load
+keeps its place on the dial as a dashed alert ghost running on from the
+funded end past the coupling cursor, so you see how far throughput would
+have to reach. Its ledger cell turns alert with a dashed strip, and the line
+under the dial names what is shed and why, from frame numbers only:
+"Research paused. 6 more throughput runs it; capacity is the limiter." or
+"Ascension interrupted: Rime's relay is cut." Shedding order is the
+contract's (research, then agents newest first, then training); the UI never
+decides it.
 
 ### Previews
 
@@ -226,26 +289,73 @@ an unchanged band. Keep the live dial on the same scale, reserve room for
 the one-line verdict, and show material shortfalls beside their balances in
 the top bar. Disabled actions keep the sim's reason and still preview.
 
-## The match (skirmish)
+Mind actions (deploy, retire, start research, begin training) preview the
+new split: the incoming share is drawn in `--alloc-incoming` at the end of
+its segment, a retiring agent's bead is outlined, and the ledger shows each
+changed cell's value after with a signed delta. The verdict is one line from
+frame numbers: "Free 665 → 583." and, when a single cut relay would no
+longer fit, "A cut relay on Rime would pause research first." An agent is
+named there only when it is the one being deployed, because the frame does
+not carry deployment order. Pins: `?preview=deploy:scout_director`,
+`research:power_systems`, `train:next`.
+
+## The mind (`src/ui/Mind.tsx`)
+
+The mind is a drawer, not a page. It docks inside the map column against the
+model column, below the advisor, so the gauge it spends from stays in view
+while you choose. It opens from the ledger's Agents and Research cells, or
+with A and R (the same key closes it; Esc closes it first); arrow keys move
+between its two tabs. Plates and toasts move into the space beside it.
+
+- **Agents**: one row per agent in the frame's order: a dashed ring that
+  fills when running, the name, its state (running / suspended / available),
+  its throughput reservation, its effect in the sim's sentence, and, faint,
+  what it would do at the next tier ("At Strategic: …") beside that tier's
+  sigil. A suspended agent says why. Deploy and Retire preview the split.
+  The latest act any agent took is quoted at the top, in its own words.
+- **Research**: the active project first, as a card with progress, its
+  reservation, its effect and a hold-to-abandon control; paused says why.
+  Then the tracks, grouped (Compute; Industry and reach; Conflict) as an
+  accordion of single lines with level pips. Opening one shows Now and the
+  next level's effect, time, reservation and cost, and Start with the sim's
+  reason when disabled. The tracks never become a wall of rows.
+- **Training** stays in the model column: the next tier's sigil and name,
+  the stakes, what the tier adds (`next_benefits`), its requirements, its
+  material cost with shortfall and wait, and Begin training. A run under way
+  shows progress, why it is stalled, and Abandon.
+- **Deliberate cancels.** Abandoning a run, the ascension or a research
+  project is a hold-to-confirm control (`HoldConfirm`, `--hold-ms`), with
+  "Progress is lost; materials are not refunded." beside it.
+
+## The match (skirmish and full)
 
 One human, one scripted rival, one system. The opening's look holds; a
 skirmish adds a second side and the means to hurt it.
 
-- **Rival strip** (top bar, after your model). A run ring, which is an arc
-  when progress is known and a slowly turning dashed ring when it is hidden,
-  around a teal diamond. Then the rival's name label, its tier in serif, its
-  world count, and a fixed-width run slot: `→ Strategic`, `1:24 left`,
-  `progress unknown`, `stalled` or `not training`. The slot keeps its width,
-  so the bar never jumps. A run that would win the match turns the slot
-  alert.
+A full match (`mode: "full"`) is the same instrument with the whole climb:
+five tiers, agents and research, and the ascension as the last run.
+
+- **Top bar.** Your model is its sigil and tier name (no label). In a match,
+  the wordmark goes below 1520px wide and the Stock, Throughput and
+  limiter labels below 1440px: the limiter lives on the gauge, and so does
+  the allocation. The bar fits 1280 with a cost preview showing.
+- **Rival strip** (top bar, after your model). The rival's sigil, its next
+  tier's strokes filling with its run (faint and breathing when progress is
+  hidden, grey when stalled, iris-white when it ascends). Then the rival's
+  name label, its tier in serif, its world count, and a fixed-width run slot:
+  `→ Strategic` or `→ Ascension`, `1:24 left`, `progress unknown`, `stalled`
+  or `not training`. The slot keeps its width, so the bar never jumps. A run
+  that would win the match turns the slot alert.
 - **Advisor** (where the opening has its guidance thread). On the left, the
-  race: one row of tier pips for you (circles) and one for the rival
-  (diamonds), up to the winning tier. On the right, either what wins ("First
-  to Strategic wins, or take Antares.") or one observation from the frame:
-  an inbound raid or assault, a cut relay, a rival run, a stall, a launch
-  window, a material nobody is bringing in, or the limiter. Urgent facts
-  stay while they are true. Advice is said for 30 ticks, then rests for 240.
-  Nothing more urgent is ever hidden behind advice (`src/lib/advisor.ts`).
+  race: both sides' sigils, side by side. On the right, either what wins
+  ("First to Strategic wins, or take Antares." / "First to complete the
+  ascension wins, or take Antares.") or one observation from the frame: an
+  inbound raid or assault, the rival's ascension, a cut relay, a rival run, a
+  stall, a launch window, a material nobody is bringing in, or the limiter.
+  Urgent facts stay while they are true. Advice is said for 30 ticks, then
+  rests for 240. Nothing more urgent is ever hidden behind advice
+  (`src/lib/advisor.ts`). While a plate is saying something, the line does
+  not say it too: a rival-run plate hides the rival-run observation.
 - **Announcement.** When the rival begins a run, a plate drops in at the top
   of the map: the kicker, the target tier in serif, and whether finishing it
   wins. It does not pause the game. It leaves after 9 s, or when the run
@@ -269,14 +379,50 @@ skirmish adds a second side and the means to hurt it.
 - **Numbers that grow.** Stockpiles in the top bar use `fmtCompact`: exact
   below 10 000, then `48.2k`, `312k`, `1.2M`. They are never rounded up and
   never wider than six characters. Everywhere else numbers stay exact.
-- **Result card.** One card for each of won or lost by the model or by
-  conquest. Its top rule is iris for a win by the model, brass for a win by
-  conquest, and teal for any loss, never red. The card states the time, worlds (yours · theirs), both tiers
-  and peak throughput, then offers New skirmish, Look at the system and
-  Title. Losing is said plainly and briefly ("Sovereign 2 reached Strategic
+- **Result card.** One card for each of won or lost by the model, by the
+  ascension, or by conquest. Its top rule is iris for a win by the model,
+  `--ascend` with a soft glow for a win by the ascension, brass for a win by
+  conquest, and teal for any loss, never red. A model or ascension result
+  wears the winner's sigil. The card states the time, worlds (yours ·
+  theirs), both tiers with their sigils and peak throughput, then offers a
+  new match of the same mode, Look at the system and Title. Losing is said plainly and briefly ("Sovereign 2 reached Strategic
   first. Yours stands at Analytical."). Once the match is decided nothing
   steps, no action is offered, and the top bar's speed controls become a
   way back to the result.
+
+## The ascension
+
+The last run of a full match, and the best thing in the interface. It is
+public, it reveals its site, and it can be stopped, so it must be legible
+from anywhere on screen.
+
+- **Before.** The training card becomes "Begin ascension": what it adds,
+  the site the sim chose ("Channels through Eos. Its site becomes public when
+  it begins.", the name a link to it), requirements, cost, and a hold-to-send
+  Begin button. The complex's row in the world panel always keeps its full
+  row and its purpose line.
+- **It begins** (either side): the heaviest beat. The map dims for a moment
+  around a large plate with a light running along its top edge; the
+  Transcendent sigil draws with the fifth tier's strokes breathing in
+  `--ascend`; "On Eos" in serif; the sim's own sentence ("Raids against its
+  exposed relay launch with strength 52."); and what it means, from frame
+  numbers ("If it completes, Sovereign 2 wins the match. It needs 6 min 05 s
+  of channelling."). Five iris rings run out from the site and, for the
+  rival's, the camera turns to it. The drawer closes so the plate has the
+  stage. It stays 15 s.
+- **While it runs**, a tracker sits at the top of the map for each side
+  ascending: sigil with progress, whose, where, a hairline progress bar
+  (dashed when unknown), time left or "progress unknown", and, when
+  interrupted, the sim's reason ("Reconnect the site to resume."). The
+  advisor says only what can be done about the rival's: "Cut Antares's relay
+  and the ascension freezes; take Antares and it is lost. A raid can launch
+  now: 35 s, strength 52 against garrison 24." Every option it names is one
+  the frame offers (a raid or assault on the site, raids on rival worlds
+  that feed its compute), with the sim's reason when it cannot go. What
+  stops a sequence is the contract's own description of it.
+- **It completes**: your win gets its own beat, the ring and five ripples in
+  `--ascend`, a turning dotted halo, the fifth sigil drawn large, "The
+  ascension is complete", and the result card after.
 
 ## Voice
 
@@ -292,6 +438,12 @@ Terse, concrete, a little dry, like an engineer's log.
   ("optimisation", "defences").
 - Define a term where it first appears (`<Term k="throughput">`). Don't
   repeat the definition in prose.
+- The log reads each side's and each agent's acts as theirs: a teal mark for
+  the rival, and an agent's short name in its share colour before its act
+  ("OVERSEER Ordered repairs to the datacenter at Scoria."), in the sim's
+  words. Repeated sightings of rival expeditions fold into one line
+  ("Rival expeditions sighted ×5 since 3:12"); first contact, anything on
+  your worlds, a located raid target and a newly sighted colony never fold.
 
 ## Do and don't
 
@@ -307,3 +459,6 @@ Terse, concrete, a little dry, like an engineer's log.
 | Use teal only for what the rival holds, sends or announces | Paint the rival red, or use teal as a second accent |
 | Make raids and assaults hold-to-send, under their own label | Put a hostile order one click from a claim |
 | Say "progress unknown" when the frame says null | Guess the rival's progress from its tier or the clock |
+| Use the tier sigil wherever a tier is shown, for either side | Draw tier as pips in one place and a sigil in another |
+| Keep `--ascend` for the ascension | Use the ascension's light for any other emphasis |
+| Show a shed load where it would sit, dashed | Hide a paused project or a suspended agent from the dial |

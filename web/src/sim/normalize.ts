@@ -7,16 +7,25 @@
  *
  * It never changes a value the sim did send, and never infers anything the
  * sim did not say: a missing owner is the player's own intel, nothing more.
+ *
+ * The same goes for the mind (agents, research, the allocation of throughput
+ * and the ascension fields): a build that predates them gets no agents, no
+ * research, zero reservations, ordinary training runs and no stated costs.
  */
 import type {
   Body,
+  Compute,
   ExpeditionOption,
   Frame,
   GameEvent,
   LaunchWindow,
   Match,
+  Model,
   Rival,
+  RivalTraining,
   Transit,
+  TrainingOption,
+  TrainingRun,
   AssaultOption,
 } from "./contract";
 
@@ -55,13 +64,42 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
 export type RawTransit = Omit<Transit, "owner"> & { owner?: Maybe<Transit["owner"]> };
 export type RawEvent = Omit<GameEvent, "actor"> & { actor?: Maybe<GameEvent["actor"]> };
 
-export type RawFrame = Omit<Frame, "bodies" | "transits" | "events" | "match" | "rival" | "opening"> & {
+type Optional<T, K extends keyof T> = Omit<T, K> & { [P in K]?: Maybe<T[P]> };
+
+export type RawModel = Optional<Model, "benefits" | "next_benefits">;
+export type RawCompute = Optional<Compute, "agents" | "research">;
+export type RawTrainingRun = Optional<TrainingRun, "kind" | "site">;
+export type RawTrainingOption = Optional<TrainingOption, "kind" | "site" | "cost">;
+export type RawRivalTraining = Optional<RivalTraining, "kind" | "site">;
+export type RawRival = Omit<Rival, "model" | "training"> & { model: RawModel; training: Maybe<RawRivalTraining> };
+
+export type RawFrame = Omit<
+  Frame,
+  | "bodies"
+  | "transits"
+  | "events"
+  | "match"
+  | "rival"
+  | "opening"
+  | "model"
+  | "compute"
+  | "training"
+  | "training_option"
+  | "agents"
+  | "research"
+> & {
   bodies: RawBody[];
   transits: RawTransit[];
   events: RawEvent[];
   opening?: Maybe<Frame["opening"]>;
   match?: Maybe<Partial<Match>>;
-  rival?: Maybe<Rival>;
+  rival?: Maybe<RawRival>;
+  model: RawModel;
+  compute: RawCompute;
+  training: Maybe<RawTrainingRun>;
+  training_option: Maybe<RawTrainingOption>;
+  agents?: Maybe<Frame["agents"]>;
+  research?: Maybe<Frame["research"]>;
 };
 
 function option(o: Maybe<RawOption>): ExpeditionOption | null {
@@ -100,16 +138,49 @@ function match(m: RawFrame["match"]): Match {
   };
 }
 
+function model(m: RawModel): Model {
+  return { ...m, benefits: m.benefits ?? [], next_benefits: m.next_benefits ?? [] };
+}
+
+function compute(c: RawCompute): Compute {
+  return { ...c, agents: c.agents ?? 0, research: c.research ?? 0 };
+}
+
+function training(t: Maybe<RawTrainingRun>): TrainingRun | null {
+  return t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null } : null;
+}
+
+function trainingOption(o: Maybe<RawTrainingOption>): TrainingOption | null {
+  if (!o) return null;
+  return { ...o, kind: o.kind ?? "training", site: o.site ?? null, cost: o.cost ?? { common: 0, volatiles: 0, rare: 0 } };
+}
+
+function rival(r: Maybe<RawRival>): Rival | null {
+  if (!r) return null;
+  const t = r.training;
+  return {
+    ...r,
+    model: model(r.model),
+    training: t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null } : null,
+  };
+}
+
 /** Fill every field the contract promises; leave every value the sim sent alone. */
 export function normalizeFrame(raw: RawFrame | Frame): Frame {
   const f = raw as RawFrame;
   return {
     ...f,
+    model: model(f.model),
+    compute: compute(f.compute),
+    training: training(f.training),
+    training_option: trainingOption(f.training_option),
     bodies: f.bodies.map(normalizeBody),
     transits: f.transits.map((t) => ({ ...t, owner: t.owner ?? "you" })),
     events: f.events.map((e) => ({ ...e, actor: e.actor ?? null })),
     opening: f.opening ?? null,
     match: match(f.match),
-    rival: f.rival ?? null,
+    rival: rival(f.rival),
+    agents: f.agents ?? [],
+    research: f.research ?? null,
   };
 }

@@ -16,9 +16,12 @@
 import type { Body, Frame, InfraKind, Transit } from "../sim/contract";
 import { MATERIALS, type Material } from "./format";
 import { raiseTarget, sideToRaise } from "./guide";
+import { isMatch } from "./mode";
+import { ascensionOf, counters, type Counter } from "./ascension";
 
 export type Observation =
   | { kind: "inbound"; key: string; transit: Transit; target: Body }
+  | { kind: "rival_ascension"; key: string; site: Body | null; stalled: boolean; counters: Counter[] }
   | { kind: "relay_cut"; key: string; body: Body; restore: number | null; stalled: boolean }
   | { kind: "rival_run"; key: string; target: number; targetName: string; remaining: number | null; wins: boolean; stalled: boolean; home: Body | null }
   | { kind: "stalled"; key: string; side: "energy" | "capacity"; focus: { body: Body; infra: InfraKind } | null }
@@ -31,12 +34,13 @@ export type WindowAction = "survey" | "claim" | "pacify";
 /** Lower is more urgent. */
 const PRIORITY: Record<Observation["kind"], number> = {
   inbound: 0,
-  relay_cut: 1,
-  rival_run: 2,
-  stalled: 3,
-  window: 4,
-  scarce: 5,
-  limiter: 6,
+  rival_ascension: 1,
+  relay_cut: 2,
+  rival_run: 3,
+  stalled: 4,
+  window: 5,
+  scarce: 6,
+  limiter: 7,
 };
 
 /**
@@ -44,7 +48,7 @@ const PRIORITY: Record<Observation["kind"], number> = {
  * A rival run is urgent only when finishing it wins the match: an earlier
  * run is announced, said once, and then left to the rival strip.
  */
-const URGENT: ReadonlySet<Observation["kind"]> = new Set(["inbound", "relay_cut", "stalled"]);
+const URGENT: ReadonlySet<Observation["kind"]> = new Set(["inbound", "rival_ascension", "relay_cut", "stalled"]);
 
 /** Ticks advice is shown before it retires, and ticks it then stays quiet. */
 export const ADVICE_HOLD = 30;
@@ -68,10 +72,10 @@ function reachTicks(b: Body): number | null {
   return o ? o.ticks : null;
 }
 
-/** Every observation true of this frame, most urgent first. */
-export function observations(f: Frame): Observation[] {
+/** Every observation true of this frame, most urgent first. `hide` drops kinds something else is already saying. */
+export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = NONE): Observation[] {
   const out: Observation[] = [];
-  if (f.match.mode !== "skirmish" || f.match.outcome) return out;
+  if (!isMatch(f.match.mode) || f.match.outcome) return out;
 
   for (const t of f.transits) {
     if (t.owner !== "rival" || (t.kind !== "raid" && t.kind !== "assault")) continue;
@@ -87,7 +91,10 @@ export function observations(f: Frame): Observation[] {
   }
 
   const run = f.rival?.training;
-  if (run) {
+  if (run?.kind === "ascension") {
+    const a = ascensionOf(f, "rival");
+    out.push({ kind: "rival_ascension", key: `rival_ascension:${run.site ?? "?"}`, site: a?.site ?? null, stalled: !!run.stalled, counters: counters(f, a) });
+  } else if (run) {
     const remaining = run.progress_ticks !== null && run.required_ticks !== null ? Math.max(0, run.required_ticks - run.progress_ticks) : null;
     out.push({
       kind: "rival_run",
@@ -121,8 +128,10 @@ export function observations(f: Frame): Observation[] {
     out.push({ kind: "limiter", key: `limiter:${side}`, side, have: opt.available_throughput, need: opt.required_throughput, focus: raiseTarget(f, side) });
   }
 
-  return out.sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind]);
+  return out.filter((o) => !hide.has(o.kind)).sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind]);
 }
+
+const NONE: ReadonlySet<Observation["kind"]> = new Set();
 
 /** Launch windows about to open on worlds worth reaching, soonest first. */
 export function windowsSoon(f: Frame): Extract<Observation, { kind: "window" }>[] {
@@ -165,8 +174,8 @@ export class Advisor {
   private resting = new Map<string, number>();
 
   /** The observation to show at tick `tick`, or null for a quiet line. */
-  pick(f: Frame, tick: number = f.tick): Observation | null {
-    const all = observations(f);
+  pick(f: Frame, tick: number = f.tick, hide: ReadonlySet<Observation["kind"]> = NONE): Observation | null {
+    const all = observations(f, hide);
     for (const [key, until] of this.resting) if (tick >= until) this.resting.delete(key);
     const live = all.filter((o) => !this.resting.has(o.key));
     const cur = this.current ? live.find((o) => o.key === this.current!.key) ?? null : null;
@@ -175,7 +184,7 @@ export class Advisor {
       // said long enough: retire it, and let the line fall quiet or move on
       this.resting.set(cur.key, tick + ADVICE_REST);
       this.current = null;
-      return this.pick(f, tick);
+      return this.pick(f, tick, hide);
     }
     const top = live[0] ?? null;
     if (cur && top && PRIORITY[top.kind] >= PRIORITY[cur.kind]) return cur;

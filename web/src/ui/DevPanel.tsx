@@ -18,7 +18,7 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
   const run = (name: string) => {
     if (!mock) return;
     const res = applyPreset(mock, name);
-    game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce });
+    game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce, mind: res.mind });
     const url = new URL(location.href);
     url.searchParams.set("state", name);
     history.replaceState(null, "", url);
@@ -41,11 +41,11 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
           </div>
           {note ? <p class="dev__note">{note}</p> : null}
           {mock
-            ? (["opening", "skirmish"] as const).map((mode) => (
-                <div key={mode}>
-                  <div class="dev__group label">{mode}</div>
+            ? (["opening", "skirmish", "mind", "full"] as const).map((group) => (
+                <div key={group}>
+                  <div class="dev__group label">{group}</div>
                   <div class="dev__grid">
-                    {PRESETS.filter((p) => p.mode === mode).map((p) => (
+                    {PRESETS.filter((p) => p.group === group).map((p) => (
                       <button key={p.name} class="dev__btn" onClick={() => run(p.name)} title={p.note}>
                         {p.label}
                       </button>

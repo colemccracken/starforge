@@ -4,13 +4,16 @@
  * rules; it steps the sim, reads frames and forwards commands.
  */
 import { batch, signal } from "@preact/signals";
-import type { Command, EventTone, Frame, GameEvent, InfraKind, MatchMode, Outcome } from "../sim/contract";
+import type { Command, EventTone, Frame, GameEvent, InfraKind, MatchMode, Outcome, Owner } from "../sim/contract";
 import type { SimClient } from "../sim/client";
 import { normalizeFrame } from "../sim/normalize";
+import { isMatch } from "../lib/mode";
 import { localSaveStore, saveKey, type SaveRecord, type SaveStore } from "./save";
 
 export type Speed = 0 | 1 | 2 | 4;
 export type Phase = "start" | "playing";
+/** The mind drawer's tabs. */
+export type MindTab = "agents" | "research";
 
 export interface Celebration {
   stage: "beat" | "card";
@@ -20,20 +23,29 @@ export interface Celebration {
   opening: boolean;
   /** A skirmish was decided: the result card follows any beat. */
   outcome: Outcome | null;
+  /** What the new tier made possible, in the sim's words (the tier's grants). */
+  added: string[];
 }
 
 /**
- * The rival began a training run. The most important thing that can happen
- * to the player, so it gets a beat of its own rather than a log line.
+ * The rival began a training run, or either side began an ascension. The
+ * most important things that can happen in a match, so they get a beat of
+ * their own rather than a log line.
  */
 export interface Announcement {
   id: number;
+  side: Owner;
+  kind: "training" | "ascension";
   targetTier: number;
   targetName: string;
-  /** Completing this run wins the rival the match. */
+  /** Completing this run wins the match. */
   wins: boolean;
   /** The rival homeworld, when known: the map ripples out from it. */
   home: number | null;
+  /** An ascension's site: revealed, and the ripple's origin. */
+  site: number | null;
+  /** The sim's own sentence for the start, when it sent one. */
+  line: string | null;
   /** performance.now() when it was announced. */
   at: number;
 }
@@ -53,7 +65,7 @@ export interface Stats {
 const AUTOSAVE_MS = 20000;
 const MAX_STEPS_PER_FRAME = 8;
 const ATTRACT_RATE = 3; // visual ticks per second on the start screen
-const LOG_LIMIT = 80;
+const LOG_LIMIT = 160;
 const MODE_KEY = "starforge.mode";
 const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "survey_arrived",
@@ -67,6 +79,9 @@ const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "world_lost",
   "match_won",
   "match_lost",
+  "research_completed",
+  "ascension_started",
+  "rival_ascension_started",
 ]);
 
 type FrameListener = (now: number) => void;
@@ -85,16 +100,20 @@ export class Game {
   readonly selected = signal<number | null>(null);
   readonly hovered = signal<number | null>(null);
   readonly log = signal<GameEvent[]>([]);
+  /** Index of the match's first rival sighting (first contact), which the log never folds away. */
+  readonly firstSighting = signal<number | null>(null);
   readonly celebration = signal<Celebration | null>(null);
   readonly announcement = signal<Announcement | null>(null);
   readonly toast = signal<Toast | null>(null);
-  readonly saves = signal<Saves>({ opening: null, skirmish: null });
+  readonly saves = signal<Saves>({ opening: null, skirmish: null, full: null });
   readonly savedFlash = signal(0);
   /** Ask the map to bring a body into view. */
   readonly focusRequest = signal<{ id: number; at: number } | null>(null);
   /** Ask the world panel to draw attention to an infrastructure row. */
   readonly highlight = signal<{ body: number; infra: InfraKind | null; at: number } | null>(null);
   readonly recentreRequest = signal(0);
+  /** The mind drawer, open on a tab, or closed. */
+  readonly mind = signal<MindTab | null>(null);
   readonly stats = signal<Stats>({ peakThroughput: 0, probes: 0, colonies: 0 });
   readonly error = signal<string | null>(null);
 
@@ -118,6 +137,7 @@ export class Game {
     this.stores = {
       opening: stores?.opening ?? localSaveStore(undefined, saveKey(sim.kind, "opening")),
       skirmish: stores?.skirmish ?? localSaveStore(undefined, saveKey(sim.kind, "skirmish")),
+      full: stores?.full ?? localSaveStore(undefined, saveKey(sim.kind, "full")),
     };
     this.modes.value = probeModes(sim);
     this.mode.value = this.initialMode();
@@ -212,7 +232,7 @@ export class Game {
   }
 
   /** Jump into an already-prepared sim state (dev presets). */
-  adoptCurrent(select: number | null, opts: { showEndCard?: boolean; announce?: boolean } = {}): void {
+  adoptCurrent(select: number | null, opts: { showEndCard?: boolean; announce?: boolean; mind?: MindTab } = {}): void {
     this.resetSession();
     this.phase.value = "playing";
     this.speed.value = 1;
@@ -224,15 +244,20 @@ export class Game {
       this.celebrated = true;
       if (opts.showEndCard) {
         this.speed.value = 0;
-        this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: true, outcome: null };
+        this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: true, outcome: null, added: f.model.benefits };
       }
     }
     if (f?.match.outcome) {
       this.celebrated = true;
       this.speed.value = 0;
-      if (opts.showEndCard) this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: false, outcome: f.match.outcome };
+      if (opts.showEndCard) this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: false, outcome: f.match.outcome, added: [] };
     }
-    if (f && opts.announce) this.announceRivalRun(f);
+    if (f && opts.announce) {
+      const asc = f.rival?.training?.kind === "ascension" ? "rival" : f.training?.kind === "ascension" ? "you" : null;
+      if (asc) this.announceAscension(f, asc, null);
+      else this.announceRivalRun(f);
+    }
+    this.mind.value = opts.mind ?? null;
   }
 
   toMenu(): void {
@@ -295,6 +320,11 @@ export class Game {
     this.recentreRequest.value++;
   }
 
+  /** Open the mind drawer on a tab; the same tab again closes it. */
+  openMind(tab: MindTab | null, toggle = false): void {
+    this.mind.value = toggle && this.mind.peek() === tab ? null : tab;
+  }
+
   /** Close the card. After a skirmish result the system stays on screen, stopped. */
   keepPlaying(): void {
     this.celebration.value = null;
@@ -305,7 +335,7 @@ export class Game {
   showResult(): void {
     const f = this.frame.value;
     if (!f?.match.outcome) return;
-    this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: false, outcome: f.match.outcome };
+    this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: false, outcome: f.match.outcome, added: [] };
   }
 
   /** Called by the overlay when the tier beat has played. */
@@ -387,11 +417,13 @@ export class Game {
     this.lastSavedTick = -1;
     batch(() => {
       this.log.value = [];
+      this.firstSighting.value = null;
       this.celebration.value = null;
       this.announcement.value = null;
       this.selected.value = null;
       this.hovered.value = null;
       this.error.value = null;
+      this.mind.value = null;
       this.stats.value = { peakThroughput: 0, probes: 0, colonies: 0 };
     });
   }
@@ -405,6 +437,10 @@ export class Game {
     batch(() => {
       this.frame.value = f;
       if (fresh.length) {
+        if (this.firstSighting.value === null) {
+          const first = fresh.find((e) => e.kind === "rival_sighted");
+          if (first) this.firstSighting.value = first.index;
+        }
         const merged = this.log.value.concat(fresh);
         this.log.value = merged.length > LOG_LIMIT ? merged.slice(merged.length - LOG_LIMIT) : merged;
       }
@@ -417,14 +453,25 @@ export class Game {
       return;
     }
     if (fresh.some((e) => SAVE_ON.has(e.kind))) this.autosave(true);
-    if (prev && !prev.rival?.training && f.rival?.training) this.announceRivalRun(f);
-    else {
-      // the run it announced has ended (finished, or the rival changed course): the plate goes with it
+    const theirs = f.rival?.training ?? null;
+    const was = prev?.rival?.training ?? null;
+    const startedEvent = (kind: GameEvent["kind"]) => fresh.find((e) => e.kind === kind)?.text ?? null;
+    if (prev && theirs?.kind === "ascension" && was?.kind !== "ascension") {
+      this.announceAscension(f, "rival", startedEvent("rival_ascension_started"));
+    } else if (prev && f.training?.kind === "ascension" && prev.training?.kind !== "ascension") {
+      this.announceAscension(f, "you", startedEvent("ascension_started"));
+    } else if (prev && theirs && (!was || was.target_tier !== theirs.target_tier)) {
+      this.announceRivalRun(f);
+    } else {
+      // the run it announced has ended (finished, abandoned, lost): the plate goes with it
       const a = this.announcement.peek();
-      if (a && f.rival?.training?.target_tier !== a.targetTier) this.announcement.value = null;
+      const run = a?.side === "you" ? f.training : theirs;
+      if (a && (!run || run.target_tier !== a.targetTier || run.kind !== a.kind)) this.announcement.value = null;
     }
     const advanced = fresh.find((e) => e.kind === "training_completed");
     const tierUp = !!advanced && !!prev && f.model.tier > prev.model.tier;
+    // what the new tier made possible: the grants the previous frame said it would add
+    const added = tierUp ? (prev!.model.next_benefits.length ? prev!.model.next_benefits : f.model.benefits) : [];
     const decided = !!prev && !prev.match.outcome && !!f.match.outcome;
     const justFinished = !!prev && !prev.opening?.finished && !!f.opening?.finished;
     if (decided && !this.celebrated) {
@@ -432,12 +479,12 @@ export class Game {
       this.announcement.value = null;
       const outcome = f.match.outcome!;
       // winning by the model earns the tier beat first; every other result goes straight to the card
-      this.beginCelebration(f, { opening: false, outcome, stage: tierUp && outcome.winner === "you" ? "beat" : "card" });
+      this.beginCelebration(f, { opening: false, outcome, stage: tierUp && outcome.winner === "you" ? "beat" : "card", added });
     } else if (justFinished && !this.celebrated) {
       this.celebrated = true;
-      this.beginCelebration(f, { opening: true, outcome: null, stage: "beat" });
+      this.beginCelebration(f, { opening: true, outcome: null, stage: "beat", added });
     } else if (tierUp && !f.match.outcome) {
-      this.beginCelebration(f, { opening: false, outcome: null, stage: "beat" });
+      this.beginCelebration(f, { opening: false, outcome: null, stage: "beat", added });
     }
   }
 
@@ -446,15 +493,43 @@ export class Game {
     if (!run) return;
     this.announcement.value = {
       id: (this.announcement.peek()?.id ?? 0) + 1,
+      side: "rival",
+      kind: run.kind,
       targetTier: run.target_tier,
       targetName: run.target_name,
       wins: run.target_tier >= f.match.winning_tier,
       home: f.rival?.home ?? null,
+      site: run.site,
+      line: null,
       at: performance.now(),
     };
   }
 
-  private beginCelebration(f: Frame, c: Pick<Celebration, "opening" | "outcome" | "stage">): void {
+  /**
+   * Either side began an ascension: the heaviest beat in the game. The site
+   * is revealed, so the map turns to it (the rival's) and the drawer closes
+   * so the plate has the stage.
+   */
+  private announceAscension(f: Frame, side: Owner, line: string | null): void {
+    const run = side === "you" ? f.training : f.rival?.training;
+    if (!run) return;
+    this.announcement.value = {
+      id: (this.announcement.peek()?.id ?? 0) + 1,
+      side,
+      kind: "ascension",
+      targetTier: run.target_tier,
+      targetName: run.target_name,
+      wins: run.target_tier >= f.match.winning_tier,
+      home: side === "rival" ? f.rival?.home ?? null : null,
+      site: run.site,
+      line,
+      at: performance.now(),
+    };
+    this.mind.value = null;
+    if (side === "rival" && run.site !== null) this.focus(run.site);
+  }
+
+  private beginCelebration(f: Frame, c: Pick<Celebration, "opening" | "outcome" | "stage" | "added">): void {
     if (this.speed.value !== 0) this.resumeSpeed = this.speed.value;
     this.celebration.value = { ...c, tier: f.model.tier, tierName: f.model.tier_name };
     this.autosave(true);
@@ -483,7 +558,7 @@ export class Game {
         tick: f.tick,
         tierName: f.model.tier_name,
         worlds: f.bodies.filter((b) => b.intel === "owned").length,
-        finished: mode === "skirmish" ? !!f.match.outcome : !!f.opening?.finished,
+        finished: isMatch(mode) ? !!f.match.outcome : !!f.opening?.finished,
         savedAt: Date.now(),
         snapshot,
       };
@@ -508,7 +583,7 @@ export class Game {
       if (!rec || rec.sim !== this.sim.kind || (rec.mode ?? "opening") !== mode) return null;
       return rec;
     };
-    this.saves.value = { opening: read("opening"), skirmish: read("skirmish") };
+    this.saves.value = { opening: read("opening"), skirmish: read("skirmish"), full: read("full") };
   }
 
   discardSave(mode: MatchMode = this.mode.peek()): void {
@@ -524,7 +599,8 @@ export class Game {
     } catch {
       want = null;
     }
-    return want === "skirmish" && this.modes.peek().includes("skirmish") ? "skirmish" : "opening";
+    const modes = this.modes.peek();
+    return modes.find((m) => m === want) ?? "opening";
   }
 
   private guard(fn: () => void): void {
@@ -540,16 +616,19 @@ export class Game {
 }
 
 /**
- * Which match modes a sim can play. A build that predates skirmishes accepts
- * the request but plays the opening, which shows in `match.mode`. Probing
+ * Which match modes a sim can play. A build that predates a mode accepts
+ * the request but plays something else, which shows in `match.mode`. Probing
  * starts a throwaway session; callers start the real one afterwards.
  */
 export function probeModes(sim: SimClient): readonly MatchMode[] {
-  try {
-    sim.newGame(1, "skirmish");
-    const f = normalizeFrame(sim.frame(0));
-    return f.match.mode === "skirmish" ? ["opening", "skirmish"] : ["opening"];
-  } catch {
-    return ["opening"];
+  const modes: MatchMode[] = ["opening"];
+  for (const mode of ["skirmish", "full"] as const) {
+    try {
+      sim.newGame(1, mode);
+      if (normalizeFrame(sim.frame(0)).match.mode === mode) modes.push(mode);
+    } catch {
+      /* this build cannot play it */
+    }
   }
+  return modes;
 }

@@ -110,6 +110,7 @@ export const INFRA_NAME: Record<InfraKind, string> = {
   shipyard_ring: "Shipyard ring",
   military_works: "Military works",
   ground_defense_site: "Ground defences",
+  ascension_complex: "Ascension complex",
 };
 
 export const INTEL_NAME: Record<Intel, string> = {
