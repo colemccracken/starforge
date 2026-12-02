@@ -46,7 +46,15 @@ impl Stretches {
 }
 
 fn useful_affordable(f: &Frame) -> bool {
-    if f.training_option.as_ref().is_some_and(|o| o.enabled) {
+    if !f.incidents.is_empty()
+        || f.bodies.iter().any(|b| {
+            b.arsenal.as_ref().is_some_and(|a| a.build.enabled)
+                || b.strike
+                    .as_ref()
+                    .is_some_and(|s| s.cripple.enabled || s.destroy.enabled)
+        })
+        || f.training_option.as_ref().is_some_and(|o| o.enabled)
+    {
         return true;
     }
     f.agents.iter().any(|a| a.deploy.enabled)
@@ -75,6 +83,38 @@ fn useful_affordable(f: &Frame) -> bool {
                             })
                 })
         })
+}
+
+// A toggle only counts as useful downtime activity if an available burst can resume the run.
+fn overdrive_can_resume(game: &GameSession, side: PlayerId, f: &Frame) -> bool {
+    if !f.training.as_ref().is_some_and(|r| r.stalled) {
+        return false;
+    }
+    let mut projected = game.clone();
+    for b in f.bodies.iter().filter(|b| {
+        b.connected == Some(true) && b.overdrive.as_ref().is_some_and(|o| o.enabled && !o.on)
+    }) {
+        if projected
+            .issue_frame_command(
+                side,
+                starforge_core::frame::Command::SetOverdrive {
+                    body: b.id,
+                    on: true,
+                },
+            )
+            .is_ok()
+            && projected
+                .state()
+                .players
+                .iter()
+                .find(|p| p.player_id == side)
+                .and_then(|p| p.training.as_ref())
+                .is_some_and(|r| !r.stalled)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Default)]
@@ -118,6 +158,9 @@ impl MaterialSamples {
             }
             if let Some(o) = &b.assault {
                 offer(&o.expedition.cost);
+            }
+            if let Some(a) = &b.arsenal {
+                offer(&a.build.cost);
             }
             for u in b.units.iter().flatten() {
                 offer(&u.cost);
@@ -183,6 +226,10 @@ fn measure(
                 || l.controller == Some(side)
                     && (!l.infrastructure_projects.is_empty()
                         || !l.military.queue.is_empty()
+                        || l.friction.warhead_work.is_some()
+                            && l.working_level(
+                                starforge_core::InfrastructureKind::StrategicArsenal,
+                            ) > 0
                         || l.military.siege.is_some())
         });
     let training = game
@@ -218,7 +265,12 @@ fn measure(
             .into());
         }
     }
-    let idle = !work && !useful_affordable(&game.frame(side, usize::MAX)?);
+    let idle = if work {
+        false
+    } else {
+        let f = game.frame(side, usize::MAX)?;
+        !useful_affordable(&f) && !overdrive_can_resume(game, side, &f)
+    };
     stretches[0].observe(idle, seed, tick);
     stretches[1].observe(!work && training, seed, tick);
     Ok(())
@@ -257,6 +309,7 @@ pub(super) fn bot_matches(
     let mut site_raid_matches = 0;
     // Connected per-tick income at minute fifteen, grouped by control of the specialist world.
     let mut source_income = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
+    let mut friction = [0u32; 10];
     let mut war = [0u32; 7];
     let mut windows = [0u64; 2];
     let mut analytical = Vec::new();
@@ -386,6 +439,25 @@ pub(super) fn bot_matches(
         let mut warnings = std::collections::BTreeMap::new();
         for event in game.event_log() {
             use starforge_core::war::WarEvent::*;
+            if let EventKind::War { action, .. } = event.kind {
+                for (i, k) in [
+                    StrikeLaunched,
+                    StrikeIntercepted,
+                    StrikeLanded,
+                    WorldCrippled,
+                    WorldDestroyed,
+                    IncidentOpened,
+                    IncidentResolved,
+                    IncidentDefaulted,
+                    OccupationStarted,
+                    StrikeDisarmed,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    friction[i] += u32::from(action == k);
+                }
+            }
             match event.kind {
                 EventKind::War {
                     action: AttackLaunched,
@@ -566,6 +638,19 @@ pub(super) fn bot_matches(
             }
             VictoryState::Ongoing => "unfinished".into(),
         };
+        if trace && outcome == "unfinished" {
+            for p in &game.state().players {
+                let f = game.frame(p.player_id, usize::MAX)?;
+                println!(
+                    "Unfinished seat {} · income {:?} · throughput {} · blockers {:?} · active run {:?}",
+                    p.player_id.0,
+                    f.income,
+                    f.compute.throughput,
+                    f.training_option.map(|o| o.blockers),
+                    f.training
+                );
+            }
+        }
         println!(
             "{seed} {outcome} {tick}  {}  {}  {:?}/{:?}",
             sides[0], sides[1], counts[0], counts[1]
@@ -576,6 +661,9 @@ pub(super) fn bot_matches(
         wins[0],
         wins[1],
         count - wins[0] - wins[1]
+    );
+    println!(
+        "Escalation [launched, stopped, landed, crippled, destroyed, incidents, answered, defaults, occupations, disarmed] {friction:?}"
     );
     println!(
         "Battles [attacks launched, orbit repulses, landing repulses, occupations broken, captures, capitals lost, capitals retaken] {war:?}"

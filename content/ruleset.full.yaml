@@ -12,6 +12,19 @@ world:
   hostile_remnant_worlds_min: 1
   hostile_remnant_worlds_max: 1
 balance:
+  deep_vein_multiplier: 2
+  friction:
+    boost_percent: 25
+    wear_multiplier: 3
+    incident_interval: 32
+    incident_cooldown: 200
+    incident_window: 24
+    incident_repair: { common_materials: 60, volatiles: 20, rare_materials: 12 }
+    ordnance:
+      cost: { common_materials: 360, volatiles: 235, rare_materials: 440 }
+      build_ticks: 90
+      capacity_per_level: 4
+      flight_warning: 48
   mind:
     home_mine: { common_materials: 3, volatiles: 1, rare_materials: 2 }
     mine_marginal_percent: 48
@@ -26,6 +39,7 @@ balance:
       research_director: { throughput: 64, strength: [0, 50, 75, 100] }
       battle_coordinator: { throughput: 82, strength: [0, 20, 35, 50] }
     tracks:
+      strategic_ordnance: [1, 2]
       power_systems: [28, 48]
       datacenter_systems: [28, 48]
       reliability_systems: [15, 30]
@@ -49,11 +63,11 @@ balance:
       lattice: 22
       sensor: 95
       capacity: 38
-      harvest: 2
-      hold: 36
-      capital_hold: 72
+      harvest: 1
+      hold: 96
+      capital_hold: 132
       pacification: 90
-      collapse: 130
+      collapse: 220
       relocate_ticks: 88
       relocate_cost: { common_materials: 680, volatiles: 280, rare_materials: 400 }
       window_percent: 9
@@ -78,7 +92,7 @@ balance:
       force_per_level: 4
       nexus_defence: 2
       home_bonus: 24
-      assault_travel_multiplier: 2
+      assault_travel_multiplier: 1
       garrison_build_ticks: 6
     standard: { defend_contacts: true, reaction_ticks: 15, save_ticks: 20, training_buffer: 60, window_patience: 120, scarce_bonus: 60, survey_bonus: 60, array_bonus: 75 }
   spatial: true
@@ -96,13 +110,14 @@ balance:
   home_stockpiles: { common_materials: 520, volatiles: 180, rare_materials: 90 }
   survey_cost: { common_materials: 30, volatiles: 5, rare_materials: 0 }
   claim_cost: { common_materials: 150, volatiles: 40, rare_materials: 10 }
-  buildable: [ShipyardRing, DefenseLattice, SensorArray, ComputePlatform, HarvestPlatform, MiningSite, EnergyProducer, Datacenter, GroundDefenseSite, MilitaryWorks, RelayUplink, AscensionComplex]
+  buildable: [ShipyardRing, DefenseLattice, SensorArray, ComputePlatform, HarvestPlatform, MiningSite, EnergyProducer, Datacenter, GroundDefenseSite, MilitaryWorks, RelayUplink, AscensionComplex, StrategicArsenal]
   build_costs:
     ShipyardRing: { common_materials: 330, volatiles: 120, rare_materials: 170 }
     DefenseLattice: { common_materials: 180, volatiles: 38, rare_materials: 48 }
     SensorArray: { common_materials: 110, volatiles: 36, rare_materials: 65 }
     ComputePlatform: { common_materials: 185, volatiles: 50, rare_materials: 115 }
     HarvestPlatform: { common_materials: 145, volatiles: 40, rare_materials: 65 }
+    StrategicArsenal: { common_materials: 650, volatiles: 320, rare_materials: 480 }
     AscensionComplex: { common_materials: 1200, volatiles: 420, rare_materials: 500 }
     GroundDefenseSite: { common_materials: 165, volatiles: 14, rare_materials: 76 }
     MilitaryWorks: { common_materials: 520, volatiles: 135, rare_materials: 115 }
@@ -116,7 +131,7 @@ balance:
   # Percentages multiply trait-adjusted output. Unspecified percentages are 100.
   world_roles:
     HabitablePlanet: { level_cap: 5, common_percent: 18, volatiles_percent: 30, rare_percent: 40 }
-    GasGiant: { level_cap: 3, volatiles_percent: 72, common_percent: 10, rare_percent: 0, forbidden: [Datacenter] }
+    GasGiant: { level_cap: 3, volatiles_percent: 59, common_percent: 10, rare_percent: 0, forbidden: [Datacenter] }
     AsteroidCluster: { level_cap: 2, rare_percent: 51, common_percent: 10, volatiles_percent: 0, claim_percent: 50 }
     VolcanicWorld: { level_cap: 3, family_caps: { EnergyProducer: 5 }, common_percent: 12, volatiles_percent: 30, energy_percent: 180, forced_hazard: true, rare_percent: 0 }
     IceWorld: { level_cap: 3, family_caps: { Datacenter: 5 }, common_percent: 12, volatiles_percent: 30, capacity_percent: 160, energy_percent: 50, rare_percent: 0 }

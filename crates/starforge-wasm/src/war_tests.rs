@@ -206,7 +206,7 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
     let before = g.state_hash();
     let preview = g.preview(PLAYER, c.clone()).unwrap();
     assert_eq!(before, g.state_hash());
-    let plan = preview.forecast.unwrap();
+    let plan = preview.forecast.unwrap().battle().unwrap();
     let orbit = plan.orbit.unwrap();
     let ground = plan.surface.unwrap();
     assert_eq!(
@@ -232,14 +232,14 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
     let b = &f.bodies[1];
     assert_eq!(b.connected, Some(false));
     let contest = b.contest.as_ref().unwrap();
-    assert_eq!(contest.remaining_ticks, Some(72));
+    assert_eq!(contest.remaining_ticks, Some(132));
     assert_eq!(contest.forces, Some(forces(3, 4)));
     roundtrip(&g, 75);
-    g.advance_ticks(72);
+    g.advance_ticks(132);
     let f = g.frame(PLAYER, 0).unwrap();
     assert_eq!(f.bodies[1].forces, Some(forces(3, 4)));
     assert_eq!(f.bodies[1].pacifying_ticks, Some(90));
-    assert_eq!(f.rival.unwrap().collapse.unwrap().remaining_ticks, 130);
+    assert_eq!(f.rival.unwrap().collapse.unwrap().remaining_ticks, 220);
     for i in f.bodies[1]
         .infrastructure
         .as_ref()
@@ -257,7 +257,7 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
         );
     }
     roundtrip(&g, 130);
-    g.advance_ticks(130);
+    g.advance_ticks(220);
     for (p, winner) in [(PLAYER, Owner::You), (ENEMY, Owner::Rival)] {
         let o = g.frame(p, 0).unwrap().r#match.outcome.unwrap();
         assert_eq!((o.winner, o.path.as_str()), (winner, "conquest"));
@@ -272,6 +272,8 @@ fn orbit_ties_destroy_attackers_landing_failure_holds_relay_until_withdrawal() {
         .unwrap()
         .forecast
         .unwrap()
+        .battle()
+        .unwrap()
         .orbit
         .unwrap();
     assert!(!o.attacker_wins);
@@ -279,7 +281,13 @@ fn orbit_ties_destroy_attackers_landing_failure_holds_relay_until_withdrawal() {
     arrival(&mut s, PLAYER, c);
     assert!(s.state().locations[1].military.siege.is_none());
     let c = fleet(1, 2, 2, 1);
-    let plan = s.preview(PLAYER, c.clone()).unwrap().forecast.unwrap();
+    let plan = s
+        .preview(PLAYER, c.clone())
+        .unwrap()
+        .forecast
+        .unwrap()
+        .battle()
+        .unwrap();
     assert_eq!(plan.result, ResultStage::RepelledOnSurface);
     arrival(&mut s, PLAYER, c);
     let f = s.frame(ENEMY, 0).unwrap();
@@ -299,6 +307,17 @@ fn a_relieving_fleet_wins_both_stages_or_strands_the_occupiers() {
     let occupy = f.bodies[1].contest.as_ref().unwrap();
     assert_eq!(occupy.stage, "hold");
     let mut partial = g.clone();
+    let quote = partial
+        .preview(ENEMY, fleet(5, 2, 3, 0))
+        .unwrap()
+        .forecast
+        .unwrap()
+        .battle()
+        .unwrap();
+    assert_eq!(
+        quote.result,
+        starforge_core::war::ResultStage::BlockadeBroken
+    );
     arrival(&mut partial, ENEMY, fleet(5, 2, 3, 0));
     let after = partial.frame(ENEMY, 0).unwrap();
     assert_eq!(after.bodies[1].connected, Some(true));
@@ -312,6 +331,14 @@ fn a_relieving_fleet_wins_both_stages_or_strands_the_occupiers() {
             .remaining_ticks,
         held
     );
+    let quote = g
+        .preview(ENEMY, fleet(5, 2, 4, 7))
+        .unwrap()
+        .forecast
+        .unwrap()
+        .battle()
+        .unwrap();
+    assert_eq!(quote.result, starforge_core::war::ResultStage::Relieved);
     arrival(&mut g, ENEMY, fleet(5, 2, 4, 7));
     let f = g.frame(ENEMY, 0).unwrap();
     assert!(f.bodies[1].contest.is_none());
@@ -381,7 +408,7 @@ fn stale_survey_does_not_see_new_units_or_raid_defence_and_contacts_use_stable_i
 fn retaking_or_relocating_ends_collapse_and_a_winning_run_resolves_first() {
     let mut g = arm(arm(game(), 0, forces(2, 4)), 4, forces(5, 8));
     arrival(&mut g, PLAYER, fleet(1, 2, 2, 4));
-    g.advance_ticks(72);
+    g.advance_ticks(132);
     let mut relocation = g.clone();
     issue(&mut relocation, ENEMY, Command::RelocateCapital { body: 5 });
     relocation.advance_ticks(87);
@@ -408,7 +435,7 @@ fn retaking_or_relocating_ends_collapse_and_a_winning_run_resolves_first() {
     let o = wins.frame(PLAYER, 0).unwrap().r#match.outcome.unwrap();
     assert_eq!((o.winner, o.path.as_str()), (Owner::Rival, "model"));
     arrival(&mut g, ENEMY, fleet(5, 2, 5, 8));
-    g.advance_ticks(36);
+    g.advance_ticks(1);
     let f = g.frame(ENEMY, 0).unwrap();
     assert!(f.collapse.is_none() && f.bodies[1].is_capital);
 }
@@ -525,7 +552,7 @@ fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
     assert_eq!(b.sensor_radius, base.bodies[0].sensor_radius);
     assert_eq!(b.connected, Some(false));
     let before = &b.units.as_ref().unwrap()[0];
-    assert_eq!(before.supported.total, 0);
+    assert_eq!(before.supported.total, 8);
     g.advance_ticks(50);
     assert_eq!(
         g.frame(PLAYER, 0).unwrap().bodies[0]
@@ -533,7 +560,7 @@ fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
             .as_ref()
             .unwrap()[0]
             .remaining_ticks,
-        before.remaining_ticks
+        None
     );
     arrival(&mut g, ENEMY, fleet(1, 2, 1, 0));
     g.advance_ticks(28);
@@ -557,7 +584,7 @@ fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() 
     let keys = super::tests::keys;
     keys(
         &q["forecast"],
-        "orbit surface result hold_ticks summary stale",
+        "cut_ticks orbit surface result hold_ticks summary stale",
     );
     keys(
         &q["forecast"]["orbit"],
@@ -575,7 +602,7 @@ fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() 
         &f["path"][0],
         "tier name kind required_throughput required_ticks required_worlds cost requirements",
     );
-    g.advance_ticks(72);
+    g.advance_ticks(132);
     assert_eq!(
         g.frame(ENEMY, 0).unwrap().r#match.outcome.unwrap().path,
         "conquest"

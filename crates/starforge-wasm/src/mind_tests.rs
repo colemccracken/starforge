@@ -109,7 +109,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         let f = &wire(&mut sim, json!({"op":"frame","events_from":0}))["frame"];
         keys(
             f,
-            "path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+            "incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
         );
         keys(&f["model"], "tier tier_name benefits next_benefits");
         keys(
@@ -131,7 +131,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         assert_eq!(f["agents"].as_array().unwrap().len(), 6);
         keys(
             &f["agents"][0],
-            "kind name active suspended throughput effect next_effect deploy",
+            "deploy_order kind name active suspended throughput effect next_effect deploy",
         );
         keys(&f["agents"][0]["deploy"], "enabled reason");
         keys(&f["research"], "active tracks");
@@ -237,7 +237,10 @@ fn shed_and_resume_in_priority_order_without_losing_work() {
     assert!(mid.research.unwrap().active.unwrap().paused);
     relay(&mut s, 1, RelayStatus::Disconnected);
     let f = frame(&s);
-    let events = &f.events[before.events.len()..];
+    let events: Vec<_> = f.events[before.events.len()..]
+        .iter()
+        .filter(|e| e.kind != "world_disconnected")
+        .collect();
     assert_eq!(
         events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
         [
@@ -324,6 +327,13 @@ fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
             assert_eq!(row.level, level);
             assert_eq!(row.effect.as_deref(), Some(quote.effect.as_str()));
             match t.kind {
+                Track::StrategicOrdnance => {
+                    assert!(row.effect.as_ref().unwrap().contains(if level == 1 {
+                        "arsenal"
+                    } else {
+                        "Destroy"
+                    }))
+                }
                 Track::PowerSystems => assert!(f.compute.energy > before.compute.energy),
                 Track::DatacenterSystems => assert!(f.compute.capacity > before.compute.capacity),
                 Track::ExtractionAndIndustry => assert!(f.income.common > before.income.common),
@@ -535,6 +545,7 @@ fn ascension_ready() -> GameSession {
     snap.state.locations[1]
         .infrastructure
         .push(build(Kind::MilitaryWorks, 5));
+    snap.state.players[1].treasury = snap.state.players[0].treasury.clone();
     snap.state.locations[1].stockpiles = snap.state.locations[0].stockpiles.clone();
     snap.config
         .balance
@@ -596,7 +607,7 @@ fn public_ascension_persists_across_load_and_survives_both_interruptions() {
         let f = frame(game);
         keys(
             &serde_json::to_value(f.training).unwrap(),
-            "kind site target_tier target_name progress_ticks required_ticks required_throughput stalled",
+            "interruption kind site target_tier target_name progress_ticks required_ticks required_throughput stalled",
         );
         assert_eq!(
             f.events
@@ -660,15 +671,20 @@ fn site_cut_alone_interrupts_and_capture_or_offline_complex_loses_run() {
     let progress = frame(&s).training.unwrap().progress_ticks;
     s.advance_ticks(5);
     assert_eq!(frame(&s).training.unwrap().progress_ticks, progress);
-    issue(
-        &mut s,
-        Command::Repair {
-            body: 4,
-            infra: Kind::RelayUplink,
-        },
-    );
-    s.advance_tick();
-    assert_eq!(frame(&s).training.unwrap().progress_ticks, progress + 1);
+    // The cut colony has only its local output available for immediate relay repairs.
+    let repair = Command::Repair {
+        body: 4,
+        infra: Kind::RelayUplink,
+    };
+    assert!(!s.preview(PLAYER, repair).unwrap().enabled);
+    let remaining = frame(&s).bodies[3]
+        .relay
+        .as_ref()
+        .unwrap()
+        .restore_ticks
+        .unwrap();
+    s.advance_ticks(remaining as u32 + 1);
+    assert!(frame(&s).training.unwrap().progress_ticks > progress);
     let mut damage = s.snapshot();
     let complex = damage.state.locations[3]
         .infrastructure

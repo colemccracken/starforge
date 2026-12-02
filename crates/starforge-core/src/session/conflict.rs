@@ -50,7 +50,11 @@ impl GameSession {
         } else {
             0
         };
-        boost + p.tech(rules, track)
+        if self.config.balance.friction.is_some() && !location.economy.connected_to_empire {
+            0
+        } else {
+            boost + p.tech(rules, track)
+        }
     }
     pub(crate) fn garrison(&self, c: &ConflictConfig, l: &LocationState) -> u32 {
         crate::balance::percent(
@@ -221,6 +225,12 @@ impl GameSession {
                 );
                 let duration =
                     crate::balance::percent(duration, 100u32.saturating_sub(reduction)).max(1);
+                if self.config.balance.friction.is_some() {
+                    self.location_state_mut(location_id)
+                        .unwrap()
+                        .friction
+                        .damaged_until = tick.0 + 120;
+                }
                 let target = self.location_state_mut(location_id).unwrap();
                 target.relay_status = RelayStatus::Disconnected;
                 target.relay_restore_at = Some(TickId(tick.0.saturating_add(u64::from(duration))));

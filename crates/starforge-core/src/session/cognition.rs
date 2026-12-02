@@ -191,6 +191,12 @@ impl GameSession {
                 "Finish or cancel the current research project.",
             ));
         }
+        if track == Track::StrategicOrdnance && p.model_tier < 3 {
+            return Some(ValidationError::new(
+                "tier_required",
+                "Reach Strategic to research strategic ordnance.",
+            ));
+        }
         if p.model_tier < rule.tier {
             return Some(ValidationError::new(
                 "tier_required",
@@ -317,6 +323,7 @@ impl GameSession {
                 let enough = free >= run.required_training_throughput;
                 blocked = !enough;
                 let stalled = !enough
+                    || self.config.balance.friction.is_some() && site.is_none() && !research_site
                     || cut
                     || site.is_none()
                         && worlds
@@ -467,8 +474,19 @@ impl GameSession {
                     .locations
                     .iter()
                     .filter(|l| {
-                        self.validate_transit_destination(id, l.location_id, &TransitKind::Survey)
-                            .is_ok()
+                        !self
+                            .player_state(id)
+                            .unwrap()
+                            .visibility
+                            .surveyed_location_ids
+                            .contains(&l.location_id)
+                            && self
+                                .validate_transit_destination(
+                                    id,
+                                    l.location_id,
+                                    &TransitKind::Survey,
+                                )
+                                .is_ok()
                     })
                     .filter_map(|l| {
                         let destination = self.position_at(l.location_id, tick)?;

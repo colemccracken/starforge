@@ -138,4 +138,6 @@ entries:
       - ruleset.balance.world_roles.*
       - ruleset.balance.build_costs.*
       - ruleset.balance.skirmish.*
+      - ruleset.balance.deep_vein_multiplier
+      - ruleset.balance.friction.*
       - ruleset.balance.mind.*

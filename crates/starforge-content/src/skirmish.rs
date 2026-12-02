@@ -95,6 +95,13 @@ pub(super) fn generate(
         }
     }
 
+    if ruleset.balance.friction.is_some() {
+        for (a, b) in [(2, 4), (3, 5)] {
+            bodies[b].orbital_slots = bodies[a].orbital_slots;
+            bodies[b].build_capacity = bodies[a].build_capacity.clone();
+        }
+    }
+
     // At tick zero, the inner bodies lie within 24 degrees of the homes'
     // perpendicular bisector. Neither side gets a cluster of valuable worlds
     // on its doorstep. Their different orbital periods break this symmetry.

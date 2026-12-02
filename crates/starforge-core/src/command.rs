@@ -16,6 +16,26 @@ pub struct CommandEnvelope {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CommandKind {
+    BuildWarhead {
+        body: u32,
+    },
+    CancelWarhead {
+        body: u32,
+    },
+    LaunchStrike {
+        origin: u32,
+        target: u32,
+        warheads: u32,
+        r#yield: crate::escalation::StrikeYield,
+    },
+    SetOverdrive {
+        body: u32,
+        on: bool,
+    },
+    RespondIncident {
+        incident: u32,
+        response: String,
+    },
     BuildUnit {
         body: u32,
         unit: crate::war::UnitKind,
@@ -125,6 +145,11 @@ pub enum CommandKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum CommandDiscriminant {
+    BuildWarhead,
+    CancelWarhead,
+    LaunchStrike,
+    SetOverdrive,
+    RespondIncident,
     BuildUnit,
     CancelUnits,
     SendFleet,
@@ -164,6 +189,11 @@ impl CommandDiscriminant {
 impl From<&CommandKind> for CommandDiscriminant {
     fn from(value: &CommandKind) -> Self {
         match value {
+            CommandKind::BuildWarhead { .. } => Self::BuildWarhead,
+            CommandKind::CancelWarhead { .. } => Self::CancelWarhead,
+            CommandKind::LaunchStrike { .. } => Self::LaunchStrike,
+            CommandKind::SetOverdrive { .. } => Self::SetOverdrive,
+            CommandKind::RespondIncident { .. } => Self::RespondIncident,
             CommandKind::BuildUnit { .. } => Self::BuildUnit,
             CommandKind::CancelUnits { .. } => Self::CancelUnits,
             CommandKind::SendFleet { .. } => Self::SendFleet,

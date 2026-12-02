@@ -76,6 +76,8 @@ entries:
     summary: Queues a repair project for damaged infrastructure at an owned location.
     status: implemented
     implementation_keys:
+      - command_kind.set_overdrive
+      - command_kind.respond_incident
       - command_kind.queue_infrastructure_repair
     related_ids:
       - economy.infrastructure_maintenance
@@ -140,6 +142,9 @@ entries:
     summary: Sends a costly strategic strike to destroy or deny an enemy-controlled world.
     status: implemented
     implementation_keys:
+      - command_kind.launch_strike
+      - command_kind.build_warhead
+      - command_kind.cancel_warhead
       - command_kind.dispatch_strategic_strike
     related_ids:
       - conflict.conquest_rules

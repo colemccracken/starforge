@@ -211,8 +211,50 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             println!("{label} ascension is channeling on world #{id}");
         }
     }
+    for t in &f.transits {
+        if let Some(s) = t.strike {
+            println!(
+                "Strike from #{} to #{} · {} {} warheads · arrives at {}",
+                t.origin,
+                t.destination,
+                s.warheads,
+                <&str>::from(s.r#yield),
+                t.arrive_tick
+            );
+        }
+    }
+    for i in &f.incidents {
+        println!(
+            "Incident #{} on #{} · {} · {} ticks left. {}",
+            i.id, i.body, i.title, i.remaining_ticks, i.text
+        );
+        for r in &i.responses {
+            println!(
+                "  {} · {} · {} common / {} volatiles / {} rare",
+                r.id, r.effect, r.cost.common, r.cost.volatiles, r.cost.rare
+            );
+        }
+    }
     for b in f.bodies {
         print!("  #{:<2} {:14} {:10} {}", b.id, b.name, b.intel, b.kind);
+        if b.destroyed {
+            print!("    destroyed");
+        }
+        if let Some(a) = &b.arsenal {
+            print!("    arsenal {}/{} warheads", a.warheads, a.capacity);
+            if let Some(n) = a.remaining_ticks {
+                print!(" · next in {n} ticks");
+            }
+        }
+        if b.overdrive.as_ref().is_some_and(|o| o.on) {
+            print!("    overdrive");
+        }
+        if let Some(s) = &b.local_stock {
+            print!(
+                "    isolated · local {} common / {} volatiles / {} rare",
+                s.common, s.volatiles, s.rare
+            );
+        }
         if b.is_capital {
             print!("    capital");
         }

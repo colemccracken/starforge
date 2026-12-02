@@ -98,6 +98,7 @@ pub enum Track {
     PropulsionAndLogistics,
     SensorsAndIntelligence,
     OrbitalWarfare,
+    StrategicOrdnance,
     PlanetaryWarfare,
 }
 impl Track {
@@ -110,6 +111,7 @@ impl Track {
             Self::PropulsionAndLogistics => "Propulsion and Logistics",
             Self::SensorsAndIntelligence => "Sensors and Intelligence",
             Self::OrbitalWarfare => "Orbital Warfare",
+            Self::StrategicOrdnance => "Strategic Ordnance",
             Self::PlanetaryWarfare => "Planetary Warfare",
         }
     }
@@ -122,6 +124,12 @@ impl Track {
             Self::PropulsionAndLogistics => format!("Expeditions take {n}% less time."),
             Self::SensorsAndIntelligence => format!("Sensor range increases by {n} orbital units."),
             Self::OrbitalWarfare => format!("Warship and lattice strength increases by {n}%."),
+            Self::StrategicOrdnance => if n == 1 {
+                "Build strategic arsenals and launch crippling salvos."
+            } else {
+                "Destroy a world with two penetrating warheads."
+            }
+            .into(),
             Self::PlanetaryWarfare => {
                 format!("Ground force and fixed surface defence strength increases by {n}%.")
             }

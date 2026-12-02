@@ -119,6 +119,12 @@ pub struct Siege {
 }
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intel {
+    #[serde(default)]
+    pub interception: Option<u32>,
+    #[serde(default)]
+    pub arsenal: bool,
+    #[serde(default)]
+    pub destroyed: bool,
     pub owner: Option<PlayerId>,
     pub capital: bool,
     pub forces: Forces,
@@ -141,6 +147,9 @@ pub struct StageForecast {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultStage {
+    RelayCut,
+    Relieved,
+    BlockadeBroken,
     RepelledInOrbit,
     Blockade,
     RepelledOnSurface,
@@ -151,6 +160,7 @@ pub struct BattleForecast {
     pub orbit: Option<StageForecast>,
     pub surface: Option<StageForecast>,
     pub result: ResultStage,
+    pub cut_ticks: Option<u32>,
     pub hold_ticks: Option<u32>,
     pub summary: String,
     pub stale: bool,
@@ -224,6 +234,9 @@ pub fn forecast(
         summary += &format!("Landing {} against {}. ", s.attack, s.defence);
     }
     summary += &match result {
+        ResultStage::RelayCut | ResultStage::Relieved | ResultStage::BlockadeBroken => {
+            unreachable!("ordinary invasion")
+        }
         ResultStage::Occupation => format!("Hold for {hold} ticks to capture."),
         ResultStage::RepelledInOrbit => "The fleet will be lost with all embarked troops.".into(),
         ResultStage::Blockade => "The fleet will blockade the relay.".into(),
@@ -236,6 +249,7 @@ pub fn forecast(
         orbit: (orbit.defence > 0).then_some(orbit),
         surface,
         result,
+        cut_ticks: None,
         hold_ticks: (result == ResultStage::Occupation).then_some(hold),
         summary,
         stale,
@@ -258,6 +272,21 @@ impl InfrastructureKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum WarEvent {
+    WarheadBuilt,
+    StrikeLaunched,
+    StrikeIntercepted,
+    StrikeDisarmed,
+    StrikeLanded,
+    WorldCrippled,
+    WorldDestroyed,
+    OverdriveOn,
+    OverdriveOff,
+    IncidentOpened,
+    IncidentResolved,
+    IncidentDefaulted,
+    WorldDisconnected,
+    WorldReconnected,
+    LocalStockDelivered,
     UnitBuilt,
     FleetLaunched,
     #[strum(serialize = "fleet_launched")]
@@ -364,6 +393,21 @@ pub struct TierStep {
     pub requirements: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Forecast {
+    Battle(BattleForecast),
+    Strike(crate::escalation::StrikeForecast),
+}
+impl Forecast {
+    pub fn battle(self) -> Option<BattleForecast> {
+        if let Self::Battle(b) = self {
+            Some(b)
+        } else {
+            None
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<crate::frame::LaunchWindow>,
@@ -373,7 +417,7 @@ pub struct CommandPreview {
     pub reason: Option<String>,
     pub cost: crate::frame::Resources,
     pub ticks: Option<u32>,
-    pub forecast: Option<BattleForecast>,
+    pub forecast: Option<Forecast>,
 }
 pub fn batch_cost(r: &ResourceStockpiles, n: u32) -> ResourceStockpiles {
     ResourceStockpiles {

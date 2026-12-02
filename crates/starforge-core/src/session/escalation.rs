@@ -1,0 +1,752 @@
+use super::*;
+use crate::{
+    escalation::*,
+    frame::ProjectOption,
+    mind::{AgentKind, Track},
+    war::{Intel, WarEvent},
+};
+use InfrastructureKind as K;
+
+fn invalid(s: impl Into<String>) -> ValidationError {
+    ValidationError::new("local_order", s)
+}
+fn notice(
+    action: WarEvent,
+    body: u32,
+    other: Option<PlayerId>,
+    text: impl Into<String>,
+) -> EventKind {
+    EventKind::War {
+        action,
+        body,
+        other,
+        text: text.into(),
+    }
+}
+impl GameSession {
+    fn friction_rules(&self) -> Result<&FrictionRules, ValidationError> {
+        self.config
+            .balance
+            .friction
+            .as_ref()
+            .ok_or_else(|| invalid("This scenario has no local emergency orders."))
+    }
+    pub(crate) fn available_stock<'a>(
+        &'a self,
+        id: PlayerId,
+        l: &'a LocationState,
+    ) -> &'a ResourceStockpiles {
+        if l.economy.connected_to_empire {
+            &self.player_state(id).unwrap().economy.connected_stockpiles
+        } else {
+            &l.stockpiles
+        }
+    }
+    pub(crate) fn ordnance_level(&self, id: PlayerId) -> u8 {
+        self.player_state(id).map_or(0, |p| {
+            p.research
+                .level_for(ResearchBranch::Technology(Track::StrategicOrdnance))
+        })
+    }
+    pub(crate) fn arsenal(&self, id: PlayerId, l: &LocationState) -> Option<Arsenal> {
+        let r = self.config.balance.friction.as_ref()?.ordnance.as_ref()?;
+        let level = infrastructure_family_level(&l.infrastructure, K::StrategicArsenal);
+        if level == 0 || l.controller != Some(id) {
+            return None;
+        }
+        let capacity = u32::from(level) * r.capacity_per_level;
+        let reason = if self.skirmish_finished() {
+            Some("The match has ended.".into())
+        } else if l.working_level(K::StrategicArsenal) == 0 {
+            Some("Repair this arsenal.".into())
+        } else if self.ordnance_level(id) == 0 {
+            Some("Research Strategic Ordnance.".into())
+        } else if l.friction.warhead_work.is_some() {
+            Some("A warhead is already under construction.".into())
+        } else if l.friction.warheads >= capacity {
+            Some("The arsenal is full.".into())
+        } else {
+            self.available_stock(id, l)
+                .shortfall(&r.cost)
+                .map(|e| e.message)
+        };
+        Some(Arsenal {
+            capacity,
+            warheads: l.friction.warheads,
+            remaining_ticks: l.friction.warhead_work,
+            build: ProjectOption {
+                cost: (&r.cost).into(),
+                ticks: r.build_ticks.get(),
+                enabled: reason.is_none(),
+                reason,
+            },
+        })
+    }
+    pub(super) fn order_warhead(
+        &mut self,
+        id: PlayerId,
+        body: u32,
+        cancel: bool,
+    ) -> Result<Vec<EventKind>, ValidationError> {
+        let l = self.controlled_location_state(id, body)?;
+        let a = self
+            .arsenal(id, l)
+            .ok_or_else(|| invalid("Build a strategic arsenal here first."))?;
+        if cancel {
+            if a.remaining_ticks.is_none() {
+                return Err(invalid("There is no warhead under construction."));
+            }
+            self.location_state_mut(body)?.friction.warhead_work = None;
+        } else {
+            if let Some(s) = a.build.reason {
+                return Err(invalid(s));
+            }
+            let cost = self
+                .friction_rules()?
+                .ordnance
+                .as_ref()
+                .unwrap()
+                .cost
+                .clone();
+            self.pay_project_cost(id, body, l.economy.connected_to_empire, &cost, "warhead")?;
+            self.location_state_mut(body)?.friction.warhead_work = Some(a.build.ticks);
+            self.state.recompute_economy(&self.config.balance);
+        }
+        Ok(vec![])
+    }
+    pub(crate) fn strike_ticks(&self, origin: u32, target: u32) -> Option<u32> {
+        let r = self.config.balance.friction.as_ref()?.ordnance.as_ref()?;
+        self.travel_time_for_transit(origin, target, &TransitKind::StrategicStrike)
+            .ok()
+            .map(|ticks| r.flight_warning.saturating_add(ticks.saturating_mul(2)))
+    }
+    fn salvo_blocker(&self, id: PlayerId, l: &LocationState, s: Salvo) -> Option<&'static str> {
+        if self.skirmish_finished() {
+            Some("The match has ended.")
+        } else if self.ordnance_level(id) < s.r#yield.threshold() as u8 {
+            Some("Complete the required Strategic Ordnance research.")
+        } else if l.working_level(K::StrategicArsenal) == 0 {
+            Some("A working strategic arsenal is required.")
+        } else if s.warheads == 0 || s.warheads > l.friction.warheads {
+            Some("The arsenal needs more completed warheads.")
+        } else {
+            None
+        }
+    }
+    pub(crate) fn strike_options(
+        &self,
+        id: PlayerId,
+        l: &LocationState,
+        i: &Intel,
+        stale: bool,
+    ) -> Option<StrikeOptions> {
+        if i.destroyed || i.owner.is_none_or(|p| p == id) {
+            return None;
+        }
+        let option = |y: StrikeYield| {
+            let needed = i.interception?.saturating_add(y.threshold());
+            self.state
+                .locations
+                .iter()
+                .filter(|b| {
+                    b.controller == Some(id)
+                        && b.infrastructure
+                            .iter()
+                            .any(|s| s.kind == K::StrategicArsenal)
+                })
+                .filter_map(|b| {
+                    let reason = self
+                        .salvo_blocker(
+                            id,
+                            b,
+                            Salvo {
+                                r#yield: y,
+                                warheads: needed,
+                            },
+                        )
+                        .map(String::from);
+                    Some(StrikeOption {
+                        origin: b.location_id,
+                        ticks: self.strike_ticks(b.location_id, l.location_id)?,
+                        warheads_needed: needed,
+                        warheads_available: b.friction.warheads,
+                        effect: y.effect().into(),
+                        enabled: reason.is_none(),
+                        reason,
+                        stale,
+                    })
+                })
+                .min_by_key(|o| {
+                    (
+                        !o.enabled,
+                        needed.saturating_sub(o.warheads_available),
+                        o.ticks,
+                        o.origin,
+                    )
+                })
+        };
+        Some(StrikeOptions {
+            cripple: option(StrikeYield::Cripple)?,
+            destroy: option(StrikeYield::Destroy)?,
+        })
+    }
+    pub(super) fn launch_salvo(
+        &mut self,
+        id: PlayerId,
+        origin: u32,
+        target: u32,
+        s: Salvo,
+    ) -> Result<Vec<EventKind>, ValidationError> {
+        let l = self.controlled_location_state(id, origin)?;
+        let ticks = self
+            .strike_ticks(origin, target)
+            .ok_or_else(|| invalid("Strategic strikes are unavailable here."))?;
+        let p = self.player_state(id)?;
+        let live = self
+            .sensors(id)
+            .is_some_and(|range| self.sees_body(&range, target));
+        if !p.visibility.surveyed_location_ids.contains(&target)
+            || !self
+                .known_defenders(id, self.location_state(target)?, live)
+                .is_some_and(|i| i.owner.is_some_and(|other| other != id) && !i.destroyed)
+        {
+            return Err(invalid("Survey a rival-held world first."));
+        }
+        if let Some(r) = self.salvo_blocker(id, l, s) {
+            return Err(invalid(r));
+        }
+        self.location_state_mut(origin)?.friction.warheads -= s.warheads;
+        let depart = self.current_tick();
+        let eta = TickId(depart.0 + u64::from(ticks));
+        self.state.transits.push(TransitState {
+            transit_id: self.state.next_transit_id(),
+            player_id: id,
+            origin_id: origin,
+            destination_id: target,
+            kind: TransitKind::StrategicStrike,
+            depart_tick: depart,
+            eta_tick: eta,
+            salvo: Some(s),
+            warned: vec![],
+            forces: None,
+            force: None,
+            contact_ids: Default::default(),
+        });
+        self.state
+            .transits
+            .sort_by_key(|t| (t.eta_tick, t.transit_id));
+        Ok(vec![notice(
+            WarEvent::StrikeLaunched,
+            target,
+            None,
+            format!(
+                "{} warheads launched with {} yield. Arrival at tick {}.",
+                s.warheads,
+                <&str>::from(s.r#yield),
+                eta.0
+            ),
+        )])
+    }
+    pub(super) fn arrive_salvo(&mut self, t: &TransitState) {
+        let body = t.destination_id;
+        let l = self.location_state(body).unwrap();
+        let owner = l.controller;
+        let s = t.salvo.unwrap();
+        let f = s.forecast(l.interception(), false);
+        let capital = owner.is_some_and(|p| self.player_state(p).unwrap().capital == Some(body));
+        let log = |game: &mut Self, action, msg: String| {
+            game.log_war(t.player_id, notice(action, body, owner, msg))
+        };
+        if owner.is_none() || owner == Some(t.player_id) {
+            log(
+                self,
+                WarEvent::StrikeDisarmed,
+                "The target changed hands. The salvo disarmed.".into(),
+            );
+            return;
+        }
+        if f.landing == 0 {
+            log(
+                self,
+                WarEvent::StrikeIntercepted,
+                format!("Defences stopped all {} warheads.", f.launched),
+            );
+            return;
+        }
+        log(
+            self,
+            WarEvent::StrikeLanded,
+            format!("{} intercepted, {} penetrated.", f.intercepted, f.landing),
+        );
+        let offline = self.config.balance.wear.offline;
+        let now = self.current_tick().0;
+        let l = self.location_state_mut(body).unwrap();
+        if s.r#yield == StrikeYield::Destroy && f.landing >= 2 {
+            l.destroy();
+            log(self, WarEvent::WorldDestroyed, f.effect);
+            if capital {
+                self.log_war(
+                    owner.unwrap(),
+                    notice(
+                        WarEvent::CapitalLost,
+                        body,
+                        Some(t.player_id),
+                        "The capital was destroyed.",
+                    ),
+                )
+            }
+        } else {
+            for i in &mut l.infrastructure {
+                if i.kind == K::RelayUplink {
+                    continue;
+                }
+                i.condition = InfrastructureCondition::Offline;
+                i.wear = offline
+            }
+            l.military.forces.ships /= 2;
+            l.military.forces.troops /= 2;
+            l.infrastructure_projects.clear();
+            l.friction.overdrive = false;
+            l.friction.damaged_until = now + 120;
+            log(self, WarEvent::WorldCrippled, f.effect);
+        }
+        if self.location_state(body).unwrap().territory == TerritoryState::Destroyed {
+            for seat in [t.player_id, owner.unwrap()] {
+                self.player_state_mut(seat)
+                    .unwrap()
+                    .visibility
+                    .mark_surveyed(body);
+                self.record_survey(seat, body);
+            }
+        }
+        self.state.recompute_economy(&self.config.balance);
+    }
+    pub(crate) fn overdrive(&self, l: &LocationState) -> Option<Overdrive> {
+        let r = self.config.balance.friction.as_ref()?;
+        let reason = if self.skirmish_finished() {
+            Some("The match has ended.".into())
+        } else if !l.friction.overdrive
+            && l.working_level(K::EnergyProducer) + l.working_level(K::Datacenter) == 0
+        {
+            Some("Build or repair an energy producer or datacenter.".into())
+        } else {
+            None
+        };
+        Some(Overdrive {
+            on: l.friction.overdrive,
+            enabled: reason.is_none(),
+            reason,
+            effect: format!(
+                "Overdrive raises local producer energy and datacenter capacity by {}%. Their wear rises to {} times normal. Each overdriven family adds 12 incident risk points per check.",
+                r.boost_percent, r.wear_multiplier
+            ),
+        })
+    }
+    pub(super) fn set_overdrive(
+        &mut self,
+        id: PlayerId,
+        body: u32,
+        on: bool,
+    ) -> Result<Vec<EventKind>, ValidationError> {
+        let l = self.controlled_location_state(id, body)?;
+        let offer = self
+            .overdrive(l)
+            .ok_or_else(|| invalid("Overdrive is unavailable in this scenario."))?;
+        if offer.on == on {
+            return Err(invalid("Overdrive is already in the requested state."));
+        }
+        if let Some(r) = offer.reason {
+            return Err(invalid(r));
+        }
+        self.location_state_mut(body)?.friction.overdrive = on;
+        self.state.recompute_economy(&self.config.balance);
+        Ok(vec![notice(
+            if on {
+                WarEvent::OverdriveOn
+            } else {
+                WarEvent::OverdriveOff
+            },
+            body,
+            None,
+            if on {
+                "Overdrive engaged."
+            } else {
+                "Normal operation restored."
+            },
+        )])
+    }
+    pub(crate) fn interruption(&self, p: &crate::PlayerState) -> Option<String> {
+        let r = p.training.as_ref().filter(|r| r.stalled)?;
+        Some(
+            if r.ascension_site_location_id.is_some_and(|id| {
+                self.location_state(id)
+                    .is_ok_and(|l| !l.economy.connected_to_empire)
+            }) {
+                "The ascension site is disconnected."
+            } else if r.ascension_site_location_id.is_none()
+                && !self.player_has_research_site(p.player_id)
+            {
+                "Restore a connected command nexus and datacenter on the same world."
+            } else if self.training_worlds(p.player_id)
+                < self
+                    .config
+                    .balance
+                    .training(r.target_tier, p.research.models_level)
+                    .minimum_worlds
+                && r.target_tier != 5
+            {
+                "Reconnect the required training worlds."
+            } else {
+                "Available compute is below the run requirement."
+            }
+            .into(),
+        )
+    }
+    pub(super) fn sync_isolation(&mut self) {
+        if self.config.balance.friction.is_none() {
+            return;
+        }
+        let now = self.current_tick();
+        for l in &mut self.state.locations {
+            let Some(owner) = l.controller else { continue };
+            let cut = !l.economy.connected_to_empire;
+            if cut == l.friction.isolated {
+                continue;
+            }
+            l.friction.isolated = cut;
+            let mut emit = |action, msg: String| {
+                self.event_log.push(EventRecord {
+                    tick_id: now,
+                    player_id: Some(owner),
+                    kind: notice(action, l.location_id, None, msg),
+                })
+            };
+            if cut {
+                emit(
+                    WarEvent::WorldDisconnected,
+                    "Local extraction and orders continue while the relay is cut.".into(),
+                )
+            } else {
+                emit(WarEvent::WorldReconnected, "Relay service restored.".into());
+                emit(
+                    WarEvent::LocalStockDelivered,
+                    format!(
+                        "Delivered {} common, {} volatiles and {} rare to the pool.",
+                        l.stockpiles.common_materials,
+                        l.stockpiles.volatiles,
+                        l.stockpiles.rare_materials
+                    ),
+                );
+                let p = self
+                    .state
+                    .players
+                    .iter_mut()
+                    .find(|p| p.player_id == owner)
+                    .unwrap();
+                p.treasury.add_assign(&std::mem::take(&mut l.stockpiles));
+            }
+        }
+    }
+    fn overseer(&self, id: PlayerId, l: &LocationState) -> bool {
+        l.economy.connected_to_empire
+            && self.player_state(id).is_ok_and(|p| {
+                p.agent_bonus(
+                    self.config.balance.mind.as_ref(),
+                    AgentKind::MaintenanceOverseer,
+                ) > 0
+            })
+    }
+    pub(crate) fn incidents(&self, id: PlayerId) -> Vec<Incident> {
+        let Some(r) = &self.config.balance.friction else {
+            return vec![];
+        };
+        let mut v: Vec<_> = self
+            .state
+            .locations
+            .iter()
+            .filter(|l| l.controller == Some(id))
+            .filter_map(|l| {
+                let incident = l.friction.incident.as_ref()?;
+                let (kind, title) = fault(&incident.family)?;
+                let shortfall = self
+                    .available_stock(id, l)
+                    .shortfall(&r.incident_repair)
+                    .map(|e| e.message);
+                let action = if shortfall.is_some() {
+                    "continue operation"
+                } else {
+                    "order a shutdown"
+                };
+                let ended = self
+                    .skirmish_finished()
+                    .then(|| "The match has ended.".to_string());
+                let reason = ended.clone().or(shortfall);
+                let responses = vec![
+                    IncidentResponse {
+                        id: "shutdown".into(),
+                        label: "Controlled shutdown".into(),
+                        effect:
+                            "Take this family offline for 8 ticks and remove its accumulated wear."
+                                .into(),
+                        cost: (&r.incident_repair).into(),
+                        enabled: reason.is_none(),
+                        reason,
+                    },
+                    IncidentResponse {
+                        id: "continue".into(),
+                        label: "Continue operation".into(),
+                        effect: "Keep working. There is a one-in-three chance of a 36-tick outage."
+                            .into(),
+                        cost: (&ResourceStockpiles::default()).into(),
+                        enabled: ended.is_none(),
+                        reason: ended,
+                    },
+                ];
+                let now = self.current_tick().0;
+                let delay = (incident.opened + 4).saturating_sub(now);
+                Some(Incident {
+                    id: incident.id,
+                    body: l.location_id,
+                    kind: kind.into(),
+                    title: title.into(),
+                    infra: Some(<&str>::from(&incident.family).into()),
+                    text: incident.cause.clone(),
+                    remaining_ticks: incident.deadline.saturating_sub(now),
+                    agent_note: self.overseer(id, l).then(|| {
+                        format!("The Maintenance Overseer will {action} in {delay} ticks.")
+                    }),
+                    default_response: "continue".into(),
+                    responses,
+                })
+            })
+            .collect();
+        v.sort_by_key(|i| i.id);
+        v
+    }
+    pub(super) fn respond(
+        &mut self,
+        id: PlayerId,
+        incident: u32,
+        response: &str,
+        defaulted: bool,
+    ) -> Result<Vec<EventKind>, ValidationError> {
+        let cost = self.friction_rules()?.incident_repair.clone();
+        let l = self
+            .state
+            .locations
+            .iter()
+            .find(|l| {
+                l.controller == Some(id)
+                    && l.friction
+                        .incident
+                        .as_ref()
+                        .is_some_and(|i| i.id == incident)
+            })
+            .ok_or_else(|| invalid("Choose an open incident on one of your worlds."))?;
+        let body = l.location_id;
+        if response == "shutdown" {
+            self.pay_project_cost(
+                id,
+                body,
+                l.economy.connected_to_empire,
+                &cost,
+                "controlled shutdown",
+            )?
+        } else if response != "continue" {
+            return Err(invalid("Choose one of the offered responses."));
+        }
+        let l = self.location_state_mut(body)?;
+        let i = l.friction.incident.take().unwrap();
+        let outage = if response == "shutdown" {
+            if let Some(b) = l.infrastructure.iter_mut().find(|b| b.kind == i.family) {
+                b.wear = 0;
+                b.condition = InfrastructureCondition::Operational
+            }
+            8
+        } else if i.cascade {
+            36
+        } else {
+            0
+        };
+        if outage > 0 {
+            l.friction.outage = Some((i.family, outage))
+        }
+        self.state.recompute_economy(&self.config.balance);
+        Ok(vec![notice(
+            if defaulted {
+                WarEvent::IncidentDefaulted
+            } else {
+                WarEvent::IncidentResolved
+            },
+            body,
+            None,
+            if outage == 0 {
+                "The crew kept the installation running.".into()
+            } else {
+                format!("The installation will return to service in {outage} ticks.")
+            },
+        )])
+    }
+    pub(super) fn advance_friction(&mut self) {
+        let Some(r) = &self.config.balance.friction else {
+            return;
+        };
+        let now = self.current_tick();
+        let check = now.0.is_multiple_of(u64::from(r.incident_interval.get()));
+        let window = r.incident_window.get();
+        let cooldown = r.incident_cooldown;
+        let cost = r.incident_repair.clone();
+        let mut orders = vec![];
+        for l in &mut self.state.locations {
+            let Some(owner) = l.controller else { continue };
+            if let Some((_, time)) = &mut l.friction.outage {
+                *time = time.saturating_sub(1);
+                if *time == 0 {
+                    l.friction.outage = None
+                }
+            }
+            if l.working_level(K::StrategicArsenal) > 0
+                && let Some(work) = &mut l.friction.warhead_work
+            {
+                *work = work.saturating_sub(1);
+                if *work == 0 {
+                    l.friction.warhead_work = None;
+                    l.friction.warheads += 1;
+                    self.event_log.push(EventRecord {
+                        tick_id: now,
+                        player_id: Some(owner),
+                        kind: notice(
+                            WarEvent::WarheadBuilt,
+                            l.location_id,
+                            None,
+                            "One strategic warhead is ready.",
+                        ),
+                    })
+                }
+            }
+            if let Some(i) = &l.friction.incident {
+                orders.push((owner, l.location_id, i.id, i.opened, i.deadline));
+            }
+        }
+        for (owner, body, id, opened, deadline) in orders {
+            let l = self.location_state(body).unwrap();
+            let auto = self.overseer(owner, l) && now.0 >= opened + 4;
+            if !auto && now.0 < deadline {
+                continue;
+            }
+            let response = if auto && self.available_stock(owner, l).shortfall(&cost).is_none() {
+                "shutdown"
+            } else {
+                "continue"
+            };
+            if let Ok(events) = self.respond(owner, id, response, !auto) {
+                for e in events {
+                    self.log_war(owner, e)
+                }
+                if auto {
+                    self.log_war(
+                        owner,
+                        EventKind::AgentActed {
+                            agent: AgentKind::MaintenanceOverseer,
+                            location_id: body,
+                            action: format!("answered the incident and chose to {response}"),
+                        },
+                    )
+                }
+            }
+        }
+        if !check {
+            return;
+        }
+        for index in 0..self.state.players.len() {
+            let owner = self.state.players[index].player_id;
+            if self.state.players[index].next_incident_tick > now.0
+                || self
+                    .state
+                    .locations
+                    .iter()
+                    .any(|l| l.controller == Some(owner) && l.friction.incident.is_some())
+            {
+                continue;
+            }
+            let mut candidates = Vec::new();
+            let mut total = 0;
+            for l in self
+                .state
+                .locations
+                .iter()
+                .filter(|l| l.controller == Some(owner))
+            {
+                for i in &l.infrastructure {
+                    if fault(&i.kind).is_none()
+                        || i.condition == InfrastructureCondition::Offline
+                        || l.friction.outage(&i.kind)
+                    {
+                        continue;
+                    }
+                    let worn = i.condition == InfrastructureCondition::Degraded;
+                    let pushed =
+                        l.friction.overdrive && matches!(i.kind, K::Datacenter | K::EnergyProducer);
+                    let damage = l.friction.damaged_until > now.0;
+                    let deferred = worn
+                        && !has_queued_infrastructure_family_project(
+                            &l.infrastructure_projects,
+                            i.kind.clone(),
+                        );
+                    let weight = 3 * u32::from(worn)
+                        + 3 * u32::from(deferred)
+                        + 12 * u32::from(pushed)
+                        + 6 * u32::from(damage);
+                    if weight == 0 {
+                        continue;
+                    }
+                    total += weight;
+                    candidates.push((
+                        total,
+                        l.location_id,
+                        i.kind.clone(),
+                        if pushed {
+                            "Sustained overdrive strained the installation."
+                        } else if damage {
+                            "Recent fighting damaged the installation."
+                        } else if deferred {
+                            "Wear has accumulated while repairs were deferred."
+                        } else {
+                            "The worn installation failed during operation."
+                        },
+                    ));
+                }
+            }
+            if total == 0 {
+                continue;
+            }
+            let roll = (self.next_random_u64() % u64::from(total.max(100))) as u32;
+            if let Some((_, body, family, cause)) =
+                candidates.into_iter().find(|(limit, ..)| roll < *limit)
+            {
+                let cascade = self.next_random_u64().is_multiple_of(3);
+                self.state.last_incident += 1;
+                let id = self.state.last_incident;
+                let l = self.location_state_mut(body).unwrap();
+                l.friction.incident = Some(IncidentState {
+                    id,
+                    family: family.clone(),
+                    cause: cause.into(),
+                    opened: now.0,
+                    deadline: now.0 + u64::from(window),
+                    cascade,
+                });
+                self.state.players[index].next_incident_tick = now.0 + u64::from(cooldown);
+                self.log_war(
+                    owner,
+                    notice(
+                        WarEvent::IncidentOpened,
+                        body,
+                        None,
+                        format!("{}. {cause}", fault(&family).unwrap().1),
+                    ),
+                );
+            }
+        }
+    }
+}

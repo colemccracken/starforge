@@ -2,6 +2,7 @@ pub mod balance;
 pub mod bot;
 pub mod command;
 pub mod config;
+pub mod escalation;
 pub mod event;
 pub mod frame;
 pub mod ids;

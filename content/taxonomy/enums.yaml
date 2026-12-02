@@ -40,6 +40,7 @@ entries:
       - infrastructure_kind.military_works
       - infrastructure_kind.ground_defense_site
       - infrastructure_kind.ascension_complex
+      - infrastructure_kind.strategic_arsenal
       - infrastructure_kind.harvest_platform
       - infrastructure_kind.compute_platform
       - infrastructure_kind.sensor_array

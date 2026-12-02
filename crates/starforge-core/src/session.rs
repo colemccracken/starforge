@@ -1,5 +1,6 @@
 mod cognition;
 mod conflict;
+mod escalation;
 mod war;
 
 use std::{
@@ -321,6 +322,7 @@ impl GameSession {
             self.event_log.push(event);
         }
 
+        self.advance_friction();
         self.advance_war();
         for event in self.advance_takeover_resolution() {
             self.event_log.push(event);
@@ -346,6 +348,7 @@ impl GameSession {
             self.state.recompute_economy(&self.config.balance);
         }
         self.update_training_priority();
+        self.sync_isolation();
         self.run_agents();
         self.refresh_contacts();
         self.refresh_frame_events();
@@ -592,6 +595,23 @@ impl GameSession {
         let command_kind = command.command;
 
         let applied = match command_kind.clone() {
+            CommandKind::BuildWarhead { body } => self.order_warhead(player_id, body, false),
+            CommandKind::CancelWarhead { body } => self.order_warhead(player_id, body, true),
+            CommandKind::SetOverdrive { body, on } => self.set_overdrive(player_id, body, on),
+            CommandKind::LaunchStrike {
+                origin,
+                target,
+                warheads,
+                r#yield,
+            } => self.launch_salvo(
+                player_id,
+                origin,
+                target,
+                crate::escalation::Salvo { warheads, r#yield },
+            ),
+            CommandKind::RespondIncident { incident, response } => {
+                self.respond(player_id, incident, &response, false)
+            }
             CommandKind::DeployAgent { agent } => self.deploy_agent(player_id, agent),
             CommandKind::RetireAgent { agent } => self.retire_agent(player_id, agent),
             CommandKind::CancelResearch => self.cancel_project(player_id, false),
@@ -746,6 +766,7 @@ impl GameSession {
                 });
             }
         }
+        self.sync_isolation();
         self.update_training_priority();
         self.refresh_contacts();
         self.refresh_frame_events();
@@ -854,6 +875,7 @@ impl GameSession {
         }
 
         self.state.locations.push(LocationState {
+            friction: Default::default(),
             military: Default::default(),
             relay_restore_at: None,
             site: None,
@@ -928,7 +950,13 @@ impl GameSession {
             && let Some(rules) = self.config.balance.conflict()
         {
             let cost = rules.restore_cost.clone();
-            self.pay_project_cost(player_id, location_id, true, &cost, "relay repair")?;
+            self.pay_project_cost(
+                player_id,
+                location_id,
+                self.config.balance.friction.is_none(),
+                &cost,
+                "relay repair",
+            )?;
             self.restore_relay(location_id);
             return Ok(vec![EventKind::RelayRestored { location_id }]);
         }
@@ -1253,6 +1281,7 @@ impl GameSession {
             _ => None,
         });
         self.state.transits.push(TransitState {
+            salvo: None,
             warned: vec![],
             forces: None,
             force,
@@ -1666,6 +1695,7 @@ impl GameSession {
         });
 
         match transit.kind {
+            TransitKind::StrategicStrike if transit.salvo.is_some() => self.arrive_salvo(&transit),
             TransitKind::Fleet => self.arrive_fleet(&transit),
             TransitKind::Survey => {
                 self.record_survey(transit.player_id, transit.destination_id);
@@ -2272,17 +2302,7 @@ impl GameSession {
 
         {
             let location = self.location_state_mut(destination_location_id)?;
-            location.territory = TerritoryState::Destroyed;
-            location.controller = None;
-            location.relay_status = RelayStatus::Disconnected;
-            location.infrastructure.clear();
-            location.infrastructure_projects.clear();
-            location.stockpiles = ResourceStockpiles::default();
-            location.hostile_remnant = None;
-            location.contesting_players.clear();
-            location.takeover_attacker = None;
-            location.takeover_ticks_remaining = 0;
-            location.pacification_ticks_remaining = 0;
+            location.destroy();
         }
 
         self.state.recompute_economy(&self.config.balance);
@@ -2398,7 +2418,7 @@ impl GameSession {
                 .enumerate()
                 .filter(|(_, t)| {
                     (!t.contact_ids.contains_key(&id) || (incoming(t) && !t.warned.contains(&id)))
-                        && (t.player_id == id || self.sees_craft(&sensors, t))
+                        && (t.salvo.is_some() || t.player_id == id || self.sees_craft(&sensors, t))
                 })
                 .map(|(i, t)| (i, incoming(t)))
                 .collect();
@@ -2438,7 +2458,7 @@ impl GameSession {
                     transit.warned.push(id);
                 }
                 let transit = &self.state.transits[i];
-                if transit.player_id == id {
+                if transit.player_id == id || transit.salvo.is_some() {
                     continue;
                 }
                 if self.config.balance.war().is_some() {
@@ -3212,6 +3232,7 @@ impl GameSession {
                     infrastructure.kind == InfrastructureKind::CommandNexus
                         && infrastructure.condition != InfrastructureCondition::Offline
                 })
+                && !location.friction.outage(&InfrastructureKind::Datacenter)
                 && location.infrastructure.iter().any(|infrastructure| {
                     infrastructure.kind == InfrastructureKind::Datacenter
                         && infrastructure.condition != InfrastructureCondition::Offline
@@ -3340,6 +3361,10 @@ impl GameSession {
             return event.player_id == Some(player_id);
         }
         match &event.kind {
+            EventKind::War {
+                action: crate::war::WarEvent::StrikeLaunched,
+                ..
+            } => true,
             EventKind::War { other, .. } => {
                 event.player_id == Some(player_id) || *other == Some(player_id)
             }
@@ -3588,6 +3613,12 @@ impl GameSession {
         })
     }
 
+    pub(crate) fn flight_owner(&self, id: PlayerId, origin: &LocationState) -> Option<PlayerId> {
+        (self.config.balance.friction.is_none()
+            || origin.controller != Some(id)
+            || origin.economy.connected_to_empire)
+            .then_some(id)
+    }
     pub(crate) fn flight_ticks(
         &self,
         owner: Option<PlayerId>,
@@ -3609,7 +3640,8 @@ impl GameSession {
         destination_location_id: u32,
         kind: &TransitKind,
     ) -> Result<u32, ValidationError> {
-        if self.location_state(origin_location_id)?.orbit.is_some()
+        let origin = self.location_state(origin_location_id)?;
+        if origin.orbit.is_some()
             && self
                 .location_state(destination_location_id)?
                 .orbit
@@ -3625,7 +3657,9 @@ impl GameSession {
                 position(destination_location_id)?,
             );
             return Ok(self.flight_ticks(
-                self.location_state(origin_location_id)?.controller,
+                origin
+                    .controller
+                    .and_then(|id| self.flight_owner(id, origin)),
                 distance,
                 kind,
             ));
@@ -3734,6 +3768,14 @@ impl GameSession {
         );
 
         let mut remaining_cost = cost.clone();
+        if self.config.balance.friction.is_some() {
+            self.player_state_mut(player_id)?
+                .treasury
+                .spend_partial(&mut remaining_cost);
+            if remaining_cost.is_zero() {
+                return Ok(());
+            }
+        }
         for index in candidate_indices {
             self.state.locations[index]
                 .stockpiles

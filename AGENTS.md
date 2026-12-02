@@ -142,3 +142,23 @@ through a working ascension complex and wins at tier five. Raids can hit even
 a home relay while it hosts an announced sequence. Harness comparisons also
 accept `training-only`, `no-agents`, `no-research` and `agents-first`. Use `make wasm-smoke` to test the
 packaged module under `target/` without publishing the live browser asset.
+
+## Strategic strikes and local orders
+
+Both competitive modes support overdrive and incidents. A disconnected colony
+banks extraction and pays for construction, units and relay repairs locally.
+Use `frame --json` to read its local balance and each incident's response IDs.
+In full mode, reach Strategic, research `strategic_ordnance` and build a
+`strategic_arsenal` on a world with a working level-three datacenter.
+
+```bash
+"$cli" build-warhead -s full.json -p 1 --body 1
+"$cli" preview -s full.json -p 1 --command '{"type":"launch_strike","origin":1,"target":2,"warheads":3,"yield":"cripple"}'
+"$cli" launch-strike -s full.json -p 1 --origin 1 --target 2 --warheads 3 --yield cripple
+"$cli" set-overdrive -s full.json -p 1 --body 1 --on true
+"$cli" respond-incident -s full.json -p 1 --incident 1 --response shutdown
+```
+
+Build warheads individually and wait for completion. Each launch is public.
+Interception is checked on arrival. Use `make wasm-smoke` for the five
+escalation playthroughs alongside the ten opening, model and military checks.

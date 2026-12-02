@@ -22,6 +22,7 @@ pub struct Frame {
     pub compute: Compute,
     pub training: Option<TrainingRun>,
     pub training_option: Option<TrainingOption>,
+    pub incidents: Vec<crate::escalation::Incident>,
     pub bodies: Vec<Body>,
     pub transits: Vec<Transit>,
     pub events: Vec<GameEvent>,
@@ -79,6 +80,7 @@ pub struct Rival {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RivalTraining {
+    pub interruption: Option<String>,
     pub kind: String,
     pub site: Option<u32>,
     pub target_tier: u8,
@@ -89,6 +91,7 @@ pub struct RivalTraining {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {
+    pub description: Option<String>,
     pub kind: String,
     pub output_pct: Option<u32>,
 }
@@ -149,6 +152,7 @@ pub struct Compute {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainingRun {
+    pub interruption: Option<String>,
     pub kind: String,
     pub site: Option<u32>,
     pub target_tier: u8,
@@ -183,6 +187,15 @@ pub struct Traits {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
+    pub destroyed: bool,
+    pub disconnected: bool,
+    pub local_stock: Option<Resources>,
+    pub feeds_rival_compute: Option<bool>,
+    pub interception: Option<u32>,
+    pub known_rival_arsenal: Option<bool>,
+    pub arsenal: Option<crate::escalation::Arsenal>,
+    pub strike: Option<crate::escalation::StrikeOptions>,
+    pub overdrive: Option<crate::escalation::Overdrive>,
     pub is_capital: bool,
     pub forces: Option<Forces>,
     pub orbital_slots: Option<Slots>,
@@ -270,6 +283,7 @@ pub struct ExpeditionOption {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transit {
+    pub strike: Option<crate::escalation::Salvo>,
     pub forces: Option<Forces>,
     pub owner: Owner,
     pub id: u32,
@@ -281,6 +295,7 @@ pub struct Transit {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameEvent {
+    pub agent: Option<crate::mind::AgentKind>,
     pub transit: Option<u32>,
     pub actor: Option<Owner>,
     pub index: usize,
@@ -301,6 +316,26 @@ pub struct Opening {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    BuildWarhead {
+        body: u32,
+    },
+    CancelWarhead {
+        body: u32,
+    },
+    LaunchStrike {
+        origin: u32,
+        target: u32,
+        warheads: u32,
+        r#yield: crate::escalation::StrikeYield,
+    },
+    SetOverdrive {
+        body: u32,
+        on: bool,
+    },
+    RespondIncident {
+        incident: u32,
+        response: String,
+    },
     BuildUnit {
         body: u32,
         unit: crate::war::UnitKind,
@@ -445,6 +480,23 @@ impl GameSession {
         command: Command,
     ) -> Result<CommandKind, ValidationError> {
         Ok(match command {
+            Command::BuildWarhead { body } => CommandKind::BuildWarhead { body },
+            Command::CancelWarhead { body } => CommandKind::CancelWarhead { body },
+            Command::LaunchStrike {
+                origin,
+                target,
+                warheads,
+                r#yield,
+            } => CommandKind::LaunchStrike {
+                origin,
+                target,
+                warheads,
+                r#yield,
+            },
+            Command::SetOverdrive { body, on } => CommandKind::SetOverdrive { body, on },
+            Command::RespondIncident { incident, response } => {
+                CommandKind::RespondIncident { incident, response }
+            }
             Command::BuildUnit { body, unit, count } => {
                 CommandKind::BuildUnit { body, unit, count }
             }
@@ -641,7 +693,7 @@ impl GameSession {
                         },
                     )
             })
-            .map(|l| l.location_id)
+            .map(|l| (l.location_id, self.flight_owner(player, l)))
             .collect();
         let mut best = LaunchWindow {
             best_ticks: now,
@@ -650,9 +702,9 @@ impl GameSession {
         for wait in (step..=config.window_horizon).step_by(step as usize) {
             let tick = self.current_tick().0.checked_add(u64::from(wait))?;
             let dest = self.position_at(target, tick)?;
-            for &origin in &origins {
+            for &(origin, owner) in &origins {
                 let distance = orbit::distance(self.position_at(origin, tick)?, dest);
-                let ticks = self.flight_ticks(Some(player), distance, kind);
+                let ticks = self.flight_ticks(owner, distance, kind);
                 if ticks < best.best_ticks {
                     best = LaunchWindow {
                         best_ticks: ticks,
@@ -750,7 +802,39 @@ impl GameSession {
             } else {
                 l.homeworld_of == Some(id)
             };
+            let known_site = if !live && surveyed && !intel.as_ref().is_some_and(|i| i.destroyed) {
+                self.scenario()
+                    .starting_locations
+                    .iter()
+                    .find(|v| v.location_id == l.location_id)
+                    .and_then(|v| v.site)
+            } else {
+                l.site
+            };
             bodies.push(Body {
+                destroyed: intel.as_ref().is_some_and(|i| i.destroyed),
+                disconnected: if owned {
+                    !l.economy.connected_to_empire
+                } else {
+                    owner.is_some() && intel.as_ref().is_some_and(|i| !i.connected)
+                },
+                local_stock: (owned
+                    && !l.economy.connected_to_empire
+                    && self.config().balance.friction.is_some())
+                .then(|| (&l.stockpiles).into()),
+                feeds_rival_compute: intel
+                    .as_ref()
+                    .filter(|_| owner == Some(Owner::Rival))
+                    .map(|i| i.connected && i.contribution > 0),
+                interception: intel.as_ref().and_then(|i| i.interception),
+                known_rival_arsenal: intel
+                    .as_ref()
+                    .filter(|_| owner == Some(Owner::Rival))
+                    .map(|i| i.arsenal),
+                arsenal: owned.then(|| self.arsenal(id, l)).flatten(),
+                strike: target
+                    .and_then(|_| self.strike_options(id, l, intel.as_ref()?, !in_sensor_range)),
+                overdrive: owned.then(|| self.overdrive(l)).flatten(),
                 is_capital,
                 forces: intel.as_ref().map(|i| i.forces),
                 orbital_slots: (surveyed || owned).then(|| Slots {
@@ -791,12 +875,17 @@ impl GameSession {
                 sensor_radius: skirmish
                     .filter(|_| owned)
                     .map(|_| self.sensor_radius(id, l)),
-                site: l
-                    .site
+                site: known_site
                     .filter(|_| skirmish.is_some() && (surveyed || owned))
                     .map(|site| Site {
+                        description: (site == crate::config::SingularSite::DeepVein).then(|| {
+                            format!(
+                                "Mining here produces {} times the usual rare materials.",
+                                self.config().balance.deep_vein_multiplier
+                            )
+                        }),
                         kind: <&str>::from(&site).into(),
-                        output_pct: l.furnace_output_pct(self.current_tick().0),
+                        output_pct: l.furnace_pct_for(site, self.current_tick().0),
                     }),
                 relay: (owned || (surveyed && owner == Some(Owner::Rival))).then(|| Relay {
                     status: if siege.is_some_and(|s| s.forces.ships > 0)
@@ -928,8 +1017,11 @@ impl GameSession {
             .transits
             .iter()
             .filter(|t| {
-                (t.player_id == id || sensors.as_ref().is_some_and(|s| self.sees_craft(s, t)))
-                    && (matches!(t.kind, TransitKind::Survey | TransitKind::Claim)
+                (t.salvo.is_some()
+                    || t.player_id == id
+                    || sensors.as_ref().is_some_and(|s| self.sees_craft(s, t)))
+                    && (t.salvo.is_some()
+                        || matches!(t.kind, TransitKind::Survey | TransitKind::Claim)
                         || (skirmish.is_some()
                             && matches!(
                                 t.kind,
@@ -941,6 +1033,7 @@ impl GameSession {
             })
             .filter_map(|t| {
                 Some(Transit {
+                    strike: t.salvo,
                     forces: t.forces,
                     id: if skirmish.is_some() {
                         *t.contact_ids.get(&id)?
@@ -948,7 +1041,9 @@ impl GameSession {
                         t.transit_id
                     },
                     owner: Owner::from_seat(id, t.player_id),
-                    kind: if t.kind == TransitKind::Pacification {
+                    kind: if t.salvo.is_some() {
+                        "strike"
+                    } else if t.kind == TransitKind::Pacification {
                         "pacify"
                     } else {
                         <&str>::from(&t.kind)
@@ -962,6 +1057,7 @@ impl GameSession {
             })
             .collect();
         let run = p.training.as_ref().map(|r| TrainingRun {
+            interruption: self.interruption(p),
             kind: run_kind(r.target_tier),
             site: r.ascension_site_location_id,
             target_tier: r.target_tier,
@@ -1069,6 +1165,7 @@ impl GameSession {
         ];
         let completed = usize::from(p.opening_steps).min(steps.len());
         Ok(Frame {
+            incidents: self.incidents(id),
             collapse: Collapse::of(p),
             path: self.tier_path(p),
             tick: self.current_tick().0,
@@ -1144,6 +1241,10 @@ impl GameSession {
                             .count(),
                         home,
                         training: r.training.as_ref().map(|run| RivalTraining {
+                            interruption: (knows_capital
+                                || run.target_tier == self.config().balance.final_tier)
+                                .then(|| self.interruption(r))
+                                .flatten(),
                             kind: run_kind(run.target_tier),
                             site: run.ascension_site_location_id,
                             target_tier: run.target_tier,
@@ -1223,11 +1324,12 @@ impl GameSession {
                 }),
             });
         let option = |preview: ProjectPreview, cut_repair: bool| {
-            let available = if cut_repair || l.economy.connected_to_empire {
-                &p.economy.connected_stockpiles
-            } else {
-                &l.stockpiles
-            };
+            let available =
+                if cut_repair && balance.friction.is_none() || l.economy.connected_to_empire {
+                    &p.economy.connected_stockpiles
+                } else {
+                    &l.stockpiles
+                };
             let reason = if self.skirmish_finished() {
                 Some("The match has ended".into())
             } else if project.is_some() && !cut_repair {
@@ -1294,11 +1396,22 @@ impl GameSession {
         };
         Some(Infra {
             orbital: kind.orbital(),
-            description: self.installation_description(kind),
+            description: if let Some((_, remaining)) = &l
+                .friction
+                .outage
+                .as_ref()
+                .filter(|(family, _)| family == kind)
+            {
+                Some(format!(
+                    "The incident took this installation offline. Service returns in {remaining} ticks."
+                ))
+            } else {
+                self.installation_description(kind)
+            },
             kind: <&str>::from(kind).into(),
             level,
             max_level,
-            condition: if cut_repair.is_some() {
+            condition: if cut_repair.is_some() || l.friction.outage(kind) {
                 Some("offline".into())
             } else {
                 family.map(|s| <&str>::from(&s.condition).into())
@@ -1328,6 +1441,10 @@ impl GameSession {
                         | EventKind::TrainingRunCompleted { .. }
                         | EventKind::TrainingStalled
                         | EventKind::VictoryDeclared { .. }
+                        | EventKind::War {
+                            action: WarEvent::StrikeLaunched,
+                            ..
+                        }
                         | EventKind::RelayCut { .. }
                         | EventKind::RelayRestored { .. }
                         | EventKind::RaidRepelled { .. }
@@ -1391,7 +1508,15 @@ impl GameSession {
                 ..
             } => {
                 let name = world(*b);
-                (<&str>::from(action), "info", format!("{name}. {text}"))
+                (
+                    if rival && *action == WarEvent::StrikeLaunched {
+                        "rival_strike_launched"
+                    } else {
+                        <&str>::from(action)
+                    },
+                    "info",
+                    format!("{name}. {text}"),
+                )
             }
             CraftSighted {
                 kind,
@@ -1875,6 +2000,14 @@ impl GameSession {
             _ => return None,
         };
         Some(GameEvent {
+            agent: match record.kind {
+                AgentActed { agent, .. }
+                | AgentDeployed { agent }
+                | AgentRetired { agent }
+                | AgentSuspended { agent }
+                | AgentResumed { agent } => Some(agent),
+                _ => None,
+            },
             transit: match record.kind {
                 CraftSighted { contact, .. } => Some(contact),
                 TransitDispatched { transit_id, .. } | TransitArrived { transit_id, .. }

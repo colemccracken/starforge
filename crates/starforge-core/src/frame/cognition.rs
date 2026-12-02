@@ -3,6 +3,7 @@ use crate::mind::{AgentKind, Track};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {
+    pub deploy_order: Option<usize>,
     pub kind: AgentKind,
     pub name: String,
     pub active: bool,
@@ -114,6 +115,11 @@ impl GameSession {
                 let next = rules.agent_strength(kind, p.model_tier + 1);
                 let reason = self.agent_blocker(p, kind).map(|e| e.message);
                 Agent {
+                    deploy_order: p
+                        .agents
+                        .iter()
+                        .position(|a| a.role == <&str>::from(kind))
+                        .map(|i| i + 1),
                     kind,
                     name: kind.name().into(),
                     active: assigned.is_some(),

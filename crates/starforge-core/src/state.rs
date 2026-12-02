@@ -8,6 +8,8 @@ use crate::{LocationConnection, MatchSeed, PlayerId, StartingLocation, TickId};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameState {
     pub tick_id: TickId,
+    #[serde(default)]
+    pub last_incident: u32,
     pub rng_state: u64,
     pub players: Vec<PlayerState>,
     pub locations: Vec<LocationState>,
@@ -26,6 +28,7 @@ impl GameState {
     ) -> Self {
         let mut state = Self {
             tick_id: TickId::default(),
+            last_incident: 0,
             rng_state: seed.as_u64(),
             players: player_ids.into_iter().map(PlayerState::new).collect(),
             locations: starting_locations
@@ -101,7 +104,7 @@ impl GameState {
                     .map(|location| location.economy.empire_usable_throughput)
                     .sum(),
                 connected_stockpiles: connected_owned_locations.iter().fold(
-                    ResourceStockpiles::default(),
+                    player.treasury.clone(),
                     |mut total, location| {
                         total.add_assign(&location.stockpiles);
                         total
@@ -126,7 +129,24 @@ impl GameState {
                 continue;
             }
 
-            if location.relay_restore_at.is_some() || location.blockaded() {
+            if balance.friction.is_none()
+                && (location.relay_restore_at.is_some() || location.blockaded())
+            {
+                continue;
+            }
+            if balance.friction.is_some() && location.economy.connected_to_empire {
+                let p = self
+                    .players
+                    .iter_mut()
+                    .find(|p| Some(p.player_id) == location.controller)
+                    .expect("owned world has a player");
+                p.treasury.add_assign(&location.economy.extraction_output);
+                // Starting supplies and unit refunds also enter the network. A returning
+                // world's isolated balance is delivered and logged by sync_isolation.
+                if !location.friction.isolated {
+                    p.treasury
+                        .add_assign(&std::mem::take(&mut location.stockpiles));
+                }
                 continue;
             }
             location
@@ -300,7 +320,11 @@ impl GameState {
                     } else {
                         0
                     };
-                    maintenance + p.tech(m, crate::mind::Track::ReliabilitySystems)
+                    if balance.friction.is_some() && !location.economy.connected_to_empire {
+                        0
+                    } else {
+                        maintenance + p.tech(m, crate::mind::Track::ReliabilitySystems)
+                    }
                 });
             let has_environmental_hazard = location.has_environmental_hazard;
             for infrastructure in &mut location.infrastructure {
@@ -312,7 +336,17 @@ impl GameState {
                         &infrastructure.kind,
                         &balance.wear,
                     ),
-                    100u32.saturating_sub(reduction),
+                    100u32.saturating_sub(reduction)
+                        * if location.friction.overdrive
+                            && matches!(
+                                infrastructure.kind,
+                                InfrastructureKind::EnergyProducer | InfrastructureKind::Datacenter
+                            )
+                        {
+                            balance.friction.as_ref().map_or(1, |r| r.wear_multiplier)
+                        } else {
+                            1
+                        },
                 ));
                 infrastructure.condition = condition_for_wear(infrastructure.wear, &balance.wear);
 
@@ -336,6 +370,10 @@ impl GameState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerState {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub next_incident_tick: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub treasury: ResourceStockpiles,
     #[serde(default)]
     pub capital: Option<u32>,
     #[serde(default)]
@@ -376,6 +414,8 @@ impl PlayerState {
     pub fn new(player_id: PlayerId) -> Self {
         Self {
             player_id,
+            next_incident_tick: 0,
+            treasury: Default::default(),
             capital: None,
             relocating: None,
             opening_steps: 0,
@@ -393,6 +433,8 @@ impl PlayerState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocationState {
+    #[serde(default)]
+    pub friction: crate::escalation::LocalState,
     #[serde(default)]
     pub military: crate::war::Garrison,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -431,7 +473,14 @@ pub struct LocationState {
 
 impl LocationState {
     pub fn furnace_output_pct(&self, tick: u64) -> Option<u32> {
-        if self.site != Some(crate::config::SingularSite::TidalFurnace) {
+        self.furnace_pct_for(self.site?, tick)
+    }
+    pub(crate) fn furnace_pct_for(
+        &self,
+        site: crate::config::SingularSite,
+        tick: u64,
+    ) -> Option<u32> {
+        if site != crate::config::SingularSite::TidalFurnace {
             return None;
         }
         let angle = self.orbit?.angle(tick);
@@ -458,6 +507,7 @@ impl LocationState {
         );
 
         Self {
+            friction: Default::default(),
             military: Default::default(),
             relay_restore_at: None,
             site: location.site,
@@ -545,6 +595,8 @@ fn normalize_infrastructure_family_states(
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransitState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salvo: Option<crate::escalation::Salvo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warned: Vec<PlayerId>,
     #[serde(default)]
@@ -927,7 +979,7 @@ pub(crate) struct InfrastructureProjectCompletion {
 
 pub const MAX_INFRASTRUCTURE_LEVEL: u8 = 5;
 
-const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 13] = [
+const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 14] = [
     InfrastructureKind::DefenseLattice,
     InfrastructureKind::SensorArray,
     InfrastructureKind::ComputePlatform,
@@ -940,6 +992,7 @@ const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 13] = [
     InfrastructureKind::ShipyardRing,
     InfrastructureKind::MilitaryWorks,
     InfrastructureKind::GroundDefenseSite,
+    InfrastructureKind::StrategicArsenal,
     InfrastructureKind::AscensionComplex,
 ];
 
@@ -1177,6 +1230,7 @@ pub enum InfrastructureKind {
     ComputePlatform,
     HarvestPlatform,
 
+    StrategicArsenal,
     AscensionComplex,
     CommandNexus,
     MiningSite,
@@ -1363,7 +1417,9 @@ pub(crate) fn compute_location_economy(
         (generated_energy, datacenter_capacity)
     };
     if location.site == Some(crate::config::SingularSite::DeepVein) {
-        extraction_output.rare_materials = extraction_output.rare_materials.saturating_mul(3);
+        extraction_output.rare_materials = extraction_output
+            .rare_materials
+            .saturating_mul(balance.deep_vein_multiplier);
     }
     let generated_energy = location
         .furnace_output_pct(tick)
@@ -1371,10 +1427,22 @@ pub(crate) fn compute_location_economy(
             crate::balance::percent(generated_energy, pct)
         });
     let (mut generated_energy, mut datacenter_capacity) = (generated_energy, datacenter_capacity);
+    let connected_to_empire = !location.blockaded()
+        && !location.friction.outage(&InfrastructureKind::RelayUplink)
+        && location.relay_status == RelayStatus::Connected
+        && location.infrastructure.iter().any(|infrastructure| {
+            infrastructure.kind == InfrastructureKind::RelayUplink
+                && infrastructure.condition != InfrastructureCondition::Offline
+        });
     if let (Some(m), Some(p)) = (&balance.mind, owner) {
         use crate::{balance::percent, mind::Track};
-        let tech = |track| p.tech(Some(m), track);
-        let efficiency = m.efficiency(p.model_tier);
+        let network = connected_to_empire || balance.friction.is_none();
+        let tech = |track| if network { p.tech(Some(m), track) } else { 0 };
+        let efficiency = if network {
+            m.efficiency(p.model_tier)
+        } else {
+            0
+        };
         generated_energy = percent(
             generated_energy,
             100 + efficiency + tech(Track::PowerSystems),
@@ -1411,6 +1479,25 @@ pub(crate) fn compute_location_economy(
         extraction_output.volatiles = percent(extraction_output.volatiles, yield_pct);
         extraction_output.rare_materials = percent(extraction_output.rare_materials, yield_pct);
     }
+    if let Some(r) = &balance.friction {
+        if location.friction.overdrive {
+            generated_energy = crate::balance::percent(generated_energy, 100 + r.boost_percent);
+            datacenter_capacity =
+                crate::balance::percent(datacenter_capacity, 100 + r.boost_percent);
+        }
+        if location
+            .friction
+            .outage(&InfrastructureKind::EnergyProducer)
+        {
+            generated_energy = 0;
+        }
+        if location.friction.outage(&InfrastructureKind::Datacenter) {
+            datacenter_capacity = 0;
+        }
+        if location.friction.outage(&InfrastructureKind::MiningSite) {
+            extraction_output = Default::default();
+        }
+    }
     if let Some(w) = balance.war() {
         let factor = |kind| {
             location
@@ -1443,12 +1530,6 @@ pub(crate) fn compute_location_economy(
         }
     }
     let local_usable_throughput = generated_energy.min(datacenter_capacity);
-    let connected_to_empire = !location.blockaded()
-        && location.relay_status == RelayStatus::Connected
-        && location.infrastructure.iter().any(|infrastructure| {
-            infrastructure.kind == InfrastructureKind::RelayUplink
-                && infrastructure.condition != InfrastructureCondition::Offline
-        });
     let empire_usable_throughput = if connected_to_empire {
         local_usable_throughput
     } else {
@@ -1639,6 +1720,7 @@ fn infrastructure_wear_rate(
         InfrastructureKind::MilitaryWorks => config.industrial_rate,
         InfrastructureKind::DefenseLattice
         | InfrastructureKind::ComputePlatform
+        | InfrastructureKind::StrategicArsenal
         | InfrastructureKind::HarvestPlatform
         | InfrastructureKind::SensorArray
         | InfrastructureKind::GroundDefenseSite => config.light_rate,

@@ -450,7 +450,7 @@ fn contract_round_trip_and_golden_keys() {
     let f = wire(&frame(&s));
     keys(
         &f,
-        "path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     keys(&f["model"], "tier tier_name benefits next_benefits");
     keys(&f["stockpiles"], "common volatiles rare");
@@ -467,7 +467,7 @@ fn contract_round_trip_and_golden_keys() {
     let b = &f["bodies"][0];
     keys(
         b,
-        "forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
+        "known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
     );
     keys(&b["orbit"], "parent radius phase_mdeg period_ticks");
     keys(
@@ -488,17 +488,17 @@ fn contract_round_trip_and_golden_keys() {
     );
     keys(
         &f["transits"][0],
-        "forces id kind origin destination depart_tick arrive_tick owner",
+        "strike forces id kind origin destination depart_tick arrive_tick owner",
     );
     keys(
         &f["events"][0],
-        "transit index tick kind tone body infra text actor",
+        "agent transit index tick kind tone body infra text actor",
     );
     let mut s = ready();
     issue(&mut s, Command::StartTraining);
     keys(
         &wire(&frame(&s))["training"],
-        "kind site target_tier target_name progress_ticks required_ticks required_throughput stalled",
+        "interruption kind site target_tier target_name progress_ticks required_ticks required_throughput stalled",
     );
     // Run until wear degrades the homeworld datacenter.
     let degraded = |s: &GameSession| {
@@ -691,7 +691,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     let initial = read(&mut sim);
     keys(
         &initial,
-        "path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     assert!(initial["opening"].is_null());
     keys(&initial["match"], "mode winning_tier outcome");
@@ -701,7 +701,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     );
     keys(
         &initial["bodies"][0],
-        "forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
+        "known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
     );
     keys(&initial["bodies"][0]["relay"], "status restore_ticks");
     let array = sim
@@ -718,7 +718,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     ok(&mut sim, json!({"op":"step","ticks":100}));
     let f = read(&mut sim);
     let b = &f["bodies"][(array - 1) as usize];
-    keys(&b["site"], "kind output_pct");
+    keys(&b["site"], "kind output_pct description");
     keys(&b["pacify"], "origin ticks cost enabled reason window");
     assert_eq!(b["claim"]["enabled"], false);
     assert!(
@@ -737,7 +737,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
         .unwrap();
     keys(
         t,
-        "forces id kind owner origin destination depart_tick arrive_tick",
+        "strike forces id kind owner origin destination depart_tick arrive_tick",
     );
     assert_eq!(t["owner"], "you");
     assert!(
@@ -757,7 +757,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     }
     keys(
         &run_frame["rival"]["training"],
-        "kind site target_name target_tier progress_ticks required_ticks stalled",
+        "interruption kind site target_name target_tier progress_ticks required_ticks stalled",
     );
     assert!(
         f["events"]
@@ -922,7 +922,7 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
             .unwrap();
         keys(
             craft,
-            "forces id kind owner origin destination depart_tick arrive_tick",
+            "strike forces id kind owner origin destination depart_tick arrive_tick",
         );
     }
     let s = ok(&mut sim, json!({"op":"save"}))["snapshot"].clone();

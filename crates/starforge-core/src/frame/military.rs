@@ -41,7 +41,13 @@ impl GameSession {
     pub(super) fn installation_description(&self, k: &InfrastructureKind) -> Option<String> {
         let w = self.config().balance.war()?;
         use InfrastructureKind::*;
-        Some(match k {
+        let ordnance = self
+            .config()
+            .balance
+            .friction
+            .as_ref()
+            .and_then(|r| r.ordnance.as_ref());
+        let mut description = match k {
             ShipyardRing => format!(
                 "Builds warships. Each working level supports {} warships.",
                 w.warship.support
@@ -70,8 +76,26 @@ impl GameSession {
                 "Adds {} common and {} volatiles per level. Gas giants yield twice the volatiles.",
                 w.harvest, w.harvest
             ),
+            StrategicArsenal => format!(
+                "Requires Strategic Ordnance and a working level-three datacenter. Each arsenal level stores {} warheads.",
+                ordnance?.capacity_per_level
+            ),
             _ => return None,
-        })
+        };
+        if ordnance.is_some() {
+            match k {
+                GroundDefenseSite => description.push_str(
+                    " Working levels one, three and five each add one interception per salvo.",
+                ),
+                DefenseLattice => {
+                    description.push_str(" Each working level intercepts one warhead per salvo.")
+                }
+                ShipyardRing => description
+                    .push_str(" Each pair of stationed warships intercepts one warhead per salvo."),
+                _ => {}
+            }
+        }
+        Some(description)
     }
     pub(super) fn assault_option(
         &self,
@@ -153,6 +177,43 @@ impl GameSession {
             p.ticks = Some(ticks);
         };
         match &command {
+            Command::LaunchStrike {
+                origin,
+                target,
+                warheads,
+                r#yield,
+            } => {
+                p.ticks = body(*origin)
+                    .filter(|b| b.arsenal.is_some())
+                    .and_then(|_| self.strike_ticks(*origin, *target));
+                if let Some(b) =
+                    body(*target).filter(|b| b.owner == Some(Owner::Rival) && b.intel == "surveyed")
+                    && let Some(n) = b.interception
+                {
+                    p.forecast = Some(Forecast::Strike(
+                        crate::escalation::Salvo {
+                            r#yield: *r#yield,
+                            warheads: *warheads,
+                        }
+                        .forecast(n, !b.in_sensor_range),
+                    ));
+                }
+            }
+            Command::BuildWarhead { body: n } => {
+                if let Some(a) = body(*n).and_then(|b| b.arsenal.as_ref()) {
+                    quote(&a.build.cost, a.build.ticks);
+                }
+            }
+            Command::RespondIncident { incident, response } => {
+                if let Some(r) = frame
+                    .incidents
+                    .iter()
+                    .find(|i| i.id == *incident)
+                    .and_then(|i| i.responses.iter().find(|r| r.id == *response))
+                {
+                    p.cost = r.cost.clone()
+                }
+            }
             Command::BuildUnit { body, unit, count } => {
                 if let Some(w) = self.config().balance.war() {
                     let r = unit.rule(w);
@@ -191,7 +252,7 @@ impl GameSession {
                     && let Ok(l) = self.location_state(*target)
                     && let Some(i) = self.known_defenders(id, l, b.in_sensor_range)
                 {
-                    p.forecast = Some(self.fleet_forecast(
+                    p.forecast = Some(Forecast::Battle(self.fleet_forecast(
                         id,
                         l,
                         Forces {
@@ -200,13 +261,13 @@ impl GameSession {
                         },
                         &i,
                         !b.in_sensor_range,
-                    ));
+                    )));
                 }
             }
             Command::Assault { target } => {
                 if let Some(o) = body(*target).and_then(|b| b.assault.as_ref()) {
                     quote(&o.expedition.cost, o.expedition.ticks);
-                    p.forecast = o.forecast.clone();
+                    p.forecast = o.forecast.clone().map(Forecast::Battle);
                 }
             }
             Command::Survey { target }
@@ -230,7 +291,7 @@ impl GameSession {
                         if let (Some(attack), Some(defence)) = (o.strength, o.defence) {
                             let wins = attack > defence;
                             let cut = o.cut_ticks.unwrap_or(0);
-                            p.forecast = Some(BattleForecast {
+                            p.forecast = Some(Forecast::Battle(BattleForecast {
                                 orbit: (defence > 0).then_some(StageForecast {
                                     attack,
                                     defence,
@@ -240,10 +301,11 @@ impl GameSession {
                                 }),
                                 surface: None,
                                 result: if wins {
-                                    ResultStage::Blockade
+                                    ResultStage::RelayCut
                                 } else {
                                     ResultStage::RepelledInOrbit
                                 },
+                                cut_ticks: Some(cut),
                                 hold_ticks: None,
                                 summary: if wins {
                                     format!(
@@ -255,7 +317,7 @@ impl GameSession {
                                     )
                                 },
                                 stale: !b.in_sensor_range,
-                            });
+                            }));
                         }
                     }
                 }

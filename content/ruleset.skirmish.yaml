@@ -12,6 +12,13 @@ world:
   hostile_remnant_worlds_min: 1
   hostile_remnant_worlds_max: 1
 balance:
+  friction:
+    boost_percent: 25
+    wear_multiplier: 3
+    incident_interval: 32
+    incident_cooldown: 200
+    incident_window: 24
+    incident_repair: { common_materials: 60, volatiles: 20, rare_materials: 12 }
   mind:
     home_mine: { common_materials: 3, volatiles: 1, rare_materials: 2 }
     mine_marginal_percent: 48
@@ -50,10 +57,10 @@ balance:
       sensor: 95
       capacity: 38
       harvest: 2
-      hold: 36
-      capital_hold: 72
+      hold: 96
+      capital_hold: 132
       pacification: 90
-      collapse: 130
+      collapse: 220
       relocate_ticks: 88
       relocate_cost: { common_materials: 680, volatiles: 280, rare_materials: 400 }
       window_percent: 9
@@ -78,7 +85,7 @@ balance:
       force_per_level: 4
       nexus_defence: 2
       home_bonus: 24
-      assault_travel_multiplier: 2
+      assault_travel_multiplier: 1
       garrison_build_ticks: 6
     standard: { defend_contacts: true, reaction_ticks: 15, save_ticks: 20, training_buffer: 60, window_patience: 120, scarce_bonus: 60, survey_bonus: 60, array_bonus: 75 }
   spatial: true

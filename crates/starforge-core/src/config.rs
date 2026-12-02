@@ -87,6 +87,8 @@ impl Default for ScenarioConfig {
 #[serde(default)]
 pub struct BalanceConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub friction: Option<crate::escalation::FrictionRules>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub skirmish: Option<SkirmishConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mind: Option<crate::mind::MindRules>,
@@ -94,6 +96,7 @@ pub struct BalanceConfig {
     pub world_roles: BTreeMap<LocationKind, WorldRole>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub build_costs: BTreeMap<crate::InfrastructureKind, crate::ResourceStockpiles>,
+    pub deep_vein_multiplier: u32,
     pub spatial: bool,
     pub pooled_compute: bool,
     pub automatic_priority: bool,
@@ -115,10 +118,12 @@ pub struct BalanceConfig {
 impl Default for BalanceConfig {
     fn default() -> Self {
         Self {
+            friction: None,
             skirmish: None,
             mind: None,
             world_roles: BTreeMap::new(),
             build_costs: BTreeMap::new(),
+            deep_vein_multiplier: 3,
             spatial: false,
             pooled_compute: false,
             automatic_priority: false,

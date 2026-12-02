@@ -917,6 +917,7 @@ fn standard_uses_forecasts_reserves_and_array_value_from_its_frame() {
     f.bodies[2].pacify = Some(moon.clone());
     f.bodies[2].site = Some(starforge_core::frame::Site {
         kind: "dormant_array".into(),
+        description: None,
         output_pct: None,
     });
     f.bodies[3].traits = f.bodies[0].traits.clone();
@@ -1019,6 +1020,16 @@ const DEFENDER: PlayerId = PlayerId(2);
 fn conflict_fixture(home_force_level: u8, guard: u8) -> GameSession {
     let mut b = compiled(42, &[]);
     // Exercise the legacy expedition rules carried by pre-fleet snapshots.
+    b.game_config.balance.friction = None;
+    b.game_config
+        .balance
+        .skirmish
+        .as_mut()
+        .unwrap()
+        .conflict
+        .as_mut()
+        .unwrap()
+        .assault_travel_multiplier = 2;
     b.game_config.balance.skirmish.as_mut().unwrap().war = None;
     b.game_config
         .balance

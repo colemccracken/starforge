@@ -255,3 +255,6 @@ mod mind_tests;
 
 #[cfg(test)]
 mod war_tests;
+
+#[cfg(test)]
+mod escalation_tests;

@@ -81,6 +81,46 @@ pub(crate) enum Command {
         #[arg(long, help = "Browser command as JSON")]
         command: String,
     },
+    BuildWarhead {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+    },
+    CancelWarhead {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+    },
+    LaunchStrike {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        origin: u32,
+        #[arg(long)]
+        target: u32,
+        #[arg(long)]
+        warheads: u32,
+        #[arg(long)]
+        r#yield: starforge_core::escalation::StrikeYield,
+    },
+    SetOverdrive {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+        #[arg(long, action=clap::ArgAction::Set)]
+        on: bool,
+    },
+    RespondIncident {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        incident: u32,
+        #[arg(long)]
+        response: String,
+    },
     BuildUnit {
         #[command(flatten)]
         args: SessionPlayerArgs,

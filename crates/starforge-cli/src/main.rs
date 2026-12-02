@@ -79,6 +79,46 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             );
             Ok(())
         }
+        CliCommand::BuildWarhead { args, body } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::BuildWarhead { body },
+        ),
+        CliCommand::CancelWarhead { args, body } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::CancelWarhead { body },
+        ),
+        CliCommand::LaunchStrike {
+            args,
+            origin,
+            target,
+            warheads,
+            r#yield,
+        } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::LaunchStrike {
+                origin,
+                target,
+                warheads,
+                r#yield,
+            },
+        ),
+        CliCommand::SetOverdrive { args, body, on } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::SetOverdrive { body, on },
+        ),
+        CliCommand::RespondIncident {
+            args,
+            incident,
+            response,
+        } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::RespondIncident { incident, response },
+        ),
         CliCommand::BuildUnit {
             args,
             body,
@@ -269,6 +309,46 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
             println!("{}", serde_json::to_string_pretty(&preview)?);
             Ok(())
         }
+        CliCommand::BuildWarhead { args, body } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::BuildWarhead { body },
+        ),
+        CliCommand::CancelWarhead { args, body } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::CancelWarhead { body },
+        ),
+        CliCommand::LaunchStrike {
+            args,
+            origin,
+            target,
+            warheads,
+            r#yield,
+        } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::LaunchStrike {
+                origin,
+                target,
+                warheads,
+                r#yield,
+            },
+        ),
+        CliCommand::SetOverdrive { args, body, on } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::SetOverdrive { body, on },
+        ),
+        CliCommand::RespondIncident {
+            args,
+            incident,
+            response,
+        } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::RespondIncident { incident, response },
+        ),
         CliCommand::BuildUnit {
             args,
             body,

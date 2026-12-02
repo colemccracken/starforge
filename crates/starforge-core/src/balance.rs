@@ -188,6 +188,7 @@ fn repair_cost(
         InfrastructureKind::DefenseLattice
         | InfrastructureKind::SensorArray
         | InfrastructureKind::ComputePlatform
+        | InfrastructureKind::StrategicArsenal
         | InfrastructureKind::HarvestPlatform
         | InfrastructureKind::AscensionComplex
         | InfrastructureKind::Datacenter => ResourceStockpiles {
@@ -273,6 +274,7 @@ fn construction_cost(
         InfrastructureKind::DefenseLattice
         | InfrastructureKind::SensorArray
         | InfrastructureKind::ComputePlatform
+        | InfrastructureKind::StrategicArsenal
         | InfrastructureKind::HarvestPlatform
         | InfrastructureKind::AscensionComplex
         | InfrastructureKind::Datacenter => ResourceStockpiles {
@@ -318,6 +320,7 @@ fn construction_duration(
         InfrastructureKind::DefenseLattice
         | InfrastructureKind::SensorArray
         | InfrastructureKind::ComputePlatform
+        | InfrastructureKind::StrategicArsenal
         | InfrastructureKind::HarvestPlatform
         | InfrastructureKind::AscensionComplex
         | InfrastructureKind::Datacenter => 4,
@@ -432,6 +435,13 @@ impl crate::BalanceConfig {
             .unwrap_or_else(|| training_preview(target, models))
     }
     pub fn level_cap(&self, world: &crate::LocationKind, family: &InfrastructureKind) -> u8 {
+        if *family == InfrastructureKind::StrategicArsenal {
+            return if self.friction.as_ref().is_some_and(|r| r.ordnance.is_some()) {
+                2
+            } else {
+                0
+            };
+        }
         if *family == InfrastructureKind::AscensionComplex {
             return u8::from(self.is_full_match());
         }

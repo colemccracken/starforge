@@ -29,6 +29,21 @@ impl GameSession {
         l: &LocationState,
         k: &InfrastructureKind,
     ) -> Option<ValidationError> {
+        if *k == InfrastructureKind::StrategicArsenal
+            && (self
+                .config
+                .balance
+                .friction
+                .as_ref()
+                .and_then(|r| r.ordnance.as_ref())
+                .is_none()
+                || l.controller.is_none_or(|id| self.ordnance_level(id) == 0)
+                || l.working_level(InfrastructureKind::Datacenter) < 3)
+        {
+            return Some(invalid(
+                "Research Strategic Ordnance and develop a working level-three datacenter here.",
+            ));
+        }
         self.config.balance.war()?;
         if tier < 2
             && matches!(
@@ -89,13 +104,29 @@ impl GameSession {
             )),
         )
         .max(1);
+        let mut stationed_strength =
+            if self.config.balance.friction.is_some() && !l.economy.connected_to_empire {
+                Forces {
+                    ships: w.warship.strength,
+                    troops: w.ground_force.strength,
+                }
+            } else {
+                l.controller
+                    .map_or_else(Forces::default, |id| self.strengths(id))
+            };
+        // An occupying force has to guard supply routes and police the captured installations.
+        if self.config.balance.friction.is_some() && l.pacification_ticks_remaining > 0 {
+            stationed_strength.ships = stationed_strength.ships.div_ceil(2);
+            stationed_strength.troops = stationed_strength.troops.div_ceil(2);
+        }
         Intel {
+            interception: Some(l.interception()),
+            arsenal: l.working_level(InfrastructureKind::StrategicArsenal) > 0,
+            destroyed: l.territory == TerritoryState::Destroyed,
             owner: l.controller,
             capital,
             forces: l.military.forces,
-            strength: l
-                .controller
-                .map_or_else(Forces::default, |id| self.strengths(id)),
+            strength: stationed_strength,
             fixed: Forces {
                 ships: scale(
                     l.working_level(InfrastructureKind::DefenseLattice) * w.lattice,
@@ -153,7 +184,11 @@ impl GameSession {
         let rule = unit.rule(self.rules().unwrap());
         for l in &self.state.locations {
             if l.controller == Some(id) {
-                s.total += l.working_level(unit.factory()) * rule.support;
+                s.total += if self.config.balance.friction.is_some() {
+                    l.factory_level(unit)
+                } else {
+                    l.working_level(unit.factory())
+                } * rule.support;
                 s.used += l.military.forces.count(unit)
                     + l.military.queue.iter().filter(|u| **u == unit).count() as u32;
             }
@@ -185,12 +220,12 @@ impl GameSession {
             Some("The match has ended".into())
         } else if self.player_state(id).unwrap().model_tier < 2 {
             Some("Reach Analytical to build forces.".into())
-        } else if l.working_level(unit.factory()) == 0 {
+        } else if l.factory_level(unit) == 0 {
             Some(format!(
                 "Needs a working {}.",
                 <&str>::from(&unit.factory()).replace('_', " ")
             ))
-        } else if !l.economy.connected_to_empire {
+        } else if !l.economy.connected_to_empire && self.config.balance.friction.is_none() {
             Some("Reconnect the world's relay.".into())
         } else if supported.used >= supported.total {
             Some(format!(
@@ -198,10 +233,7 @@ impl GameSession {
                 <&str>::from(&unit.factory()).replace('_', " ")
             ))
         } else {
-            self.player_state(id)
-                .unwrap()
-                .economy
-                .connected_stockpiles
+            self.available_stock(id, l)
                 .shortfall(&rule.cost)
                 .map(|e| e.message)
         };
@@ -210,7 +242,7 @@ impl GameSession {
             name: unit.name().into(),
             cost: (&rule.cost).into(),
             ticks: rule.ticks,
-            strength: self.strengths(id).count(unit),
+            strength: self.military_intel(l).strength.count(unit),
             enabled: reason.is_none(),
             reason,
             queued: l.military.queue.iter().filter(|u| **u == unit).count() as u32,
@@ -238,7 +270,13 @@ impl GameSession {
             ));
         }
         let cost = crate::war::batch_cost(&rule.cost, count);
-        self.pay_project_cost(id, body, true, &cost, "unit construction")?;
+        self.pay_project_cost(
+            id,
+            body,
+            l.economy.connected_to_empire,
+            &cost,
+            "unit construction",
+        )?;
         self.location_state_mut(body)?
             .military
             .queue
@@ -284,7 +322,7 @@ impl GameSession {
     pub(crate) fn fleet_ticks(&self, id: PlayerId, origin: u32, target: u32) -> Option<u32> {
         let now = self.current_tick().0;
         Some(self.flight_ticks(
-            Some(id),
+            self.flight_owner(id, self.location_state(origin).ok()?),
             crate::orbit::distance(
                 self.position_at(origin, now)?,
                 self.position_at(target, now)?,
@@ -422,6 +460,7 @@ impl GameSession {
             origin_id: origin,
             destination_id: target,
             kind: TransitKind::Fleet,
+            salvo: None,
             warned: vec![],
             forces: Some(f),
             force: None,
@@ -464,7 +503,13 @@ impl GameSession {
             .filter(|s| s.attacker == id)
             .and_then(|s| s.capture_at);
         let hold = continuing_hold.map_or(
-            if intel.capital {
+            if self.config.balance.friction.is_some()
+                && self
+                    .player_state(id)
+                    .is_ok_and(|p| p.capital == Some(l.location_id))
+            {
+                1
+            } else if intel.capital {
                 w.capital_hold
             } else {
                 w.hold
@@ -476,6 +521,9 @@ impl GameSession {
             if l.controller == Some(id) {
                 plan.hold_ticks = None;
                 plan.summary = match plan.result {
+                    ResultStage::RelayCut | ResultStage::Relieved | ResultStage::BlockadeBroken => {
+                        unreachable!("ordinary invasion")
+                    }
                     ResultStage::RepelledInOrbit => "Relief fails in orbit.",
                     ResultStage::RepelledOnSurface => {
                         "Orbit reopens. Surviving occupiers remain isolated."
@@ -486,6 +534,16 @@ impl GameSession {
                     }
                 }
                 .into();
+                if plan.result != ResultStage::RepelledInOrbit {
+                    plan.result = if s.capture_at.is_some()
+                        && s.forces.troops > 0
+                        && !plan.surface.as_ref().is_some_and(|s| s.attacker_wins)
+                    {
+                        ResultStage::BlockadeBroken
+                    } else {
+                        ResultStage::Relieved
+                    };
+                }
                 plan.summary += &format!(
                     " Orbital strength {} against {}. Flights cannot be recalled.",
                     self.strengths(id).ships.saturating_mul(f.ships),
@@ -503,7 +561,7 @@ impl GameSession {
         }
         plan
     }
-    fn log_war(&mut self, id: PlayerId, kind: EventKind) {
+    pub(super) fn log_war(&mut self, id: PlayerId, kind: EventKind) {
         self.event_log.push(EventRecord {
             tick_id: self.current_tick(),
             player_id: Some(id),
@@ -567,11 +625,11 @@ impl GameSession {
                     ships: f.ships,
                     troops: f.troops,
                 };
-                let plan = self.preview(id, cmd.clone()).ok()?;
-                if plan.enabled
-                    && plan
-                        .forecast
-                        .is_none_or(|p| p.result != ResultStage::RepelledInOrbit)
+                let l = self.location_state(target.id).ok()?;
+                if self.fleet_validation(id, origin, target.id, f).is_ok()
+                    && (l.military.siege.is_none()
+                        || self.battle(id, f, self.military_intel(l), l, false).result
+                            != ResultStage::RepelledInOrbit)
                 {
                     return Some(cmd);
                 }
@@ -680,7 +738,11 @@ impl GameSession {
             );
         }
         let now = self.current_tick().0;
+        let friction = self.config.balance.friction.is_some();
         let l = self.location_state_mut(body).unwrap();
+        if friction {
+            l.friction.damaged_until = now + 120;
+        }
         if relief {
             let s = l.military.siege.as_mut().unwrap();
             s.forces = defender;
@@ -794,8 +856,8 @@ impl GameSession {
             let Some(owner) = l.controller else { continue };
             let body = l.location_id;
             if let Some(&unit) = l.military.queue.first()
-                && l.economy.connected_to_empire
-                && l.working_level(unit.factory()) > 0
+                && (l.economy.connected_to_empire || self.config.balance.friction.is_some())
+                && l.factory_level(unit) > 0
             {
                 l.military.work += 1;
                 if l.military.work >= unit.rule(w).ticks {
@@ -829,6 +891,9 @@ impl GameSession {
                 continue;
             }
             let s = l.military.siege.take().unwrap();
+            l.friction.overdrive = false;
+            l.friction.incident = None;
+            l.friction.warhead_work = None;
             l.controller = Some(s.attacker);
             l.military.forces = s.forces;
             l.military.queue.clear();
@@ -911,6 +976,10 @@ impl GameSession {
             } = e
             {
                 self.player_state_mut(attacker_id)
+                    .unwrap()
+                    .visibility
+                    .mark_surveyed(location_id);
+                self.player_state_mut(defender_id)
                     .unwrap()
                     .visibility
                     .mark_surveyed(location_id);
