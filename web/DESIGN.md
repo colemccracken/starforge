@@ -59,6 +59,8 @@ and a line here.
 | Overdrive | `--overdrive` (= `--energy`) with `--overdrive-hatch` | solar amber | a world running overdriven: its rim arc, chip, switch and the top-bar sign; always with the hatched edge |
 | Incident | `--incident` (= `--alert`) | signal red | an incident card's edge, mark and urgent clock |
 | Local stock | `--local` / `--local-line` | ivory, dashed | a world cut off and running on its own stock |
+| **Players** | `--player-0` … `--player-3` (via `.pl-N`) | brass, teal, orchid `#a866e8`, citron `#a5cf45` | one per seat at a table (`frame.players[].colour`); always with the seat's mark and name |
+| Defeated | `--defeated` (= `--ivory-4`) | faint ivory | a player out of the match: struck mark and name, its worlds remnants again |
 
 Throughput is the hue that belongs to neither energy nor capacity. It exists
 only where the two meet. Agents and research are shares *of* throughput, so
@@ -82,6 +84,18 @@ volatiles sea glass and read as "a volatiles thing" next to the droplet.
 capacity and 28.7 from success. A rival world is never red. Red means
 something bad is happening to you, or you are about to do something hostile.
 The rival is the other side, not an error state.
+
+At a table of three or four the first opponent keeps that teal, so a duel
+and a table read the same, and the next two take orchid and citron. Orchid
+is redder and far more saturated than throughput's iris; citron sits in the
+one free part of the wheel, the yellow-greens between amber and verdigris.
+Both were checked against brass, teal, each other, alert, iris, amber and
+lapis in normal vision and with protanopia, deuteranopia and tritanopia
+simulated. Colour never carries a player alone: each seat has a mark (your
+four-pointed star, then a hollow diamond, triangle and square) drawn the
+same way on the map, in the log, on plates and in the table, and a name.
+A `.pl-N` class sets `--pc` and rebinds the `--rival` tokens, so anything
+drawn "in the rival's colour" wears the right player's colour inside it.
 
 ## Type
 
@@ -655,6 +669,90 @@ from anywhere on screen.
   `--ascend`, a turning dotted halo, the fifth sigil drawn large, "The
   ascension is complete", and the result card after.
 
+## The table: three and four players (`src/ui/Table.tsx`, `src/lib/players.ts`)
+
+A duel looks exactly as it did. Everything below appears only when
+`frame.match.players` is above two.
+
+- **Choosing.** The start screen keeps one rival as it was: three
+  personality cards and a quiet "+ Add a rival". With two or three, a row of
+  seats appears above the cards, each in its colour and mark and named as the
+  match will name it ("Sovereign 3"); the cards set the chosen seat, × drops
+  it. The list is remembered per mode. Personalities are described in the
+  same words everywhere ("Builds for war and comes for capitals.": at a table
+  the sim gives the human no special weight, so the copy does not either).
+- **Names.** Players are named by id, as the sim names them. Every plate,
+  advisor line, forecast stage, siege block, salvo plate, log row, tooltip
+  and result card says whose: "Sovereign 4 takes Ember from Sovereign 2…",
+  never "the rival". You are "You" in lists and "your" in sentences.
+- **The top bar.** The opponent closest to winning (`frame.rival`) keeps the
+  full strip, with its mark and "N known" (a table counts the worlds you know
+  of). The others are compact seats: mark, tier sigil with a public run drawn
+  in, a collapse clock while one runs, struck through once defeated. Four
+  players fit at 1280. Any seat opens **the table**: a panel over the map,
+  one row per player with tier, worlds known, capital (a link) or "not
+  found", and what they are doing. Below 620 px the personality moves into
+  the name's tooltip. A note says worlds are what you know of.
+- **The race.** The model panel keeps one path, not four. Your mark and the
+  leader's bar in its colour are drawn as in a duel; the others are small
+  marks at their positions, with "+N" in the legend. The race is about
+  whoever is closest; the rest are context. The objective reads "First to
+  Strategic wins, or be the last sovereign standing (2 rivals left)."
+- **A crowded map.** A held world wears its holder's colour and mark; an
+  opponent's craft is tagged with its owner's mark instead of the word
+  RIVAL; a siege between two others leads its tag with the attacker's mark.
+  Ripples and arcs take the acting player's colour. A warhead's head stays
+  white-hot whoever sent it.
+- **Three-party sieges.** The siege block has three forms: yours, against
+  you, and between others ("Occupied by Sovereign 4"). The last shows the
+  sides as the fight will meet them (the attacker in orbit, the holder on
+  the surface, each with mark and name), the ring from the sim's
+  `hold_ticks`, and two plain lines: who takes the world when the hold runs
+  out, and what a fleet you send fights first. The forecast names who each
+  stage is against: orbit is the besieger (or the holder), the surface is
+  the holder; on a relief only the besieger, and the surface only during a
+  hold. Losses say whose ("Sovereign 4 loses").
+- **Defeat.** When a player is defeated a plate says so in its struck mark
+  and name: when, who took its capital, that its worlds are remnants now,
+  and who remains. "The table" opens the panel. A third party's collapse
+  plate leaves by itself after 12 s; yours and those that are yours to act
+  on stay. Your own collapse plate names who holds your seat.
+- **Your own defeat.** The browser stops there. The result card says so
+  ("Helios fell, and your command collapsed."), who took it and when, and
+  who plays on: "Sovereign 3 and Sovereign 4 play on; Sovereign 3 is closest
+  to winning." The sim calls that player the winner; the card does not.
+- **Result cards** at a table have the winner's sigil and mark, the kicker,
+  title and one story sentence ("Three rivals fell, the last of them
+  Sovereign 3 at 24:10."), then the standings: the winner, those still
+  standing by the worlds the outcome recorded, then the defeated, last to
+  fall first, with "out · 18:02" and a dash for worlds. Time and peak
+  throughput close it.
+- **The exchange** is small and quiet. A glyph beside the materials in the
+  top bar opens a card under them: give and get as two rows of material
+  buttons (with stock, and "0/s" where nothing comes in), the rate in the
+  sim's numbers ("5 common for 1 rare. A poor rate on purpose: for what you
+  cannot make."), a stepper
+  kept inside the most you can buy now, "max", what you pay out of what you
+  have, the sim's reason when it is closed, and a small brass Trade button:
+  a trade is a plain order, one press. The advisor points to it only when
+  something you are working towards is short of a material with no income
+  of it at all and an offer is open: "The run to Strategic needs 225 more
+  rare materials, and none is coming in. The exchange sells it at 5 common
+  for 1."
+- **Dated knowledge.** Defence on your own worlds is exact; on anyone
+  else's it is dated: "Defence orbit 30 surface 2 · seen 2:10 ago", "in
+  view", or "Defence unknown". A forecast against unknown defence draws its
+  stages as "against unknown" with a faded track and "Losses unknown", and
+  steers to a survey (with its time, cost and a button) unless the sim's own
+  summary already does.
+- **Clocks from durations.** Relay cuts, collapses, outages, incident
+  answers and an agent's answer give their clocks from the sim's duration
+  fields ("Back in 36 s", "answers in 12 s"). The relocation clock is the
+  frame's; the advisor says what it leaves on the countdown ("with 12 s to
+  spare") or that the countdown ends first.
+- **Tone.** An event the sim tags with `actor_id` or `target_id` keeps the
+  sim's viewer-relative tone; an older one falls back to its kind and side.
+
 ## Voice
 
 Terse, concrete, a little dry, like an engineer's log.
@@ -670,7 +768,7 @@ Terse, concrete, a little dry, like an engineer's log.
 - Define a term where it first appears (`<Term k="throughput">`). Don't
   repeat the definition in prose.
 - The log reads each side's and each agent's acts as theirs: a teal mark for
-  the rival, and an agent's short name in its share colour before its act
+  the rival (at a table, the actor's own mark in its colour), and an agent's short name in its share colour before its act
   ("OVERSEER Ordered repairs to the datacenter at Scoria."), in the sim's
   words. Repeated sightings of rival expeditions fold into one line
   ("Rival expeditions sighted ×5 since 3:12"); first contact, anything on
@@ -702,4 +800,8 @@ Terse, concrete, a little dry, like an engineer's log.
 | Keep one incident card, at the foot of the map, with its clock | Open a modal or move the camera for an incident |
 | Mark the default answer and say it applies if nothing is done | Hide what happens when the clock runs out |
 | Check a cut-off world's costs against its own stock | Show a cut-off world's costs against the empire's pool |
+| Give every player a mark and a name as well as a colour | Tell players apart by colour alone |
+| Name players by id at a table ("Sovereign 3") | Say "the rival" when there are three |
+| Date what you know of others' defence ("seen 2:10 ago") | Show a rival's defence as if it were current |
+| Keep the exchange quiet, and point to it only for a material with no income | Advertise the exchange whenever a cost is short |
 | Keep the overdrive sign up for as long as any world runs it | Let overdrive be a setting you forget you left on |

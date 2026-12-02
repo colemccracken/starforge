@@ -55,7 +55,8 @@ export const INTERCEPT_DESCRIPTION: Partial<Record<InfraKind, string>> = {
   strategic_arsenal: "Requires Strategic Ordnance and a working level-three datacenter. Each arsenal level stores 4 warheads.",
 };
 
-export const OUTAGE_DESCRIPTION = (left: number) => `The incident took this installation offline. Service returns in ${left} ticks.`;
+/** Infra.description during an incident outage, in the engine's words; how long is in `Infra.outage_ticks`. */
+export const OUTAGE_DESCRIPTION = "The incident took this installation temporarily offline.";
 
 export const TEXT = {
   ordnanceBlocked: "Reach Strategic to research strategic ordnance.",
@@ -146,8 +147,8 @@ export const CAUSE_TEXT: Record<IncidentCause, string> = {
 };
 
 export const RESPONSES = {
-  shutdown: { id: "shutdown", label: "Controlled shutdown", effect: "Take this family offline for 8 ticks and remove its accumulated wear." },
-  continue: { id: "continue", label: "Continue operation", effect: "Keep working. There is a one-in-three chance of a 36-tick outage." },
+  shutdown: { id: "shutdown", label: "Controlled shutdown", effect: "Briefly shut down this installation to remove its accumulated wear.", outage_ticks: ESC.incident.shutdownTicks },
+  continue: { id: "continue", label: "Continue operation", effect: "Keep working. There is a one-in-three chance of an extended outage.", outage_ticks: null },
 } as const;
 
 /** Risk points one family adds at a check, and the cause it would name. */

@@ -2,10 +2,12 @@ import { useEffect, useRef } from "preact/hooks";
 import type { Body, Command, Frame } from "../sim/contract";
 import type { Composer as ComposerState, Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
-import { availableAt, forecastOf, incoming, origins, purposeOf, type Purpose } from "../lib/war";
+import { availableAt, forecastOf, forecastSides, incoming, origins, purposeOf, type Purpose } from "../lib/war";
+import { asSlot, isTable, ownerName, playerOf } from "../lib/players";
 import { HoldConfirm } from "./PreviewButton";
 import { ForcesInline, ForecastView } from "./Forecast";
 import { Glyph } from "./Glyph";
+import { Mark } from "./Mark";
 import { Cost, Label } from "./bits";
 import { StrikeComposer } from "./Strike";
 
@@ -140,7 +142,7 @@ function Route({ game, frame, c, origin, target }: { game: Game; frame: Frame; c
         {target ? (
           <button class="route__world" onClick={() => game.setComposer({ picking: c.picking === "target" ? null : "target" })}>
             <span class="route__name">{target.name}</span>
-            <span class="route__note">{target.owner === "rival" ? frame.rival?.name ?? "rival" : target.owner === "you" ? "yours" : "unheld"}</span>
+            <TargetNote frame={frame} target={target} />
           </button>
         ) : (
           <button class="route__pick-btn" onClick={() => game.setComposer({ picking: "target" })}>
@@ -202,6 +204,11 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
   // a rival fleet bound for the same world: which lands first
   const theirs = purpose === "reinforce" || purpose === "relief" ? incoming(frame).find((i) => i.body.id === c.target) ?? null : null;
   const race = theirs ? theirs.transit.arrive_tick - frame.tick : null;
+  const whose = theirs ? ownerName(frame, "rival", theirs.transit.owner_id) : "the rival";
+  const target = frame.bodies.find((b) => b.id === c.target) ?? null;
+  // at a table, name whom each stage is fought against (a three-party siege has two)
+  const sideIds = target && purpose && isTable(frame) ? forecastSides(target, purpose) : null;
+  const sides = sideIds ? { orbit: playerOf(frame, sideIds.orbit), surface: playerOf(frame, sideIds.surface) } : null;
   return (
     <>
       {p.ticks !== null ? (
@@ -215,11 +222,11 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
             <span class={`arrival__race${p.ticks < race ? " is-first" : " is-late"}`}>
               {p.ticks < race ? (
                 <>
-                  <span class="num">{fmtEta(race - p.ticks)}</span> before {frame.rival?.name ?? "the rival"}&rsquo;s fleet
+                  <span class="num">{fmtEta(race - p.ticks)}</span> before {whose}&rsquo;s fleet
                 </>
               ) : (
                 <>
-                  After {frame.rival?.name ?? "the rival"}&rsquo;s fleet, which lands in <span class="num">{fmtEta(race)}</span>
+                  After {whose}&rsquo;s fleet, which lands in <span class="num">{fmtEta(race)}</span>
                 </>
               )}
             </span>
@@ -231,7 +238,15 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
           ) : null}
         </div>
       ) : null}
-      {shown ? <ForecastView forecast={shown} purpose={purpose!} fleet={c} /> : null}
+      {shown ? (
+        <ForecastView
+          forecast={shown}
+          purpose={purpose!}
+          fleet={c}
+          sides={sides}
+          steer={target ? <SurveyFirst game={game} frame={frame} target={target} said={shown.summary} /> : null}
+        />
+      ) : null}
       {p.detail && !shown ? <p class="composer__detail">{p.detail}</p> : null}
       {!p.enabled && p.reason ? (
         <p class="reason" id={`${id}-reason`}>
@@ -267,6 +282,77 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
           </button>
         )}
       </div>
+    </>
+  );
+}
+
+/** Whose the target is, beside its name: yours, unheld, or its holder (and, at a table, who besieges it). */
+function TargetNote({ frame, target }: { frame: Frame; target: Body }) {
+  const table = isTable(frame);
+  if (target.owner === "you") return <span class="route__note">yours</span>;
+  if (target.owner !== "rival") return <span class="route__note">{target.contest && table ? `unheld · ${ownerName(frame, "rival", target.contest.attacker_id)} in orbit` : "unheld"}</span>;
+  const holder = playerOf(frame, target.owner_id);
+  const c = target.contest;
+  const besieger = c && c.attacker !== "you" && c.attacker_id !== target.owner_id ? playerOf(frame, c.attacker_id) : null;
+  if (!table || !holder) return <span class="route__note">{ownerName(frame, "rival", target.owner_id, "rival")}</span>;
+  return (
+    <span class={`route__note pl-${asSlot(holder.colour)}`}>
+      <Mark slot={asSlot(holder.colour)} size={8} /> {holder.name}
+      {besieger ? (
+        <span class={`route__besieger pl-${asSlot(besieger.colour)}`}>
+          {" · "}
+          <Mark slot={asSlot(besieger.colour)} size={8} /> {besieger.name} in orbit
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * A defence never seen: the forecast cannot be trusted, so the composer says
+ * how to learn it. A survey probe when the frame offers one (a plain order),
+ * or the probe already on its way. The words are the sim's when its sentence
+ * already says to survey (`said`); otherwise the contract's rule: a survey,
+ * or sensor cover, shows a world's defences.
+ */
+function SurveyFirst({ game, frame, target, said }: { game: Game; frame: Frame; target: Body; said: string }) {
+  const flying = frame.transits.some((t) => t.owner === "you" && t.kind === "survey" && t.destination === target.id);
+  const s = target.survey;
+  if (flying)
+    return (
+      <p class="steer__line">
+        <Glyph name="probe" size={12} /> A probe is on its way to {target.name}; this forecast fills in when it arrives.
+      </p>
+    );
+  const told = /survey/i.test(said);
+  return (
+    <>
+      {!told || !s ? (
+        <p class="steer__line">
+          <Glyph name="sensor" size={12} />
+          {s ? `Survey ${target.name} to see what defends it before you commit.` : `A survey, or a world of yours with ${target.name} in sensor range, shows what defends it.`}
+        </p>
+      ) : null}
+      {s ? (
+        <div class="steer__act">
+          <button
+            type="button"
+            class="btn btn--small btn--primary"
+            aria-disabled={!s.enabled}
+            onClick={() => {
+              if (s.enabled) game.command({ type: "survey", target: target.id });
+            }}
+          >
+            <Glyph name="probe" size={12} />
+            Send a survey probe
+          </button>
+          <span class="muted small">
+            <span class="num">{fmtDuration(s.ticks)}</span>
+          </span>
+          {!isFree(s.cost) ? <Cost cost={s.cost} have={frame.stockpiles} /> : null}
+          {!s.enabled && s.reason ? <span class="reason">{s.reason}</span> : null}
+        </div>
+      ) : null}
     </>
   );
 }

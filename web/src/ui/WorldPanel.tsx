@@ -23,7 +23,9 @@ import { Glyph } from "./Glyph";
 import { Bar, Cost, Label, LevelPips, Pips, Term } from "./bits";
 import { isMatch } from "../lib/mode";
 import { ascensionOf } from "../lib/ascension";
-import { hasForces, known, purposeOf, type Purpose } from "../lib/war";
+import { defenceIntel, hasForces, known, purposeOf, type Purpose } from "../lib/war";
+import { asSlot, holderOf, isTable, opponents, playerOf } from "../lib/players";
+import { Mark } from "./Mark";
 import { ForcesInline } from "./Forecast";
 import { AssaultPlan, Berths, ContestBlock, ForcesBlock, RaidVersus, RelocateBlock, WarChips } from "./War";
 import { ArsenalBlock, DeadView, InterceptionLine, StrikeBlock } from "./Strike";
@@ -118,7 +120,10 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
   const status = body.is_home ? "Homeworld" : INTEL_NAME[body.intel];
   const skirmish = isMatch(frame.match.mode);
   const theirs = body.owner === "rival";
-  const theirHome = theirs && frame.rival?.home === body.id;
+  const table = isTable(frame);
+  // at a table, which opponent: their name, mark and colour on the chip
+  const holder = theirs && table ? holderOf(frame, body) : null;
+  const theirHome = theirs && (holder ? holder.home === body.id : frame.rival?.home === body.id);
   return (
     <header class={`panel__head world__head world__head--${body.intel}`}>
       <div class="world__kicker">
@@ -147,7 +152,12 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
           </span>
         ) : (
           <>
-            {theirs ? (
+            {theirs && holder ? (
+              <span class={`chip chip--rival pl-${asSlot(holder.colour)}`}>
+                <Mark slot={asSlot(holder.colour)} size={9} />
+                {theirHome ? `${holder.name}'s capital` : holder.name}
+              </span>
+            ) : theirs ? (
               <span class="chip chip--rival">
                 <Glyph name="rival" size={12} />
                 {theirHome ? "Their homeworld" : frame.rival?.name ?? "Rival"}
@@ -165,12 +175,7 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
             <Term k="remnant">Remnant</Term>
           </span>
         ) : null}
-        {body.garrison !== null ? (
-          <span class="world__garrison" data-tip="Defence against an assault, as last seen.">
-            <Glyph name="ground_defense_site" size={13} />
-            <Term k="garrison">Garrison</Term> <span class="num">{fmtInt(body.garrison)}</span>
-          </span>
-        ) : null}
+        <DefenceChip game={game} frame={frame} body={body} />
         {body.overdrive?.on ? (
           <span class="chip chip--overdrive" data-tip={body.overdrive.effect}>
             <Glyph name="overdrive" size={12} />
@@ -219,6 +224,52 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
         ) : null}
       </div>
     </header>
+  );
+}
+
+/**
+ * What an attacker would have to beat here: your own worlds exactly, anyone
+ * else's as last seen and dated ("seen 2:10 ago"), or unknown until surveyed.
+ * Older engines that do not date it keep the garrison figure.
+ */
+function DefenceChip({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
+  const d = defenceIntel(body, frame.tick);
+  if (!d) return null;
+  if (d.kind === "legacy")
+    return (
+      <span class="world__garrison" data-tip="Defence against an assault, as last seen.">
+        <Glyph name="ground_defense_site" size={13} />
+        <Term k="garrison">Garrison</Term> <span class="num">{fmtInt(d.garrison)}</span>
+      </span>
+    );
+  if (d.kind === "unknown")
+    return (
+      <span class="world__garrison world__defence--unknown" data-tip="Never observed. A survey, or a world of yours in sensor range, shows it.">
+        <Glyph name="ground_defense_site" size={13} />
+        Defence unknown
+      </span>
+    );
+  // a dated reading ages with the clock between frames
+  const ago = d.kind === "seen" ? d.ago + Math.max(0, game.clock.value - frame.tick) : 0;
+  const tip =
+    d.kind === "own"
+      ? "What an attacker must beat here: orbital defence against a fleet, surface defence against a landing."
+      : d.kind === "live"
+        ? "In view now: what an attacker must beat here, orbit then surface."
+        : "As last seen: it may have changed since.";
+  return (
+    <span class={`world__garrison world__defence world__defence--${d.kind}`} data-tip={tip}>
+      <Glyph name="ground_defense_site" size={13} />
+      Defence <span class="world__defence-n">orbit <span class="num">{fmtInt(d.defence.orbital)}</span></span>
+      <span class="world__defence-n">surface <span class="num">{fmtInt(d.defence.surface)}</span></span>
+      {d.kind === "seen" ? (
+        <span class="world__defence-age">
+          seen <span class="num">{fmtEta(ago)}</span> ago
+        </span>
+      ) : d.kind === "live" ? (
+        <span class="world__defence-age">in view</span>
+      ) : null}
+    </span>
   );
 }
 
@@ -520,12 +571,16 @@ function TransitCard({ game, frame, transit }: { game: Game; frame: Frame; trans
   const theirs = transit.owner === "rival";
   const dest = frame.bodies.find((b) => b.id === transit.destination);
   const threat = theirs && dest?.owner === "you" && (HOSTILE.has(transit.kind) || transit.kind === "fleet");
+  // at a table, whose craft: their mark and name in place of "Rival"
+  const who = theirs && isTable(frame) ? playerOf(frame, transit.owner_id) : null;
   return (
-    <div class={`action action--transit action--${transit.kind}${theirs ? " action--theirs" : ""}${threat ? " action--threat" : ""}`}>
+    <div
+      class={`action action--transit action--${transit.kind}${theirs ? " action--theirs" : ""}${threat ? " action--threat" : ""}${who ? ` pl-${asSlot(who.colour)}` : ""}`}
+    >
       <div class="action__head">
         <Label>
-          {theirs ? <Glyph name="inbound" size={12} class="action__mark" /> : null}
-          {theirs ? RIVAL_TITLE[transit.kind] : TRANSIT_TITLE[transit.kind]}
+          {who ? <Mark slot={asSlot(who.colour)} size={9} /> : theirs ? <Glyph name="inbound" size={12} class="action__mark" /> : null}
+          {who ? RIVAL_TITLE[transit.kind].replace(/^Rival/, `${who.name}'s`) : theirs ? RIVAL_TITLE[transit.kind] : TRANSIT_TITLE[transit.kind]}
         </Label>
         <span class="action__time">
           arrives in <span class="num">{fmtEta(transit.arrive_tick - t)}</span>
@@ -546,7 +601,7 @@ function TransitCard({ game, frame, transit }: { game: Game; frame: Frame; trans
       ) : null}
       <p class="action__note">
         {theirs
-          ? `Launched by ${frame.rival?.name ?? "the rival"} from ${origin}.`
+          ? `Launched by ${playerOf(frame, transit.owner_id)?.name ?? frame.rival?.name ?? "the rival"} from ${origin}.`
           : `Launched from ${origin}. ${transit.kind === "fleet" ? FLEET_NOTE[purposeOf(frame, null, transit.destination) ?? "reinforce"] : TRANSIT_NOTE[transit.kind]}`}
       </p>
     </div>
@@ -726,9 +781,16 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
           {body.relay.restore_ticks !== null ? <> in <span class="num">{fmtEta(body.relay.restore_ticks)}</span></> : null}
           {infra.repair ? ", or can be repaired now." : "."}
         </div>
-      ) : cond === "offline" && isOutage(infra.description) ? (
+      ) : cond === "offline" && (isOutage(infra.description) || (infra.outage_ticks ?? null) !== null) ? (
         <div class="infra__warn infra__warn--offline infra__warn--outage">
-          <Glyph name="incident" size={12} /> {infra.description}
+          <Glyph name="incident" size={12} /> {infra.description || "An incident took this installation offline."}
+          {/* the sim's sentence leaves the time to the field: the clock runs here */}
+          {infra.outage_ticks !== null && infra.outage_ticks !== undefined ? (
+            <>
+              {" "}
+              Back in <span class="num">{fmtEta(Math.max(0, infra.outage_ticks - (game.clock.value - frame.tick)))}</span>.
+            </>
+          ) : null}
         </div>
       ) : cond === "degraded" || cond === "offline" ? (
         <div class={`infra__warn infra__warn--${cond}`}>
@@ -795,9 +857,22 @@ const CRAFT: Record<Transit["kind"], string> = {
 function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
   const skirmish = isMatch(frame.match.mode);
   const unheld = (b: Body) => b.owner !== "rival" && b.intel !== "owned";
-  const groups: Array<{ key: string; title: string; bodies: Body[] }> = [
+  // at a table, one group per opponent, in seat order, with their mark
+  const rivals: Array<{ key: string; title: ComponentChildren; bodies: Body[]; cls?: string }> = isTable(frame)
+    ? opponents(frame).map((p) => ({
+        key: `rival-${p.id}`,
+        cls: `dir--rival pl-${asSlot(p.colour)}`,
+        title: (
+          <>
+            <Mark slot={asSlot(p.colour)} size={9} defeated={p.defeated} /> {p.name}
+          </>
+        ),
+        bodies: frame.bodies.filter((b) => b.owner === "rival" && b.owner_id === p.id),
+      }))
+    : [{ key: "rival", title: frame.rival?.name ?? "Rival", bodies: frame.bodies.filter((b) => b.owner === "rival") }];
+  const groups: Array<{ key: string; title: ComponentChildren; bodies: Body[]; cls?: string }> = [
     { key: "owned", title: "Your worlds", bodies: frame.bodies.filter((b) => b.intel === "owned") },
-    { key: "rival", title: frame.rival?.name ?? "Rival", bodies: frame.bodies.filter((b) => b.owner === "rival") },
+    ...rivals,
     { key: "surveyed", title: "Surveyed", bodies: frame.bodies.filter((b) => b.intel === "surveyed" && unheld(b) && !b.destroyed) },
     { key: "obscured", title: "Obscured", bodies: frame.bodies.filter((b) => b.intel === "obscured" && unheld(b) && !b.destroyed) },
     { key: "dead", title: "Destroyed", bodies: frame.bodies.filter((b) => b.destroyed) },
@@ -817,7 +892,7 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
       <div class="panel__body">
         {groups.map((g) =>
           g.bodies.length ? (
-            <div class={`dir dir--${g.key}`} key={g.key}>
+            <div class={`dir ${g.cls ?? `dir--${g.key}`}`} key={g.key}>
               <Label class="section-label">
                 {g.title} <span class="num muted">{g.bodies.length}</span>
               </Label>
@@ -848,8 +923,8 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                             <span class="t-ivory">{CRAFT[tr.kind]} en route</span>
                           ) : b.is_home ? (
                             "home"
-                          ) : frame.rival?.home === b.id ? (
-                            b.owner === "you" ? "taken" : "their home"
+                          ) : (b.owner === "rival" && playerOf(frame, b.owner_id)?.home === b.id) || frame.rival?.home === b.id ? (
+                            b.owner === "you" ? "taken" : b.is_capital ? "capital" : "their home"
                           ) : b.traits?.remnant ? (
                             "remnant"
                           ) : skirmish ? (

@@ -932,14 +932,18 @@
 /* ---- start screen: the rival's personality, under the match's premise ------------- */
 
 .rivals {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-2);
   max-width: 600px;
   margin: calc(-1 * var(--sp-2)) 0 var(--sp-5);
 }
+.rivals__cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--sp-2);
+}
 .rivals__label {
-  grid-column: 1 / -1;
   color: var(--rival-hi);
 }
 .rival-pick {

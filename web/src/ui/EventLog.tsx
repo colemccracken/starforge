@@ -3,13 +3,24 @@ import type { GameEvent } from "../sim/contract";
 import { fmtClock } from "../lib/format";
 import { eventLine, eventTone } from "../lib/text";
 import { agentOf, foldedLine, logEntries } from "../lib/log";
+import { actorOf, asSlot, isTable } from "../lib/players";
 import { Glyph } from "./Glyph";
+import { Mark } from "./Mark";
 import { Label } from "./bits";
 
 const SHOWN = 40;
 
-/** Kinds whose actor is the side it happened to, not the side that did it. */
-const ABOUT_RIVAL: ReadonlySet<string> = new Set(["capital_lost", "rival_collapse_started", "rival_collapse_averted"]);
+/**
+ * Kinds whose actor is the side it happened to, not the side that did it.
+ * (Newer engines name the captor as `capital_lost`'s actor, with the loser in
+ * `target_id`; then it is an act like any other.)
+ */
+const ABOUT_RIVAL: ReadonlySet<string> = new Set(["capital_lost", "rival_collapse_started", "rival_collapse_averted", "player_defeated"]);
+
+function aboutThem(e: GameEvent): boolean {
+  if (e.kind === "capital_lost") return e.target_id === null || e.target_id === undefined;
+  return ABOUT_RIVAL.has(e.kind);
+}
 
 /** Agents' short names in the log: the role, without the title. */
 function shortName(name: string): string {
@@ -21,6 +32,7 @@ export function EventLog({ game }: { game: Game }) {
   const events = game.log.value;
   if (!f) return null;
   const entries = logEntries(events, f.bodies, SHOWN, game.firstSighting.value);
+  const table = isTable(f);
   return (
     <section class="panel log" aria-labelledby="log-title">
       <header class="panel__head panel__head--row">
@@ -36,6 +48,9 @@ export function EventLog({ game }: { game: Game }) {
             const e: GameEvent = entry.event;
             const body = e.body;
             const theirs = e.actor === "rival";
+            // at a table, which opponent: their mark and colour instead of the duel's rival glyph
+            const who = theirs ? actorOf(f, e) : null;
+            const whoName = who?.name ?? f.rival?.name ?? "the rival";
             const line = eventLine(e, f.bodies, f);
             const folded = foldedLine(entry, line);
             const tone = eventTone(e, f.bodies);
@@ -46,9 +61,12 @@ export function EventLog({ game }: { game: Game }) {
                 <i class={`log__dot log__dot--${tone}`} aria-hidden="true" />
                 <span class="log__text">
                   {theirs ? (
-                    <span class="log__who" data-tip={ABOUT_RIVAL.has(e.kind) ? `About ${f.rival?.name ?? "the rival"}.` : `${f.rival?.name ?? "The rival"} did this.`}>
-                      <Glyph name="rival" size={11} />
-                      <span class="sr-only">Rival: </span>
+                    <span
+                      class={`log__who${who && table ? ` pl-${asSlot(who.colour)}` : ""}`}
+                      data-tip={aboutThem(e) ? `About ${whoName}.` : `${whoName.charAt(0).toUpperCase()}${whoName.slice(1)} did this.`}
+                    >
+                      {who && table ? <Mark slot={asSlot(who.colour)} size={9} /> : <Glyph name="rival" size={11} />}
+                      <span class="sr-only">{who && table ? who.name : "Rival"}: </span>
                     </span>
                   ) : null}
                   {by && e.kind === "agent_acted" ? (

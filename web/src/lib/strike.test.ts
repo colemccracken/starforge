@@ -36,11 +36,11 @@ function body(over: Partial<Body>): Body {
 }
 
 function strike(id: number, owner: "you" | "rival", origin: number, destination: number, arrive: number, warheads = 2): Transit {
-  return { id, kind: "strike", owner, origin, destination, depart_tick: 0, arrive_tick: arrive, forces: null, strike: { yield: "cripple", warheads } };
+  return { id, kind: "strike", owner, origin, destination, owner_id: owner === "you" ? 1 : 2, depart_tick: 0, arrive_tick: arrive, forces: null, strike: { yield: "cripple", warheads } };
 }
 
 function event(over: Partial<GameEvent>): GameEvent {
-  return { index: 0, tick: 0, kind: "strike_landed", tone: "info", body: null, infra: null, actor: null, text: "", transit: null, agent: null, ...over };
+  return { index: 0, tick: 0, kind: "strike_landed", tone: "info", body: null, infra: null, actor: null, text: "", transit: null, agent: null, actor_id: null, target_id: null, ...over };
 }
 
 describe("salvos in flight", () => {

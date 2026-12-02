@@ -6,7 +6,7 @@ import type { Palette } from "./palette";
 import { covered, transitLook } from "./skirmish";
 
 const pal = { alert: "#ef675c", ivory1: "#eee7d6" } as Palette;
-const owners = { you: "#e8d7a8", rival: "#18a0b8" };
+const owners = { you: "#e8d7a8", rival: "#18a0b8", slots: ["#e8d7a8", "#18a0b8", "#a866e8", "#a5cf45"] as const };
 
 function raidFrame(): { f: Frame; raid: Transit } {
   const sim = new MockSim(PRESET_SEED);

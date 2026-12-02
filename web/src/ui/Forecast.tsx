@@ -1,28 +1,47 @@
-import type { BattleForecast, Forces, StageForecast } from "../sim/contract";
+import type { ComponentChildren } from "preact";
+import type { BattleForecast, Forces, Player, StageForecast } from "../sim/contract";
 import { fmtDuration, fmtInt } from "../lib/format";
-import { lossLine, stagesOf, verdictOf, type Purpose, type StageRow } from "../lib/war";
+import { asSlot } from "../lib/players";
+import { lossLine, stagesOf, unknownDefence, verdictOf, type Purpose, type StageRow } from "../lib/war";
 import { Glyph } from "./Glyph";
+import { Mark } from "./Mark";
+
+/** Who holds each stage, named at a table (a three-party siege has two). */
+export interface ForecastSides {
+  orbit: Player | null;
+  surface: Player | null;
+}
 
 /**
  * A battle forecast as a short timeline: orbit, landing, hold. Both sides'
  * numbers and losses from the sim, a plain verdict over them, and the sim's
  * own sentence under them. The player is always the attacker here: an
  * attack, a relief that breaks a siege, or a raid.
+ *
+ * A defence never observed reads "unknown", never 0, and the forecast says
+ * how to learn it (`steer`, the caller's survey offer). At a table each stage
+ * names whom it is fought against (`sides`).
  */
 export function ForecastView({
   forecast,
   purpose,
   fleet,
   compact,
+  sides,
+  steer,
 }: {
   forecast: BattleForecast;
   purpose: Purpose | "raid";
   /** What is sent, so a landing with nobody aboard reads as such. */
   fleet: Forces;
   compact?: boolean;
+  sides?: ForecastSides | null;
+  /** Shown when a defence is unknown: how to learn it (a survey). */
+  steer?: ComponentChildren;
 }) {
   const v = verdictOf(forecast, purpose);
   const rows = stagesOf(forecast, fleet.troops);
+  const unknown = unknownDefence(forecast);
   const hold = purpose === "attack" && forecast.result === "occupation" ? forecast.hold_ticks : null;
   return (
     <div class={`forecast forecast--${v.tone}${compact ? " forecast--compact" : ""}`}>
@@ -32,7 +51,7 @@ export function ForecastView({
       </p>
       <ol class="forecast__stages" aria-label="Forecast by stage">
         {rows.map((r) => (
-          <Stage key={r.key} row={r} stale={forecast.stale} fleet={fleet} />
+          <Stage key={r.key} row={r} stale={forecast.stale} fleet={fleet} against={sides ? (r.key === "orbit" ? sides.orbit : sides.surface) : null} />
         ))}
         {purpose !== "raid" ? (
           <li class={`stage stage--hold${hold === null ? " stage--off" : ""}`}>
@@ -66,18 +85,19 @@ export function ForecastView({
           </li>
         ) : null}
       </ol>
-      {forecast.stale ? (
+      {forecast.stale && !unknown ? (
         <p class="forecast__stale">
           <Glyph name="sensor" size={12} />
           From an old survey: their numbers may have changed.
         </p>
       ) : null}
       {forecast.summary && !compact ? <p class="forecast__sim">{forecast.summary}</p> : null}
+      {unknown && steer ? <div class="forecast__steer">{steer}</div> : null}
     </div>
   );
 }
 
-function Stage({ row, stale, fleet }: { row: StageRow; stale: boolean; fleet: Forces }) {
+function Stage({ row, stale, fleet, against }: { row: StageRow; stale: boolean; fleet: Forces; against: Player | null }) {
   const name = row.key === "orbit" ? "Orbit" : "Landing";
   const s = row.stage;
   if (!row.reached) {
@@ -97,6 +117,30 @@ function Stage({ row, stale, fleet }: { row: StageRow; stale: boolean; fleet: Fo
       </li>
     );
   }
+  const who = against ? (
+    <span class={`stage__who pl-${asSlot(against.colour)}`}>
+      {" · "}
+      <Mark slot={asSlot(against.colour)} size={8} />
+      {against.name}
+    </span>
+  ) : null;
+  if (s.defence_known === false) {
+    return (
+      <li class="stage stage--unknown">
+        <span class="stage__name">{name}</span>
+        <span class="stage__nums">
+          <span class="num versus__you">{fmtInt(s.attack)}</span>
+          <span class="muted"> against </span>
+          <span class="versus__unknown">unknown</span>
+          {who}
+        </span>
+        <span class="versus__track stage__track stage__track--unknown" aria-hidden="true">
+          <i class="versus__fill" style={{ width: "40%" }} />
+        </span>
+        <span class="stage__loss muted">Losses unknown</span>
+      </li>
+    );
+  }
   return (
     <li class={`stage${s.attacker_wins ? " stage--won" : " stage--lost"}`}>
       <span class="stage__name">{name}</span>
@@ -104,9 +148,10 @@ function Stage({ row, stale, fleet }: { row: StageRow; stale: boolean; fleet: Fo
         <span class="num versus__you">{fmtInt(s.attack)}</span>
         <span class="muted"> against </span>
         <span class="num versus__them">{fmtInt(s.defence)}</span>
+        {who}
       </span>
       <Track s={s} />
-      <Losses s={s} />
+      <Losses s={s} them={against?.name ?? null} />
     </li>
   );
 }
@@ -121,14 +166,20 @@ function Track({ s }: { s: StageForecast }) {
   );
 }
 
-function Losses({ s }: { s: StageForecast }) {
+function Losses({ s, them }: { s: StageForecast; them: string | null }) {
   const mine = lossLine(s.attacker_losses);
   const theirs = lossLine(s.defender_losses);
   if (!mine && !theirs) return <span class="stage__loss muted">No losses</span>;
   return (
     <span class="stage__loss">
       {mine ? <span class="stage__loss-you">You lose {mine}.</span> : <span class="muted">You lose nothing.</span>}{" "}
-      {theirs ? <span class="stage__loss-them">They lose {theirs}.</span> : <span class="muted">They lose nothing.</span>}
+      {theirs ? (
+        <span class="stage__loss-them">
+          {them ?? "They"} {them ? "loses" : "lose"} {theirs}.
+        </span>
+      ) : (
+        <span class="muted">{them ?? "They"} {them ? "loses" : "lose"} nothing.</span>
+      )}
     </span>
   );
 }

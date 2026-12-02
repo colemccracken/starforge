@@ -11,10 +11,13 @@ export function adoptPreset(game: Game, res: PresetResult): void {
   if (res.strike) game.openStrike(res.strike);
   if (res.relocation) {
     const tick = game.frame.peek()?.tick ?? 0;
-    game.relocation.value = { body: res.relocation.body, from: tick - res.relocation.done, ticks: res.relocation.ticks };
+    game.rememberRelocation({ body: res.relocation.body, from: tick - res.relocation.done, ticks: res.relocation.ticks });
   }
+  if (res.table) game.table.value = true;
+  if (res.exchange) game.openExchange(res.exchange);
   if (res.start) {
     game.chooseMode(res.start);
+    if (res.rivals && res.start !== "opening") game.setRivals(res.rivals, res.start);
     game.phase.value = "start";
   }
   // what the next ticks bring (a salvo landing) arrives as it would in play
@@ -58,7 +61,7 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
           </div>
           {note ? <p class="dev__note">{note}</p> : null}
           {mock
-            ? (["opening", "skirmish", "mind", "war", "full", "escalation", "friction"] as const).map((group) => (
+            ? (["opening", "skirmish", "mind", "war", "full", "escalation", "friction", "table"] as const).map((group) => (
                 <div key={group}>
                   <div class="dev__group label">{group}</div>
                   <div class="dev__grid">

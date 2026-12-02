@@ -78,7 +78,8 @@ export function Ring({
   value: number;
   size?: number;
   stroke?: number;
-  tone?: "throughput" | "alert" | "empire" | "success";
+  /** "player": the colour of the .pl-N around it (a third party's siege at a table). */
+  tone?: "throughput" | "alert" | "empire" | "success" | "player";
   children?: ComponentChildren;
 }) {
   const r = (size - stroke) / 2 - 2;

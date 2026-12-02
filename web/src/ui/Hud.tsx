@@ -12,6 +12,8 @@ import { MindDrawer } from "./Mind";
 import { isMatch } from "../lib/mode";
 import { ModelPanel } from "./ModelPanel";
 import { TopBar } from "./TopBar";
+import { TablePanel } from "./Table";
+import { ExchangePanel } from "./Exchange";
 import { WorldPanel } from "./WorldPanel";
 import { freeRect, rectOf, sameRect } from "./layout";
 
@@ -43,6 +45,8 @@ export function Hud({ game }: { game: Game }) {
         <div class={`centre__stage${game.mind.value ? " centre__stage--drawer" : ""}${game.composer.value ? " centre__stage--composer" : ""}`}>
           <MindDrawer game={game} />
           <Composer game={game} />
+          <TablePanel game={game} />
+          <ExchangePanel game={game} />
           <Announcement game={game} />
           <Toast game={game} />
           <IncidentCard game={game} />

@@ -8,8 +8,10 @@ import type { Celebration as C, Game } from "../game/game";
 import { randomSeed } from "../sim/client";
 import { countWord, fmtClock, fmtInt } from "../lib/format";
 import { TIER_LINE } from "../lib/text";
-import { resultCopy } from "../lib/outcome";
+import { resultCopy, tableResultCopy } from "../lib/outcome";
+import { asSlot, isTable } from "../lib/players";
 import { Glyph } from "./Glyph";
+import { Mark } from "./Mark";
 import { Sigil } from "./Sigil";
 
 export function Celebration({ game }: { game: Game }) {
@@ -145,6 +147,7 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
   const f = game.frame.value;
   const stats = game.stats.value;
   if (!f || !c.outcome) return null;
+  if (isTable(f)) return <TableResultCard game={game} c={c} />;
   const copy = resultCopy(c.outcome, f, game.log.value);
   const mine = f.bodies.filter((b) => b.intel === "owned").length;
   const rival = f.rival;
@@ -201,6 +204,111 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
                 </span>
               ) : null}
             </dd>
+          </div>
+          <div>
+            <dt>Peak throughput</dt>
+            <dd class="num t-throughput">{fmtInt(Math.max(stats.peakThroughput, f.compute.throughput))}</dd>
+          </div>
+        </dl>
+        <div class="endcard__actions">
+          <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), f.match.mode)} autoFocus>
+            {again}
+          </button>
+          <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
+            Look at the system
+          </button>
+          <button class="btn btn--quiet btn--large" onClick={() => game.toMenu()}>
+            Title
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The end at a table: who won and how, the story in a sentence or two, and
+ * the standings (every player, winner first, with the worlds the outcome
+ * recorded and the tier each reached). Your own defeat gets the same card:
+ * the match goes on without you, and it says who is closest to winning.
+ */
+function TableResultCard({ game, c }: { game: Game; c: C }) {
+  const f = game.frame.value;
+  const stats = game.stats.value;
+  if (!f || !c.outcome) return null;
+  const o = c.outcome;
+  const copy = tableResultCopy(o, f, game.log.value);
+  const winner = f.players.find((p) => p.id === o.winner_id) ?? null;
+  const wslot = winner ? (winner.you ? 0 : asSlot(winner.colour)) : 1;
+  const tone = copy.won ? (o.path === "conquest" ? "conquest" : f.match.mode === "full" ? "ascension" : "model") : "lost";
+  const again = f.match.mode === "full" ? "New full match" : "New skirmish";
+  return (
+    <div class={`endcard-wrap endcard-wrap--${tone}`} role="dialog" aria-modal="true" aria-labelledby="end-title">
+      <div class={`endcard endcard--result endcard--table endcard--${tone}`}>
+        <div class={`endcard__mark pl-${wslot}`} aria-hidden="true">
+          {copy.out ? (
+            <Glyph name="collapse" size={24} />
+          ) : o.path === "model" ? (
+            <Sigil tier={winner?.model.tier ?? f.match.winning_tier} side={copy.won ? "you" : "rival"} size={copy.won ? 40 : 30} draw={copy.won} />
+          ) : (
+            <Mark slot={wslot} size={22} />
+          )}
+        </div>
+        <div class="label endcard__kicker">{copy.kicker}</div>
+        <h2 id="end-title" class="endcard__title">
+          {copy.title}
+        </h2>
+        <p class="endcard__line">{copy.line}</p>
+        <ol class="standings" aria-label="Standings">
+          <li class="standings__row standings__row--head" aria-hidden="true">
+            <span />
+            <span class="label">Player</span>
+            <span class="label">Tier</span>
+            <span class="label standings__n">Worlds</span>
+          </li>
+          {copy.standings.map((r) => {
+            const slot = r.player.you ? 0 : asSlot(r.player.colour);
+            const lead = copy.out && r.winner;
+            return (
+              <li
+                key={r.player.id}
+                class={`standings__row pl-${slot}${r.winner ? " is-winner" : ""}${r.player.defeated ? " is-out" : ""}${r.player.you ? " is-you" : ""}`}
+              >
+                <Mark slot={slot} size={10} defeated={r.player.defeated} />
+                <span class="standings__who">
+                  <span class="standings__name">{r.player.you ? "You" : r.player.name}</span>
+                  {r.winner ? (
+                    <span class="standings__tag label" data-tip={lead ? "Closest to winning when you fell, as the sim ranks it: tier, then its run" : undefined}>
+                      {lead ? "closest" : "winner"}
+                    </span>
+                  ) : null}
+                  {r.player.defeated ? (
+                    <span class="standings__tag standings__tag--out label">
+                      out{r.player.defeated_tick !== null ? <> · <span class="num">{fmtClock(r.player.defeated_tick)}</span></> : null}
+                    </span>
+                  ) : null}
+                </span>
+                <span class="standings__tier">
+                  <Sigil tier={r.player.model.tier} side={r.player.you ? "you" : "rival"} size={13} />
+                  {r.player.model.name}
+                </span>
+                {r.player.defeated ? (
+                  <span class="standings__n" data-tip={r.player.you ? "Out: your worlds became remnants" : "Out: its worlds became remnants"}>
+                    —
+                  </span>
+                ) : (
+                  <span class="standings__n num" data-tip={r.player.you ? "Worlds you held at the end" : "Worlds it held at the end, as the outcome recorded them"}>
+                    {fmtInt(r.worlds)}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        <dl class="endcard__stats endcard__stats--two">
+          <div>
+            <dt>Time</dt>
+            <dd class="num">{fmtClock(o.tick)}</dd>
           </div>
           <div>
             <dt>Peak throughput</dt>

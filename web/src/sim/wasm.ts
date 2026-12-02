@@ -10,7 +10,7 @@ import type {
   SaveResponse,
   StepResponse,
 } from "./contract";
-import { SimError, type CommandResult, type PreviewResult, type SimClient } from "./client";
+import { LOCAL, SimError, type CommandResult, type PreviewResult, type SimCapabilities, type SimClient } from "./client";
 import { normalizePreview } from "./normalize";
 
 /** The exports documented in contract.ts. */
@@ -46,6 +46,7 @@ export function looksLikeWasm(bytes: ArrayBuffer): boolean {
  */
 export class WasmSim implements SimClient {
   readonly kind = "wasm" as const;
+  readonly capabilities: SimCapabilities = LOCAL;
   private readonly ex: StarforgeExports;
   private readonly enc = new TextEncoder();
   private readonly dec = new TextDecoder();
@@ -94,15 +95,20 @@ export class WasmSim implements SimClient {
     return res;
   }
 
-  newGame(seed: number, mode?: MatchMode, rival?: Personality): void {
+  newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void {
     const base = mode ? { op: "new_game" as const, seed, mode } : { op: "new_game" as const, seed };
+    const rival = rivals?.[0];
     if (!rival) {
       this.expect<object>(base);
       return;
     }
-    // An engine that predates personalities may refuse the extra field; it
-    // then plays its own rival, and frame.rival.personality says which.
-    const res = this.call<object>({ ...base, rival });
+    // One opponent goes as the `rival` shorthand, exactly as before. More go
+    // as `rivals`, which the engine refuses in the opening, so the opening
+    // never gets the list. An engine that predates personalities or larger
+    // tables refuses the extra field; it then plays its own rival, and
+    // frame.players says who.
+    const many = rivals.length > 1 && mode !== undefined && mode !== "opening";
+    const res = this.call<object>(many ? { ...base, rivals: [...rivals] } : { ...base, rival });
     if (!res.ok) {
       if (res.code !== "invalid_request") throw new SimError(res.code, res.message);
       this.expect<object>(base);

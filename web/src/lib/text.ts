@@ -4,7 +4,7 @@
  * not, so numbers always come from the frame.
  */
 import type { Body, EventTone, Frame, GameEvent, Level3, SiteKind, Traits, Transit } from "../sim/contract";
-import { INFRA_NAME } from "./format";
+import { INFRA_NAME, fmtDuration } from "./format";
 
 export type GlossaryKey =
   | "throughput"
@@ -37,7 +37,8 @@ export type GlossaryKey =
   | "arsenal"
   | "overdrive"
   | "incident"
-  | "cutoff";
+  | "cutoff"
+  | "exchange";
 
 export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   throughput: {
@@ -151,6 +152,10 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   arsenal: {
     term: "Strategic arsenal",
     text: "Builds strategic warheads one at a time and holds the finished ones until they are launched.",
+  },
+  exchange: {
+    term: "Exchange",
+    text: "Your capital trades one material for another at a poor fixed rate. For what you cannot make, not for what you can.",
   },
   overdrive: {
     term: "Overdrive",
@@ -274,11 +279,20 @@ const RIVAL_CRAFT: Record<Transit["kind"], string> = {
  * log tells the two sides apart at a glance even before its marker.
  */
 /**
- * How an event reads for the player: good, bad or plain news. The war's
- * events say who acted (`actor`), not whether it went your way, and the
- * sim's own tone is the same either way round; this reads both.
+ * How an event reads for the player: good, bad or plain news.
+ *
+ * Engines that name players on events (`actor_id`, `target_id`) set the tone
+ * from the viewer's side: good for you, bad for you, or plain news between
+ * two others. That is trusted as it comes. Older engines (and older saved
+ * logs) said only who acted, with the same tone either way round, so their
+ * tone is read from the kind and the side, as before.
  */
-export function eventTone(e: Pick<GameEvent, "kind" | "actor" | "tone" | "body">, bodies: readonly Pick<Body, "id" | "owner">[] = []): EventTone {
+export function eventTone(
+  e: Pick<GameEvent, "kind" | "actor" | "tone" | "body"> & Partial<Pick<GameEvent, "actor_id" | "target_id">>,
+  bodies: readonly Pick<Body, "id" | "owner">[] = [],
+): EventTone {
+  const named = (e.actor_id !== null && e.actor_id !== undefined) || (e.target_id !== null && e.target_id !== undefined);
+  if (named) return e.tone;
   const mine = e.actor === "you";
   const theirs = e.actor === "rival";
   switch (e.kind) {
@@ -350,12 +364,39 @@ export function launchOf(text: string): { warheads: number; yield: string } | nu
   return m ? { warheads: Number(m[1]), yield: m[2]!.toLowerCase() } : null;
 }
 
-export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Frame, "rival" | "transits" | "match"> | null): string {
+/** The players an event line can name: the roster, or none (an older frame, the opening). */
+type Named = Partial<Pick<Frame, "players" | "you">>;
+
+function named(frame: Named | null | undefined, id: number | null | undefined): string | null {
+  if (id === null || id === undefined || !frame?.players) return null;
+  if (id === frame.you) return "you";
+  return frame.players.find((p) => p.id === id)?.name ?? null;
+}
+
+function capital(s: string): string {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+/**
+ * Our copy per event kind; falls back to the sim's text where we lack
+ * detail. Anything an opponent did reads as theirs: "Rival raid ..." in a
+ * duel, and at a table by name ("Sovereign 3's raid ..."), from `actor_id`.
+ * Durations the sim leaves to `duration_ticks` are put back into the line.
+ */
+export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<Frame, "rival" | "transits" | "match"> & Named) | null): string {
   const body = e.body === null ? null : bodies.find((b) => b.id === e.body) ?? null;
   const name = body?.name ?? null;
   const infra = e.infra ? INFRA_NAME[e.infra] : null;
   const theirs = e.actor === "rival";
   const fallback = sentence(e.text);
+  const table = !!frame && Math.max(frame.match.players, frame.players?.length ?? 0) > 2;
+  // who did it, at a table: "Sovereign 3"; in a duel the old words stand
+  const actor = table && theirs ? named(frame, e.actor_id) : null;
+  const target = named(frame, e.target_id);
+  const Rival = actor ? `${actor}'s` : "Rival";
+  const theRival = actor ?? "the rival";
+  const holder = table && body?.owner === "rival" ? named(frame, body.owner_id) : null;
+  const dur = e.duration_ticks !== null && e.duration_ticks !== undefined ? fmtDuration(e.duration_ticks) : null;
   switch (e.kind) {
     case "survey_launched":
       return name ? `Probe launched toward ${name}.` : fallback;
@@ -376,42 +417,54 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Fr
     case "pacify_arrived":
       return name ? `Remnant cleared from ${name}. It can be claimed.` : fallback;
     case "raid_launched":
-      return name ? (theirs ? `Rival raid launched toward ${name}.` : `Raid launched toward ${name}.`) : fallback;
+      return name ? (theirs ? `${Rival} raid launched toward ${name}.` : `Raid launched toward ${name}.`) : fallback;
     case "raid_arrived":
-      return name ? (theirs ? `Rival raid reached ${name}.` : `Raid reached ${name}.`) : fallback;
+      return name ? (theirs ? `${Rival} raid reached ${name}.` : `Raid reached ${name}.`) : fallback;
     case "raid_repelled":
-      return name ? (theirs ? `Rival raid on ${name} repelled.` : `Raid on ${name} repelled.`) : fallback;
-    case "relay_cut":
+      // a raid between two others: the sim's own sentence says whose defenders
+      if (table && theirs && body?.owner !== "you") return fallback;
+      return name ? (theirs ? `${Rival} raid on ${name} repelled.` : `Raid on ${name} repelled.`) : fallback;
+    case "relay_cut": {
       if (!name) return fallback;
-      return body?.owner === "rival" ? `${name}'s relay cut. It is out of the rival's network.` : `Relay on ${name} cut. It is out of your network.`;
+      const time = dur ? ` for ${dur}` : "";
+      // one opponent raiding another: the sim's sentence, with the time
+      if (table && theirs && body?.owner !== "you") return `${holder ? `${holder}'s relay on ${name}` : `The relay on ${name}`} cut${time}${actor ? ` by ${actor}` : ""}.`;
+      return body?.owner === "rival"
+        ? `${name}'s relay cut${time}. It is out of ${holder ? `${holder}'s` : "the rival's"} network.`
+        : `Relay on ${name} cut${time}. It is out of your network.`;
+    }
     case "relay_restored":
       if (!name) return fallback;
-      return body?.owner === "rival" ? `${name}'s relay restored to the rival.` : `Relay on ${name} restored.`;
+      return body?.owner === "rival" ? `${name}'s relay restored to ${holder ?? "the rival"}.` : `Relay on ${name} restored.`;
     case "assault_launched":
-      return name ? (theirs ? `Rival assault force launched toward ${name}.` : `Assault force launched toward ${name}.`) : fallback;
+      return name ? (theirs ? `${Rival} assault force launched toward ${name}.` : `Assault force launched toward ${name}.`) : fallback;
     case "assault_arrived":
-      return name ? (theirs ? `Rival assault force landed on ${name}.` : `Assault force landed on ${name}.`) : fallback;
+      return name ? (theirs ? `${Rival} assault force landed on ${name}.` : `Assault force landed on ${name}.`) : fallback;
     case "assault_repelled":
-      return name ? (theirs ? `Rival assault on ${name} repelled.` : `Assault on ${name} repelled.`) : fallback;
+      return name ? (theirs ? `${Rival} assault on ${name} repelled.` : `Assault on ${name} repelled.`) : fallback;
     case "world_captured":
-      return name ? `${name} taken.` : fallback;
+      if (!name) return fallback;
+      // at a table one opponent can take a world from another
+      if (actor) return `${actor} took ${name}${target && target !== "you" ? ` from ${target}` : ""}.`;
+      return `${name} taken.`;
     case "world_lost":
-      return name ? `${name} lost to the rival.` : fallback;
+      return name ? `${name} lost to ${theRival}.` : fallback;
     case "rival_sighted":
       // the engine's own words say what was sighted (a colony, an expedition, a relay worth raiding)
-      if (name && frame?.rival?.home === e.body && /colony|homeworld/i.test(e.text)) return `Rival homeworld found: ${name}.`;
+      if (name && frame?.rival?.home === e.body && /colony|homeworld/i.test(e.text)) return `${actor ? `${actor}'s capital` : "Rival homeworld"} found: ${name}.`;
+      if (actor && e.text) return `${actor}: ${fallback}`;
       return e.text ? fallback : name ? `Rival sighted near ${name}.` : "Rival sighted.";
     case "rival_claimed":
-      return name ? `The rival claimed ${name}.` : fallback;
+      return name ? `${capital(theRival)} claimed ${name}.` : fallback;
     case "rival_incoming": {
       // the engine's line carries the raid's strength against your defence: keep it
-      if (e.text) return fallback;
+      if (e.text) return actor ? `${actor}: ${fallback}` : fallback;
       if (!name) return fallback;
       const craft = frame?.transits.find((t) => t.owner === "rival" && t.destination === e.body);
-      return `Rival ${craft ? RIVAL_CRAFT[craft.kind] : "craft"} inbound on ${name}.`;
+      return `${Rival} ${craft ? RIVAL_CRAFT[craft.kind] : "craft"} inbound on ${name}.`;
     }
     case "rival_training_stalled":
-      return "The rival's training has stalled.";
+      return `${actor ? `${actor}'s` : "The rival's"} training has stalled.`;
     case "ascension_interrupted":
     case "rival_ascension_interrupted":
     case "ascension_started":
@@ -429,16 +482,16 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Fr
       const what = l ? `${l.warheads} ${l.warheads === 1 ? "warhead" : "warheads"}, ${l.yield} yield` : null;
       if (theirs || e.kind === "rival_strike_launched") {
         const yours = body?.owner === "you";
-        return `Rival strike launched at ${yours ? "your world " : ""}${name}${what ? `: ${what}` : ""}.`;
+        return `${Rival} strike launched at ${yours ? "your world " : ""}${name}${what ? `: ${what}` : ""}.`;
       }
       return `Strike launched at ${name}${what ? `: ${what}` : ""}.`;
     }
     case "strike_intercepted":
       if (!name) return fallback;
-      return `${theirs ? "Rival salvo" : "Your salvo"} at ${name} stopped. ${sentence(afterName(e.text, name))}`;
+      return `${theirs ? `${Rival} salvo` : "Your salvo"} at ${name} stopped. ${sentence(afterName(e.text, name))}`;
     case "strike_landed":
       if (!name) return fallback;
-      return `${theirs ? "Rival salvo" : "Your salvo"} hit ${name}: ${afterName(e.text, name).replace(/\.$/, "")}.`;
+      return `${theirs ? `${Rival} salvo` : "Your salvo"} hit ${name}: ${afterName(e.text, name).replace(/\.$/, "")}.`;
     case "strike_disarmed":
       return name ? `Salvo at ${name} disarmed: the world changed hands.` : fallback;
     case "world_crippled":
@@ -448,7 +501,7 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Fr
       // the sim's sentence ("The capital was destroyed.") adds only what kind of world it was
       const rest = afterName(e.text, name);
       const extra = /capital/i.test(rest) ? " It was a capital." : /destroyed/i.test(rest) || !rest ? "" : ` ${sentence(rest)}`;
-      return `${name} destroyed${theirs ? " by the rival" : ""}.${extra}`;
+      return `${name} destroyed${theirs ? ` by ${theRival}` : ""}.${extra}`;
     }
     case "overdrive_on":
       return name ? `Overdrive on at ${name}.` : fallback;
@@ -466,10 +519,52 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Fr
       return name ? `${name} reconnected.` : fallback;
     case "local_stock_delivered":
       return name ? `${name}: ${sentence(afterName(e.text, name))}` : fallback;
+    // ---- the table ----
+    case "player_defeated": {
+      const who = named(frame, e.actor_id);
+      if (who === "you") return "You are out of the match.";
+      return who ? `${who} is out of the match. Its worlds are remnants now.` : fallback;
+    }
+    case "foreign_capital_fell": {
+      if (!name) return fallback;
+      const loser = target && target !== "you" ? target : null;
+      return `${loser ? `${loser}'s capital, ${name},` : `The capital on ${name}`} fell${actor ? ` to ${actor}` : ""}.`;
+    }
+    case "siege_withdrawn":
+      if (!name) return fallback;
+      if (e.actor === "you") return `Your fleet withdrew from the siege of ${name}.`;
+      return `${capital(actor ?? (theirs ? "the rival" : "the besieger"))} withdrew from the siege of ${name}.`;
+    case "occupation_broken":
+      // newer engines: the defender's side drove the occupiers out (a withdrawal is siege_withdrawn); older lines stand as written
+      if (!name || e.actor_id === null || e.actor_id === undefined) return fallback;
+      if (e.actor === "you") return `You drove the occupiers out of ${name}.`;
+      if (target === "you") return `Your occupation of ${name} was broken.`;
+      return `${capital(actor ?? "the defenders")} drove ${target ?? "the occupiers"} out of ${name}.`;
+    case "training_relay_located": {
+      if (!name) return fallback;
+      // the sim's sentence: the surveyed colony supplying the most compute that your raid can cut, and the raid's strength
+      const strength = /strength (\d+)/i.exec(e.text)?.[1] ?? null;
+      const whose = holder ? `${holder}'s` : "the rival's";
+      return `Raid target: ${name} supplies the most compute of ${whose} surveyed colonies your raid can cut${strength ? ` (raid strength ${strength})` : ""}.`;
+    }
+    case "exchange_made":
+      return name ? `Exchange at ${name}: ${sentence(afterName(e.text, name))}` : fallback;
+    case "collapse_started":
+      return dur ? `${fallback} ${dur} to retake it or move it.` : fallback;
+    case "rival_collapse_started":
+      if (actor) return `${actor} lost its capital${dur ? `: ${dur} to retake it or move it` : ""}.`;
+      return dur ? `${fallback} ${dur} on the clock.` : fallback;
     case "match_won":
     case "match_lost": {
       const o = frame?.match.outcome;
       if (!o) return e.kind === "match_won" ? "Match won." : "Match lost.";
+      if (table) {
+        const winner = named(frame, o.winner_id) ?? (o.winner === "you" ? "you" : "a rival");
+        if (o.winner === "you") return o.path === "model" ? "Match won: your model got there first." : "Match won: the last sovereign standing.";
+        // your own defeat ends your match while the others may play on
+        if (frame?.players?.find((p) => p.you)?.defeated) return "Match lost: your sovereign command fell.";
+        return o.path === "model" ? `Match lost: ${winner}'s model got there first.` : `Match lost: ${winner} is the last sovereign standing.`;
+      }
       if (o.path === "model" && frame?.match.mode === "full")
         return o.winner === "you" ? "Match won: your ascension completed." : "Match lost: the rival's ascension completed.";
       if (o.path === "model") return o.winner === "you" ? "Match won: your model got there first." : "Match lost: the rival's model got there first.";

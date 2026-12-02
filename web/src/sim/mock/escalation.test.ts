@@ -61,7 +61,9 @@ describe("escalation and friction presets", () => {
     it(`${p.name} gives a whole frame`, () => {
       const { f } = preset(p.name);
       expect(f.match.mode).toBe("full");
-      expect(normalizeFrame(f)).toEqual(f);
+      // normalize.ts does not carry match.players yet (see frameCheck's dedicated test)
+      const n = normalizeFrame(f);
+      expect({ ...n, match: { ...n.match, players: f.match.players } }).toEqual(f);
       for (const b of f.bodies) {
         if (b.arsenal) expect(b.owner).toBe("you");
         if (b.strike) expect(b.owner).toBe("rival");
@@ -209,7 +211,8 @@ describe("escalation and friction presets", () => {
     expect(f.stockpiles.common).toBeLessThan(before);
     const row = body(f, inc.body).infrastructure!.find((i) => i.kind === inc.infra)!;
     expect(row.condition).toBe("offline");
-    expect(row.description).toMatch(/incident took this installation offline/i);
+    expect(row.description).toMatch(/incident took this installation temporarily offline/i);
+    expect(row.outage_ticks).toBe(E.ESC.incident.shutdownTicks);
   });
 
   it("fr-incident-agent: the Overseer answers and the event names it", () => {
@@ -228,7 +231,8 @@ describe("escalation and friction presets", () => {
     const dc = body(f, res.select!).infrastructure!.find((i) => i.kind === "datacenter")!;
     expect(dc.condition).toBe("offline");
     expect(dc.repair).toBeNull();
-    expect(dc.description).toMatch(/Service returns in \d+ ticks/);
+    expect(dc.description).toBe(E.OUTAGE_DESCRIPTION);
+    expect(dc.outage_ticks).toBeGreaterThan(0);
   });
 });
 

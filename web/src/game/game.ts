@@ -2,9 +2,15 @@
  * The game controller: owns the sim client, the clock and the loop, and
  * exposes everything the HUD and map need as signals. It never applies game
  * rules; it steps the sim, reads frames and forwards commands.
+ *
+ * What it may do with the client is the client's to say
+ * (`sim.capabilities`): a local client lets the page own the clock (step,
+ * speed, pause), the save and the start of a match; a hosted one owns none of
+ * those, and the loop only polls its frames. Every place that would step,
+ * save, load or start asks first.
  */
-import { batch, signal } from "@preact/signals";
-import type { Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Outcome, Owner, Personality, StrikeYield } from "../sim/contract";
+import { batch, computed, signal } from "@preact/signals";
+import type { Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Material, Outcome, Owner, Personality, Player, StrikeYield } from "../sim/contract";
 import type { PreviewResult, SimClient } from "../sim/client";
 import { normalizeFrame } from "../sim/normalize";
 import { isMatch } from "../lib/mode";
@@ -42,8 +48,10 @@ export interface Announcement {
    * "collapse": a side lost its capital and the countdown began.
    * "salvo": a rival strike was launched at one of your worlds. The heaviest plate.
    * "impact": a salvo arrived: a world destroyed, crippled, or the salvo stopped.
+   * "defeat": a player is out of the match (public news at a table).
+   * "fell": another player's capital fell (public news at a table).
    */
-  kind: "training" | "ascension" | "incoming" | "collapse" | "salvo" | "impact";
+  kind: "training" | "ascension" | "incoming" | "collapse" | "salvo" | "impact" | "defeat" | "fell";
   targetTier: number;
   targetName: string;
   /** Completing this run wins the match. */
@@ -56,9 +64,16 @@ export interface Announcement {
   line: string | null;
   /** performance.now() when it was announced. */
   at: number;
-  /** "incoming" and "salvo": the craft and the world it is bound for. "impact": the world it hit. */
+  /** "incoming" and "salvo": the craft and the world it is bound for. "impact": the world it hit. "fell": the capital that fell. */
   transit?: number;
   body?: number;
+  /**
+   * The opponent the plate is about, by player id: whose run, ascension,
+   * collapse, fleet or salvo it is, or who was defeated. Absent for your own.
+   */
+  player?: number;
+  /** "fell": who took the capital, when the sim says. */
+  by?: number | null;
   /** "impact": what happened, in the sim's words and counts. */
   impact?: Impact;
 }
@@ -67,6 +82,8 @@ export interface Announcement {
 export interface Impact {
   /** Whose salvo it was. */
   by: Owner;
+  /** Whose salvo, by player id, when the sim says (an opponent's at a table). */
+  player: number | null;
   result: "destroyed" | "crippled" | "stopped" | "disarmed";
   /** Warheads stopped and sent, when the sim's sentence says. */
   stopped: number | null;
@@ -94,7 +111,11 @@ export interface Composer {
   warheads: number;
 }
 
-/** The player's own capital relocation, remembered from the order (the frame carries only the destination's disabled option). */
+/**
+ * The player's own capital relocation: where to, when it began and how long it
+ * takes. Read from `frame.relocation`; an engine that predates it carries only
+ * the destination's disabled option, so for those the order is remembered.
+ */
 export interface Relocation {
   body: number;
   from: number;
@@ -119,7 +140,12 @@ const ATTRACT_RATE = 3; // visual ticks per second on the start screen
 const LOG_LIMIT = 160;
 const MODE_KEY = "starforge.mode";
 const RIVAL_KEY = "starforge.rival";
+const RIVALS_KEY = "starforge.rivals";
 const PERSONALITIES: readonly Personality[] = ["easy", "standard", "aggressor"];
+/** How many opponents a match may have. */
+export const MAX_RIVALS = 3;
+/** How often a client that does not own the clock is polled for a frame. */
+const POLL_MS = 500;
 const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "survey_arrived",
   "claim_arrived",
@@ -189,13 +215,26 @@ export class Game {
   readonly mind = signal<MindTab | null>(null);
   readonly stats = signal<Stats>({ peakThroughput: 0, probes: 0, colonies: 0 });
   readonly error = signal<string | null>(null);
-  /** The rival personality chosen for each competitive mode on the start screen. */
-  readonly rivals = signal<Record<"skirmish" | "full", Personality>>({ skirmish: "easy", full: "easy" });
+  /** The opponents chosen for each competitive mode on the start screen: one personality each, one to three. */
+  readonly rivals = signal<Record<"skirmish" | "full", readonly Personality[]>>({ skirmish: ["easy"], full: ["easy"] });
   /** The fleet order being composed, or null. */
   readonly composer = signal<Composer | null>(null);
-  /** The capital relocation the player ordered, while it runs. */
-  readonly relocation = signal<Relocation | null>(null);
-  /** The longest hold seen at each contested world: the sim gives only what remains. */
+  /** The relocation remembered from the order, for engines whose frames do not carry it. */
+  private readonly ordered = signal<Relocation | null>(null);
+  /** Whether the frames carry `relocation` themselves (then nothing is remembered). */
+  private readonly framesRelocate = signal(false);
+  /** The capital relocation under way, from the frame (or, for an older engine, from the order). */
+  readonly relocation = computed<Relocation | null>(() => {
+    const f = this.frame.value;
+    const r = f?.relocation;
+    if (f && r) return { body: r.destination, from: f.tick - Math.max(0, r.required_ticks - r.remaining_ticks), ticks: r.required_ticks };
+    return this.framesRelocate.value ? null : this.ordered.value;
+  });
+  /** The full table of players, open over the map. */
+  readonly table = signal(false);
+  /** The capital exchange, open on an offer (what to give, what to get). */
+  readonly exchange = signal<{ give: Material; get: Material } | null>(null);
+  /** The longest hold seen at each contested world, for engines that send only what remains (newer ones send `hold_ticks`). */
   readonly holds = signal<ReadonlyMap<number, number>>(new Map());
 
   private acc = 0;
@@ -210,6 +249,7 @@ export class Game {
   private listeners = new Set<FrameListener>();
   private previews = new Map<string, PreviewResult>();
   private previewTick = -1;
+  private lastPoll = 0;
 
   private readonly stores: Record<MatchMode, SaveStore>;
 
@@ -222,26 +262,39 @@ export class Game {
       skirmish: stores?.skirmish ?? localSaveStore(undefined, saveKey(sim.kind, "skirmish")),
       full: stores?.full ?? localSaveStore(undefined, saveKey(sim.kind, "full")),
     };
-    this.modes.value = probeModes(sim);
+    // a client that cannot start a match (a hosted one) plays the one it has: nothing to probe
+    this.modes.value = sim.capabilities.canStart ? probeModes(sim) : [];
     this.mode.value = this.initialMode();
     this.rivals.value = initialRivals();
     this.readSaves();
   }
 
-  /** The rival personality for a mode (the opening has no rival). */
-  rivalFor(mode: MatchMode = this.mode.peek()): Personality | undefined {
+  /** The opponents for a mode, one personality each (the opening has none). */
+  rivalsFor(mode: MatchMode = this.mode.peek()): readonly Personality[] | undefined {
     return mode === "opening" ? undefined : this.rivals.peek()[mode];
   }
 
-  /** Choose the rival for a competitive mode; remembered per mode. */
-  chooseRival(p: Personality, mode: MatchMode = this.mode.peek()): void {
-    if (mode === "opening") return;
-    this.rivals.value = { ...this.rivals.peek(), [mode]: p };
+  /** Set the opponents for a competitive mode (one to three); remembered per mode. */
+  setRivals(list: readonly Personality[], mode: MatchMode = this.mode.peek()): void {
+    if (mode === "opening" || list.length === 0) return;
+    const next = list.slice(0, MAX_RIVALS);
+    this.rivals.value = { ...this.rivals.peek(), [mode]: next };
     try {
-      localStorage.setItem(`${RIVAL_KEY}.${mode}`, p);
+      // the first keeps the key it always had, so a one-rival choice reads back on an older build too
+      localStorage.setItem(`${RIVAL_KEY}.${mode}`, next[0]!);
+      localStorage.setItem(`${RIVALS_KEY}.${mode}`, JSON.stringify(next));
     } catch {
       /* storage unavailable: remembering is a convenience */
     }
+  }
+
+  /** Choose one opponent's personality (the first by default). */
+  chooseRival(p: Personality, mode: MatchMode = this.mode.peek(), seat = 0): void {
+    if (mode === "opening") return;
+    const list = [...this.rivals.peek()[mode]];
+    if (seat < 0 || seat >= list.length) return;
+    list[seat] = p;
+    this.setRivals(list, mode);
   }
 
   /** The record for the mode on the start screen. */
@@ -288,19 +341,27 @@ export class Game {
     }
   }
 
-  /** Show a system on the start screen without starting play. */
+  /** Show a system on the start screen without starting play: the table as chosen, so the system is the size it will be. */
   preview(seed: number, mode: MatchMode = this.mode.peek()): void {
+    if (!this.sim.capabilities.canStart) return;
     this.guard(() => {
-      this.sim.newGame(seed, mode);
+      this.sim.newGame(seed, mode, this.rivalsFor(mode));
       this.resetSession();
       this.phase.value = "start";
       this.refresh(false);
     });
   }
 
-  newGame(seed: number, mode: MatchMode = this.mode.peek()): void {
+  /**
+   * Start a match. `rivals` (dev tools, `window.starforge.newGame(42,
+   * "skirmish", ["easy", "aggressor"])`) sets the opponents first, as the
+   * start screen's picker would, and is remembered for the mode.
+   */
+  newGame(seed: number, mode: MatchMode = this.mode.peek(), rivals?: readonly Personality[]): void {
+    if (!this.sim.capabilities.canStart) return;
+    if (rivals && rivals.length && mode !== "opening") this.setRivals(rivals, mode);
     this.guard(() => {
-      this.sim.newGame(seed, mode, this.rivalFor(mode));
+      this.sim.newGame(seed, mode, this.rivalsFor(mode));
       this.resetSession();
       batch(() => {
         this.mode.value = mode;
@@ -315,7 +376,7 @@ export class Game {
 
   continueGame(mode: MatchMode = this.mode.peek()): boolean {
     const rec = this.saves.peek()[mode];
-    if (!rec) return false;
+    if (!rec || !this.sim.capabilities.canSave) return false;
     let ok = false;
     this.guard(() => {
       this.sim.load(rec.snapshot);
@@ -326,7 +387,8 @@ export class Game {
       this.speed.value = 1;
       this.refresh(false);
       this.selected.value = this.homeId();
-      if (rec.relocation) this.relocation.value = rec.relocation;
+      // saves from before frames carried the relocation remembered it; only an engine without it needs that
+      if (rec.relocation) this.ordered.value = rec.relocation;
       const f = this.frame.peek();
       if (f) this.resumePlates(f);
       ok = true;
@@ -378,7 +440,8 @@ export class Game {
   // ------------------------------------------------------------------ play
 
   setSpeed(s: Speed): void {
-    if (this.celebration.value || this.over) return;
+    // the speed and the pause belong to whoever owns the clock
+    if (this.celebration.value || this.over || !this.sim.capabilities.ownsClock) return;
     if (s !== 0) this.resumeSpeed = s;
     this.speed.value = s;
   }
@@ -401,10 +464,10 @@ export class Game {
         ok = true;
         if (cmd.type === "survey") this.bumpStat("probes");
         if (cmd.type === "claim") this.bumpStat("colonies");
-        if (cmd.type === "relocate_capital") {
+        if (cmd.type === "relocate_capital" && !this.framesRelocate.peek()) {
           const rel = this.sim.preview(cmd);
           const ticks = rel.ok ? rel.preview.ticks : null;
-          this.relocation.value = { body: cmd.body, from: this.frame.peek()?.tick ?? 0, ticks: ticks ?? 0 };
+          this.ordered.value = { body: cmd.body, from: this.frame.peek()?.tick ?? 0, ticks: ticks ?? 0 };
         }
       }
       this.refresh(true);
@@ -590,9 +653,30 @@ export class Game {
     this.announcement.value = null;
   }
 
+  /**
+   * Open the capital exchange on an offer. Without one it opens on the offer
+   * that buys what you are shortest of from what you hold most of.
+   */
+  openExchange(at: { give?: Material; get?: Material } = {}): void {
+    const f = this.frame.peek();
+    if (!f?.exchange) return;
+    const s = f.stockpiles;
+    const mats: readonly Material[] = ["common", "volatiles", "rare"];
+    const get = at.get ?? [...mats].sort((a, b) => s[a] - s[b])[0]!;
+    const give = at.give && at.give !== get ? at.give : [...mats].filter((m) => m !== get).sort((a, b) => s[b] - s[a])[0]!;
+    this.mind.value = null;
+    this.table.value = false;
+    this.exchange.value = { give, get };
+  }
+
+  /** Dev tools: a relocation as an older engine's game would remember it (frames that carry their own ignore it). */
+  rememberRelocation(r: Relocation): void {
+    this.ordered.value = r;
+  }
+
   /** Dev tools: advance immediately, processing events as live. */
   stepNow(ticks: number): void {
-    if (this.over) return;
+    if (this.over || !this.sim.capabilities.ownsClock) return;
     this.guard(() => {
       this.sim.step(ticks);
       this.refresh(true);
@@ -623,6 +707,13 @@ export class Game {
         // decided: the sim no longer advances, so neither does the clock
         this.acc = 0;
         this.clock.value = f.tick;
+      } else if (this.phase.value === "playing" && !this.sim.capabilities.ownsClock) {
+        // the host owns the clock: ask for the frame now and then, and show the tick it reports
+        if (!this.error.value && ts - this.lastPoll >= POLL_MS) {
+          this.lastPoll = ts;
+          this.guard(() => this.refresh(true));
+        }
+        this.clock.value = (this.frame.value ?? f).tick;
       } else if (this.phase.value === "playing" && !this.celebration.value && !this.error.value) {
         const sp = this.speed.value;
         if (sp > 0) {
@@ -659,7 +750,8 @@ export class Game {
     this.previewTick = -1;
     batch(() => {
       this.composer.value = null;
-      this.relocation.value = null;
+      this.ordered.value = null;
+      this.framesRelocate.value = false;
       this.holds.value = new Map();
       this.log.value = [];
       this.firstSighting.value = null;
@@ -669,6 +761,8 @@ export class Game {
       this.hovered.value = null;
       this.error.value = null;
       this.mind.value = null;
+      this.table.value = false;
+      this.exchange.value = null;
       this.stats.value = { peakThroughput: 0, probes: 0, colonies: 0 };
     });
   }
@@ -676,7 +770,10 @@ export class Game {
   /** Read the frame. `live` events trigger saves and celebrations; history does not. */
   private refresh(live: boolean): void {
     const prev = this.frame.value;
-    const f = normalizeFrame(this.sim.frame(this.nextEvent));
+    const raw = this.sim.frame(this.nextEvent);
+    const carries = "relocation" in raw;
+    if (carries !== this.framesRelocate.peek()) this.framesRelocate.value = carries;
+    const f = normalizeFrame(raw);
     this.nextEvent = f.next_event_index;
     const fresh = f.events;
     batch(() => {
@@ -699,9 +796,10 @@ export class Game {
       return;
     }
     if (fresh.some((e) => SAVE_ON.has(e.kind))) this.autosave(true);
-    const theirs = f.rival?.training ?? null;
-    const was = prev?.rival?.training ?? null;
-    const startedEvent = (kind: GameEvent["kind"]) => fresh.find((e) => e.kind === kind)?.text ?? null;
+    const startedEvent = (kind: GameEvent["kind"], player?: number) =>
+      fresh.find((e) => e.kind === kind && (player === undefined || e.actor_id === null || e.actor_id === player))?.text ?? null;
+    // what changed for each opponent since the last frame: a run, an ascension, a collapse, a defeat
+    const news = prev ? tableNews(prev, f) : null;
     const impact = prev ? this.impactOf(fresh) : null;
     // a rival salvo's plate, while that salvo is still in flight, gives way only to a newer salvo, your collapse, or its own landing
     const holding = this.holdsSalvo(f);
@@ -713,14 +811,18 @@ export class Game {
       this.announceCollapse("you", startedEvent("collapse_started"));
     } else if (holding) {
       // the salvo plate stays until it lands or is dismissed; what else happened is in the log
-    } else if (prev && theirs?.kind === "ascension" && was?.kind !== "ascension") {
-      this.announceAscension(f, "rival", startedEvent("rival_ascension_started"));
+    } else if (news?.ascension) {
+      this.announceAscension(f, "rival", startedEvent("rival_ascension_started", news.ascension), news.ascension);
     } else if (prev && f.training?.kind === "ascension" && prev.training?.kind !== "ascension") {
       this.announceAscension(f, "you", startedEvent("ascension_started"));
-    } else if (prev && !prev.rival?.collapse && f.rival?.collapse) {
-      this.announceCollapse("rival", startedEvent("rival_collapse_started"));
-    } else if (prev && theirs && (!was || was.target_tier !== theirs.target_tier)) {
-      this.announceRivalRun(f);
+    } else if (news?.defeated) {
+      this.announceDefeat(news.defeated, startedEvent("player_defeated", news.defeated));
+    } else if (news?.collapse) {
+      this.announceCollapse("rival", startedEvent("rival_collapse_started", news.collapse), news.collapse);
+    } else if (news?.run) {
+      this.announceRivalRun(f, news.run);
+    } else if (this.capitalFell(fresh)) {
+      // announced inside capitalFell
     } else if (prev && this.newIncoming(prev, f)) {
       // announced inside newIncoming
     } else {
@@ -757,10 +859,59 @@ export class Game {
   /** Whether an announcement still describes the frame. */
   private stillTrue(a: Announcement, f: Frame): boolean {
     if (a.kind === "incoming" || a.kind === "salvo") return f.transits.some((t) => t.id === a.transit);
-    if (a.kind === "impact") return true; // a beat: it leaves by itself
-    if (a.kind === "collapse") return a.side === "you" ? !!f.collapse : !!f.rival?.collapse;
-    const run = a.side === "you" ? f.training : f.rival?.training ?? null;
+    if (a.kind === "impact" || a.kind === "defeat" || a.kind === "fell") return true; // a beat: it leaves by itself
+    const them = a.side === "rival" ? opponentOf(f, a.player) : null;
+    if (a.kind === "collapse") return a.side === "you" ? !!f.collapse : !!them?.collapse;
+    const run = a.side === "you" ? f.training : them?.training ?? null;
     return !!run && run.target_tier === a.targetTier && run.kind === a.kind;
+  }
+
+  /**
+   * Another player's capital fell (public at a table): a light plate, unless
+   * a heavier one is up. Only when it is not yours and not taken by you (those
+   * are your own collapse, or your conquest, and have their own beats).
+   */
+  private capitalFell(fresh: GameEvent[]): boolean {
+    const e = fresh.find((x) => x.kind === "foreign_capital_fell" && x.body !== null);
+    if (!e) return false;
+    const a = this.announcement.peek();
+    if (a && (a.kind === "collapse" || a.kind === "ascension" || a.kind === "salvo" || a.kind === "defeat" || (a.kind === "training" && a.wins))) return true;
+    this.announcement.value = {
+      id: (a?.id ?? 0) + 1,
+      side: "rival",
+      kind: "fell",
+      targetTier: 0,
+      targetName: "",
+      wins: false,
+      home: null,
+      site: null,
+      line: e.text,
+      at: performance.now(),
+      body: e.body!,
+      // the loser is the target; the one who took it, the actor (when the sim says)
+      player: e.target_id ?? undefined,
+      by: e.actor_id,
+    };
+    return true;
+  }
+
+  /** A player is out of the match: public news, a plate that leaves by itself. */
+  private announceDefeat(player: number, line: string | null): void {
+    const a = this.announcement.peek();
+    if (a && (a.kind === "collapse" && a.side === "you")) return;
+    this.announcement.value = {
+      id: (a?.id ?? 0) + 1,
+      side: "rival",
+      kind: "defeat",
+      targetTier: 0,
+      targetName: "",
+      wins: false,
+      home: null,
+      site: null,
+      line,
+      at: performance.now(),
+      player,
+    };
   }
 
   /**
@@ -787,7 +938,9 @@ export class Game {
   }
 
   private announceSalvo(transit: number, body: number): void {
+    const t = this.frame.peek()?.transits.find((x) => x.id === transit);
     this.announcement.value = {
+      player: t?.owner_id,
       id: (this.announcement.peek()?.id ?? 0) + 1,
       side: "rival",
       kind: "salvo",
@@ -820,24 +973,25 @@ export class Game {
       return e ? interceptCount(e.text) : null;
     };
     const by = (e: GameEvent): Owner => e.actor ?? "you";
+    const who = (e: GameEvent): number | null => e.actor_id ?? null;
     const strip = (text: string) => text.replace(/^[^.]+\.\s+/, "");
     const destroyed = at("world_destroyed");
     if (destroyed) {
       const c = counts(destroyed.body!);
-      return { body: destroyed.body!, impact: { by: by(destroyed), result: "destroyed", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(destroyed.text) } };
+      return { body: destroyed.body!, impact: { by: by(destroyed), player: who(destroyed), result: "destroyed", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(destroyed.text) } };
     }
     const crippled = at("world_crippled");
     if (crippled) {
       const c = counts(crippled.body!);
-      return { body: crippled.body!, impact: { by: by(crippled), result: "crippled", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(crippled.text) } };
+      return { body: crippled.body!, impact: { by: by(crippled), player: who(crippled), result: "crippled", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(crippled.text) } };
     }
     const stopped = at("strike_intercepted");
     if (stopped) {
       const c = interceptCount(stopped.text);
-      return { body: stopped.body!, impact: { by: by(stopped), result: "stopped", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(stopped.text) } };
+      return { body: stopped.body!, impact: { by: by(stopped), player: who(stopped), result: "stopped", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(stopped.text) } };
     }
     const disarmed = at("strike_disarmed");
-    if (disarmed) return { body: disarmed.body!, impact: { by: by(disarmed), result: "disarmed", stopped: null, of: null, line: strip(disarmed.text) } };
+    if (disarmed) return { body: disarmed.body!, impact: { by: by(disarmed), player: who(disarmed), result: "disarmed", stopped: null, of: null, line: strip(disarmed.text) } };
     return null;
   }
 
@@ -860,6 +1014,7 @@ export class Game {
       at: performance.now(),
       body,
       impact,
+      ...(impact.by === "rival" && impact.player !== null ? { player: impact.player } : {}),
     };
   }
 
@@ -869,7 +1024,7 @@ export class Game {
     const salvo = incomingSalvos(f)[0];
     if (salvo) this.announceSalvo(salvo.transit.id, salvo.transit.destination);
     else if (f.collapse) this.showCollapse("you");
-    else if (f.rival?.collapse) this.showCollapse("rival");
+    else if (collapsing(f)) this.showCollapse("rival", collapsing(f)!.id);
     else {
       const first = incoming(f)[0];
       if (!first) return false;
@@ -893,29 +1048,31 @@ export class Game {
       at: performance.now(),
       transit: fresh.transit.id,
       body: fresh.body.id,
+      player: fresh.transit.owner_id,
     };
   }
 
-  /** Bring the collapse plate back (from the top bar's countdown). */
-  showCollapse(side: Owner): void {
+  /** Bring the collapse plate back (from the top bar's countdown); `player` picks the opponent at a table. */
+  showCollapse(side: Owner, player?: number): void {
     const log = this.log.peek();
     const kind = side === "you" ? "collapse_started" : "rival_collapse_started";
     let line: string | null = null;
-    // the sim's sentence counts the time left as it stood when the capital fell;
+    // an older engine's sentence counts the time left as it stood when the capital fell;
     // once the clock has moved it would contradict the countdown, so the plate drops it
     const now = this.frame.peek()?.tick ?? 0;
     for (let i = log.length - 1; i >= 0; i--) {
       const e = log[i]!;
-      if (e.kind !== kind) continue;
+      if (e.kind !== kind || (player !== undefined && e.actor_id !== null && e.actor_id !== player)) continue;
       if (now - e.tick <= 2) line = e.text;
       break;
     }
-    this.announceCollapse(side, line);
+    this.announceCollapse(side, line, side === "rival" ? player ?? collapsing(this.frame.peek())?.id : undefined);
   }
 
   /** A side lost its capital: the gravest state. The plate stays while the countdown runs. */
-  private announceCollapse(side: Owner, line: string | null): void {
+  private announceCollapse(side: Owner, line: string | null, player?: number): void {
     this.announcement.value = {
+      player,
       id: (this.announcement.peek()?.id ?? 0) + 1,
       side,
       kind: "collapse",
@@ -937,32 +1094,35 @@ export class Game {
     for (const b of f.bodies) {
       const c = b.contest;
       if (c?.stage !== "hold" || c.remaining_ticks === null) continue;
-      const len = Math.max(holds.get(b.id) ?? 0, c.remaining_ticks);
+      // the sim's own length when it sends one; otherwise the longest remaining seen
+      const len = c.hold_ticks ?? Math.max(holds.get(b.id) ?? 0, c.remaining_ticks);
       next.set(b.id, len);
       if (holds.get(b.id) !== len) changed = true;
     }
     if (changed || next.size !== holds.size) this.holds.value = next;
-    const rel = this.relocation.peek();
+    const rel = this.ordered.peek();
     if (rel) {
       const dest = f.bodies.find((b) => b.id === rel.body);
       // over when the seat has moved, the destination is lost, or it may be ordered again
-      if (!dest || dest.is_capital || dest.owner !== "you" || dest.relocate?.enabled) this.relocation.value = null;
+      if (!dest || dest.is_capital || dest.owner !== "you" || dest.relocate?.enabled) this.ordered.value = null;
     }
     const c = this.composer.peek();
     if (c && f.match.outcome) this.composer.value = null;
   }
 
-  private announceRivalRun(f: Frame): void {
-    const run = f.rival?.training;
-    if (!run) return;
+  private announceRivalRun(f: Frame, player: number | undefined = f.rival?.id): void {
+    const them = opponentOf(f, player);
+    const run = them?.training;
+    if (!them || !run) return;
     this.announcement.value = {
       id: (this.announcement.peek()?.id ?? 0) + 1,
       side: "rival",
+      player: them.id,
       kind: run.kind,
       targetTier: run.target_tier,
       targetName: run.target_name,
       wins: run.target_tier >= f.match.winning_tier,
-      home: f.rival?.home ?? null,
+      home: them.home,
       site: run.site,
       line: null,
       at: performance.now(),
@@ -975,17 +1135,19 @@ export class Game {
    * nothing open (no world panel, drawer or composer); otherwise the plate's
    * "Show" does it when they are ready.
    */
-  private announceAscension(f: Frame, side: Owner, line: string | null): void {
-    const run = side === "you" ? f.training : f.rival?.training;
+  private announceAscension(f: Frame, side: Owner, line: string | null, player?: number): void {
+    const them = side === "rival" ? opponentOf(f, player ?? f.rival?.id) : null;
+    const run = side === "you" ? f.training : them?.training;
     if (!run) return;
     this.announcement.value = {
       id: (this.announcement.peek()?.id ?? 0) + 1,
       side,
+      player: them?.id,
       kind: "ascension",
       targetTier: run.target_tier,
       targetName: run.target_name,
       wins: run.target_tier >= f.match.winning_tier,
-      home: side === "rival" ? f.rival?.home ?? null : null,
+      home: them?.home ?? null,
       site: run.site,
       line,
       at: performance.now(),
@@ -1009,7 +1171,7 @@ export class Game {
 
   autosave(force: boolean): void {
     const f = this.frame.value;
-    if (!f || this.phase.value !== "playing" || this.error.value) return;
+    if (!f || this.phase.value !== "playing" || this.error.value || !this.sim.capabilities.canSave) return;
     this.lastSaveWall = performance.now();
     if (!force && f.tick === this.lastSavedTick) return;
     try {
@@ -1030,11 +1192,13 @@ export class Game {
       if (f.rival) {
         rec.rivalTierName = f.rival.model.tier_name;
         rec.rivalWorlds = f.rival.worlds;
-        rec.rival = f.rival.personality;
+        if (f.rival.personality) rec.rival = f.rival.personality;
       }
+      if (isMatch(mode)) rec.rivals = Math.max(1, f.match.players - 1);
       if (f.match.outcome) rec.winner = f.match.outcome.winner;
-      const rel = this.relocation.peek();
-      if (rel) rec.relocation = rel;
+      // only an engine whose frames do not carry the relocation needs it remembered
+      const rel = this.ordered.peek();
+      if (rel && !this.framesRelocate.peek()) rec.relocation = rel;
       if (this.stores[mode].write(rec)) {
         this.lastSavedTick = f.tick;
         this.saves.value = { ...this.saves.value, [mode]: rec };
@@ -1046,6 +1210,10 @@ export class Game {
   }
 
   private readSaves(): void {
+    if (!this.sim.capabilities.canSave) {
+      this.saves.value = { opening: null, skirmish: null, full: null };
+      return;
+    }
     const read = (mode: MatchMode): SaveRecord | null => {
       const rec = this.stores[mode].read();
       if (!rec || rec.sim !== this.sim.kind || (rec.mode ?? "opening") !== mode) return null;
@@ -1101,14 +1269,67 @@ export function probeModes(sim: SimClient): readonly MatchMode[] {
   return modes;
 }
 
-function initialRivals(): Record<"skirmish" | "full", Personality> {
-  const read = (mode: "skirmish" | "full"): Personality => {
+function initialRivals(): Record<"skirmish" | "full", readonly Personality[]> {
+  const read = (mode: "skirmish" | "full"): readonly Personality[] => {
     try {
-      const v = typeof localStorage === "undefined" ? null : localStorage.getItem(`${RIVAL_KEY}.${mode}`);
-      return PERSONALITIES.find((p) => p === v) ?? "easy";
+      if (typeof localStorage === "undefined") return ["easy"];
+      const list = parseRivals(localStorage.getItem(`${RIVALS_KEY}.${mode}`));
+      if (list) return list;
+      const v = localStorage.getItem(`${RIVAL_KEY}.${mode}`);
+      return [PERSONALITIES.find((p) => p === v) ?? "easy"];
     } catch {
-      return "easy";
+      return ["easy"];
     }
   };
   return { skirmish: read("skirmish"), full: read("full") };
+}
+
+/** A remembered list of opponents, or null when it is not one. */
+export function parseRivals(raw: string | null): Personality[] | null {
+  if (!raw) return null;
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (!Array.isArray(v) || v.length === 0 || v.length > MAX_RIVALS) return null;
+    const out = v.map((x) => PERSONALITIES.find((p) => p === x));
+    return out.every((p): p is Personality => !!p) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An opponent by id, from the roster (the frame's `rival` is only the one closest to winning). */
+function opponentOf(f: Frame, id: number | undefined | null): Player | null {
+  if (id === undefined || id === null) return f.players.find((p) => !p.you && p.id === f.rival?.id) ?? null;
+  return f.players.find((p) => !p.you && p.id === id) ?? null;
+}
+
+/** The opponent whose collapse is running, the one closest to winning first. */
+function collapsing(f: Frame | null): Player | null {
+  if (!f) return null;
+  const lead = opponentOf(f, f.rival?.id);
+  if (lead?.collapse && !lead.defeated) return lead;
+  return f.players.find((p) => !p.you && !p.defeated && !!p.collapse) ?? null;
+}
+
+/**
+ * What changed for the opponents between two frames, one item of each kind
+ * (the one closest to winning first): a run toward a new tier, an ascension,
+ * a collapse that began, a defeat. Pure.
+ */
+export function tableNews(prev: Frame, f: Frame): { run?: number; ascension?: number; collapse?: number; defeated?: number } {
+  const out: { run?: number; ascension?: number; collapse?: number; defeated?: number } = {};
+  const lead = f.rival?.id;
+  const order = f.players.filter((p) => !p.you).sort((a, b) => Number(b.id === lead) - Number(a.id === lead) || a.id - b.id);
+  for (const p of order) {
+    const was = prev.players.find((x) => x.id === p.id);
+    if (!was) continue;
+    if (p.defeated && !was.defeated) out.defeated ??= p.id;
+    if (p.defeated) continue;
+    const run = p.training;
+    const before = was.training;
+    if (run?.kind === "ascension" && before?.kind !== "ascension") out.ascension ??= p.id;
+    else if (run && (!before || before.target_tier !== run.target_tier)) out.run ??= p.id;
+    if (p.collapse && !was.collapse) out.collapse ??= p.id;
+  }
+  return out;
 }

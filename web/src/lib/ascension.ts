@@ -13,6 +13,8 @@ import type { Body, ExpeditionOption, Frame, GameEvent, Owner } from "../sim/con
 
 export interface Ascension {
   side: Owner;
+  /** Whose it is, by player id (an opponent's; absent for yours). */
+  player?: number;
   /** The body channelling it, when the frame names it. */
   site: Body | null;
   /** 0..1, or null when the rival's progress is unknown. */
@@ -22,8 +24,8 @@ export interface Ascension {
   stalled: boolean;
 }
 
-/** Every ascension under way, yours first. */
-export function ascensions(f: Pick<Frame, "training" | "rival" | "bodies">): Ascension[] {
+/** Every ascension under way, yours first, then each opponent's (the one closest to winning first). */
+export function ascensions(f: Pick<Frame, "training" | "rival" | "bodies"> & Partial<Pick<Frame, "players">>): Ascension[] {
   const out: Ascension[] = [];
   const byId = (id: number | null) => (id === null ? null : f.bodies.find((b) => b.id === id) ?? null);
   const mine = f.training;
@@ -36,11 +38,16 @@ export function ascensions(f: Pick<Frame, "training" | "rival" | "bodies">): Asc
       stalled: mine.stalled,
     });
   }
-  const theirs = f.rival?.training;
-  if (theirs?.kind === "ascension") {
+  // at a table any opponent may be ascending; the roster says whose, the lead first
+  const lead = f.rival?.id;
+  const roster = (f.players ?? []).filter((p) => !p.you && !p.defeated).sort((a, b) => Number(b.id === lead) - Number(a.id === lead));
+  const runs = roster.length ? roster.map((p) => ({ id: p.id as number | undefined, run: p.training })) : [{ id: f.rival?.id, run: f.rival?.training ?? null }];
+  for (const { id, run: theirs } of runs) {
+    if (theirs?.kind !== "ascension") continue;
     const known = theirs.progress_ticks !== null && theirs.required_ticks !== null;
     out.push({
       side: "rival",
+      ...(id !== undefined ? { player: id } : {}),
       site: byId(theirs.site),
       progress: known ? Math.min(1, theirs.progress_ticks! / Math.max(1, theirs.required_ticks!)) : null,
       remaining: known ? Math.max(0, theirs.required_ticks! - theirs.progress_ticks!) : null,
@@ -50,8 +57,9 @@ export function ascensions(f: Pick<Frame, "training" | "rival" | "bodies">): Asc
   return out;
 }
 
-export function ascensionOf(f: Pick<Frame, "training" | "rival" | "bodies">, side: Owner): Ascension | null {
-  return ascensions(f).find((a) => a.side === side) ?? null;
+/** Your ascension, or an opponent's (`player` picks which at a table; otherwise the first under way). */
+export function ascensionOf(f: Pick<Frame, "training" | "rival" | "bodies"> & Partial<Pick<Frame, "players">>, side: Owner, player?: number): Ascension | null {
+  return ascensions(f).find((a) => a.side === side && (player === undefined || a.player === undefined || a.player === player)) ?? null;
 }
 
 export interface Counter {
@@ -85,6 +93,8 @@ export function counters(f: Pick<Frame, "rival" | "bodies">, a: Ascension | null
   const feeders: Counter[] = [];
   for (const b of f.bodies) {
     if (b.owner !== "rival" || b.id === site?.id || !b.raid) continue;
+    // at a table, only the ascending player's own worlds feed it
+    if (a.player !== undefined && b.owner_id !== null && b.owner_id !== a.player) continue;
     if (b.relay?.status === "cut") continue;
     // when the sim says which worlds feed the rival's compute, only those are counters
     if (b.feeds_rival_compute === false) continue;
@@ -94,8 +104,8 @@ export function counters(f: Pick<Frame, "rival" | "bodies">, a: Ascension | null
   return out.concat(feeders);
 }
 
-/** The latest event body for an ascension change on one side (the sim's own sentence), if any. */
-export function latestAscensionNote(log: readonly GameEvent[], side: Owner): GameEvent | null {
+/** The latest event body for an ascension change on one side (the sim's own sentence), if any; `player` narrows it to one opponent. */
+export function latestAscensionNote(log: readonly GameEvent[], side: Owner, player?: number): GameEvent | null {
   const kinds: ReadonlySet<GameEvent["kind"]> =
     side === "you"
       ? new Set(["ascension_started", "ascension_interrupted", "ascension_resumed"])
@@ -105,6 +115,7 @@ export function latestAscensionNote(log: readonly GameEvent[], side: Owner): Gam
     if (!kinds.has(e.kind)) continue;
     // ascension_resumed is one kind for both sides; the actor tells them apart
     if (e.kind === "ascension_resumed" && (e.actor === "rival") !== (side === "rival")) continue;
+    if (player !== undefined && e.actor_id !== null && e.actor_id !== undefined && e.actor_id !== player) continue;
     return e;
   }
   return null;

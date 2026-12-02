@@ -207,6 +207,7 @@ describe("mind and full presets", () => {
     const st = sim.debugState;
     const b = st.bodies.find((x) => x.id === site)!;
     b.owner = "you";
+    b.owner_id = 1;
     b.intel = "owned";
     sim.step(1);
     const g = sim.frame(0);

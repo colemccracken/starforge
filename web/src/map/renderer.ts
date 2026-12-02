@@ -43,6 +43,7 @@ import {
 } from "./skirmish";
 import { ascensions } from "../lib/ascension";
 import { hasForces, isCapital } from "../lib/war";
+import { bodySlot, isTable, nameOf, slotOf, type Slot } from "../lib/players";
 
 type Ctx = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
@@ -72,8 +73,10 @@ export interface RenderInput {
   announce?: {
     home: number | null;
     site?: number | null;
-    kind?: "training" | "ascension" | "incoming" | "collapse" | "salvo" | "impact";
+    kind?: "training" | "ascension" | "incoming" | "collapse" | "salvo" | "impact" | "defeat" | "fell";
     side?: "you" | "rival";
+    /** The opponent it is about: the ripple takes their colour. */
+    player?: number;
     at: number;
     /** "salvo" and "impact": the world under it. */
     body?: number;
@@ -414,7 +417,8 @@ export class MapRenderer {
         const from = heavy ? a.site ?? null : a.home;
         const origin = from === null || from === undefined ? null : byId.get(from) ?? null;
         const ringR = this.proj.orbitRadius(this.proj.outer) * this.cam.scale + 22;
-        drawRipple(ctx, origin, ringR, star, heavy ? this.pal.ascend : this.owners.rival, input.now - a.at, input.reducedMotion, heavy);
+        const rippleCol = a.player !== undefined ? this.playerColour(frame, "rival", a.player) : this.owners.rival;
+        drawRipple(ctx, origin, ringR, star, heavy ? this.pal.ascend : rippleCol, input.now - a.at, input.reducedMotion, heavy);
       }
       if (a && a.kind === "impact" && a.body !== undefined && a.impact) {
         const at = byId.get(a.body);
@@ -611,13 +615,24 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  /** A held world's colour: its holder's slot (brass for you). */
+  private holderColour(b: Body): string | null {
+    const f = this.lastFrame;
+    return ownerColour(this.owners, ownerOf(b), f ? bodySlot(f, b) : null);
+  }
+
+  /** A player's colour by id (an attacker, a fleet's owner). */
+  private playerColour(f: Frame, owner: "you" | "rival", id: number | null | undefined): string {
+    return ownerColour(this.owners, owner, owner === "you" ? 0 : id === null || id === undefined ? 1 : slotOf(f, id)) ?? this.owners.rival;
+  }
+
   /** A short fading arc behind each body: which way it is going. */
   private drawTrail(cx: number, cy: number, R: number, angle: number, b: Body, strength: number): void {
     const ctx = this.ctx;
     const dir = b.orbit.period_ticks >= 0 ? -1 : 1;
     const span = Math.min(0.5, 26 / Math.max(R, 1));
     const n = 8;
-    const col = ownerColour(this.owners, ownerOf(b)) ?? (b.intel === "obscured" ? this.pal.ivory3 : this.pal.ivory1);
+    const col = this.holderColour(b) ?? (b.intel === "obscured" ? this.pal.ivory3 : this.pal.ivory1);
     ctx.save();
     ctx.lineWidth = 1.2;
     for (let i = 0; i < n; i++) {
@@ -824,16 +839,21 @@ export class MapRenderer {
       const nx = -Math.sin(ang);
       const ny = Math.cos(ang);
       const side = ny > 0 ? 1 : -1;
-      const lx = pos.x + nx * 13 * side;
+      const left = nx * side >= 0;
+      // at a table an opponent's craft is tagged with its owner's mark, not the word RIVAL
+      const markW = look.mark !== null ? 11 : 0;
+      const lx = pos.x + nx * 13 * side + (left ? markW : 0);
       const ly = pos.y + ny * 13 * side;
-      ctx.textAlign = nx * side >= 0 ? "left" : "right";
+      ctx.textAlign = left ? "left" : "right";
       const tw = ctx.measureText(label).width;
-      this.tagBoxes.push({ x: ctx.textAlign === "left" ? lx - 2 : lx - tw - 2, y: ly - 8, w: tw + 4, h: 16 });
+      const x0 = left ? lx - 2 - markW : lx - tw - 2 - markW;
+      this.tagBoxes.push({ x: x0, y: ly - 8, w: tw + 4 + markW, h: 16 });
       ctx.lineWidth = 3;
       ctx.strokeStyle = rgba(pal.ink0, 0.9);
       ctx.strokeText(label, lx, ly);
       ctx.fillStyle = rgba(look.tag, 0.92);
       ctx.fillText(label, lx, ly);
+      if (look.mark !== null) playerGlyph(ctx, look.mark, left ? lx - 6 : lx - tw - 6, ly, 3.2, look.col, pal.ink0);
       ctx.restore();
       // In a world view, an expedition to or from this world that is off
       // screen still shows: a pointer at the edge of the view, with its tag.
@@ -968,9 +988,10 @@ export class MapRenderer {
       const gk = this.world ? globeness(p.r) : 0;
       const gap = gk * 9;
       ctx.save();
-      // a held world wears its holder's colour: brass for the player, teal for the rival
+      // a held world wears its holder's colour (brass for the player, the holder's slot colour otherwise) and its mark
       const owner = ownerOf(b);
-      const ownCol = ownerColour(this.owners, owner);
+      const slot = bodySlot(input.frame, b) ?? 0;
+      const ownCol = this.holderColour(b);
       if (owner && ownCol) {
         const cs = owner === "you" ? this.claims.get(b.id) : undefined;
         let sweep = 1;
@@ -998,7 +1019,7 @@ export class MapRenderer {
           ctx.arc(p.x, p.y, rr + 3.5, 0, TAU);
           ctx.stroke();
         }
-        if (sweep >= 1) (owner === "you" ? markGlyph : rivalGlyph)(ctx, p.x, p.y - rr, 3.6 + gk * 1.4, ownCol, pal.ink0);
+        if (sweep >= 1) playerGlyph(ctx, slot, p.x, p.y - rr, 3.6 + gk * 1.4, ownCol, pal.ink0);
         if (cs !== undefined && ping < 1 && !input.reducedMotion) {
           ctx.strokeStyle = rgba(ownCol, 0.6 * (1 - ping));
           ctx.beginPath();
@@ -1085,19 +1106,24 @@ export class MapRenderer {
     const c = b.contest;
     if (c) {
       const defending = b.owner === "you";
-      const col = c.attacker === "you" ? this.owners.you : this.owners.rival;
-      const len = input.holds?.get(b.id) ?? null;
+      const col = this.playerColour(input.frame, c.attacker, c.attacker_id);
+      // the sim's hold length when it sends one; otherwise the longest seen
+      const len = c.hold_ticks ?? input.holds?.get(b.id) ?? null;
       const left = c.stage === "hold" && c.remaining_ticks !== null && len ? Math.max(0, c.remaining_ticks - (input.t - input.frame.tick)) / len : null;
       drawSiege(ctx, p, p.r + gap, col, c.stage, left, input.now, input.reducedMotion);
       const clock = c.stage === "hold" && c.remaining_ticks !== null ? `  ${fmtEta(Math.max(0, c.remaining_ticks - (input.t - input.frame.tick)))}` : "";
-      const word = c.stage === "hold" ? (defending ? "OCCUPIED" : "HOLDING") : defending ? "BLOCKADED" : "BLOCKADE";
-      const box = drawTag(ctx, `${word}${clock}`, p.x, p.y - p.r - gap - 24, defending ? pal.alert : col, pal.ink0, pal.fontMono, "center");
-      this.tagBoxes.push(box);
+      // between two other players the tag names neither side in words: the attacker's mark leads it, in its colour
+      const third = c.attacker !== "you" && !defending;
+      const word = c.stage === "hold" ? (defending ? "OCCUPIED" : third ? "HOLD" : "HOLDING") : defending ? "BLOCKADED" : "BLOCKADE";
+      const y = p.y - p.r - gap - 24;
+      const box = drawTag(ctx, `${word}${clock}`, p.x + (third ? 6 : 0), y, defending ? pal.alert : col, pal.ink0, pal.fontMono, "center");
+      if (third) playerGlyph(ctx, slotOf(input.frame, c.attacker_id), box.x - 5, y, 3.4, col, pal.ink0);
+      this.tagBoxes.push(third ? { ...box, x: box.x - 11, w: box.w + 11 } : box);
     }
     const f = b.forces;
     if (!hasForces(f) || (b.owner !== "you" && b.owner !== "rival")) return;
     const stale = b.owner === "rival" && !b.in_sensor_range;
-    const col = b.owner === "you" ? this.owners.you : this.owners.rival;
+    const col = this.holderColour(b) ?? this.owners.rival;
     const text = forcesTag(f).trim();
     const y = p.y + p.r + gap + 13;
     ctx.save();
@@ -1283,7 +1309,7 @@ export class MapRenderer {
         ctx.font = `500 9px ${pal.fontSans}`;
         setSpacing(ctx, "1.3px");
         ctx.strokeText(sub, tx, ty + 12);
-        ctx.fillStyle = ownerColour(this.owners, ownerOf(b)) ?? pal.ivory3;
+        ctx.fillStyle = this.holderColour(b) ?? pal.ivory3;
         ctx.fillText(sub, tx, ty + 12);
         setSpacing(ctx, "0px");
       }
@@ -1298,7 +1324,10 @@ function subline(b: Body, f: Frame): string {
   if (b.destroyed) return `DESTROYED · ${cls}`;
   const owner = ownerOf(b);
   const asc = ascensions(f).find((a) => a.site?.id === b.id);
-  if (asc) return asc.side === "you" ? `ASCENDING${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}` : `RIVAL ASCENSION${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}`;
+  if (asc) {
+    const whose = isTable(f) ? `${nameOf(f, b.owner_id, "rival").toUpperCase()} ASCENSION` : "RIVAL ASCENSION";
+    return asc.side === "you" ? `ASCENDING${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}` : `${whose}${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}`;
+  }
   const cap = isCapital(f, b);
   if (owner === "you") {
     if (b.contest) return `${b.contest.stage === "hold" ? "OCCUPIED" : "BLOCKADED"} · ${cls}`;
@@ -1309,6 +1338,12 @@ function subline(b: Body, f: Frame): string {
   }
   if (owner === "rival") {
     if (b.contest?.attacker === "you") return `${b.contest.stage === "hold" ? "YOUR HOLD" : "YOUR BLOCKADE"} · ${cls}`;
+    if (isTable(f)) {
+      // at a table the holder is named; a siege between two others says who is at the gate
+      const who = nameOf(f, b.owner_id, "rival").toUpperCase();
+      if (b.contest) return `${who} · ${b.contest.stage === "hold" ? "OCCUPIED" : "BLOCKADED"} BY ${nameOf(f, b.contest.attacker_id, "another").toUpperCase()}`;
+      return cap ? `${who} CAPITAL · ${cls}` : `${who} · ${cls}`;
+    }
     return cap ? `RIVAL CAPITAL · ${cls}` : f.rival?.home === b.id ? `RIVAL HOMEWORLD · ${cls}` : `RIVAL · ${cls}`;
   }
   const dark = isMatch(f.match.mode) && !b.in_sensor_range ? " · OUT OF RANGE" : "";
@@ -1347,6 +1382,42 @@ function markGlyph(ctx: Ctx, x: number, y: number, s: number, fill: string, ink:
   ctx.closePath();
   ctx.stroke();
   ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * A player's mark at map scale, by colour slot: your four-pointed star, then
+ * a hollow diamond, triangle and square, so a held world (and an opponent's
+ * craft) is told apart by shape as well as colour.
+ */
+function playerGlyph(ctx: Ctx, slot: Slot, x: number, y: number, s: number, colour: string, ink: string): void {
+  if (slot === 0) markGlyph(ctx, x, y, s, colour, ink);
+  else if (slot === 1) rivalGlyph(ctx, x, y, s, colour, ink);
+  else hollowGlyph(ctx, slot === 2 ? "triangle" : "square", x, y, s, colour, ink);
+}
+
+function hollowGlyph(ctx: Ctx, shape: "triangle" | "square", x: number, y: number, s: number, colour: string, ink: string): void {
+  ctx.save();
+  ctx.beginPath();
+  if (shape === "triangle") {
+    const r = s * 0.95;
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r * 0.95, y + r * 0.72);
+    ctx.lineTo(x - r * 0.95, y + r * 0.72);
+  } else {
+    const r = s * 0.68;
+    ctx.rect(x - r, y - r, r * 2, r * 2);
+  }
+  ctx.closePath();
+  ctx.lineJoin = "round";
+  ctx.fillStyle = ink;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fill();
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
   ctx.restore();
 }
 

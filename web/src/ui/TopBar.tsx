@@ -8,6 +8,9 @@ import { Term } from "./bits";
 import { Sigil } from "./Sigil";
 import { isMatch } from "../lib/mode";
 import { overdriven } from "../lib/friction";
+import { isTable, slotOf } from "../lib/players";
+import { Mark } from "./Mark";
+import { TableStrip } from "./Table";
 
 const SPEEDS: Speed[] = [1, 2, 4];
 
@@ -45,11 +48,24 @@ export function TopBar({ game }: { game: Game }) {
         <span class="topbar__tier">{f.model.tier_name}</span>
       </div>
 
-      {match ? <RivalStrip game={game} f={f} /> : null}
+      {match ? isTable(f) ? <TableStrip game={game} f={f} /> : <RivalStrip game={game} f={f} /> : null}
 
       <div class="topbar__stock" aria-label="Stockpiles">
         <span class="label">
-          <Term k="stockpiles">Stock</Term>
+          {f.exchange ? (
+            <button
+              class={`stock__exchange${game.exchange.value ? " is-on" : ""}`}
+              onClick={() => (game.exchange.peek() ? (game.exchange.value = null) : game.openExchange())}
+              data-tip="Trade materials at the capital's exchange"
+              aria-label="Open the exchange"
+              aria-pressed={!!game.exchange.value}
+            >
+              <Term k="stockpiles">Stock</Term>
+              <Glyph name="exchange" size={11} />
+            </button>
+          ) : (
+            <Term k="stockpiles">Stock</Term>
+          )}
         </span>
         {MATERIALS.map(m => {
           const price = preview?.cost[m] ?? 0;
@@ -146,11 +162,6 @@ export function TopBar({ game }: { game: Game }) {
 }
 
 /**
- * The rival on the same instrument as you: its name in its colour, its tier,
- * how many worlds it holds, and its run. The run slot keeps its width whether
- * or not a run is on, so nothing to its right moves when one starts.
- */
-/**
  * Your collapse, where the wordmark was: the gravest state keeps its clock
  * in the first place the eye lands, for as long as it runs. Pressing it
  * brings the plate with the ways out back.
@@ -191,9 +202,36 @@ function OverdriveSign({ game, f }: { game: Game; f: Frame }) {
   );
 }
 
+/** What the strip shows of an opponent: the duel's `rival`, or a player at a table. */
+export interface SeatView {
+  id: number;
+  name: string;
+  tier: number;
+  tierName: string;
+  worlds: number;
+  training: Frame["players"][number]["training"];
+  collapse: { remaining_ticks: number } | null;
+}
+
 function RivalStrip({ game, f }: { game: Game; f: Frame }) {
   const r = f.rival;
   if (!r) return null;
+  return (
+    <SeatStrip
+      game={game}
+      f={f}
+      seat={{ id: r.id, name: r.name, tier: r.model.tier, tierName: r.model.tier_name, worlds: r.worlds, training: r.training, collapse: r.collapse }}
+      marked={false}
+    />
+  );
+}
+
+/**
+ * One opponent on the same instrument as you: its name in its colour, its
+ * tier, how many worlds it holds, and its run (or its collapse). In a duel
+ * it is the rival; at a table, the one closest to winning, with its mark.
+ */
+export function SeatStrip({ game, f, seat: r, marked }: { game: Game; f: Frame; seat: SeatView; marked: boolean }) {
   const falling = r.collapse && !f.match.outcome ? Math.max(0, r.collapse.remaining_ticks - (game.clock.value - f.tick)) : null;
   const run = r.training;
   const lit = game.announcement.value;
@@ -204,35 +242,41 @@ function RivalStrip({ game, f }: { game: Game; f: Frame }) {
   const ascending = run?.kind === "ascension";
   const site = ascending && run.site !== null ? f.bodies.find((b) => b.id === run.site) : undefined;
   const doing = ascending ? `ascending${site ? ` on ${site.name}` : ""}` : `training for ${run?.target_name ?? ""}`;
+  const counted = marked ? `${r.worlds} known ${r.worlds === 1 ? "world" : "worlds"}` : `${r.worlds} ${r.worlds === 1 ? "world" : "worlds"}`;
+  const lead = marked ? " Closest to winning." : "";
   const tip = falling !== null
     ? `${r.name}'s capital has fallen: ${fmtEta(falling)} for it to retake it or move it, or it is defeated.`
     : run
-    ? `${r.name} is ${doing}${wins ? ", which wins the match" : ""}. ${
+    ? `${r.name} is ${doing}${wins ? ", which wins the match" : ""}.${lead} ${
         known ? `${fmtEta(left!)} left${run.stalled ? ", stalled" : ""}.` : "Progress unknown until you survey its homeworld."
       }`
-    : `${r.name}: ${r.model.tier_name}, ${r.worlds} ${r.worlds === 1 ? "world" : "worlds"}. Not training. ${tierName(f.match.winning_tier)} wins.`;
+    : `${r.name}: ${r.tierName}, ${counted}. Not training.${lead} ${tierName(f.match.winning_tier)} wins.`;
+  const slot = slotOf(f, r.id);
   return (
     <div
-      class={`rival${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}${ascending ? " rival--ascending" : ""}${falling !== null ? " rival--collapse" : ""}`}
+      class={`rival pl-${marked ? slot : 1}${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}${ascending ? " rival--ascending" : ""}${falling !== null ? " rival--collapse" : ""}`}
       data-tip={tip}
       aria-label={tip}
       role="group"
     >
       <span class={`rival__mark${run && !known ? " is-unknown" : ""}${run?.stalled ? " is-stalled" : ""}`} aria-hidden="true">
-        <Sigil tier={r.model.tier} side="rival" size={20} next={run ? { tier: run.target_tier, progress: known ? frac : null } : null} />
+        <Sigil tier={r.tier} side="rival" size={20} next={run ? { tier: run.target_tier, progress: known ? frac : null } : null} />
       </span>
       <span class="rival__who" aria-hidden="true">
-        <span class="rival__name label">{r.name}</span>
+        <span class="rival__name label">
+          {marked ? <Mark slot={slot} size={9} /> : null}
+          {r.name}
+        </span>
         <span class="rival__line">
-          <span class="rival__tier">{r.model.tier_name}</span>
+          <span class="rival__tier">{r.tierName}</span>
           <span class="rival__worlds">
-            · <span class="num">{r.worlds}</span> {r.worlds === 1 ? "world" : "worlds"}
+            · <span class="num">{r.worlds}</span> {marked ? "known" : r.worlds === 1 ? "world" : "worlds"}
           </span>
         </span>
       </span>
       <span class="rival__run" aria-hidden="true">
         {falling !== null ? (
-          <button class="rival__fall" onClick={() => game.showCollapse("rival")} tabIndex={-1}>
+          <button class="rival__fall" onClick={() => game.showCollapse("rival", r.id)} tabIndex={-1}>
             <span class="rival__target">
               <Glyph name="collapse" size={11} />
               Collapse

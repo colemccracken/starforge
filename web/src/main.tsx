@@ -16,6 +16,7 @@ import "./styles/skirmish.css";
 import "./styles/mind.css";
 import "./styles/war.css";
 import "./styles/escalation.css";
+import "./styles/table.css";
 
 import { render } from "preact";
 import { Game } from "./game/game";

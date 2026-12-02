@@ -125,7 +125,7 @@ describe("what an order is for", () => {
   it("lays a forecast out by stage", () => {
     const won = forecast({
       orbit: null,
-      surface: { attack: 72, defence: 26, attacker_wins: true, attacker_losses: { ships: 0, troops: 1 }, defender_losses: { ships: 0, troops: 0 } },
+      surface: { attack: 72, defence: 26, attacker_wins: true, attacker_losses: { ships: 0, troops: 1 }, defender_losses: { ships: 0, troops: 0 }, defence_known: true },
       result: "occupation",
       hold_ticks: 36,
     });
@@ -133,7 +133,7 @@ describe("what an order is for", () => {
       ["orbit", true, true],
       ["landing", false, true],
     ]);
-    const lost = forecast({ orbit: { attack: 40, defence: 72, attacker_wins: false, attacker_losses: { ships: 4, troops: 6 }, defender_losses: { ships: 2, troops: 0 } }, result: "repelled_in_orbit" });
+    const lost = forecast({ orbit: { attack: 40, defence: 72, attacker_wins: false, attacker_losses: { ships: 4, troops: 6 }, defender_losses: { ships: 2, troops: 0 }, defence_known: true }, result: "repelled_in_orbit" });
     expect(stagesOf(lost, 6).map((s) => s.reached)).toEqual([true, false]);
     expect(stagesOf(forecast({ result: "blockade" }), 0)[1]!.reached).toBe(false);
   });
@@ -172,7 +172,7 @@ describe("fleets", () => {
 
 describe("sieges and capitals", () => {
   it("measures a hold against the longest remaining seen", () => {
-    const c = { attacker: "you" as const, stage: "hold" as const, remaining_ticks: 9, forces: null };
+    const c = { attacker: "you" as const, attacker_id: 1, stage: "hold" as const, remaining_ticks: 9, forces: null, hold_ticks: null };
     expect(holdLength(c, 36)).toBe(36);
     expect(holdLength(c, undefined)).toBe(9);
     expect(holdProgress(c, 36)).toBeCloseTo(0.75);
@@ -185,8 +185,10 @@ describe("sieges and capitals", () => {
     const old: Frame = { ...f, bodies: f.bodies.map((b) => ({ ...b, is_capital: false })) };
     expect(capitalOf(old, "you")?.id).toBe(home(f).id);
     expect(isCapital(old, home(f))).toBe(true);
-    // the opening has no rival, so no seat to mark
-    expect(isCapital({ ...f, rival: null }, home(f))).toBe(false);
+    // the opening has no one else, so no seat to mark
+    expect(isCapital({ ...f, rival: null, match: { ...f.match, players: 1 } }, home(f))).toBe(false);
+    // a table whose opponents are all out has no rival either, but the seat is still a seat
+    expect(isCapital({ ...f, rival: null, match: { ...f.match, players: 4 } }, home(f))).toBe(true);
   });
 
   it("finds your fallen capital and the worlds that can take the seat", () => {
@@ -212,6 +214,8 @@ describe("the war in the log", () => {
     infra: null,
     tone: "info",
     actor,
+    actor_id: actor === "you" ? 1 : actor === "rival" ? 2 : null,
+    target_id: null,
     transit,
     agent: null,
   });

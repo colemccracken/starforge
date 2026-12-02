@@ -52,6 +52,9 @@ function body(id: number, o: Partial<Orbit>): Body {
     local_stock: null,
     overdrive: null,
     feeds_rival_compute: null,
+    owner_id: null,
+    defence: null,
+    intel_tick: null,
   };
 }
 

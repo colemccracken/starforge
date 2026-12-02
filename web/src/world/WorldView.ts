@@ -12,6 +12,7 @@ import { GlobeGL, type GlobeDraw, type GlobeSingular, type GlobeSite } from "./g
 import { GlobeCanvas } from "./canvas2d";
 import { hasSurface, ownerOf, rubble, worldParams, type Speck, type WorldParams } from "./params";
 import { ownerColour, ownerColours, readWorldTokens, shaderPalette, type WorldTokens } from "./palette";
+import { bodySlot } from "../lib/players";
 import {
   KIND_INDEX,
   SKIM_ALT,
@@ -74,6 +75,8 @@ export interface Prepared {
   alpha: number;
   /** Who holds the world, as far as the player knows. */
   owner: Owner | null;
+  /** The holder's colour slot (lib/players), so each opponent's world wears its own colour. */
+  slot: number | null;
   /** The contract's singular Site on this world, when known. */
   singular: Singular | null;
   /** Asteroid clusters: the rubble round them. */
@@ -179,19 +182,19 @@ export class WorldView {
     this.gl?.flush();
   }
 
-  private palFor(warm: boolean, owner: Owner | null): Float32Array {
-    const key = `${warm ? "w" : "c"}:${owner ?? "-"}`;
+  private palFor(warm: boolean, owner: Owner | null, slot: number | null): Float32Array {
+    const key = `${warm ? "w" : "c"}:${owner ?? "-"}:${slot ?? "-"}`;
     let p = this.pals.get(key);
     if (!p) {
-      p = shaderPalette(this.tokens, warm, owner ?? "you");
+      p = shaderPalette(this.tokens, warm, owner ?? "you", slot);
       this.pals.set(key, p);
     }
     return p;
   }
 
   /** The holder's colour, from the one place owners become colours. */
-  ownerColour(owner: Owner | null): string | null {
-    return ownerColour(ownerColours(this.tokens), owner);
+  ownerColour(owner: Owner | null, slot: number | null = null): string | null {
+    return ownerColour(ownerColours(this.tokens), owner, slot);
   }
 
   get worldTokens(): WorldTokens {
@@ -300,6 +303,7 @@ export class WorldView {
         scan: item.scan === null ? 1 : Math.max(0, Math.min(1, item.scan)),
         alpha: item.k,
         owner: ownerOf(b),
+        slot: bodySlot(input.frame, b),
         singular,
         specks: this.specks(params),
       });
@@ -374,7 +378,7 @@ export class WorldView {
     }
     const singular = this.singularDraw(p);
     // a world someone else holds shows their lights (we do not see their industry)
-    const heldHex = p.owner !== null && p.owner !== "you" && params.known ? this.ownerColour(p.owner) : null;
+    const heldHex = p.owner !== null && p.owner !== "you" && params.known ? this.ownerColour(p.owner, p.slot) : null;
     const held: GlobeDraw["held"] = heldHex ? [...unit(heldHex), 1] : null;
     // on a habitable world the array and the vein sit on land
     const landSites = params.cls === "habitable" ? p.ground.map((g) => g.dir) : [];
@@ -387,7 +391,7 @@ export class WorldView {
     return {
       key: `${params.seed}|${params.cls}|${params.warm ? "w" : "c"}|${traitsSig(params)}|${p.singular?.kind ?? ""}`,
       params,
-      palette: this.palFor(params.warm, p.owner),
+      palette: this.palFor(params.warm, p.owner, p.slot),
       landSites,
       storm,
       x: item.x,
@@ -421,7 +425,7 @@ export class WorldView {
     const dcBuilt = p.looks.some((l) => l.kind === "datacenter" && l.level > 0);
     const light = singularLight(s.kind, p.owner, dcBuilt);
     const pal = this.tokens.map;
-    const hex = light.colour === "owner" ? this.ownerColour(p.owner) : light.colour === "capacity" ? pal.capacity : null;
+    const hex = light.colour === "owner" ? this.ownerColour(p.owner, p.slot) : light.colour === "capacity" ? pal.capacity : null;
     return {
       kind: SINGULAR_INDEX[s.kind],
       dir: s.dir,
@@ -453,10 +457,10 @@ export class WorldView {
     ctx.restore();
   }
 
-  private colourOf(kind: InfraKind, owner: Owner | null): string {
+  private colourOf(kind: InfraKind, owner: Owner | null, slot: number | null = null): string {
     const pal = this.tokens.map;
     const c = FAMILY_COLOUR[kind];
-    return c === "energy" ? pal.energy : c === "capacity" ? pal.capacity : c === "owner" ? (this.ownerColour(owner) ?? pal.ivory2) : pal.ivory2;
+    return c === "energy" ? pal.energy : c === "capacity" ? pal.capacity : c === "owner" ? (this.ownerColour(owner, slot) ?? pal.ivory2) : pal.ivory2;
   }
 
   /**
@@ -573,7 +577,7 @@ export class WorldView {
         } else pen = false;
       }
       ctx.stroke();
-      const col = this.colourOf(look.kind, p.owner);
+      const col = this.colourOf(look.kind, p.owner, p.slot);
       const on = look.offline ? 0 : look.intensity;
       // a gas giant works its atmosphere from low orbit: the skimmers leave a wake
       if (slot.alt < SKIM_ALT && on > 0) this.drawWake(ctx, p, slot, col, on, input, half);
@@ -589,7 +593,7 @@ export class WorldView {
       ctx.translate(x, y);
       if (look.kind === "relay_uplink") {
         // a small satellite: body and two panels across its path
-        ctx.strokeStyle = rgba(this.ownerColour(p.owner) ?? pal.ivory2, 0.55 + 0.4 * lit);
+        ctx.strokeStyle = rgba(this.ownerColour(p.owner, p.slot) ?? pal.ivory2, 0.55 + 0.4 * lit);
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(-s * 1.9, 0);

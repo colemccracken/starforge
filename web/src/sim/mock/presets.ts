@@ -3,7 +3,7 @@
  * viewed and screenshotted without playing for minutes. Reached with
  * `?state=<name>` or from the dev panel (backtick key).
  */
-import type { Forces, MatchMode, StrikeYield } from "../contract";
+import type { Forces, MatchMode, Material, Personality, StrikeYield } from "../contract";
 import type { MockSim, MockState } from "./mock";
 import { SK } from "./skirmish";
 
@@ -13,7 +13,7 @@ export interface PresetInfo {
   note: string;
   mode: MatchMode;
   /** The dev panel's heading. */
-  group: "opening" | "skirmish" | "mind" | "war" | "full" | "escalation" | "friction";
+  group: "opening" | "skirmish" | "mind" | "war" | "full" | "escalation" | "friction" | "table";
 }
 
 const OPENING_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
@@ -116,6 +116,25 @@ const FRICTION_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
   { name: "fr-combined", label: "Siege + incident + salvo", note: "A siege, an open incident and your salvo in flight at once" },
 ];
 
+/** Three and four seats, the exchange and the stage-6 intel (one is a two-seat case, as the engine allows it only there). */
+const TABLE_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
+  { name: "tb-start", label: "Table start", note: "Start screen with three opponents chosen" },
+  { name: "tb-midgame", label: "Four seats", note: "A third-party siege in sensor cover, fleets in flight, a far sector never seen" },
+  { name: "tb-table", label: "Table open", note: "The four-seat mid-game with the table of players open" },
+  { name: "tb-capital-fell", label: "Capital falls", note: "One rival takes another's capital in sensor cover: the beat" },
+  { name: "tb-defeated", label: "Rival out", note: "A rival's collapse runs out: defeated, its worlds remnants, sieges go home" },
+  { name: "tb-three-party", label: "Three parties", note: "Your fleet closing on a world one rival holds and another besieges" },
+  { name: "tb-three-party-compose", label: "Composer: three", note: "Fleet composer against a world under another rival's siege" },
+  { name: "tb-you-defeated", label: "You're out", note: "Four seats: your collapse ran out; the leader wins" },
+  { name: "tb-won-model", label: "Won: model", note: "Four seats: your winning run completes" },
+  { name: "tb-won-sovereign", label: "Won: last standing", note: "Four seats: the last rival's collapse runs out" },
+  { name: "tb-lost-model", label: "Lost: model", note: "Three seats: a rival's winning run completes" },
+  { name: "tb-exchange", label: "Exchange", note: "No rare income and nearly out: the capital exchange open" },
+  { name: "tb-exchange-closed", label: "Exchange closed", note: "Capital blockaded and cut off: the exchange closed" },
+  { name: "tb-unknown", label: "Composer: unknown", note: "Two seats: a world the rival claimed unseen; its defence unknown" },
+  { name: "tb-relocating", label: "Relocating", note: "Four seats: capital lost, relocation under way" },
+];
+
 export const PRESETS: readonly PresetInfo[] = [
   ...OPENING_PRESETS.map((p) => ({ ...p, mode: "opening" as const, group: "opening" as const })),
   ...SKIRMISH_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "skirmish" as const })),
@@ -124,6 +143,7 @@ export const PRESETS: readonly PresetInfo[] = [
   ...FULL_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "full" as const })),
   ...ESCALATION_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "escalation" as const })),
   ...FRICTION_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "friction" as const })),
+  ...TABLE_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "table" as const })),
 ];
 
 export interface PresetResult {
@@ -146,6 +166,12 @@ export interface PresetResult {
   start?: MatchMode;
   /** The player's capital relocation under way (the game remembers it from the order). */
   relocation?: { body: number; ticks: number; done: number };
+  /** With `start`: the opponents the start screen shows chosen, one personality each. */
+  rivals?: Personality[];
+  /** Open the full table of players. */
+  table?: boolean;
+  /** Open the capital exchange, on this offer when given. */
+  exchange?: { give?: Material; get?: Material };
 }
 
 export const PRESET_SEED = 482913;
@@ -156,6 +182,7 @@ export function applyPreset(sim: MockSim, name: string, seed = PRESET_SEED): Pre
   if (name.startsWith("war-")) return applyWar(sim, name, seed);
   if (name.startsWith("full-")) return applyFull(sim, name, seed);
   if (name.startsWith("esc-") || name.startsWith("fr-")) return applyEscalation(sim, name, seed);
+  if (name.startsWith("tb-")) return applyTable(sim, name, seed);
   sim.newGame(seed);
   const st = () => sim.debugState;
   const home = st().bodies.find((b) => b.is_home)!;
@@ -335,7 +362,9 @@ function applySkirmish(sim: MockSim, name: string, seed: number): PresetResult {
       sim.step(1);
       return { select: null, announce: true };
     case "sk-rival-known":
+      // surveyed: the survey also read its defence
       m.theirs.intel = "surveyed";
+      sim.debugSee(m.theirs.id);
       sim.debugRivalTier(2);
       sim.debugRivalRun(3, 48);
       sim.step(1);
@@ -374,6 +403,7 @@ function applySkirmish(sim: MockSim, name: string, seed: number): PresetResult {
     case "sk-hostile": {
       const w = rivalWorlds().find((b) => !b.rival_home && b.orbit.parent === null) ?? rivalWorlds()[0]!;
       w.intel = "surveyed";
+      sim.debugSee(w.id);
       sim.step(1);
       return { select: w.id };
     }
@@ -390,6 +420,7 @@ function applySkirmish(sim: MockSim, name: string, seed: number): PresetResult {
     case "sk-won-conquest":
       m.theirs.intel = "owned";
       m.theirs.owner = "you";
+      m.theirs.owner_id = 1;
       // taken, so no longer anyone's seat
       m.theirs.capital = false;
       sim.debugOutcome("you", "conquest");
@@ -866,4 +897,220 @@ function applyEscalation(sim: MockSim, name: string, seed: number): PresetResult
     default:
       return { select: null };
   }
+}
+
+// --------------------------------------------------------------------- table
+
+type TablePreset = (typeof TABLE_PRESETS)[number]["name"];
+
+const YOU = 1;
+/** The opponents at four seats: players 2, 3 and 4. */
+const TABLE_RIVALS: readonly Personality[] = ["easy", "standard", "aggressor"];
+
+/**
+ * A table mid-game (four seats; three with two rivals), two minutes in:
+ * Analytical, your whole sector held but its belt (so no rare income), a
+ * shipyard, works, lattice and forces at home; each opponent its moon, gas
+ * giant and belt; the tidal furnace at the core, in your sensor cover, held
+ * by your next neighbour and surveyed. The highest seat leads at Analytical
+ * (the others at Foundation). Opponents make no move and fire nothing for
+ * fifteen minutes. The far sectors stay unseen.
+ */
+function tablegame(sim: MockSim, seed: number, rivals: readonly Personality[] = TABLE_RIVALS) {
+  sim.newGame(seed, "skirmish", rivals);
+  const st = () => sim.debugState;
+  const seats = rivals.length + 1;
+  const byId = (id: number) => st().bodies.find((b) => b.id === id)!;
+  const homeOf = (player: number) => st().bodies.find((b) => b.home_of === player)!;
+  /** A sector's world by family; a sector's worlds carry its homeworld's id ("Frost 3"). */
+  const sector = (homeId: number, family: string) => st().bodies.find((b) => b.name === `${family} ${homeId}`)!;
+  const home = homeOf(YOU);
+  // the sector after yours round the system holds your nearest neighbour
+  const next = byId((home.id % seats) + 1);
+  const neighbour = next.home_of!;
+  const leader = seats;
+  // the opponent that besieges the neighbour's furnace: the leader, or the other one if the leader is the neighbour
+  const besieger = leader !== neighbour ? leader : leader - 1;
+  const others = Array.from({ length: seats - 1 }, (_, i) => i + 2);
+  const third = others.find((p) => p !== neighbour && p !== besieger) ?? null;
+  const moon = sector(home.id, "Spark");
+  const forge = sector(home.id, "Cinder");
+  const colony = sector(home.id, "Frost");
+  const furnace = st().bodies.find((b) => b.site === "tidal_furnace")!;
+
+  sim.debugQuietRival(900);
+  sim.debugHoldFire(900);
+  for (const id of [moon.id, sector(home.id, "Cirrus").id, forge.id, colony.id, sector(home.id, "Flint").id]) sim.debugGive(id, YOU);
+  for (const p of others) for (const f of ["Spark", "Cirrus", "Amber Belt"]) sim.debugGive(sector(homeOf(p).id, f).id, p);
+  sim.debugGive(furnace.id, neighbour, { survey: true });
+  sim.debugTier(2);
+  for (const p of others) sim.debugRivalTier(p === leader ? 2 : 1, p);
+  // throughput for the winning run (510) with room to spare
+  for (const [id, e, d] of [
+    [home.id, 5, 5],
+    [colony.id, 2, 5],
+    [forge.id, 5, 3],
+    [moon.id, 2, 2],
+    [sector(home.id, "Flint").id, 3, 1],
+  ] as const) {
+    sim.debugLevel(id, "energy_producer", e);
+    sim.debugLevel(id, "datacenter", d);
+  }
+  sim.debugLevel(home.id, "shipyard_ring", 1);
+  sim.debugLevel(home.id, "military_works", 1);
+  sim.debugLevel(home.id, "defense_lattice", 1);
+  sim.debugForces(home.id, { ships: 6, troops: 8 });
+  sim.grant({ common: 2400, volatiles: 1200, rare: 600 });
+  sim.step(120);
+  // the furnace's holder under siege: the besieger's landing party holds the surface, the full hold to run
+  sim.debugContest(furnace.id, besieger, "hold", { ships: 3, troops: 4 });
+  sim.step(1);
+  const view = (id: number) => sim.frame(st().next_event).bodies.find((b) => b.id === id)!;
+  /** A world falls at once to `attacker`: a hold about to end, run out. */
+  const fall = (id: number, attacker: number) => {
+    sim.debugContest(id, attacker, "hold", { ships: 3, troops: 4 }, 1);
+    sim.step(2);
+  };
+  return { st, seats, home, next, neighbour, leader, besieger, third, moon, forge, colony, furnace, homeOf, sector, view, fall };
+}
+
+function applyTable(sim: MockSim, name: string, seed: number): PresetResult {
+  const preset = name as TablePreset;
+  if (preset === "tb-start") {
+    sim.newGame(seed, "skirmish", TABLE_RIVALS);
+    return { select: null, start: "skirmish", rivals: [...TABLE_RIVALS] };
+  }
+  if (preset === "tb-unknown") return tableUnknown(sim, seed);
+  if (preset === "tb-lost-model") {
+    const m = tablegame(sim, seed, ["standard", "aggressor"]);
+    // the leader's winning run, announced earlier, three ticks from done
+    sim.debugRivalRun(SK.winningTier, SK.training[SK.winningTier]!.required_ticks - 3, false, m.leader);
+    sim.runUntil(() => !!m.st().sk?.outcome, 10);
+    return { select: null, showEndCard: true };
+  }
+  const m = tablegame(sim, seed);
+  const st = m.st;
+  /** A forward colony on the neighbour's barren world, which brings its capital and moon into sensor cover. */
+  const forward = () => {
+    const w = m.sector(m.next.id, "Flint");
+    sim.debugGive(w.id, YOU);
+    sim.step(1);
+    return w;
+  };
+  switch (preset) {
+    case "tb-midgame":
+    case "tb-table": {
+      // your reinforcement on its way to the volcanic world; the third opponent's fleet crossing to the neighbour's belt
+      sim.command({ type: "send_fleet", origin: m.home.id, target: m.forge.id, ships: 2, troops: 2 });
+      if (m.third !== null) {
+        const from = m.sector(m.homeOf(m.third).id, "Cirrus");
+        const to = m.sector(m.next.id, "Amber Belt");
+        sim.debugFleet(from.id, to.id, { ships: 3, troops: 3 }, 300, m.third, 60);
+      }
+      sim.step(8);
+      return { select: m.furnace.id, ...(preset === "tb-table" ? { table: true } : {}) };
+    }
+    case "tb-capital-fell": {
+      forward();
+      // the besieger's hold on the neighbour's capital, three ticks from done
+      sim.debugContest(m.next.id, m.besieger, "hold", { ships: 4, troops: 5 }, 4);
+      sim.step(1);
+      return { select: m.next.id, after: 6 };
+    }
+    case "tb-defeated": {
+      forward();
+      m.fall(m.next.id, m.besieger);
+      sim.step(20);
+      // the third opponent blockades the neighbour's moon; the neighbour's collapse is three ticks from running out
+      const moon = m.sector(m.next.id, "Spark");
+      if (m.third !== null) sim.debugContest(moon.id, m.third, "blockade", { ships: 2, troops: 0 });
+      sim.debugCollapse(m.neighbour, m.next.id, 3);
+      sim.step(1);
+      return { select: m.furnace.id, after: 5 };
+    }
+    case "tb-three-party": {
+      // your fleet launched at the besieged furnace, forty ticks out
+      sim.command({ type: "send_fleet", origin: m.home.id, target: m.furnace.id, ships: 5, troops: 6 });
+      const t = st().transits.find((x) => x.owner_id === YOU && x.destination === m.furnace.id)!;
+      sim.step(Math.max(1, t.arrive_tick - st().tick - 40));
+      return { select: m.furnace.id };
+    }
+    case "tb-three-party-compose":
+      return { select: m.furnace.id, composer: { origin: m.home.id, target: m.furnace.id, forces: { ships: 5, troops: 6 } } };
+    case "tb-you-defeated":
+      sim.debugForces(m.home.id, { ships: 0, troops: 0 });
+      m.fall(m.home.id, m.besieger);
+      sim.step(20);
+      sim.debugCollapse(YOU, m.home.id, 1);
+      sim.step(2);
+      return { select: m.home.id, showEndCard: true };
+    case "tb-won-model":
+      sim.debugRun(SK.winningTier, SK.training[SK.winningTier]!.required_ticks - 3);
+      sim.runUntil(() => !!st().sk?.outcome, 10);
+      return { select: null, showEndCard: true };
+    case "tb-won-sovereign": {
+      // the neighbour fell to the besieger; you took the other two capitals; each collapse ran out
+      const fallen: number[] = [];
+      for (const [player, by] of [
+        [m.neighbour, m.besieger],
+        ...(m.third !== null ? [[m.third, YOU]] : []),
+        [m.besieger, YOU],
+      ] as const) {
+        const seat = m.homeOf(player);
+        m.fall(seat.id, by);
+        sim.debugCollapse(player, seat.id, 1);
+        sim.step(2);
+        fallen.push(seat.id);
+      }
+      return { select: fallen[fallen.length - 1]!, showEndCard: true };
+    }
+    case "tb-exchange":
+      // rare spent down and nothing you hold mines it (no belt); common to spare
+      st().stockpiles.common = 900;
+      st().stockpiles.volatiles = 240;
+      st().stockpiles.rare = 6;
+      sim.step(1);
+      return { select: m.home.id, exchange: { give: "common", get: "rare" } };
+    case "tb-exchange-closed":
+      sim.debugContest(m.home.id, m.besieger, "blockade", { ships: 4, troops: 0 });
+      sim.step(1);
+      return { select: m.home.id, exchange: { give: "common", get: "rare" } };
+    case "tb-relocating":
+      sim.debugForces(m.home.id, { ships: 0, troops: 0 });
+      m.fall(m.home.id, m.besieger);
+      sim.step(6);
+      sim.command({ type: "relocate_capital", body: m.colony.id });
+      sim.step(30);
+      return { select: m.colony.id };
+    default:
+      return { select: null };
+  }
+}
+
+/**
+ * The engine leaves a defence unknown only when a world changes hands out of
+ * the viewer's sight after it was surveyed, and it tells the viewer of such a
+ * claim only at two seats (at three or four, only sensors do). So: the war
+ * mid-game, a neutral world surveyed and seen, then the rival's claim lands
+ * out of sensor range.
+ */
+function tableUnknown(sim: MockSim, seed: number): PresetResult {
+  sim.newGame(seed, "skirmish");
+  const m = wargame(sim);
+  const f = sim.frame(sim.debugState.next_event);
+  const unseen = new Set(f.bodies.filter((b) => !b.in_sensor_range).map((b) => b.id));
+  const target = m
+    .st()
+    .bodies.filter((b) => b.owner_id == null && unseen.has(b.id) && !b.traits.remnant && !b.site && b.orbit.parent === null)
+    .sort((a, b) => a.orbit.radius - b.orbit.radius)[0];
+  if (!target) return { select: null };
+  target.intel = "surveyed";
+  sim.debugSee(target.id);
+  const from = m
+    .st()
+    .bodies.filter((b) => b.owner === "rival")
+    .sort((a, b) => Math.abs(a.orbit.radius - target.orbit.radius) - Math.abs(b.orbit.radius - target.orbit.radius))[0]!;
+  sim.debugLaunch("claim", from.id, target.id, 2, "rival");
+  sim.step(3);
+  return { select: target.id, composer: { origin: m.home.id, target: target.id, forces: { ships: 4, troops: 6 } } };
 }

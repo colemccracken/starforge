@@ -1,0 +1,842 @@
+/*
+ * The table: three and four players. Player identity (.pl-N, the mark, the
+ * name), the top bar's table strip, the full table, the exchange, the defeat
+ * and fall plates and the standings on the result card. See web/DESIGN.md,
+ * "The table".
+ */
+
+/* ---- Player identity ---------------------------------------------------- */
+/* --pc is the player's colour. For opponents the --rival tokens are rebound
+   too, so a plate, sigil or chip styled "in the rival's colour" wears the
+   right player's colour inside a .pl-N. Slot 1 is the rival teal itself. */
+.pl-0 {
+  --pc: var(--empire);
+  --pc-hi: var(--empire-hi);
+  --pc-soft: var(--empire-soft);
+  --pc-line: var(--empire-line);
+}
+.pl-1 {
+  --pc: var(--rival);
+  --pc-hi: var(--rival-hi);
+  --pc-soft: var(--rival-soft);
+  --pc-line: var(--rival-line);
+}
+.pl-2 {
+  --rival: var(--orchid);
+  --rival-hi: var(--orchid-hi);
+  --rival-soft: var(--orchid-soft);
+  --rival-line: var(--orchid-line);
+  --rival-strong: var(--orchid-strong);
+  --owner-rival: var(--orchid);
+  --pc: var(--orchid);
+  --pc-hi: var(--orchid-hi);
+  --pc-soft: var(--orchid-soft);
+  --pc-line: var(--orchid-line);
+}
+.pl-3 {
+  --rival: var(--citron);
+  --rival-hi: var(--citron-hi);
+  --rival-soft: var(--citron-soft);
+  --rival-line: var(--citron-line);
+  --rival-strong: var(--citron-strong);
+  --owner-rival: var(--citron);
+  --pc: var(--citron);
+  --pc-hi: var(--citron-hi);
+  --pc-soft: var(--citron-soft);
+  --pc-line: var(--citron-line);
+}
+
+/* The mark: the shape that carries a player where colour alone would not. */
+.mark {
+  flex: none;
+  display: inline-block;
+  vertical-align: -1px;
+  color: var(--pc, var(--ivory-2));
+}
+.mark--defeated {
+  color: var(--defeated);
+}
+
+/* A player's name in running text: mark, then name, in their colour. */
+.who {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--pc-hi, var(--ivory-1));
+  white-space: nowrap;
+}
+.who .mark {
+  align-self: center;
+}
+.who--plain {
+  color: inherit;
+}
+.who--defeated {
+  color: var(--defeated);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+/* ---- Start screen: the table ---------------------------------------------- */
+.rivals__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 24px;
+}
+.rivals--table .rivals__label {
+  color: var(--ivory-3);
+}
+.rivals__add {
+  margin-left: auto;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ivory-3);
+  font: 500 var(--fs-label) / 1.3 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.rivals__add:hover,
+.rivals__add:focus-visible {
+  color: var(--ivory-1);
+}
+.seats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.seat {
+  display: inline-flex;
+  align-items: stretch;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--veil);
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.seat:hover {
+  border-color: var(--pc-line);
+}
+.seat.is-on {
+  border-color: var(--pc);
+  background: var(--pc-soft);
+}
+.seat__pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 8px;
+  border: 0;
+  background: none;
+  color: var(--ivory-2);
+  font: inherit;
+  font-size: var(--fs-small);
+  cursor: pointer;
+}
+.seat__name {
+  color: var(--ivory-1);
+}
+.seat.is-on .seat__name {
+  color: var(--pc-hi);
+}
+.seat__who {
+  color: var(--ivory-3);
+}
+.seat__drop {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px 0 3px;
+  border: 0;
+  background: none;
+  color: var(--ivory-4);
+  cursor: pointer;
+}
+.seat__drop:hover,
+.seat__drop:focus-visible {
+  color: var(--ivory-1);
+}
+
+/* ---- Top bar: the table strip --------------------------------------------- */
+/* The opponent closest to winning keeps the duel's strip (in its colour, with
+   its mark); the others sit beside it as compact seats. */
+.table-strip {
+  gap: var(--sp-3);
+}
+/* the strip used to be a direct child of the bar and took its row layout from
+   `.topbar > *`; nested in the table strip it has to ask for it itself */
+.table-strip > .rival {
+  display: flex;
+  align-items: center;
+}
+.table-strip .rival__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.table-strip__rest {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.seat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 5px;
+  border: var(--hair) solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--pc);
+  font: inherit;
+  cursor: pointer;
+}
+.seat-chip:hover,
+.seat-chip:focus-visible {
+  border-color: var(--pc-line);
+  background: var(--pc-soft);
+}
+.seat-chip .sigil {
+  color: var(--pc);
+}
+.seat-chip.is-ascending .sigil {
+  color: var(--ascend);
+}
+.seat-chip.is-out {
+  color: var(--defeated);
+}
+.seat-chip.is-out .sigil {
+  color: var(--defeated);
+  opacity: 0.7;
+}
+.seat-chip.is-falling {
+  border-color: var(--alert-line);
+}
+.seat-chip__clock {
+  font-size: var(--fs-num-s);
+  color: var(--alert);
+}
+.table-strip__open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ivory-3);
+  cursor: pointer;
+}
+.table-strip__open:hover,
+.table-strip__open:focus-visible,
+.table-strip__open.is-on {
+  border-color: var(--line-3);
+  color: var(--ivory-1);
+}
+
+/* ---- The full table ---------------------------------------------------- */
+.table-panel {
+  position: absolute;
+  z-index: 3;
+  top: var(--sp-2);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(700px, 100%);
+  container-type: inline-size;
+  padding: var(--sp-3) var(--sp-4) var(--sp-3);
+  background: var(--veil-deep);
+  box-shadow: 0 18px 50px var(--shadow);
+  animation: table-in var(--dur-2) var(--ease-out);
+}
+@keyframes table-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+}
+.table-panel__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+  color: var(--ivory-2);
+}
+.table-panel__title {
+  margin: 0;
+  font: 500 20px / 1 var(--font-serif);
+  color: var(--ivory-1);
+}
+.table-panel__rule {
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+}
+.table-panel__close {
+  margin-left: auto;
+}
+.table-panel__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(88px, 0.9fr) 62px minmax(72px, 0.9fr) minmax(112px, 1.3fr);
+}
+.table-row {
+  display: contents;
+}
+.table-row > * {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 var(--sp-2) 0 0;
+  border-top: var(--hair) solid var(--line-1);
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.table-row--head > * {
+  min-height: 22px;
+  border-top: 0;
+  color: var(--ivory-3);
+}
+.table-row__n {
+  justify-content: flex-end;
+  padding-right: var(--sp-3);
+  overflow: visible;
+}
+.table-row__name {
+  color: var(--pc-hi);
+  font-weight: 500;
+}
+.table-row--you .table-row__name {
+  color: var(--empire);
+}
+.table-row__persona,
+.table-row__lead {
+  font-size: 9px;
+  color: var(--ivory-3);
+}
+.table-row__lead {
+  padding: 1px 4px;
+  border: var(--hair) solid var(--pc-line);
+  border-radius: 2px;
+  color: var(--pc-hi);
+}
+/* narrow (a 1280 screen): the personality moves to the name's tooltip */
+@container (max-width: 620px) {
+  .table-row__persona {
+    display: none;
+  }
+}
+.table-row__tier {
+  color: var(--ivory-1);
+}
+.table-row__tier .sigil--rival {
+  color: var(--pc);
+}
+.table-row__world,
+.table-row__fall {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--ivory-1);
+  cursor: pointer;
+}
+.table-row__world:hover {
+  color: var(--ivory-0);
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+}
+.table-row__fall {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--alert);
+}
+.table-row__run .glyph {
+  color: var(--pc);
+}
+.table-row__run.is-winning {
+  color: var(--alert);
+}
+.table-row.is-out > * {
+  color: var(--defeated);
+}
+.table-row.is-out .table-row__name {
+  color: var(--defeated);
+  text-decoration: line-through;
+}
+.table-row__out {
+  color: var(--ivory-3);
+}
+.table-panel__note {
+  margin: var(--sp-3) 0 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+}
+
+/* ---- The exchange --------------------------------------------------------- */
+/* Quiet on purpose: ink and ivory, the materials' own hues on their glyphs only. */
+.stock__exchange {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: var(--hair) solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.stock__exchange:hover,
+.stock__exchange:focus-visible,
+.stock__exchange.is-on {
+  border-color: var(--line-2);
+  color: var(--ivory-1);
+}
+.exchange {
+  position: absolute;
+  z-index: 3;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  width: min(300px, 100%);
+  padding: var(--sp-3);
+  background: var(--veil-deep);
+  box-shadow: 0 18px 50px var(--shadow);
+  animation: exchange-in var(--dur-2) var(--ease-out);
+}
+@keyframes exchange-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.exchange__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--sp-3);
+  color: var(--ivory-2);
+}
+.exchange__title {
+  color: var(--ivory-1);
+}
+.exchange__where {
+  font-size: var(--fs-small);
+}
+.exchange__close {
+  margin-left: auto;
+}
+.exchange__sides {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: var(--sp-2);
+}
+.exchange__arrow {
+  margin-bottom: 9px;
+  color: var(--ivory-3);
+}
+.exchange__side {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.exchange__side-label {
+  color: var(--ivory-3);
+}
+.exchange__mat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: var(--hair) solid var(--line-1);
+  border-radius: var(--radius);
+  background: none;
+  font: inherit;
+  color: var(--ivory-2);
+  cursor: pointer;
+}
+.exchange__mat:hover {
+  border-color: var(--line-2);
+}
+.exchange__mat.is-on {
+  border-color: var(--line-3);
+  background: var(--ink-2);
+  color: var(--ivory-1);
+}
+.exchange__mat-n {
+  font-size: var(--fs-num-s);
+}
+.exchange__none {
+  margin-left: auto;
+  font: 500 9px / 1 var(--font-mono);
+  color: var(--ivory-4);
+}
+.exchange__rate {
+  margin: var(--sp-3) 0 var(--sp-2);
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-1);
+}
+.exchange__amount {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.exchange__amount .stepper {
+  grid-template-columns: 24px 3.4em 24px;
+}
+.exchange__amount .stepper__n {
+  width: 100%;
+  padding: 2px 0;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--ink-1);
+  color: var(--ivory-0);
+  font-family: var(--font-mono);
+}
+.exchange__max {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+  cursor: pointer;
+}
+.exchange__max:not(:disabled):hover {
+  color: var(--ivory-1);
+}
+.exchange__pay {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.exchange__pay .num {
+  color: var(--ivory-1);
+}
+.exchange__reason {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+  border-left: 2px solid var(--line-3);
+  padding-left: var(--sp-2);
+}
+.exchange__go {
+  margin-top: var(--sp-3);
+  margin-left: auto;
+  display: flex;
+}
+.exchange__go[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---- Plates: a player defeated, a capital fallen elsewhere ------------------ */
+/* A defeat is news, not an alarm: ink and ivory, the fallen player's mark
+   struck through in their own colour, so whose it was still reads. */
+.announce--defeat {
+  border-color: var(--dead-line);
+  border-top: 2px solid var(--defeated);
+  background: linear-gradient(var(--pc-soft), transparent 55%), var(--veil-deep);
+}
+.announce--defeat .announce__kicker {
+  color: var(--ivory-3);
+}
+.announce--defeat .announce__who {
+  color: var(--pc-hi);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--ivory-3);
+}
+.announce__mark--struck {
+  position: relative;
+  color: var(--pc);
+  padding-top: 4px;
+}
+.announce__mark--struck::after {
+  content: "";
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  top: calc(50% + 2px);
+  height: 1.5px;
+  background: var(--ivory-1);
+  transform: rotate(-35deg);
+}
+.announce__remain {
+  color: var(--ivory-2);
+}
+.announce__remain > span {
+  white-space: nowrap;
+}
+
+/* Another player's capital: their colour, lighter than your own collapse. */
+.announce--fell {
+  border-color: var(--rival-line);
+  border-top-color: var(--rival);
+}
+.announce--fell .announce__mark {
+  color: var(--rival-hi);
+}
+.announce--fell .announce__title {
+  font-size: var(--fs-h2);
+}
+
+/* Your collapse: what it costs while it runs, in the sim's words. */
+.announce__penalty {
+  color: var(--alert);
+}
+
+/* ---- A siege between two others (you are the third party) ------------------ */
+/* Not an attack on you, so not the alert: the besieger's colour, from the
+   .pl-N on the block. Each side wears its own player's colour. */
+.siege--others {
+  border-color: var(--rival-line);
+  background: var(--rival-soft);
+}
+.siege--others .siege__head .section-label {
+  color: var(--rival-hi);
+}
+.siege--others .siege__step--taken,
+.siege--others .siege__step--running {
+  color: var(--rival-hi);
+}
+.siege__side .label .mark {
+  margin-right: 2px;
+}
+.siege__where {
+  color: var(--ivory-3);
+}
+.siege__line--third {
+  color: var(--ivory-2);
+}
+.ring--player .ring__fill {
+  stroke: var(--pc, var(--rival));
+}
+.chip--siege-others {
+  border-color: var(--rival-line);
+  background: var(--rival-soft);
+  color: var(--rival-hi);
+}
+
+/* ---- Forecasts: whom each stage is against; a defence never seen ---------- */
+.stage__who {
+  color: var(--pc-hi);
+  white-space: nowrap;
+}
+.stage__who .mark {
+  margin: 0 3px 0 1px;
+}
+/* Unknown is not zero: no defence mark on the track, the number a word. */
+.stage--unknown .stage__name {
+  color: var(--ivory-2);
+}
+.versus__unknown {
+  color: var(--ivory-1);
+  font-style: italic;
+}
+.stage__track--unknown .versus__fill {
+  opacity: 0.35;
+}
+.stage__track--unknown {
+  background-image: repeating-linear-gradient(90deg, var(--line-2) 0 3px, transparent 3px 7px);
+}
+.forecast__steer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: var(--hair) dashed var(--line-3);
+  border-radius: var(--radius);
+}
+.steer__line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+}
+.steer__act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.route__note .mark {
+  margin-right: 1px;
+}
+.route__note.pl-1,
+.route__note.pl-2,
+.route__note.pl-3 {
+  color: var(--pc-hi);
+}
+.route__besieger {
+  color: var(--pc-hi);
+}
+
+/* ---- Clocks the sim now leaves to fields (outages, an agent's answer) ------ */
+.incident__outage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.incident__agent-clock {
+  color: var(--ivory-2);
+}
+
+/* ---- A world's defence: exact on yours, dated on anyone else's ------------- */
+.world__defence {
+  flex-wrap: wrap;
+  column-gap: 6px;
+}
+.world__defence-n {
+  white-space: nowrap;
+}
+.world__defence-age {
+  color: var(--ivory-3);
+  white-space: nowrap;
+}
+.world__defence--seen .num {
+  color: var(--ivory-2);
+}
+.world__defence--unknown {
+  color: var(--ivory-3);
+  font-style: italic;
+}
+.chip--rival .mark {
+  margin-right: 1px;
+}
+
+/* ---- The model panel's race at a table ------------------------------------ */
+/* The leader keeps the line below (bar and mark, in its colour); the others
+   are small marks at their own places, no bars. */
+.path__key--lead,
+.path__key--rest {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ivory-2);
+}
+.path__key--lead::before,
+.path__key--rest::before {
+  display: none;
+}
+.path__key--lead .mark {
+  color: var(--pc);
+}
+.path__key--rest .mark + .mark {
+  margin-left: -1px;
+}
+.path__mark {
+  position: absolute;
+  display: flex;
+  transform: translateX(-50%);
+  transition: left var(--dur-3) var(--ease-out);
+  color: var(--pc);
+  filter: drop-shadow(0 0 1.5px var(--ink-1)) drop-shadow(0 0 1.5px var(--ink-1));
+}
+.path__mark--lead {
+  top: 9px;
+  z-index: 2;
+}
+.path__mark--rest {
+  top: 10px;
+  z-index: 1;
+  opacity: 0.9;
+}
+
+/* ---- The result at a table: standings -------------------------------------- */
+.endcard--table .endcard__mark {
+  color: var(--pc);
+}
+.standings {
+  list-style: none;
+  margin: 0 0 var(--sp-4);
+  padding: 0;
+  display: grid;
+  grid-template-columns: 14px 1fr auto 3.5em;
+  column-gap: var(--sp-3);
+  text-align: left;
+}
+.standings__row {
+  display: contents;
+}
+.standings__row > * {
+  padding: 7px 0;
+  border-top: var(--hair) solid var(--line-1);
+  align-self: center;
+}
+.standings__row > .mark {
+  align-self: center;
+  justify-self: center;
+  padding: 0;
+  border: 0;
+  margin: 7px 0;
+}
+.standings__row--head > * {
+  border-top: 0;
+  padding-bottom: 3px;
+}
+.standings__who {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.standings__name {
+  color: var(--pc-hi, var(--ivory-1));
+  font-size: var(--fs-body);
+}
+.standings__row.is-you .standings__name {
+  color: var(--empire);
+}
+.standings__tag {
+  color: var(--ivory-3);
+}
+.standings__row.is-winner .standings__tag {
+  color: var(--pc-hi);
+}
+.standings__tag--out {
+  color: var(--defeated);
+}
+.standings__row.is-out .standings__name {
+  color: var(--defeated);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.standings__tier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+  white-space: nowrap;
+}
+.standings__n {
+  text-align: right;
+  font-size: var(--fs-num-s);
+  color: var(--ivory-1);
+}
+.standings__row.is-winner > * {
+  border-top-color: var(--pc-line);
+}
+.endcard__stats--two {
+  grid-template-columns: repeat(2, 1fr);
+}

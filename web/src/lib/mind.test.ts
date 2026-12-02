@@ -168,6 +168,8 @@ describe("the log", () => {
     body,
     infra,
     actor: "rival",
+    actor_id: 2,
+    target_id: null,
     transit: null,
     agent: null,
     text,

@@ -2,10 +2,20 @@
  * The end of a skirmish in words: one card per result (won or lost, by the
  * model or by conquest). Names and tiers come from the frame; losing is
  * brief and plain.
+ *
+ * At a table (three or four players) the card says who won and how, tells
+ * the story in a sentence or two, and lists the standings with each
+ * player's worlds as the outcome recorded them. Your own defeat ends your
+ * match while the others may play on: the sim names the player leading at
+ * that moment as the winner, and the card says so.
  */
-import type { Frame, GameEvent, Outcome, Owner } from "../sim/contract";
+import type { Frame, GameEvent, Outcome, Owner, Player } from "../sim/contract";
 import { fmtClock, fmtDuration } from "./format";
+import { opponents, standings, type Standing } from "./players";
 import { tierName } from "./text";
+import { capitalLoser } from "./war";
+
+type LogEvent = Pick<GameEvent, "kind" | "actor" | "body" | "tick"> & { target_id?: number | null; actor_id?: number | null };
 
 /** The story of a conquest from the log: whose capital fell where and when, and whether a collapse ran out after it. */
 export interface Fall {
@@ -16,15 +26,18 @@ export interface Fall {
   collapsed: boolean;
   /** The side had moved its capital once already before it fell. */
   relocated: boolean;
+  /** Who took it, by player id, when the sim names the captor (newer engines). */
+  by: number | null;
 }
 
-export function fallOf(events: readonly Pick<GameEvent, "kind" | "actor" | "body" | "tick">[], side: Owner, bodies: Pick<Frame, "bodies">["bodies"]): Fall | null {
+export function fallOf(events: readonly LogEvent[], side: Owner, bodies: Pick<Frame, "bodies">["bodies"]): Fall | null {
   let fall: Fall | null = null;
   let relocated = false;
   for (const e of events) {
     if (e.kind === "capital_relocated" && e.actor === side) relocated = true;
-    if (e.kind === "capital_lost" && e.actor === side) {
-      fall = { name: bodies.find((b) => b.id === e.body)?.name ?? null, tick: e.tick, collapsed: false, relocated };
+    if (e.kind === "capital_lost" && capitalLoser(e) === side) {
+      const named = e.target_id !== undefined && e.target_id !== null;
+      fall = { name: bodies.find((b) => b.id === e.body)?.name ?? null, tick: e.tick, collapsed: false, relocated, by: named ? e.actor_id ?? null : null };
     }
     if (fall && (e.kind === (side === "you" ? "collapse_started" : "rival_collapse_started"))) fall.collapsed = true;
     if (fall && (e.kind === (side === "you" ? "collapse_averted" : "rival_collapse_averted"))) fall = null;
@@ -45,7 +58,7 @@ export interface ResultCopy {
 export function resultCopy(
   outcome: Outcome,
   f: Pick<Frame, "model" | "rival" | "bodies" | "match">,
-  events: readonly Pick<GameEvent, "kind" | "actor" | "body" | "tick">[] = [],
+  events: readonly LogEvent[] = [],
 ): ResultCopy {
   const won = outcome.winner === "you";
   const rival = f.rival?.name ?? "The rival";
@@ -114,4 +127,99 @@ export function resultCopy(
         title: `${fall?.name ?? myHome} has fallen.`,
         line: `${rival} holds your command nexus.`,
       };
+}
+
+/** The result at a table: the card's words plus the standings. */
+export interface TableResult extends ResultCopy {
+  /** Every player, winner first, with the worlds the outcome recorded. */
+  standings: Standing[];
+  /** You were defeated while others played on: the match goes on without you. */
+  out: boolean;
+}
+
+type TableFrame = Pick<Frame, "model" | "rival" | "bodies" | "match" | "players" | "you">;
+
+function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function countWord(n: number): string {
+  return ["no", "one", "two", "three"][n] ?? String(n);
+}
+
+/** The opponent at the highest tier, other than `not`: the nearest rival in a race. */
+function nearest(f: TableFrame, not: number | null): Player | null {
+  const list = opponents(f).filter((p) => p.id !== not);
+  return list.sort((a, b) => b.model.tier - a.model.tier || Number(a.defeated) - Number(b.defeated) || a.id - b.id)[0] ?? null;
+}
+
+export function tableResultCopy(outcome: Outcome, f: TableFrame, events: readonly LogEvent[] = []): TableResult {
+  const won = outcome.winner === "you";
+  const rows = standings(f);
+  const you = f.players.find((p) => p.you) ?? null;
+  const winner = f.players.find((p) => p.id === outcome.winner_id) ?? null;
+  const winnerName = winner && !winner.you ? winner.name : "A rival";
+  const full = f.match.mode === "full";
+  const winning = outcome.path === "model" && won ? f.model.tier_name : tierName(f.match.winning_tier);
+  const fallen = opponents(f).filter((p) => p.defeated).sort((a, b) => (a.defeated_tick ?? 0) - (b.defeated_tick ?? 0));
+  const name = (id: number | null) => (id === null ? null : f.players.find((p) => p.id === id)?.name ?? null);
+  const base = { won, standings: rows, out: false };
+
+  // your own defeat: the match ends for you; the sim names whoever is closest to winning then (by tier, then run)
+  if (!won && you?.defeated) {
+    const fall = fallOf(events, "you", f.bodies);
+    const captor = name(fall?.by ?? null);
+    const playing = opponents(f).filter((p) => !p.defeated);
+    const story = fall
+      ? `${captor ?? "A rival"} took your ${fall.relocated ? "new " : ""}capital${fall.name ? `, ${fall.name},` : ""} at ${fmtClock(fall.tick)}${
+          fall.collapsed ? `; ${fmtDuration(Math.max(0, outcome.tick - fall.tick))} later your command collapsed` : ""
+        }.`
+      : "Your sovereign command fell.";
+    const on =
+      playing.length > 1
+        ? ` ${joinNames(playing.map((p) => p.name))} play on; ${winnerName} is closest to winning.`
+        : playing.length === 1
+          ? ` ${playing[0]!.name} plays on${winner?.id === playing[0]!.id ? "" : `; ${winnerName} is closest to winning`}.`
+          : "";
+    return { ...base, out: true, kicker: "Defeated · out of the match", title: fall?.name ? `${fall.name} fell, and your command collapsed.` : "Your command collapsed.", line: `${story}${on}` };
+  }
+
+  if (outcome.path === "model") {
+    const kind = full ? "the ascension" : "the model";
+    if (won) {
+      const near = nearest(f, null);
+      const line = full
+        ? `Your ascension completed${near ? ` while ${near.name}, the nearest, stood at ${near.model.name}` : " first"}.`
+        : `Your model reached ${winning}${near ? ` while ${near.name}, the nearest, was at ${near.model.name}` : " first"}.`;
+      return { ...base, kicker: `Match won · ${kind}`, title: full ? `${winning}.` : `${winning}, first.`, line: `${line}${fallen.length ? ` ${joinNames(fallen.map((p) => p.name))} ${fallen.length === 1 ? "was" : "were"} out before the end.` : ""}` };
+    }
+    return {
+      ...base,
+      kicker: `Match lost · ${kind}`,
+      title: full ? `${winnerName} has ascended.` : `${winnerName} reached ${winning} first.`,
+      line: `${full ? "Its sequence ran to the end. " : ""}Yours stands at ${f.model.tier_name}.${fallen.length ? ` ${joinNames(fallen.map((p) => p.name))} ${fallen.length === 1 ? "was" : "were"} out before the end.` : ""}`,
+    };
+  }
+
+  // conquest at a table: the last sovereign standing
+  if (won) {
+    const last = fallen[fallen.length - 1] ?? null;
+    const took = fallen.filter((p) => {
+      for (let i = events.length - 1; i >= 0; i--) {
+        const e = events[i]!;
+        if ((e.kind === "capital_lost" || e.kind === "foreign_capital_fell") && e.target_id === p.id) return e.actor_id === f.you;
+      }
+      return false;
+    });
+    return {
+      ...base,
+      kicker: "Match won · last sovereign standing",
+      title: "The last sovereign standing.",
+      line: `${countWord(fallen.length).replace(/^./, (c) => c.toUpperCase())} ${fallen.length === 1 ? "rival" : "rivals"} fell${
+        last ? `, the last of them ${last.name}${last.defeated_tick !== null ? ` at ${fmtClock(last.defeated_tick)}` : ""}` : ""
+      }.${took.length ? ` You took the capital${took.length === 1 ? "" : "s"} of ${joinNames(took.map((p) => p.name))}.` : ""}`,
+    };
+  }
+  return { ...base, kicker: "Match lost · conquest", title: `${winnerName} is the last sovereign standing.`, line: `Yours stands at ${f.model.tier_name}.` };
 }

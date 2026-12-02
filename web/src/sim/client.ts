@@ -8,20 +8,44 @@ export type CommandResult = { ok: true } | { ok: false; code: string; message: s
 export type PreviewResult = { ok: true; preview: CommandPreview } | { ok: false; code: string; message: string };
 
 /**
+ * What a client lets the page do. The two local clients (wasm and mock) run
+ * the session in the page: the page advances the clock with `step`, sets the
+ * speed, pauses, and keeps a save in local storage. A hosted client (a match
+ * served by another process) does none of that: the host owns the clock, the
+ * speed and the pause, and there is no local save; the page only polls
+ * frames and sends commands. The game controller asks these questions
+ * instead of assuming the answers.
+ */
+export interface SimCapabilities {
+  /** The page advances time by calling `step`; otherwise frames are polled and time moves on its own. */
+  readonly ownsClock: boolean;
+  /** `save` and `load` work, so the page may autosave and resume. */
+  readonly canSave: boolean;
+  /** `newGame` works, so the page may offer the start screen and "new match". */
+  readonly canStart: boolean;
+}
+
+/** Both local clients: the page owns the session. */
+export const LOCAL: SimCapabilities = { ownsClock: true, canSave: true, canStart: true };
+
+/**
  * The UI's view of a simulation. Both the WebAssembly module and the
  * TypeScript mock implement this; the UI never knows which it is talking to
  * except for the dev marker. All calls are synchronous once constructed.
  */
 export interface SimClient {
   readonly kind: SimKind;
+  /** What the page may do with this client (see SimCapabilities). */
+  readonly capabilities: SimCapabilities;
   /**
    * Start a fresh match from a seed, replacing any current session. `mode`
    * defaults to the opening. A build that does not know a mode plays the
    * opening instead; read `frame.match.mode` to see which one you got.
-   * `rival` is the rival's personality (default "easy"); read
-   * `frame.rival.personality` to see which one you got.
+   * `rivals` is one personality per opponent, one to three of them (default
+   * one "easy" rival); read `frame.players` to see who you got. The opening
+   * ignores it.
    */
-  newGame(seed: number, mode?: MatchMode, rival?: Personality): void;
+  newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void;
   /** Restore a snapshot produced by `save`. Throws SimError on a bad snapshot. */
   load(snapshot: string): void;
   save(): string;

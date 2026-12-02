@@ -56,8 +56,19 @@ export type Request =
   | { op: "command"; command: Command }
   | PreviewRequest;
 
-/** new_game gains the rival's personality. Defaults to "easy". */
-export type NewGame = { op: "new_game"; seed: number; mode?: "opening" | "skirmish" | "full"; rival?: Personality };
+/**
+ * new_game gains the rival's personality. Defaults to "easy".
+ *
+ * new_game gains `rivals`: one to three opponents, each with a personality.
+ * `rival` (one opponent) remains as shorthand for `rivals: [rival]`.
+ */
+export type NewGame = {
+  op: "new_game";
+  seed: number;
+  mode?: "opening" | "skirmish" | "full";
+  rival?: Personality;
+  rivals?: Personality[];
+};
 
 export type Personality = "easy" | "standard" | "aggressor";
 
@@ -108,7 +119,16 @@ export interface BattleForecast {
    *  - "relieved": a relief fleet wins back the world (orbit, and the surface if occupied).
    *  - "blockade_broken": a relief fleet wins back orbit but occupiers remain ashore.
    */
-  result: "repelled_in_orbit" | "blockade" | "repelled_on_surface" | "occupation" | "relay_cut" | "relieved" | "blockade_broken";
+  result:
+    | "repelled_in_orbit"
+    | "blockade"
+    | "repelled_on_surface"
+    | "occupation"
+    | "relay_cut"
+    | "relieved"
+    | "blockade_broken"
+    /** Engine addition: a stage whose defence the player has never observed. */
+    | "unknown";
   /** Occupation only: ticks the attacker must hold before the world changes hands. */
   hold_ticks: number | null;
   /** Raids only: how long the relay stays cut if the raid lands. */
@@ -126,6 +146,13 @@ export interface StageForecast {
   /** Units each side is expected to lose in this stage. */
   attacker_losses: Forces;
   defender_losses: Forces;
+  /**
+   * Whether the defence figure is something the player has actually observed.
+   * When false the UI says "unknown", not zero (replaces behaviour: an
+   * unobserved defence is no longer forecast as 0 with confidence;
+   * `BattleForecast.stale` stays for "observed, but old").
+   */
+  defence_known: boolean;
 }
 
 export type Command =
@@ -180,7 +207,11 @@ export type Command =
   /** Push a world's energy producers and datacenters past their rating: more output now, faster wear and incident risk. */
   | { type: "set_overdrive"; body: number; on: boolean }
   /** Answer an open incident with one of its offered responses. */
-  | { type: "respond_incident"; incident: number; response: string };
+  | { type: "respond_incident"; incident: number; response: string }
+  /** Trade one material for another through the capital's exchange, at the punitive rate in Frame.exchange. */
+  | { type: "exchange"; give: Material; get: Material; amount: number };
+
+export type Material = "common" | "volatiles" | "rare";
 
 export type StrikeYield = "cripple" | "destroy";
 
@@ -262,11 +293,73 @@ export interface Frame {
   path: TierStep[];
   /** Open incidents on the player's worlds, oldest first. */
   incidents: Incident[];
+
+  // --- More players ---
+
+  /** The viewing player's id. */
+  you: number;
+  /** Every player in the match, the viewer included, in seat order. What is listed is what is public or known to the viewer. */
+  players: Player[];
+  /*
+   * `Frame.rival` keeps its shape and now means the undefeated opponent
+   * closest to winning (ties broken by lowest id), so a two-seat UI keeps
+   * working. It gains `id`.
+   */
+  /** Material exchange offers, or null where the exchange does not exist (the opening, or no capital). */
+  exchange: ExchangeOffer[] | null;
+
+  // --- Playtest additions ---
+
+  /** The player's capital relocation in progress, or null. */
+  relocation: Relocation | null;
 }
 
 export interface Collapse {
   /** Ticks left to retake the capital or finish relocating it. */
   remaining_ticks: number;
+  /** What it is costing, in the sim's words (e.g. "Energy and capacity are down 25%."). */
+  penalty: string;
+}
+
+export interface Relocation {
+  /** Body the capital is moving to. */
+  destination: number;
+  remaining_ticks: number;
+  required_ticks: number;
+}
+
+export interface Player {
+  id: number;
+  name: string;
+  you: boolean;
+  /** Stable colour slot for this player in this match: 0 is always the viewer; opponents take 1, 2, 3 in seat order. */
+  colour: number;
+  /** Null for a human player. */
+  personality: Personality | null;
+  /** Public: every player's model tier. */
+  model: { tier: number; name: string };
+  /** Worlds the viewer knows this player holds (the viewer's own count is exact). */
+  worlds: number;
+  /** Their capital's body id once the viewer has found it; the viewer's own always. */
+  home: number | null;
+  /** Their announced training run or ascension, as RivalTraining; null when none is known. Null for the viewer (see Frame.model). */
+  training: RivalTraining | null;
+  /** Their collapse countdown (public). */
+  collapse: { remaining_ticks: number } | null;
+  /** Out of the match. A defeated player's worlds become unowned remnants. */
+  defeated: boolean;
+  defeated_tick: number | null;
+}
+
+export interface ExchangeOffer {
+  give: Material;
+  get: Material;
+  /** Units of `give` paid per one unit of `get`. */
+  rate: number;
+  /** Most of `get` the player can buy right now. */
+  max: number;
+  enabled: boolean;
+  reason: string | null;
 }
 
 export interface TierStep {
@@ -294,13 +387,22 @@ export interface Match {
   winning_tier: number;
   /** Null while the match is undecided. The sim stops advancing once set. */
   outcome: Outcome | null;
+  /** The number of players the match started with. */
+  players: number;
 }
 
 export interface Outcome {
   winner: Owner;
-  /** "model": reached the winning tier. "conquest": took the other homeworld. */
+  /**
+   * "model": reached the winning tier. "conquest": took the other homeworld.
+   * `path: "conquest"` now means the last sovereign standing.
+   */
   path: "model" | "conquest";
   tick: number;
+  /** The winner's player id. */
+  winner_id: number;
+  /** Each player's world count at the moment the match ended, by player id, so the result card can tell the story. */
+  worlds: { id: number; worlds: number }[];
 }
 
 /** A side in the match, always from the player's point of view. */
@@ -312,6 +414,8 @@ export type Owner = "you" | "rival";
  * identity need a survey of the rival homeworld.
  */
 export interface Rival {
+  /** The player id of this opponent. */
+  id: number;
   name: string;
   model: Model;
   /** Worlds the rival holds. */
@@ -320,8 +424,8 @@ export interface Rival {
   home: number | null;
   /** The rival's announced training run, if one is in progress. */
   training: RivalTraining | null;
-  /** Public: the player chose it. */
-  personality: Personality;
+  /** Public: the player chose it. Null for a hosted human rival. */
+  personality: Personality | null;
   /** Public: the rival holds no capital and is counting down to defeat. Null otherwise. */
   collapse: Collapse | null;
 }
@@ -676,6 +780,22 @@ export interface Body {
   feeds_rival_compute: boolean | null;
   /** Engine addition (optional): the player has seen that this rival world has a strategic arsenal. Null when unknown or not a rival world. */
   known_rival_arsenal?: boolean | null;
+
+  // --- More players and playtest additions ---
+
+  /** Which player holds it. Null exactly when `owner` is null. */
+  owner_id: number | null;
+  /**
+   * What an attacker would have to beat here, after every bonus: the player's
+   * own worlds exactly; a rival's as last known. Null when unknown.
+   */
+  defence: { orbital: number; surface: number } | null;
+  /**
+   * Tick at which the player last had a current view of this world's forces
+   * and defences (sensor cover or a survey). Null when never seen; equal to
+   * the frame tick while in view.
+   */
+  intel_tick: number | null;
 }
 
 export interface UnitOption {
@@ -710,6 +830,10 @@ export interface Contest {
   remaining_ticks: number | null;
   /** The attacker's forces at the world, as far as the player can see. */
   forces: Forces | null;
+  /** Which player is attacking. */
+  attacker_id: number;
+  /** The full length of the hold, so the UI can draw progress. Null in a blockade. */
+  hold_ticks: number | null;
 }
 
 /**
@@ -780,6 +904,8 @@ export interface Infra {
   orbital: boolean;
   /** Engine addition (optional): the installation's effect, in plain words. */
   description?: string | null;
+  /** Engine addition (optional): ticks until an incident outage here ends; null when none. */
+  outage_ticks?: number | null;
 }
 
 /** One line describing an infrastructure family's output, e.g. energy 40 -> 80. */
@@ -869,6 +995,8 @@ export interface Transit {
   forces: Forces | null;
   /** A strategic salvo's yield and warhead count. Null for every other kind. */
   strike: { yield: StrikeYield; warheads: number } | null;
+  /** Which player sent it. */
+  owner_id: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -954,6 +1082,8 @@ export interface Incident {
   default_response: string;
   /** Set when an agent will answer for the player, and how: e.g. "The Maintenance Overseer will repair it in 4 s." */
   agent_note: string | null;
+  /** Engine addition (optional): ticks until the agent answers; null when no agent will. */
+  agent_response_ticks?: number | null;
 }
 
 export interface IncidentResponse {
@@ -964,6 +1094,8 @@ export interface IncidentResponse {
   cost: Resources;
   enabled: boolean;
   reason: string | null;
+  /** Engine addition (optional): how long this answer takes the installation offline, in ticks; null when it does not. */
+  outage_ticks?: number | null;
 }
 
 export type EventTone = "info" | "good" | "warn" | "bad";
@@ -1056,8 +1188,33 @@ export type EventKind =
   | "incident_defaulted"
   | "world_disconnected"
   | "world_reconnected"
-  | "local_stock_delivered";
+  | "local_stock_delivered"
+  // More players
+  /** Public: a player is out. `actor_id` is the defeated player. */
+  | "player_defeated"
+  /** Public: fighting between two OTHER players that the viewer can see (in sensor range) or that is public by rule (a capital falling). */
+  | "foreign_world_captured"
+  | "foreign_capital_fell"
+  | "exchange_made"
+  // Playtest additions
+  /** A voluntary withdrawal from a siege (`occupation_broken` now means only that the defender's side drove the occupiers out). */
+  | "siege_withdrawn"
+  /** Engine addition: a repeat advisory that a relay feeding a rival's compute has been located. */
+  | "training_relay_located";
 
+/**
+ * Event hygiene (replaces behaviour):
+ *  - `occupation_broken` now means only that the DEFENDER'S side drove the
+ *    occupiers out. A voluntary withdrawal emits `siege_withdrawn`.
+ *  - On every war event `actor` / `actor_id` is the side that ACTED (for
+ *    `capital_lost` the captor) and `target_id` the side it was done to.
+ *  - `tone` is from the viewer's point of view: good when it favours them,
+ *    bad when it hurts them, info otherwise.
+ *  - Arrival and battle events carry `transit` (the fleet's craft id).
+ *  - `rival_sighted` for a colony is emitted once per world per viewer.
+ *  - Event and reason sentences do not state durations in ticks; durations
+ *    are in fields, and the UI renders clocks.
+ */
 export interface GameEvent {
   index: number;
   tick: number;
@@ -1075,6 +1232,12 @@ export interface GameEvent {
   transit: number | null;
   /** The agent that acted, for agent_* events; null otherwise. */
   agent: string | null;
+  /** Which player acted. Null exactly when `actor` is null. */
+  actor_id: number | null;
+  /** A second player the event concerns (the defender of a world that fell, the target of a strike); null otherwise. */
+  target_id: number | null;
+  /** Engine addition (optional): a duration the event speaks of (a cut, an outage), in ticks; null when none. */
+  duration_ticks?: number | null;
 }
 
 /** The opening's guided thread. Steps complete in order; `current` is the first incomplete one. */

@@ -222,9 +222,9 @@ export function generateSkirmish(seed: number): SkGenBody[] {
   return out;
 }
 
-/** Which bodies the scripted rival claims, in order: its neighbours, then outwards. */
-export function rivalPlan(bodies: readonly SkGenBody[]): number[] {
-  const home = bodies.find((b) => b.owner === "rival")!;
+/** Which bodies a scripted rival claims, in order: its neighbours, then outwards (from `homeId`, else the first rival home). */
+export function rivalPlan(bodies: readonly SkGenBody[], homeId?: number): number[] {
+  const home = bodies.find((b) => (homeId === undefined ? b.owner === "rival" : b.id === homeId))!;
   const homeA = home.orbit.phase_mdeg / 1000;
   const angleGap = (b: SkGenBody) => {
     const a = b.orbit.phase_mdeg / 1000;

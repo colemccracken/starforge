@@ -41,6 +41,14 @@ export const WAR = {
   raidCut: [54, 44, 34, 26, 20] as readonly number[],
   /** Factories and unit orders need this model tier (Analytical). */
   militaryTier: 2,
+  /** What a collapse costs, in the engine's words. */
+  collapsePenalty: "Energy and datacenter capacity are down 25%.",
+  /** The engine's attack warning: a fleet bound for a world its sender does not hold musters at its origin until at least this many ticks from arrival, and a fleet bound for a capital is always seen this close. */
+  attackWarning: 40,
+  /** Fleets are seen at this multiple of a sensor radius. */
+  fleetSignature: 4,
+  /** The material exchange: units given per unit received. */
+  exchangeRate: 5,
 };
 
 /** Families every competitive world can build beyond the economy, and whether each sits in orbit. */
@@ -166,6 +174,7 @@ export function battle(
       attacker_wins: wins,
       attacker_losses: wins ? { ships: winnerLosses(defence, att.ship, fleet.ships), troops: 0 } : { ships: fleet.ships, troops: fleet.troops },
       defender_losses: wins ? { ships: def.ships, troops: 0 } : { ships: winnerLosses(attack, dfs.ship, def.ships), troops: 0 },
+      defence_known: true,
     };
     if (!wins) return { orbit, surface: null, result: "repelled_in_orbit", hold_ticks: null, cut_ticks: null };
   } else if (fleet.ships === 0) {
@@ -181,6 +190,7 @@ export function battle(
     attacker_wins: wins,
     attacker_losses: wins ? { ships: 0, troops: winnerLosses(held, att.troop, fleet.troops) } : { ships: 0, troops: fleet.troops },
     defender_losses: wins ? { ships: 0, troops: def.troops } : { ships: 0, troops: winnerLosses(landing, dfs.troop, def.troops) },
+    defence_known: true,
   };
   return wins
     ? { orbit, surface, result: "occupation", hold_ticks: holdTicks, cut_ticks: null }
@@ -198,7 +208,7 @@ export function survivors(fleet: Forces, f: Pick<BattleForecast, "orbit" | "surf
   return { ships: Math.max(0, fleet.ships - lost.ships), troops: Math.max(0, fleet.troops - lost.troops) };
 }
 
-/** The engine's forecast sentence: the numbers of each stage, then where it ends. */
+/** The engine's forecast sentence: the numbers of each stage, then where it ends. No durations: the hold is in `hold_ticks`. */
 export function summary(f: Omit<BattleForecast, "summary" | "stale">, fleet: Forces, att: Strengths = BASE_STRENGTH): string {
   const parts: string[] = [];
   parts.push(`Orbit ${f.orbit ? f.orbit.attack : fleet.ships * att.ship} against ${f.orbit ? f.orbit.defence : 0}.`);
@@ -206,11 +216,39 @@ export function summary(f: Omit<BattleForecast, "summary" | "stale">, fleet: For
     parts.push(fleet.troops > 0 ? "The fleet will be lost with all embarked troops." : "The fleet will be lost.");
   } else if (f.surface) {
     parts.push(`Landing ${f.surface.attack} against ${f.surface.defence}.`);
-    if (f.result === "occupation") parts.push(`Hold for ${f.hold_ticks ?? 0} ticks to capture.`);
+    if (f.result === "occupation") parts.push("Hold orbit and surface to capture.");
     else parts.push("The landing will fail. Surviving ships will blockade.");
   } else {
-    parts.push("The fleet will blockade. It carries no ground forces.");
+    parts.push("The fleet will blockade the relay.");
   }
   parts.push("Flights cannot be recalled.");
   return parts.join(" ");
+}
+
+/** The engine's sentence for a target whose defence the player has never observed. */
+export const UNKNOWN_SUMMARY = "Defences are unknown. Survey this world to forecast the battle.";
+
+/**
+ * The engine's `BattleForecast::unknown`: what the fleet brings, nothing
+ * about what it meets. Each stage carries the attack only, `defence_known`
+ * false, and the result is "unknown".
+ */
+export function unknownForecast(fleet: Forces, att: Strengths = BASE_STRENGTH): BattleForecast {
+  const stage = (attack: number): StageForecast => ({
+    attack,
+    defence: 0,
+    attacker_wins: false,
+    attacker_losses: none(),
+    defender_losses: none(),
+    defence_known: false,
+  });
+  return {
+    orbit: stage(fleet.ships * att.ship),
+    surface: fleet.troops > 0 ? stage(fleet.troops * att.troop) : null,
+    result: "unknown",
+    hold_ticks: null,
+    cut_ticks: null,
+    summary: UNKNOWN_SUMMARY,
+    stale: false,
+  };
 }

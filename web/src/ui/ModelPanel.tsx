@@ -1,4 +1,6 @@
-import type { Frame, TierStep } from "../sim/contract";
+import type { Frame, Player, TierStep } from "../sim/contract";
+import { asSlot, isTable, playerOf, standing } from "../lib/players";
+import { Mark } from "./Mark";
 import type { Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, fmtPercent } from "../lib/format";
 import { isMatch } from "../lib/mode";
@@ -320,6 +322,12 @@ function RunStakes({ frame, target }: { frame: Frame; target: number }) {
  * The race on one line: tier stations from the first to the winning one,
  * you above the line in brass, the rival below in its colour. Positions
  * come from the frame: tiers reached, plus a run's progress where known.
+ *
+ * At a table the line below belongs to the opponent closest to winning
+ * (`frame.rival`, the one the top bar follows): its run bar and its mark, in
+ * its colour. Every other opponent still standing is a small mark at its own
+ * position, without a bar, so the race stays one line however many play;
+ * the legend names the leader and counts the rest.
  */
 function RacePath({ game, f }: { game: Game; f: Frame }) {
   const goal = Math.max(2, f.match.winning_tier);
@@ -329,6 +337,11 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
   const frac = run && !run.stalled ? Math.max(0, Math.min(1, t - f.tick)) : 0;
   const you = Math.min(span, f.model.tier - 1 + (run ? Math.min(1, (run.progress_ticks + frac) / Math.max(1, run.required_ticks)) : 0));
   const r = f.rival;
+  const table = isTable(f);
+  const lead = table ? playerOf(f, r?.id) : null;
+  const leadSlot = lead ? asSlot(lead.colour) : null;
+  const pl = leadSlot !== null ? ` pl-${leadSlot}` : "";
+  const rest = table ? standing(f).filter((p) => p.id !== lead?.id) : [];
   const rr = r?.training ?? null;
   const known = !!rr && rr.progress_ticks !== null && rr.required_ticks !== null;
   const rivalBase = (r?.model.tier ?? 1) - 1;
@@ -351,26 +364,61 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
   }
   // the step after the next run: the panel already shows the next one in full
   const later = f.path.filter((p) => p.tier > f.model.tier + 1);
-  const tip = `To win: ${tierName(goal)}. You: ${f.model.tier_name}${run ? `, training for ${run.target_name}` : ""}. ${r?.name ?? "Rival"}: ${r?.model.tier_name ?? "unknown"}${rr ? `, training for ${rr.target_name}${known ? "" : " (progress unknown)"}` : ""}.`;
+  const tip = `To win: ${tierName(goal)}. You: ${f.model.tier_name}${run ? `, training for ${run.target_name}` : ""}. ${r?.name ?? "Rival"}${table ? " (closest to winning)" : ""}: ${r?.model.tier_name ?? "unknown"}${rr ? `, training for ${rr.target_name}${known ? "" : " (progress unknown)"}` : ""}.${rest.map((p) => ` ${raceLine(p)}`).join("")}`;
+  const posOf = (p: Player) => {
+    const t = p.training;
+    const k = !!t && t.progress_ticks !== null && t.required_ticks !== null;
+    return Math.min(span, p.model.tier - 1 + (k ? t!.progress_ticks! / Math.max(1, t!.required_ticks!) : 0));
+  };
   return (
     <div class={`path${long ? " path--long" : ""}`} data-tip={tip} role="img" aria-label={tip}>
       <div class="path__head">
         <span class="label">Path to win</span>
-        <span class="path__legend">
-          <span class="path__key path__key--you">you</span>
-          <span class="path__key path__key--rival">{r?.name ?? "rival"}</span>
-        </span>
+        {table ? (
+          <span class="path__legend">
+            <span class="path__key path__key--you">you</span>
+            {lead && leadSlot !== null ? (
+              <span class={`path__key path__key--lead${pl}`}>
+                <Mark slot={leadSlot} size={8} /> {lead.name}
+              </span>
+            ) : null}
+            {rest.length ? (
+              <span class="path__key path__key--rest" data-tip={rest.map(raceLine).join(" ")}>
+                {rest.map((p) => (
+                  <Mark key={p.id} slot={asSlot(p.colour)} size={7} />
+                ))}{" "}
+                +{rest.length}
+              </span>
+            ) : null}
+          </span>
+        ) : (
+          <span class="path__legend">
+            <span class="path__key path__key--you">you</span>
+            <span class="path__key path__key--rival">{r?.name ?? "rival"}</span>
+          </span>
+        )}
       </div>
       <div class="path__track">
         <i class="path__line" />
         <i class="path__run path__run--you" style={{ width: pct(you) }} />
-        <i class="path__run path__run--rival" style={{ width: pct(them) }} />
-        {rr && !known ? (
-          <i class="path__run path__run--unknown" style={{ left: pct(rivalBase), width: pct(Math.min(1, span - rivalBase)) }} />
+        {r ? <i class={`path__run path__run--rival${pl}`} style={{ width: pct(them) }} /> : null}
+        {r && rr && !known ? (
+          <i class={`path__run path__run--unknown${pl}`} style={{ left: pct(rivalBase), width: pct(Math.min(1, span - rivalBase)) }} />
         ) : null}
         {stations}
         <i class="path__dot path__dot--you" style={{ left: pct(you) }} />
-        <i class="path__dot path__dot--rival" style={{ left: pct(them) }} />
+        {rest.map((p) => (
+          <span key={p.id} class={`path__mark path__mark--rest pl-${asSlot(p.colour)}`} style={{ left: pct(posOf(p)) }} aria-hidden="true">
+            <Mark slot={asSlot(p.colour)} size={7} />
+          </span>
+        ))}
+        {r && table && leadSlot !== null ? (
+          <span class={`path__mark path__mark--lead${pl}`} style={{ left: pct(them) }} aria-hidden="true">
+            <Mark slot={leadSlot} size={9} />
+          </span>
+        ) : r ? (
+          <i class="path__dot path__dot--rival" style={{ left: pct(them) }} />
+        ) : null}
       </div>
       {later[0] ? (
         <p class="path__ahead">
@@ -386,6 +434,13 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
       ) : null}
     </div>
   );
+}
+
+/** Another opponent's place in the race, for the legend's tooltip. */
+function raceLine(p: Player): string {
+  const t = p.training;
+  const known = !!t && t.progress_ticks !== null && t.required_ticks !== null;
+  return `${p.name}: ${p.model.name}${t ? `, training for ${t.target_name}${known ? "" : " (progress unknown)"}` : ""}.`;
 }
 
 /** One step ahead, in full, for its station's tooltip. */

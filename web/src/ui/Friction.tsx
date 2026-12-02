@@ -5,7 +5,7 @@
  */
 import type { Body, Frame, Incident, IncidentResponse } from "../sim/contract";
 import type { Game } from "../game/game";
-import { INFRA_NAME, MATERIALS, fmtEta, fmtInt, fmtRate, isFree } from "../lib/format";
+import { INFRA_NAME, MATERIALS, fmtDuration, fmtEta, fmtInt, fmtRate, isFree } from "../lib/format";
 import { anyStock, defaultResponse, incidentLeft, openIncident, purseFor, responsesInOrder } from "../lib/friction";
 import type { InfraKind } from "../sim/contract";
 import { Glyph } from "./Glyph";
@@ -70,6 +70,12 @@ function Card({ game, f, inc, more }: { game: Game; f: Frame; inc: Incident; mor
         <p class="incident__agent">
           <Glyph name="agent" size={12} />
           {inc.agent_note}
+          {inc.agent_response_ticks !== null && inc.agent_response_ticks !== undefined ? (
+            <span class="incident__agent-clock">
+              {" · "}
+              answers in <span class="num">{fmtEta(Math.max(0, inc.agent_response_ticks - (game.clock.value - f.tick)))}</span>
+            </span>
+          ) : null}
         </p>
       ) : null}
       <ul class="incident__answers">
@@ -110,6 +116,11 @@ function Answer({ game, inc, r, lapse, have }: { game: Game; inc: Incident; r: I
       ) : null}
       <div class="incident__row">
         {isFree(r.cost) ? <span class="cost cost--free">No cost</span> : <Cost cost={r.cost} have={have} />}
+        {r.outage_ticks ? (
+          <span class="incident__outage" data-tip="How long this answer takes the installation offline">
+            <Glyph name="clock" size={11} /> offline <span class="num">{fmtDuration(r.outage_ticks)}</span>
+          </span>
+        ) : null}
         {lapse ? <span class="chip chip--quiet">if nothing is done</span> : null}
         <button
           type="button"

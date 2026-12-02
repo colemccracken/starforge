@@ -23,24 +23,34 @@
  *  - A salvo arrived: a world destroyed (a real beat, then a dead body for
  *    the rest of the match), crippled, or the salvo stopped ("2 of 2").
  *
+ *  - At a table, public news about the others: a player is defeated (their
+ *    worlds go back to remnants and the table strikes them out), or another
+ *    player's capital fell (whose, who took it, and their clock).
+ *
+ * Every plate about an opponent names that player by id, with their mark,
+ * and wears their colour (a .pl-N class rebinds the rival tokens).
+ *
  * None pauses the game. The plate says what happened and what it means;
  * the advisor line beneath says what can be done about it, so the two never
  * repeat each other.
  */
 import { useEffect } from "preact/hooks";
 import type { Announcement as A, Game } from "../game/game";
-import type { Frame } from "../sim/contract";
-import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
+import type { Frame, Player } from "../sim/contract";
+import { fmtClock, fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { ascensions, latestAscensionNote, runInterruption, type Ascension } from "../lib/ascension";
-import { fallenCapital, hasForces, isCapital, manifest, origins, relocations } from "../lib/war";
+import { asSlot, isTable, playerOf } from "../lib/players";
+import { fallenCapital, fallenCapitalOf, hasForces, isCapital, manifest, origins, relocations } from "../lib/war";
 import { ForcesInline } from "./Forecast";
 import { SalvoPlate, SalvoTrack } from "./Strike";
 import { Cost } from "./bits";
 import { Glyph } from "./Glyph";
+import { Mark, Who } from "./Mark";
 import { Sigil } from "./Sigil";
 import { Term } from "./bits";
 
 const STAY_MS = 9000;
+const DEFEAT_STAY_MS = 12000;
 const ASCENSION_STAY_MS = 15000;
 const INCOMING_STAY_MS = 20000;
 const IMPACT_STAY_MS: Record<NonNullable<A["impact"]>["result"], number> = { destroyed: 14000, crippled: 10000, stopped: 7000, disarmed: 7000 };
@@ -49,13 +59,24 @@ export function Announcement({ game }: { game: Game }) {
   const a = game.announcement.value;
   const f = game.frame.value;
   useEffect(() => {
-    // a collapse stays until dismissed: it is the gravest state, and the top bar keeps its clock
-    if (!a || a.kind === "collapse" || a.kind === "salvo") return;
+    // a collapse stays until dismissed: it is the gravest state, and the top bar keeps its clock.
+    // At a table another player's collapse is news unless you took the seat: it leaves like news (its seat chip keeps the clock).
+    const f0 = game.frame.peek();
+    const news = !!a && a.kind === "collapse" && a.side === "rival" && !!f0 && isTable(f0) && fallenOf(f0, game.log.peek(), themOf(f0, a))?.owner !== "you";
+    if (!a || (a.kind === "collapse" && !news) || a.kind === "salvo") return;
     const id = setTimeout(
       () => {
         if (game.announcement.peek()?.id === a.id) game.dismissAnnouncement();
       },
-      a.kind === "ascension" ? ASCENSION_STAY_MS : a.kind === "incoming" ? INCOMING_STAY_MS : a.kind === "impact" && a.impact ? IMPACT_STAY_MS[a.impact.result] : STAY_MS,
+      a.kind === "ascension"
+        ? ASCENSION_STAY_MS
+        : a.kind === "incoming"
+          ? INCOMING_STAY_MS
+          : a.kind === "defeat" || a.kind === "collapse"
+            ? DEFEAT_STAY_MS
+            : a.kind === "impact" && a.impact
+              ? IMPACT_STAY_MS[a.impact.result]
+              : STAY_MS,
     );
     return () => clearTimeout(id);
   }, [a?.id]);
@@ -76,6 +97,8 @@ export function Announcement({ game }: { game: Game }) {
   else if (a.kind === "ascension") plate = <AscensionPlate game={game} f={f} a={a} />;
   else if (a.kind === "incoming") plate = <IncomingPlate game={game} f={f} a={a} />;
   else if (a.kind === "collapse") plate = <CollapsePlate game={game} f={f} a={a} />;
+  else if (a.kind === "defeat") plate = <DefeatPlate game={game} f={f} a={a} />;
+  else if (a.kind === "fell") plate = <FellPlate game={game} f={f} a={a} />;
   else plate = <RunPlate game={game} f={f} a={a} />;
   return (
     <>
@@ -96,16 +119,17 @@ function ImpactPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   if (!i || !body) return null;
   const yours = body.owner === "you" || (i.by === "rival" && i.result !== "destroyed");
   const mine = i.by === "you";
+  const them = mine ? null : themOf(f, a);
   const counts = i.stopped !== null && i.of !== null ? `${i.stopped} of ${i.of}` : null;
   if (i.result === "stopped" || i.result === "disarmed") {
     return (
-      <div class={`announce announce--impact announce--stopped${mine ? " announce--mine" : ""}`} role="status" key={a.id}>
+      <div class={`announce announce--impact announce--stopped${mine ? " announce--mine" : ""}${plOf(them)}`} role="status" key={a.id}>
         <span class="announce__mark" aria-hidden="true">
           <Glyph name="intercept" size={20} />
         </span>
         <div class="announce__body">
           <div class="announce__kicker label">
-            {i.result === "disarmed" ? "Salvo disarmed" : mine ? "Your salvo was stopped" : `${f.rival?.name ?? "The rival"}'s salvo was stopped`}
+            {i.result === "disarmed" ? "Salvo disarmed" : mine ? "Your salvo was stopped" : `${theirName(them)}'s salvo was stopped`}
           </div>
           <div class="announce__title">
             {i.result === "stopped" && counts ? (
@@ -128,13 +152,13 @@ function ImpactPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   }
   const dead = i.result === "destroyed";
   return (
-    <div class={`announce announce--impact announce--${i.result}${mine ? " announce--mine" : " announce--theirs"}`} role="alert" key={a.id}>
+    <div class={`announce announce--impact announce--${i.result}${mine ? " announce--mine" : " announce--theirs"}${plOf(them)}`} role="alert" key={a.id}>
       <span class="announce__mark" aria-hidden="true">
         <Glyph name={dead ? "dead" : "salvo"} size={dead ? 30 : 22} />
       </span>
       <div class="announce__body">
         <div class="announce__kicker label">
-          {mine ? "Your strike landed" : `${f.rival?.name ?? "The rival"}'s strike landed`}
+          {mine ? "Your strike landed" : `${theirName(them)}'s strike landed`}
           {counts ? (
             <>
               {" "}
@@ -166,6 +190,23 @@ function ImpactPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   );
 }
 
+/** The opponent a plate is about: the one it names, or (older announcements, a duel) the rival. */
+function themOf(f: Frame, a: Pick<A, "player">): Player | null {
+  const p = a.player !== undefined ? playerOf(f, a.player) : null;
+  if (p && !p.you) return p;
+  return playerOf(f, f.rival?.id) ?? null;
+}
+
+/** An opponent's name for the start of a line, with "The rival" when the frame cannot say who. */
+function theirName(them: Player | null): string {
+  return them?.name ?? "The rival";
+}
+
+/** The colour class for a plate about an opponent: their slot (a duel's rival is slot 1, as always). */
+function plOf(them: Player | null): string {
+  return them ? ` pl-${asSlot(them.colour)}` : "";
+}
+
 function Dismiss({ game }: { game: Game }) {
   return (
     <button class="icon-btn" onClick={() => game.dismissAnnouncement()} aria-label="Dismiss" data-tip="Dismiss">
@@ -184,13 +225,17 @@ function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   const theirs = t.forces && hasForces(t.forces) ? t.forces : null;
   const yours = body.forces && hasForces(body.forces) ? body.forces : null;
   const from = origins(f).filter((o) => !o.besieging && o.body.id !== body.id && o.forces.ships > 0);
+  const them = themOf(f, { player: a.player ?? t.owner_id });
+  const table = isTable(f);
   return (
-    <div class={`announce announce--incoming${cap ? " announce--wins" : ""}`} role="alert" key={a.id}>
+    <div class={`announce announce--incoming${cap ? " announce--wins" : ""}${plOf(them)}`} role="alert" key={a.id}>
       <span class="announce__mark" aria-hidden="true">
         <Glyph name="fleet" size={22} />
       </span>
       <div class="announce__body">
-        <div class="announce__kicker label">{f.rival?.name ?? "The rival"} fleet inbound</div>
+        <div class="announce__kicker label">
+          {table && them ? <Mark slot={asSlot(them.colour)} size={9} /> : null} {theirName(them)} fleet inbound
+        </div>
         <div class="announce__title">
           {body.name}
           {cap ? <span class="announce__sub">, your capital</span> : null}
@@ -240,13 +285,16 @@ function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
 /** A side lost its capital: the countdown, the sim's sentence, the two ways out. */
 function CollapsePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   const yours = a.side === "you";
-  const c = yours ? f.collapse : f.rival?.collapse ?? null;
+  const them = yours ? null : themOf(f, a);
+  const c = yours ? f.collapse : them?.collapse ?? f.rival?.collapse ?? null;
   if (!c) return null;
   const left = Math.max(0, c.remaining_ticks - (game.clock.value - f.tick));
-  const fallen = fallenCapital(f, game.log.value, a.side);
-  const who = yours ? "Your" : `${f.rival?.name ?? "The rival"}'s`;
+  const fallen = yours ? fallenCapital(f, game.log.value, "you") : fallenOf(f, game.log.value, them);
+  const who = yours ? "Your" : `${theirName(them)}'s`;
+  // what the collapse costs while it runs, in the sim's words (not repeated when its sentence already said it)
+  const penalty = yours && f.collapse?.penalty && !(a.line ?? "").includes(f.collapse.penalty) ? f.collapse.penalty : null;
   return (
-    <div class={`announce announce--collapse announce--${a.side}`} role="alert" key={a.id}>
+    <div class={`announce announce--collapse announce--${a.side}${plOf(them)}`} role="alert" key={a.id}>
       <span class="announce__mark" aria-hidden="true">
         <Glyph name="collapse" size={26} />
       </span>
@@ -256,9 +304,23 @@ function CollapsePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
           <span class="num">{fmtEta(left)}</span> {yours ? "to recover" : "for them to recover"}
         </div>
         {a.line ? <p class="announce__line announce__line--sim">{a.line}</p> : null}
+        {penalty ? <p class="announce__line announce__penalty">Until then: {penalty}</p> : null}
+        {yours && isTable(f) && fallen && fallen.owner !== "you" && fallen.owner_id !== null ? (
+          <p class="announce__line">
+            <Who f={f} id={fallen.owner_id} cap /> holds {fallen.name} now.
+          </p>
+        ) : null}
         {yours ? <WaysOut game={game} f={f} fallen={fallen} /> : (
           <p class="announce__line">
-            {fallen ? `Hold ${fallen.name}: if they neither retake it nor move their capital in time, they are defeated.` : "If they neither retake their capital nor move it in time, they are defeated."}
+            {fallen && fallen.owner === "you"
+              ? `Hold ${fallen.name}: if they neither retake it nor move their capital in time, they are defeated.`
+              : fallen && fallen.owner_id !== null
+                ? (
+                    <>
+                      <Who f={f} id={fallen.owner_id} cap /> holds {fallen.name}. If they neither retake it nor move their capital in time, they are defeated.
+                    </>
+                  )
+                : "If they neither retake their capital nor move it in time, they are defeated."}
           </p>
         )}
       </div>
@@ -267,6 +329,12 @@ function CollapsePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
       </div>
     </div>
   );
+}
+
+/** An opponent's fallen seat: by player id at a table (the log's `target_id`), else the duel's rule. */
+function fallenOf(f: Frame, log: Parameters<typeof fallenCapital>[1], them: Player | null): ReturnType<typeof fallenCapital> {
+  if (them && isTable(f)) return fallenCapitalOf(f, log, them.id)?.body ?? null;
+  return fallenCapital(f, log, "rival");
 }
 
 /** Retake the fallen seat, or move the capital: what each costs and takes, from the frame. */
@@ -339,18 +407,154 @@ function WaysOut({ game, f, fallen }: { game: Game; f: Frame; fallen: ReturnType
   );
 }
 
+/**
+ * A player is out (public at a table). Their mark is struck through, their
+ * worlds go back to remnants on the map and the table strikes their row. Who
+ * took their capital comes from the log when it says; who remains, from the
+ * roster.
+ */
+function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
+  const them = a.player !== undefined ? playerOf(f, a.player) : null;
+  if (!them || them.you) return null;
+  const slot = asSlot(them.colour);
+  const took = fallenCapitalTaker(f, game.log.value, them.id);
+  const left = f.players.filter((p) => !p.defeated);
+  // the sim's sentence only when it says more than the title
+  const said = a.line && a.line.trim() !== `${them.name} was defeated.` ? a.line : null;
+  return (
+    <div class={`announce announce--defeat pl-${slot}`} role="status" key={a.id}>
+      <span class="announce__mark announce__mark--struck" aria-hidden="true">
+        <Mark slot={slot} size={24} />
+      </span>
+      <div class="announce__body">
+        <div class="announce__kicker label">
+          Out of the match{them.defeated_tick !== null ? <> · <span class="num">{fmtClock(them.defeated_tick)}</span></> : null}
+        </div>
+        <div class="announce__title">
+          <span class="announce__who">{them.name}</span> is defeated
+        </div>
+        {said ? <p class="announce__line announce__line--sim">{said}</p> : null}
+        <p class="announce__line">
+          {took ? (
+            <>
+              <Who f={f} id={took.by} cap /> took its capital, {took.body.name}.{" "}
+            </>
+          ) : null}
+          Its worlds are remnants now, held by no one.
+        </p>
+        {left.length ? (
+          <p class="announce__line announce__remain">
+            {left.map((p, i) => (
+              <span key={p.id}>
+                {i > 0 ? (i === left.length - 1 ? " and " : ", ") : null}
+                <Who f={f} id={p.id} cap={i === 0} />
+              </span>
+            ))}{" "}
+            {left.length === 1 ? "remains" : "remain"}.
+          </p>
+        ) : null}
+      </div>
+      <div class="announce__actions">
+        <button
+          class="btn btn--quiet btn--small"
+          onClick={() => {
+            game.table.value = true;
+            game.dismissAnnouncement();
+          }}
+        >
+          <Glyph name="table" size={12} />
+          The table
+        </button>
+        <Dismiss game={game} />
+      </div>
+    </div>
+  );
+}
+
+/** Who took a player's capital and where, from the log (only when the sim named the loser). */
+function fallenCapitalTaker(f: Frame, log: Parameters<typeof fallenCapitalOf>[1], id: number): { body: { name: string }; by: number } | null {
+  for (let i = log.length - 1; i >= 0; i--) {
+    const e = log[i]!;
+    if ((e.kind === "capital_lost" || e.kind === "foreign_capital_fell") && e.target_id === id && e.body !== null) {
+      const b = f.bodies.find((x) => x.id === e.body);
+      return b && e.actor_id !== null && e.actor_id !== undefined ? { body: b, by: e.actor_id } : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Another player's capital fell (public at a table): whose, who took it, and
+ * the clock they now have, from their roster entry. Neither yours nor taken
+ * by you: those have their own plates.
+ */
+function FellPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
+  const body = a.body !== undefined ? f.bodies.find((b) => b.id === a.body) ?? null : null;
+  if (!body) return null;
+  const loser = a.player !== undefined ? playerOf(f, a.player) : null;
+  const captor = a.by !== undefined && a.by !== null ? playerOf(f, a.by) : null;
+  const left = loser?.collapse && !loser.defeated ? Math.max(0, loser.collapse.remaining_ticks - (game.clock.value - f.tick)) : null;
+  return (
+    <div class={`announce announce--fell${plOf(loser)}`} role="status" key={a.id}>
+      <span class="announce__mark" aria-hidden="true">
+        <Glyph name="collapse" size={20} />
+      </span>
+      <div class="announce__body">
+        <div class="announce__kicker label">
+          {loser ? (
+            <>
+              <Mark slot={asSlot(loser.colour)} size={9} /> {loser.name}&rsquo;s capital has fallen
+            </>
+          ) : (
+            "A capital has fallen"
+          )}
+        </div>
+        <div class="announce__title">
+          {body.name}
+          {captor ? (
+            <span class="announce__sub">
+              , taken by <Who f={f} id={captor.id} />
+            </span>
+          ) : null}
+        </div>
+        {!captor && a.line ? <p class="announce__line announce__line--sim">{a.line}</p> : null}
+        {loser && left !== null ? (
+          <p class="announce__line">
+            {loser.name} has <span class="num">{fmtEta(left)}</span> to retake it or move its capital, or it is out.
+          </p>
+        ) : null}
+      </div>
+      <div class="announce__actions">
+        <button
+          class="btn btn--quiet btn--small"
+          onClick={() => {
+            game.focus(body.id);
+            game.dismissAnnouncement();
+          }}
+        >
+          Show
+          <Glyph name="arrow" size={12} />
+        </button>
+        <Dismiss game={game} />
+      </div>
+    </div>
+  );
+}
+
 function RunPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
-  const rival = f.rival;
-  const run = rival?.training;
+  const them = themOf(f, a);
+  const run = them?.training ?? f.rival?.training;
   const home = a.home !== null ? f.bodies.find((b) => b.id === a.home) ?? null : null;
   const known = run && run.required_ticks !== null && run.progress_ticks !== null;
   return (
-    <div class={`announce${a.wins ? " announce--wins" : ""}`} role="alert" key={a.id}>
+    <div class={`announce${a.wins ? " announce--wins" : ""}${plOf(them)}`} role="alert" key={a.id}>
       <span class="announce__mark" aria-hidden="true">
-        <Sigil tier={rival?.model.tier ?? 1} side="rival" size={22} next={{ tier: a.targetTier, progress: null }} />
+        <Sigil tier={them?.model.tier ?? f.rival?.model.tier ?? 1} side="rival" size={22} next={{ tier: a.targetTier, progress: null }} />
       </span>
       <div class="announce__body">
-        <div class="announce__kicker label">{rival?.name ?? "The rival"} has begun training</div>
+        <div class="announce__kicker label">
+          {isTable(f) && them ? <Mark slot={asSlot(them.colour)} size={9} /> : null} {theirName(them)} has begun training
+        </div>
         <div class="announce__title">{a.targetName}</div>
         <p class="announce__line">
           {a.wins ? "If it finishes, it wins the match. " : null}
@@ -390,23 +594,25 @@ function afterSite(line: string | null): string | null {
 function AscensionPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   const theirs = a.side === "rival";
   const site = a.site !== null ? f.bodies.find((b) => b.id === a.site) ?? null : null;
-  const asc = ascensions(f).find((x) => x.side === a.side) ?? null;
+  const them = theirs ? themOf(f, a) : null;
+  const asc = ascensions(f).find((x) => x.side === a.side && (!them || x.player === undefined || x.player === them.id)) ?? null;
   // the sim's sentence, from the event that started it (or, after a reload, the log)
-  const said = a.line ?? latestAscensionNote(game.log.value, a.side)?.text ?? null;
+  const said = a.line ?? latestAscensionNote(game.log.value, a.side, them?.id)?.text ?? null;
   const rest = afterSite(said);
   const run = theirs ? null : f.training;
-  const who = theirs ? f.rival?.name ?? "The rival" : "Your model";
-  const tier = theirs ? f.rival?.model.tier ?? 4 : f.model.tier;
+  const who = theirs ? theirName(them) : "Your model";
+  const tier = theirs ? them?.model.tier ?? f.rival?.model.tier ?? 4 : f.model.tier;
   return (
     <>
     <div class="asc-veil" aria-hidden="true" key={`veil${a.id}`} />
-    <div class={`announce announce--ascension announce--${a.side}`} role="alert" key={a.id}>
+    <div class={`announce announce--ascension announce--${a.side}${plOf(them)}`} role="alert" key={a.id}>
       <span class="announce__mark" aria-hidden="true">
         <Sigil tier={Math.max(tier, 4)} side={theirs ? "rival" : "you"} size={44} next={{ tier: 5, progress: null }} draw />
       </span>
       <div class="announce__body">
         <div class="announce__kicker label">
-          {who} {theirs ? "has begun its" : "has begun the"} <Term k="ascension">ascension</Term>
+          {theirs && isTable(f) && them ? <Mark slot={asSlot(them.colour)} size={9} /> : null} {who} {theirs ? "has begun its" : "has begun the"}{" "}
+          <Term k="ascension">ascension</Term>
         </div>
         <div class="announce__title">{site ? `On ${site.name}` : a.targetName}</div>
         {rest ? <p class="announce__line announce__line--sim">{rest}</p> : null}
@@ -463,7 +669,7 @@ function AscensionTrack({ game, f }: { game: Game; f: Frame }) {
   return (
     <div class="asc-track" role="status" aria-live="polite">
       {all.map((a) => (
-        <TrackRow key={a.side} game={game} f={f} a={a} />
+        <TrackRow key={`${a.side}${a.player ?? ""}`} game={game} f={f} a={a} />
       ))}
     </div>
   );
@@ -471,20 +677,23 @@ function AscensionTrack({ game, f }: { game: Game; f: Frame }) {
 
 function TrackRow({ game, f, a }: { game: Game; f: Frame; a: Ascension }) {
   const theirs = a.side === "rival";
-  const who = theirs ? f.rival?.name ?? "The rival" : "You";
-  const note = latestAscensionNote(game.log.value, a.side);
-  const run = theirs ? f.rival?.training ?? null : f.training;
+  const them = theirs ? themOf(f, a) : null;
+  const who = theirs ? theirName(them) : "You";
+  const note = latestAscensionNote(game.log.value, a.side, them?.id);
+  const run = theirs ? them?.training ?? f.rival?.training ?? null : f.training;
   const why = a.stalled ? runInterruption(run, note) : null;
-  const tier = theirs ? f.rival?.model.tier ?? 4 : f.model.tier;
+  const tier = theirs ? them?.model.tier ?? f.rival?.model.tier ?? 4 : f.model.tier;
   const state = a.stalled ? "interrupted" : "channelling";
   const tip = `${who} ${theirs ? "is" : "are"} ascending${a.site ? ` on ${a.site.name}` : ""}: ${state}${
     a.remaining !== null ? `, ${fmtEta(a.remaining)} left` : ", progress unknown"
   }.${why ? ` ${why}` : ""}`;
   return (
-    <div class={`asc-row asc-row--${a.side}${a.stalled ? " is-stalled" : ""}`} data-tip={tip}>
+    <div class={`asc-row asc-row--${a.side}${a.stalled ? " is-stalled" : ""}${plOf(them)}`} data-tip={tip}>
       <Sigil tier={Math.max(4, tier)} side={theirs ? "rival" : "you"} size={18} next={{ tier: 5, progress: a.progress }} />
       <span class="asc-row__who">
-        <span class="asc-row__name">{who}</span>
+        <span class="asc-row__name">
+          {theirs && them && isTable(f) ? <Mark slot={asSlot(them.colour)} size={8} /> : null} {who}
+        </span>
         <span class="asc-row__where">{a.site ? `on ${a.site.name}` : "ascending"}</span>
       </span>
       <span class="asc-row__bar" aria-hidden="true">

@@ -11,6 +11,8 @@ export interface WorldTokens {
   map: Palette;
   /** The rival's colour (the player's is map.empire). Read through ownerColour(). */
   rival: string;
+  /** The third and fourth players' colours (slots 2 and 3). Read through ownerColour(). */
+  players: readonly [string, string];
   /** Rare materials (tokens.css --rare): the deep vein's rose. */
   rare: string;
   oceanDeep: string;
@@ -43,27 +45,42 @@ const FALLBACK = {
   rare: "#d39cc0",
 };
 
-/** The two owner colours, without reading the whole world palette (the map uses this). */
+/** The owner colours, without reading the whole world palette (the map uses this). */
 export interface OwnerColours {
   you: string;
+  /** The duel's rival: colour slot 1. */
   rival: string;
+  /** Every player's colour by slot (tokens.css --player-N): 0 you, 1 the rival teal, 2 orchid, 3 citron. */
+  slots: readonly [string, string, string, string];
 }
 
+const SLOT_FALLBACK = ["#e8d7a8", "#18a0b8", "#a866e8", "#a5cf45"] as const;
+
 export function readOwnerColours(el: Element = document.documentElement, map: Palette = readPalette(el)): OwnerColours {
-  return { you: map.empire, rival: readVar(getComputedStyle(el), "--owner-rival", FALLBACK.rival) };
+  const cs = getComputedStyle(el);
+  const rival = readVar(cs, "--owner-rival", FALLBACK.rival);
+  return {
+    you: map.empire,
+    rival,
+    slots: [map.empire, rival, readVar(cs, "--player-2", SLOT_FALLBACK[2]), readVar(cs, "--player-3", SLOT_FALLBACK[3])],
+  };
 }
 
 /**
- * The one place an owner becomes a colour: brass for the player, teal
- * for the rival, null for nobody. Rings, glyphs, captions and globe lights
- * all ask here, so a rival-held world never borrows the player's brass.
+ * The one place an owner becomes a colour: brass for the player, the
+ * holder's slot colour for anyone else (teal when the sim does not say
+ * which player), null for nobody. Rings, glyphs, captions and globe lights
+ * all ask here, so a rival-held world never borrows the player's brass, and
+ * one opponent's world never borrows another's colour.
  */
-export function ownerColour(c: OwnerColours, owner: Owner | null): string | null {
-  return owner === "you" ? c.you : owner === "rival" ? c.rival : null;
+export function ownerColour(c: OwnerColours, owner: Owner | null, slot?: number | null): string | null {
+  if (owner === "you") return c.you;
+  if (owner !== "rival") return null;
+  return slot === 2 || slot === 3 ? c.slots[slot] : c.rival;
 }
 
 export function ownerColours(t: WorldTokens): OwnerColours {
-  return { you: t.map.empire, rival: t.rival };
+  return { you: t.map.empire, rival: t.rival, slots: [t.map.empire, t.rival, t.players[0], t.players[1]] };
 }
 
 function readVar(cs: CSSStyleDeclaration, name: string, fallback: string): string {
@@ -90,6 +107,7 @@ export function readWorldTokens(el: Element = document.documentElement): WorldTo
   return {
     map,
     rival: readOwnerColours(el, map).rival,
+    players: [readVar(cs, "--player-2", SLOT_FALLBACK[2]), readVar(cs, "--player-3", SLOT_FALLBACK[3])],
     rare: readVar(cs, "--rare", FALLBACK.rare),
     oceanDeep: readVar(cs, "--globe-ocean-deep", FALLBACK.oceanDeep),
     desert: readVar(cs, "--globe-desert", FALLBACK.desert),
@@ -115,7 +133,7 @@ export function readWorldTokens(el: Element = document.documentElement): WorldTo
  * The shader palette as a flat Float32Array (rgb 0..1 per slot). The EMPIRE
  * slot is the holder's colour, so marks drawn with it follow the owner.
  */
-export function shaderPalette(t: WorldTokens, warmGiant: boolean, owner: Owner | null = "you"): Float32Array {
+export function shaderPalette(t: WorldTokens, warmGiant: boolean, owner: Owner | null = "you", slot: number | null = null): Float32Array {
   const m = t.map;
   const out = new Float32Array(PAL_SIZE * 3);
   const set = (slot: number, hex: string) => {
@@ -149,7 +167,7 @@ export function shaderPalette(t: WorldTokens, warmGiant: boolean, owner: Owner |
   set(PAL.SHIMMER, t.shimmer);
   set(PAL.ENERGY, m.energy);
   set(PAL.CAPACITY, m.capacity);
-  set(PAL.EMPIRE, ownerColour(ownerColours(t), owner) ?? m.empire);
+  set(PAL.EMPIRE, ownerColour(ownerColours(t), owner, slot) ?? m.empire);
   set(PAL.RARE, t.rare);
   set(PAL.SUN, m.starCore);
   set(PAL.OBSCURE, m.ivory3);

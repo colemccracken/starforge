@@ -91,7 +91,32 @@ export function verdictOf(f: BattleForecast, purpose: Purpose | "raid"): Verdict
       return purpose === "relief" ? { tone: "win", title: "Wins back orbit" } : { tone: "partial", title: "Takes orbit; a blockade, no landing" };
     case "repelled_on_surface":
       return purpose === "relief" ? { tone: "partial", title: "Wins back orbit; they keep the surface" } : { tone: "partial", title: "Takes orbit; the landing fails" };
+    case "unknown":
+      return { tone: "partial", title: "Unknown: their defences have never been seen" };
   }
+}
+
+/**
+ * Whom a fleet fights at each stage, by player id, so a table can name them.
+ * The sim's rule for a three-party siege: an arriving fleet fights whoever
+ * holds orbit; on the surface, the occupier's troops when you relieve your
+ * own world, otherwise the world's holder and its garrison. Null where no
+ * player is there (a remnant's surface, or a stage nobody holds).
+ */
+export function forecastSides(
+  target: Pick<Body, "owner" | "owner_id" | "contest">,
+  purpose: Purpose | "raid",
+): { orbit: number | null; surface: number | null } {
+  const c = target.contest;
+  const besieger = c && c.attacker !== "you" ? c.attacker_id : null;
+  const holder = target.owner === "rival" ? target.owner_id : null;
+  if (purpose === "relief") return { orbit: besieger, surface: c?.stage === "hold" ? besieger : null };
+  return { orbit: besieger ?? holder, surface: holder };
+}
+
+/** Whether a forecast rests on a defence the player has never seen (say "unknown", steer to a survey). */
+export function unknownDefence(f: BattleForecast): boolean {
+  return f.result === "unknown" || f.orbit?.defence_known === false || f.surface?.defence_known === false;
 }
 
 export interface StageRow {
@@ -231,9 +256,13 @@ export function capitalOf(f: Pick<Frame, "bodies" | "rival">, owner: Owner): Bod
   return home == null ? null : f.bodies.find((b) => b.id === home && b.owner === "rival") ?? null;
 }
 
-/** Whether a world is a seat worth marking: only where there is a rival to take it (never in the opening). */
-export function isCapital(f: Pick<Frame, "bodies" | "rival">, b: Body): boolean {
-  if (!f.rival) return false;
+/**
+ * Whether a world is a seat worth marking: only where there is someone to take
+ * it (never in the opening). At a table `frame.rival` is null once every
+ * opponent is out, so the match's seat count decides, not the rival.
+ */
+export function isCapital(f: Pick<Frame, "bodies" | "rival"> & { match?: Pick<Frame["match"], "players"> }, b: Body): boolean {
+  if (f.match ? f.match.players < 2 : !f.rival) return false;
   const any = f.bodies.some((x) => x.is_capital);
   if (any) return b.is_capital;
   return (b.is_home && b.owner !== "rival") || (b.owner === "rival" && f.rival?.home === b.id);
@@ -244,11 +273,26 @@ export function relocations(f: Pick<Frame, "bodies">): Body[] {
   return f.bodies.filter((b) => b.owner === "you" && b.relocate).sort((a, b) => Number(b.relocate!.enabled) - Number(a.relocate!.enabled));
 }
 
+type CapitalEvent = { kind: string; actor: Owner | null; target_id?: number | null };
+
+/**
+ * Whose capital a `capital_lost` event took. The event is only ever about the
+ * viewer and one opponent (a fall between two others is
+ * `foreign_capital_fell`). Engines with more players name the captor as the
+ * actor and the loser in `target_id`; older ones named the loser as the actor
+ * and sent no target.
+ */
+export function capitalLoser(e: CapitalEvent): Owner | null {
+  if (e.target_id === undefined || e.target_id === null) return e.actor;
+  return e.actor === "you" ? "rival" : "you";
+}
+
 /** Where your fallen capital is (a world of yours the rival now holds that was your seat), from the log. */
-export function fallenCapital(f: Pick<Frame, "bodies">, events: ReadonlyArray<{ kind: string; body: number | null; actor: Owner | null }>, side: Owner): Body | null {
+export function fallenCapital(f: Pick<Frame, "bodies">, events: ReadonlyArray<CapitalEvent & { body: number | null }>, side: Owner): Body | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
-    if (e.kind === "capital_lost" && e.body !== null && (e.actor === side || e.actor === null)) {
+    const loser = e.kind === "capital_lost" ? capitalLoser(e) : null;
+    if (e.kind === "capital_lost" && e.body !== null && (loser === side || loser === null)) {
       const b = f.bodies.find((x) => x.id === e.body);
       if (b && b.owner !== side) return b;
       return null;
@@ -256,6 +300,62 @@ export function fallenCapital(f: Pick<Frame, "bodies">, events: ReadonlyArray<{ 
     if ((e.kind === "capital_relocated" || (side === "you" ? e.kind === "collapse_averted" : e.kind === "rival_collapse_averted")) && (e.actor === side || e.actor === null)) return null;
   }
   return null;
+}
+
+type TableCapitalEvent = CapitalEvent & { body: number | null; actor_id?: number | null };
+
+/**
+ * Where an opponent's capital fell, at a table, and who took it: the latest
+ * `capital_lost` or `foreign_capital_fell` whose `target_id` is that player,
+ * unless they have since moved their seat or recovered. Null when the log
+ * does not say (an older engine without `target_id`).
+ */
+export function fallenCapitalOf(
+  f: Pick<Frame, "bodies">,
+  events: ReadonlyArray<TableCapitalEvent>,
+  player: number,
+): { body: Body; by: number | null } | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if ((e.kind === "capital_lost" || e.kind === "foreign_capital_fell") && e.target_id === player && e.body !== null) {
+      const b = f.bodies.find((x) => x.id === e.body);
+      return b && b.owner_id !== player ? { body: b, by: e.actor_id ?? null } : null;
+    }
+    if ((e.kind === "capital_relocated" || e.kind === "rival_collapse_averted") && e.actor_id === player) return null;
+  }
+  return null;
+}
+
+/**
+ * What the player knows of a world's defence, and how fresh it is:
+ *  - "own": your world, exact;
+ *  - "live": someone else's, in view now (`intel_tick` is the frame tick);
+ *  - "seen": as last observed, `ago` ticks before the frame;
+ *  - "unknown": held by someone, never observed (a survey would show it);
+ *  - "legacy": an older engine without dated defences (the garrison stands in);
+ *  - null: nothing to say (an unheld world that is not a remnant).
+ */
+export type DefenceIntel =
+  | { kind: "own" | "live"; defence: { orbital: number; surface: number } }
+  | { kind: "seen"; defence: { orbital: number; surface: number }; ago: number }
+  | { kind: "unknown" }
+  | { kind: "legacy"; garrison: number };
+
+export function defenceIntel(
+  b: Pick<Body, "owner" | "defence" | "intel_tick" | "garrison"> & { traits?: { remnant?: boolean } | null },
+  tick: number,
+): DefenceIntel | null {
+  const held = !!b.owner || !!b.traits?.remnant;
+  if (b.defence === null && b.intel_tick === null) {
+    // frames from engines that do not date what they saw: the garrison, as before
+    if (b.garrison !== null) return { kind: "legacy", garrison: b.garrison };
+    return held && b.owner !== "you" ? { kind: "unknown" } : null;
+  }
+  if (b.owner === "you") return b.defence ? { kind: "own", defence: b.defence } : null;
+  if (!held && !b.defence) return null;
+  if (!b.defence) return { kind: "unknown" };
+  if (b.intel_tick === null || b.intel_tick >= tick) return { kind: "live", defence: b.defence };
+  return { kind: "seen", defence: b.defence, ago: tick - b.intel_tick };
 }
 
 // ------------------------------------------------------------------ units

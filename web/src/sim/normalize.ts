@@ -29,6 +29,20 @@
  * relief results keeps its old result and no `cut_ticks`; lib/war.ts reads
  * both. Agents have no deploy order, events no agent and runs no
  * interruption: the readers fall back to what they did before.
+ *
+ * And for more players: a build that predates them is a two-seat match, and
+ * says so in its own words ("you" and "rival"). The ids are read off those
+ * words, not guessed: the viewer is seat 1 and the one rival seat 2 (or the
+ * rival's own id), so `owner_id`, `attacker_id`, transit `owner_id` and event
+ * `actor_id` follow `owner`, `attacker` and `actor` exactly. `players` becomes
+ * the two-seat roster the frame already describes (the viewer from its own
+ * model, worlds and collapse; the rival from `rival`), or the viewer alone in
+ * the opening. There is no exchange and no `target_id`.
+ *
+ * And for the playtest additions: no stated defence or intel date (unknown),
+ * every forecast stage observed (the old engines forecast every stage they
+ * offered), no hold length, no relocation in the frame (game.ts keeps its own
+ * tracking for those builds) and no penalty sentence.
  */
 import type {
   Agent,
@@ -49,7 +63,10 @@ import type {
   LaunchWindow,
   Match,
   Model,
+  Outcome,
   Overdrive,
+  Player,
+  Owner,
   ProjectOption,
   RaidOption,
   Rival,
@@ -80,7 +97,7 @@ type RawAssault = Omit<AssaultOption, "window" | "forces" | "forecast"> & {
   forces?: Maybe<Forces>;
   forecast?: Maybe<RawForecast>;
 };
-type RawStage = Optional<StageForecast, "attacker_losses" | "defender_losses">;
+type RawStage = Optional<StageForecast, "attacker_losses" | "defender_losses" | "defence_known">;
 export type RawForecast = Omit<BattleForecast, "orbit" | "surface" | "hold_ticks" | "summary" | "stale" | "cut_ticks"> & {
   orbit?: Maybe<RawStage>;
   surface?: Maybe<RawStage>;
@@ -107,7 +124,7 @@ export type RawIncident = Omit<Incident, "infra" | "agent_note" | "responses"> &
   responses?: Maybe<RawResponse[]>;
 };
 type RawUnit = Optional<UnitOption, "remaining_ticks" | "supported" | "queued" | "reason">;
-type RawContest = Optional<Contest, "remaining_ticks" | "forces">;
+type RawContest = Optional<Contest, "remaining_ticks" | "forces" | "attacker_id" | "hold_ticks">;
 type RawInfra = Optional<Infra, "orbital">;
 
 type SkirmishBodyKeys =
@@ -124,9 +141,11 @@ type SkirmishBodyKeys =
   | "claim"
   | "infrastructure"
   | WarBodyKeys
-  | FrictionBodyKeys;
+  | FrictionBodyKeys
+  | TableBodyKeys;
 
 type WarBodyKeys = "is_capital" | "forces" | "orbital_slots" | "units" | "contest" | "relocate" | "pacifying_ticks";
+type TableBodyKeys = "owner_id" | "defence" | "intel_tick";
 type FrictionBodyKeys =
   | "destroyed"
   | "arsenal"
@@ -167,10 +186,13 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
   overdrive?: Maybe<RawOverdrive>;
   feeds_rival_compute?: Maybe<boolean>;
   known_rival_arsenal?: Maybe<boolean>;
+  owner_id?: Maybe<number>;
+  defence?: Maybe<Body["defence"]>;
+  intel_tick?: Maybe<number>;
 };
 
-export type RawTransit = Optional<Transit, "owner" | "forces" | "strike">;
-export type RawEvent = Optional<GameEvent, "actor" | "transit" | "agent">;
+export type RawTransit = Optional<Transit, "owner" | "forces" | "strike" | "owner_id">;
+export type RawEvent = Optional<GameEvent, "actor" | "transit" | "agent" | "actor_id" | "target_id">;
 export type RawAgent = Optional<Agent, "deploy_order">;
 
 type Optional<T, K extends keyof T> = Omit<T, K> & { [P in K]?: Maybe<T[P]> };
@@ -180,12 +202,17 @@ export type RawCompute = Optional<Compute, "agents" | "research">;
 export type RawTrainingRun = Optional<TrainingRun, "kind" | "site" | "interruption">;
 export type RawTrainingOption = Optional<TrainingOption, "kind" | "site" | "cost">;
 export type RawRivalTraining = Optional<RivalTraining, "kind" | "site" | "interruption">;
-export type RawRival = Omit<Rival, "model" | "training" | "personality" | "collapse"> & {
+type RawCollapse = Optional<NonNullable<Frame["collapse"]>, "penalty">;
+export type RawRival = Omit<Rival, "model" | "training" | "personality" | "collapse" | "id"> & {
+  id?: Maybe<number>;
   model: RawModel;
   training: Maybe<RawRivalTraining>;
   personality?: Maybe<Rival["personality"]>;
-  collapse?: Maybe<Rival["collapse"]>;
+  collapse?: Maybe<RawCollapse>;
 };
+export type RawPlayer = Omit<Player, "training"> & { training: Maybe<RawRivalTraining> };
+type RawOutcome = Optional<Outcome, "winner_id" | "worlds">;
+type RawMatch = Omit<Partial<Match>, "outcome"> & { outcome?: Maybe<RawOutcome> };
 type RawStep = Optional<TierStep, "requirements" | "required_worlds">;
 
 export type RawFrame = Omit<
@@ -205,13 +232,17 @@ export type RawFrame = Omit<
   | "collapse"
   | "path"
   | "incidents"
+  | "you"
+  | "players"
+  | "exchange"
+  | "relocation"
 > & {
   bodies: RawBody[];
   transits: RawTransit[];
   events: RawEvent[];
   incidents?: Maybe<RawIncident[]>;
   opening?: Maybe<Frame["opening"]>;
-  match?: Maybe<Partial<Match>>;
+  match?: Maybe<RawMatch>;
   rival?: Maybe<RawRival>;
   model: RawModel;
   compute: RawCompute;
@@ -219,8 +250,12 @@ export type RawFrame = Omit<
   training_option: Maybe<RawTrainingOption>;
   agents?: Maybe<RawAgent[]>;
   research?: Maybe<Frame["research"]>;
-  collapse?: Maybe<Frame["collapse"]>;
+  collapse?: Maybe<RawCollapse>;
   path?: Maybe<RawStep[]>;
+  you?: Maybe<number>;
+  players?: Maybe<RawPlayer[]>;
+  exchange?: Maybe<Frame["exchange"]>;
+  relocation?: Maybe<Frame["relocation"]>;
 };
 
 function option(o: Maybe<RawOption>): ExpeditionOption | null {
@@ -247,7 +282,12 @@ function raid(o: Maybe<RawRaid>): RaidOption | null {
 
 function stage(s: Maybe<RawStage>): StageForecast | null {
   if (!s) return null;
-  return { ...s, attacker_losses: s.attacker_losses ?? NO_LOSSES, defender_losses: s.defender_losses ?? NO_LOSSES };
+  return {
+    ...s,
+    attacker_losses: s.attacker_losses ?? NO_LOSSES,
+    defender_losses: s.defender_losses ?? NO_LOSSES,
+    defence_known: s.defence_known ?? true,
+  };
 }
 
 /** An assault from a build without forecasts: no stages and no summary, which lib/war.ts reads as "no forecast". */
@@ -317,16 +357,47 @@ function unit(u: RawUnit): UnitOption {
   };
 }
 
-function contest(c: Maybe<RawContest>): Contest | null {
-  if (!c) return null;
-  return { ...c, remaining_ticks: c.remaining_ticks ?? null, forces: c.forces ?? null };
+/**
+ * The two seats of a frame from before more players: who "you" and "rival"
+ * are as ids. A newer frame never needs it (its ids are all sent).
+ */
+export interface Seats {
+  you: number;
+  rival: number;
 }
 
-export function normalizeBody(b: RawBody): Body {
+/** The browser always drives seat 1; a two-seat rival is seat 2. */
+export const TWO_SEATS: Seats = { you: 1, rival: 2 };
+
+function seatOf(owner: Owner, seats: Seats): number {
+  return owner === "you" ? seats.you : seats.rival;
+}
+
+function idOf(sent: Maybe<number>, owner: Owner | null, seats: Seats): number | null {
+  if (sent !== undefined && sent !== null) return sent;
+  return owner ? seatOf(owner, seats) : null;
+}
+
+function contest(c: Maybe<RawContest>, seats: Seats): Contest | null {
+  if (!c) return null;
+  return {
+    ...c,
+    remaining_ticks: c.remaining_ticks ?? null,
+    forces: c.forces ?? null,
+    attacker_id: c.attacker_id ?? seatOf(c.attacker, seats),
+    hold_ticks: c.hold_ticks ?? null,
+  };
+}
+
+export function normalizeBody(b: RawBody, seats: Seats = TWO_SEATS): Body {
   const owned = b.intel === "owned";
+  const owner = b.owner ?? (owned ? "you" : null);
   return {
     ...b,
-    owner: b.owner ?? (owned ? "you" : null),
+    owner,
+    owner_id: idOf(b.owner_id, owner, seats),
+    defence: b.defence ?? null,
+    intel_tick: b.intel_tick ?? null,
     in_sensor_range: b.in_sensor_range ?? owned,
     sensor_radius: b.sensor_radius ?? null,
     site: b.site ?? null,
@@ -342,7 +413,7 @@ export function normalizeBody(b: RawBody): Body {
     forces: b.forces ?? null,
     orbital_slots: b.orbital_slots ?? null,
     units: b.units ? b.units.map(unit) : null,
-    contest: contest(b.contest),
+    contest: contest(b.contest, seats),
     relocate: b.relocate ?? null,
     pacifying_ticks: b.pacifying_ticks ?? null,
     destroyed: b.destroyed ?? false,
@@ -380,12 +451,22 @@ function incident(i: RawIncident): Incident {
   };
 }
 
-function match(m: RawFrame["match"]): Match {
+function outcome(o: Maybe<RawOutcome>, seats: Seats): Outcome | null {
+  if (!o) return null;
+  return { ...o, winner_id: o.winner_id ?? seatOf(o.winner, seats), worlds: o.worlds ?? [] };
+}
+
+function match(m: RawFrame["match"], seats: Seats, rival: boolean): Match {
   return {
     mode: m?.mode ?? "opening",
     winning_tier: m?.winning_tier ?? 2,
-    outcome: m?.outcome ?? null,
+    outcome: outcome(m?.outcome, seats),
+    players: m?.players ?? (rival ? 2 : 1),
   };
+}
+
+function collapse(c: Maybe<RawCollapse>): Frame["collapse"] {
+  return c ? { ...c, penalty: c.penalty ?? "" } : null;
 }
 
 function model(m: RawModel): Model {
@@ -405,16 +486,57 @@ function trainingOption(o: Maybe<RawTrainingOption>): TrainingOption | null {
   return { ...o, kind: o.kind ?? "training", site: o.site ?? null, cost: o.cost ?? { common: 0, volatiles: 0, rare: 0 } };
 }
 
-function rival(r: Maybe<RawRival>): Rival | null {
+function rivalTraining(t: Maybe<RawRivalTraining>): RivalTraining | null {
+  return t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null, interruption: t.interruption ?? null } : null;
+}
+
+function rival(r: Maybe<RawRival>, seats: Seats): Rival | null {
   if (!r) return null;
-  const t = r.training;
   return {
     ...r,
+    id: r.id ?? seats.rival,
     model: model(r.model),
-    training: t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null, interruption: t.interruption ?? null } : null,
-    personality: r.personality ?? "easy",
-    collapse: r.collapse ?? null,
+    training: rivalTraining(r.training),
+    // Absent: an engine from before personalities, whose rival played as easy. Null: a human.
+    personality: r.personality === undefined ? "easy" : r.personality,
+    collapse: collapse(r.collapse),
   };
+}
+
+/** The roster a two-seat frame describes, in seat order: the viewer, then the rival when there is one. */
+function rosterOf(f: RawFrame, bodies: readonly Body[], you: Rival | null, seats: Seats): Player[] {
+  const mine = bodies.filter((b) => b.owner === "you" && !b.destroyed);
+  const capital = mine.find((b) => b.is_capital) ?? mine.find((b) => b.is_home) ?? null;
+  const viewer: Player = {
+    id: seats.you,
+    name: "Sovereign " + seats.you,
+    you: true,
+    colour: 0,
+    personality: null,
+    model: { tier: f.model.tier, name: f.model.tier_name },
+    worlds: mine.length,
+    home: capital ? capital.id : null,
+    training: null,
+    collapse: f.collapse ? { remaining_ticks: f.collapse.remaining_ticks } : null,
+    defeated: false,
+    defeated_tick: null,
+  };
+  if (!you) return [viewer];
+  const them: Player = {
+    id: you.id,
+    name: you.name,
+    you: false,
+    colour: 1,
+    personality: you.personality,
+    model: { tier: you.model.tier, name: you.model.tier_name },
+    worlds: you.worlds,
+    home: you.home,
+    training: you.training,
+    collapse: you.collapse ? { remaining_ticks: you.collapse.remaining_ticks } : null,
+    defeated: false,
+    defeated_tick: null,
+  };
+  return [viewer, them];
 }
 
 function step(s: RawStep): TierStep {
@@ -424,22 +546,40 @@ function step(s: RawStep): TierStep {
 /** Fill every field the contract promises; leave every value the sim sent alone. */
 export function normalizeFrame(raw: RawFrame | Frame): Frame {
   const f = raw as RawFrame;
+  const you = f.you ?? TWO_SEATS.you;
+  const seats: Seats = { you, rival: f.rival?.id ?? (you === TWO_SEATS.rival ? TWO_SEATS.you : TWO_SEATS.rival) };
+  const bodies = f.bodies.map((b) => normalizeBody(b, seats));
+  const r = rival(f.rival, seats);
   return {
     ...f,
     model: model(f.model),
     compute: compute(f.compute),
     training: training(f.training),
     training_option: trainingOption(f.training_option),
-    bodies: f.bodies.map(normalizeBody),
-    transits: f.transits.map((t) => ({ ...t, owner: t.owner ?? "you", forces: t.forces ?? null, strike: t.strike ?? null })),
-    events: f.events.map((e) => ({ ...e, actor: e.actor ?? null, transit: e.transit ?? null, agent: e.agent ?? null })),
+    bodies,
+    transits: f.transits.map((t) => {
+      const owner = t.owner ?? "you";
+      return { ...t, owner, owner_id: t.owner_id ?? seatOf(owner, seats), forces: t.forces ?? null, strike: t.strike ?? null };
+    }),
+    events: f.events.map((e) => ({
+      ...e,
+      actor: e.actor ?? null,
+      actor_id: idOf(e.actor_id, e.actor ?? null, seats),
+      target_id: e.target_id ?? null,
+      transit: e.transit ?? null,
+      agent: e.agent ?? null,
+    })),
     incidents: f.incidents ? f.incidents.map(incident) : [],
     opening: f.opening ?? null,
-    match: match(f.match),
-    rival: rival(f.rival),
+    match: match(f.match, seats, !!f.rival),
+    rival: r,
     agents: f.agents ? f.agents.map((a) => ({ ...a, deploy_order: a.deploy_order ?? null })) : [],
     research: f.research ?? null,
-    collapse: f.collapse ?? null,
+    collapse: collapse(f.collapse),
     path: f.path ? f.path.map(step) : [],
+    you,
+    players: f.players ? f.players.map((p) => ({ ...p, training: rivalTraining(p.training) })) : rosterOf(f, bodies, r, seats),
+    exchange: f.exchange ?? null,
+    relocation: f.relocation ?? null,
   };
 }

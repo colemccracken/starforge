@@ -28,8 +28,10 @@ export interface SaveRecord {
   rivalWorlds?: number;
   /** Skirmish only: who won, once decided. */
   winner?: Owner;
-  /** The rival personality the match was started with (absent in older saves). */
+  /** The rival personality the match was started with (absent in older saves; the one closest to winning at a table). */
   rival?: Personality;
+  /** How many opponents the match started with (absent in older saves: one). */
+  rivals?: number;
   /** The player's capital relocation under way when saved: the frame carries only the destination's disabled option. */
   relocation?: { body: number; from: number; ticks: number };
   savedAt: number;

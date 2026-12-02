@@ -12,6 +12,10 @@
  *    raid, a cut relay, a stalled run, a rival run that would win) stay while
  *    they are true.
  *  - Time is game time, so a paused game never runs advice out.
+ *
+ * At a table every opponent counts: each one's collapse, run or ascension is
+ * its own observation, keyed and named by player id. The exchange is pointed
+ * at only when the frame shows you stuck for a material you make none of.
  */
 import type { Body, Frame, InfraKind, Transit } from "../sim/contract";
 import { MATERIALS, type Material } from "./format";
@@ -19,19 +23,21 @@ import { raiseTarget, sideToRaise } from "./guide";
 import { isMatch } from "./mode";
 import { ascensionOf, counters, type Counter } from "./ascension";
 import { incomingSalvos, oddsAt, type Odds } from "./strike";
+import { stuckFor, type Stuck } from "./exchange";
 
 export type Observation =
   | { kind: "salvo"; key: string; transit: Transit; target: Body; odds: Odds }
   | { kind: "collapse"; key: string; remaining: number }
   | { kind: "inbound"; key: string; transit: Transit; target: Body }
   | { kind: "besieged"; key: string; body: Body; stage: "blockade" | "hold"; remaining: number | null }
-  | { kind: "rival_collapse"; key: string; remaining: number }
+  | { kind: "rival_collapse"; key: string; remaining: number; player?: number }
   | { kind: "siege"; key: string; body: Body; stage: "blockade" | "hold"; remaining: number | null }
-  | { kind: "rival_ascension"; key: string; site: Body | null; stalled: boolean; counters: Counter[] }
+  | { kind: "rival_ascension"; key: string; site: Body | null; stalled: boolean; counters: Counter[]; player?: number }
   | { kind: "relay_cut"; key: string; body: Body; restore: number | null; stalled: boolean }
-  | { kind: "rival_run"; key: string; target: number; targetName: string; remaining: number | null; wins: boolean; stalled: boolean; home: Body | null }
+  | { kind: "rival_run"; key: string; target: number; targetName: string; remaining: number | null; wins: boolean; stalled: boolean; home: Body | null; player?: number }
   | { kind: "stalled"; key: string; side: "energy" | "capacity"; focus: { body: Body; infra: InfraKind } | null }
   | { kind: "window"; key: string; body: Body; action: WindowAction; now: number; best: number; wait: number }
+  | { kind: "exchange"; key: string; stuck: Stuck & { offer: NonNullable<Stuck["offer"]> } }
   | { kind: "scarce"; key: string; material: Material; source: Body | null }
   | { kind: "limiter"; key: string; side: "energy" | "capacity"; have: number; need: number; focus: { body: Body; infra: InfraKind } | null }
   | { kind: "overdrive"; key: string; body: Body; have: number; need: number };
@@ -51,9 +57,10 @@ const PRIORITY: Record<Observation["kind"], number> = {
   stalled: 7,
   siege: 8,
   window: 9,
-  scarce: 10,
-  limiter: 11,
-  overdrive: 12,
+  exchange: 10,
+  scarce: 11,
+  limiter: 12,
+  overdrive: 13,
 };
 
 /**
@@ -95,7 +102,9 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
     out.push({ kind: "salvo", key: `salvo:${s.transit.id}`, transit: s.transit, target: s.target, odds: oddsAt(s.target, s.warheads) });
   }
   if (f.collapse) out.push({ kind: "collapse", key: "collapse", remaining: f.collapse.remaining_ticks });
-  if (f.rival?.collapse) out.push({ kind: "rival_collapse", key: "rival_collapse", remaining: f.rival.collapse.remaining_ticks });
+  for (const r of theirs(f)) {
+    if (r.collapse) out.push({ kind: "rival_collapse", key: `rival_collapse${r.key}`, remaining: r.collapse.remaining_ticks, ...r.id });
+  }
 
   for (const t of f.transits) {
     if (t.owner !== "rival" || (t.kind !== "raid" && t.kind !== "assault" && t.kind !== "fleet")) continue;
@@ -118,22 +127,25 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
     }
   }
 
-  const run = f.rival?.training;
-  if (run?.kind === "ascension") {
-    const a = ascensionOf(f, "rival");
-    out.push({ kind: "rival_ascension", key: `rival_ascension:${run.site ?? "?"}`, site: a?.site ?? null, stalled: !!run.stalled, counters: counters(f, a) });
-  } else if (run) {
-    const remaining = run.progress_ticks !== null && run.required_ticks !== null ? Math.max(0, run.required_ticks - run.progress_ticks) : null;
-    out.push({
-      kind: "rival_run",
-      key: `rival_run:${run.target_tier}`,
-      target: run.target_tier,
-      targetName: run.target_name,
-      remaining,
-      wins: run.target_tier >= f.match.winning_tier,
-      stalled: !!run.stalled,
-      home: bodyById(f, f.rival?.home ?? null),
-    });
+  for (const r of theirs(f)) {
+    const run = r.training;
+    if (run?.kind === "ascension") {
+      const a = ascensionOf(f, "rival", r.id.player);
+      out.push({ kind: "rival_ascension", key: `rival_ascension${r.key}:${run.site ?? "?"}`, site: a?.site ?? null, stalled: !!run.stalled, counters: counters(f, a), ...r.id });
+    } else if (run) {
+      const remaining = run.progress_ticks !== null && run.required_ticks !== null ? Math.max(0, run.required_ticks - run.progress_ticks) : null;
+      out.push({
+        kind: "rival_run",
+        key: `rival_run${r.key}:${run.target_tier}`,
+        target: run.target_tier,
+        targetName: run.target_name,
+        remaining,
+        wins: run.target_tier >= f.match.winning_tier,
+        stalled: !!run.stalled,
+        home: bodyById(f, r.home),
+        ...r.id,
+      });
+    }
   }
 
   if (stalled && !out.some((o) => o.kind === "relay_cut")) {
@@ -143,6 +155,10 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
 
   const windows = windowsSoon(f);
   if (windows[0]) out.push(windows[0]);
+
+  // the one case the exchange is worth a word: something you want is refused for a material you make none of
+  const stuck = stuckFor(f);
+  if (stuck?.offer) out.push({ kind: "exchange", key: `exchange:${stuck.material}`, stuck: { ...stuck, offer: stuck.offer } });
 
   for (const m of MATERIALS) {
     const kind = SOURCE_KIND[m];
@@ -162,6 +178,24 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
 }
 
 const NONE: ReadonlySet<Observation["kind"]> = new Set();
+
+/**
+ * The opponents still in the match whose state the advisor reads: every one
+ * at a table (the one closest to winning first), keyed by id; in a duel, or
+ * on a frame without a roster, the rival alone with the duel's keys.
+ */
+function theirs(f: Frame): Array<{ key: string; id: { player?: number }; training: Frame["players"][number]["training"]; collapse: { remaining_ticks: number } | null; home: number | null }> {
+  const lead = f.rival?.id;
+  const roster = (f.players ?? []).filter((p) => !p.you && !p.defeated);
+  if (roster.length > 1) {
+    return roster
+      .sort((a, b) => Number(b.id === lead) - Number(a.id === lead) || a.id - b.id)
+      .map((p) => ({ key: `:p${p.id}`, id: { player: p.id }, training: p.training, collapse: p.collapse, home: p.home }));
+  }
+  const r = f.rival;
+  if (!r) return [];
+  return [{ key: "", id: r.id !== undefined ? { player: r.id } : {}, training: r.training, collapse: r.collapse, home: r.home }];
+}
 
 /**
  * A world where the frame offers overdrive now (its switch is enabled), when

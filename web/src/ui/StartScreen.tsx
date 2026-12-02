@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Game } from "../game/game";
+import { MAX_RIVALS, type Game } from "../game/game";
 import type { MatchMode, Personality } from "../sim/contract";
 import { randomSeed } from "../sim/client";
 import { countWord, fmtAgo, fmtClock, fmtSeed } from "../lib/format";
 import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
+import { Mark } from "./Mark";
 import { freeRect, rectOf, sameRect } from "./layout";
 
 const MODES: readonly MatchMode[] = ["opening", "skirmish", "full"];
@@ -42,10 +43,12 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
   const save = game.saves.value[mode];
   const f = game.frame.value;
 
+  // the system is previewed at the size the table will be (24 to 35 worlds at three and four players)
+  const tableKey = mode === "opening" ? "" : game.rivals.value[mode].length;
   useEffect(() => {
     setDraft(fmtSeed(seed));
     game.preview(seed, mode);
-  }, [seed, mode]);
+  }, [seed, mode, tableKey]);
 
   useEffect(() => {
     const el = stage.current;
@@ -79,6 +82,9 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
   const worlds = countWord(shown?.bodies.length ?? (mode === "opening" ? 14 : 19));
   const rivalName = shown?.rival?.name ?? "the rival";
   const goal = tierName(shown?.match.winning_tier ?? 3);
+  // the table as chosen: one rival reads exactly as it always did
+  const many = mode === "opening" ? 0 : game.rivals.value[mode].length;
+  const table = many > 1;
 
   return (
     <div class="start">
@@ -89,7 +95,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
         </div>
         <h1 class="start__title">Starforge</h1>
 
-        <ModePicker game={game} mode={mode} ready={modes} />
+        <ModePicker game={game} mode={mode} ready={modes} rivals={Math.max(1, many)} />
 
         {mode === "opening" ? (
           <>
@@ -102,6 +108,17 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
               claim, balance the two, and train the model to its next tier.
             </p>
           </>
+        ) : mode === "full" && table ? (
+          <>
+            <p class="start__premise">
+              One star, {worlds} worlds, and {countWord(many + 1)} minds racing past strategy toward something none can take back.
+            </p>
+            <p class="start__sub">
+              Train through every tier, deploy <span class="t-throughput">agents</span>, research, and at Transcendent
+              build an <span class="t-throughput">ascension complex</span>. The first mind to complete its ascension wins;
+              so does the last sovereign left standing. Every one of them wants it too.
+            </p>
+          </>
         ) : mode === "full" ? (
           <>
             <p class="start__premise">
@@ -111,6 +128,17 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
               Train through every tier, deploy <span class="t-throughput">agents</span>, research, and at Transcendent
               build an <span class="t-throughput">ascension complex</span>. The first mind to complete its ascension wins;
               so does whoever takes the other&rsquo;s homeworld. <span class="t-rival">{rivalName}</span> wants it too.
+            </p>
+          </>
+        ) : table ? (
+          <>
+            <p class="start__premise">
+              One star, {worlds} worlds, and {countWord(many)} other minds across the system that want the same ones.
+            </p>
+            <p class="start__sub">
+              Every one of them is training too. Reach <span class="t-throughput">{goal}</span> first, or be the last
+              sovereign standing. Each kind of world is good for one thing; three of them hold something no other world
+              has.
             </p>
           </>
         ) : (
@@ -165,7 +193,12 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
               </span>
               {save.mode !== "opening" && save.rivalTierName ? (
                 <span class="continue__rival num">
-                  {save.rival ? `${RIVAL_COPY[save.rival].name.toLowerCase()} rival ·` : "rival"} {save.rivalTierName.toLowerCase()} · {save.rivalWorlds ?? 0}
+                  {(save.rivals ?? 1) > 1
+                    ? `${countWord(save.rivals ?? 1)} rivals · leader`
+                    : save.rival
+                      ? `${RIVAL_COPY[save.rival].name.toLowerCase()} rival ·`
+                      : "rival"}{" "}
+                  {save.rivalTierName.toLowerCase()} · {save.rivalWorlds ?? 0}
                 </span>
               ) : null}
             </span>
@@ -204,49 +237,102 @@ const MODE_COPY: Record<MatchMode, { name: string; line: string }> = {
   full: { name: "Full match", line: "The whole climb: agents, research, and the ascension." },
 };
 
+/** The skirmish's line at a table: the race and the last one standing. */
+function tableLine(rivals: number): string {
+  const n = countWord(rivals);
+  return `${n.charAt(0).toUpperCase()}${n.slice(1)} rivals. First to Strategic, or the last one standing.`;
+}
+
 /** The rival's personalities, one honest line each: what it will do. */
-const RIVAL_COPY: Record<Personality, { name: string; line: string }> = {
+export const RIVAL_COPY: Record<Personality, { name: string; line: string }> = {
   easy: { name: "Easy", line: "Raids and builds a lattice. Never invades." },
   standard: { name: "Standard", line: "Defends, relieves its sieges, takes weak colonies." },
-  aggressor: { name: "Aggressor", line: "Builds for war and comes for your capital." },
+  aggressor: { name: "Aggressor", line: "Builds for war and comes for capitals." },
 };
 const PERSONALITIES: readonly Personality[] = ["easy", "standard", "aggressor"];
 
-/** The rival for this mode: a radio group like the modes, remembered per mode. */
+/**
+ * The opponents for this mode, remembered per mode. One rival is what it
+ * always was: three personality cards, plus a quiet way to add another. With
+ * more, a row of seats appears above the cards (each in its own colour and
+ * mark, named as the match will name it), and the cards set the chosen seat.
+ */
 function RivalPicker({ game, mode }: { game: Game; mode: MatchMode }) {
-  const on: Personality = mode === "opening" ? "easy" : game.rivals.value[mode];
+  const list: readonly Personality[] = mode === "opening" ? ["easy"] : game.rivals.value[mode];
+  const [seat, setSeat] = useState(0);
+  const at = Math.min(seat, list.length - 1);
+  const on = list[at] ?? "easy";
+  const table = list.length > 1;
+  const choose = (p: Personality) => game.chooseRival(p, mode, at);
+  const add = () => {
+    if (list.length >= MAX_RIVALS) return;
+    game.setRivals([...list, list[list.length - 1] ?? "easy"], mode);
+    setSeat(list.length);
+  };
+  const remove = (i: number) => {
+    if (list.length <= 1) return;
+    game.setRivals(list.filter((_, j) => j !== i), mode);
+    setSeat((s) => Math.max(0, s >= i ? s - 1 : s));
+  };
   const onKey = (e: KeyboardEvent) => {
     const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : 0;
     if (!step) return;
     e.preventDefault();
-    const at = PERSONALITIES.indexOf(on);
-    const next = PERSONALITIES[(at + step + PERSONALITIES.length) % PERSONALITIES.length]!;
-    game.chooseRival(next, mode);
+    const i = PERSONALITIES.indexOf(on);
+    const next = PERSONALITIES[(i + step + PERSONALITIES.length) % PERSONALITIES.length]!;
+    choose(next);
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-rival="${next}"]`)?.focus();
   };
+  // seats are named as the match names them: you are Sovereign 1, the opponents 2 to 4 in seat order
+  const slot = (i: number) => (Math.min(3, i + 1) as 1 | 2 | 3);
   return (
-    <div class="rivals" role="radiogroup" aria-label="Rival" onKeyDown={onKey}>
-      <span class="rivals__label label">Rival</span>
-      {PERSONALITIES.map((p) => (
-        <button
-          key={p}
-          data-rival={p}
-          role="radio"
-          aria-checked={p === on}
-          tabIndex={p === on ? 0 : -1}
-          class={`rival-pick${p === on ? " is-on" : ""}`}
-          onClick={() => game.chooseRival(p, mode)}
-        >
-          <span class="rival-pick__name">{RIVAL_COPY[p].name}</span>
-          <span class="rival-pick__line">{RIVAL_COPY[p].line}</span>
-        </button>
-      ))}
+    <div class={`rivals pl-${slot(at)}${table ? " rivals--table" : ""}`}>
+      <div class="rivals__head">
+        <span class="rivals__label label">{table ? `${countWord(list.length)} rivals` : "Rival"}</span>
+        {table ? (
+          <div class="seats" role="tablist" aria-label="Rivals">
+            {list.map((p, i) => (
+              <span key={i} class={`seat pl-${slot(i)}${i === at ? " is-on" : ""}`}>
+                <button role="tab" aria-selected={i === at} class="seat__pick" onClick={() => setSeat(i)}>
+                  <Mark slot={slot(i)} />
+                  <span class="seat__name">Sovereign {i + 2}</span>
+                  <span class="seat__who">{RIVAL_COPY[p].name}</span>
+                </button>
+                <button class="seat__drop" onClick={() => remove(i)} aria-label={`Remove Sovereign ${i + 2}`} data-tip="Remove">
+                  <Glyph name="close" size={10} />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {list.length < MAX_RIVALS ? (
+          <button class="rivals__add" onClick={add} data-tip={`Play against ${countWord(list.length + 1)} rivals, every one for itself`}>
+            + {table ? "Rival" : "Add a rival"}
+          </button>
+        ) : null}
+      </div>
+      <div class="rivals__cards" role="radiogroup" aria-label={table ? `Sovereign ${at + 2}` : "Rival"} onKeyDown={onKey}>
+        {PERSONALITIES.map((p) => (
+          <button
+            key={p}
+            data-rival={p}
+            role="radio"
+            aria-checked={p === on}
+            tabIndex={p === on ? 0 : -1}
+            class={`rival-pick${p === on ? " is-on" : ""}`}
+            onClick={() => choose(p)}
+          >
+            <span class="rival-pick__name">{RIVAL_COPY[p].name}</span>
+            <span class="rival-pick__line">{RIVAL_COPY[p].line}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
 
 /** A radio group: arrows move between the modes this build can play; the choice previews at once. */
-function ModePicker({ game, mode, ready }: { game: Game; mode: MatchMode; ready: readonly MatchMode[] }) {
+function ModePicker({ game, mode, ready, rivals }: { game: Game; mode: MatchMode; ready: readonly MatchMode[]; rivals: number }) {
   const onKey = (e: KeyboardEvent) => {
     const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : 0;
     if (!step) return;
@@ -277,7 +363,7 @@ function ModePicker({ game, mode, ready }: { game: Game; mode: MatchMode; ready:
             data-tip={off ? `This simulation build cannot play ${m === "full" ? "a full match" : "a skirmish"} yet.` : undefined}
           >
             <span class="mode__name label">{MODE_COPY[m].name}</span>
-            <span class="mode__line">{off ? "Not in this build yet." : MODE_COPY[m].line}</span>
+            <span class="mode__line">{off ? "Not in this build yet." : m === "skirmish" && rivals > 1 ? tableLine(rivals) : MODE_COPY[m].line}</span>
           </button>
         );
       })}

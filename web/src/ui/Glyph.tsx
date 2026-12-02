@@ -61,7 +61,10 @@ export type GlyphName =
   | "dead"
   | "overdrive"
   | "incident"
-  | "isolated";
+  | "isolated"
+  | "exchange"
+  | "table"
+  | "defeated";
 
 const P: Record<GlyphName, JSX.Element> = {
   // compute
@@ -241,6 +244,23 @@ const P: Record<GlyphName, JSX.Element> = {
       <circle cx="6" cy="8" r="3.6" />
       <path d="M10.6 5.4l1.2-1.2M12.6 3.4l1-1" />
       <rect x="10.6" y="9.6" width="3.4" height="3.4" rx="0.5" />
+    </g>
+  ),
+  // the table
+  /** Two counter-arrows: material for material at the capital. */
+  exchange: <path d="M2.5 5.5h10l-2.6-2.6M13.5 10.5h-10l2.6 2.6" />,
+  /** Four seats round a ring: everyone in the match. */
+  table: (
+    <g>
+      <circle cx="8" cy="8" r="3.4" />
+      <path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6" />
+    </g>
+  ),
+  /** A struck ring: a player out of the match. */
+  defeated: (
+    <g>
+      <circle cx="8" cy="8" r="5.2" />
+      <path d="M3.6 12.4 12.4 3.6" />
     </g>
   ),
   // bodies

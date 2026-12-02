@@ -25,6 +25,8 @@ import {
   type SalvoAnswer,
 } from "../lib/strike";
 import { isStrikeForecast, isCapital, known } from "../lib/war";
+import { actorOf, asSlot, isTable, ownerName, playerOf } from "../lib/players";
+import { Mark } from "./Mark";
 import { purseFor } from "../lib/friction";
 import { HoldConfirm } from "./PreviewButton";
 import { Glyph } from "./Glyph";
@@ -278,7 +280,17 @@ function StrikeRoute({ game, frame, c, origin, target }: { game: Game; frame: Fr
         {target ? (
           <button class="route__world" onClick={() => game.setComposer({ picking: c.picking === "target" ? null : "target" })}>
             <span class="route__name">{target.name}</span>
-            <span class="route__note">{isCapital(frame, target) ? "their capital" : target.owner === "rival" ? frame.rival?.name ?? "rival" : target.owner === "you" ? "yours" : "unheld"}</span>
+            <span class="route__note">
+              {target.owner === "rival" && isTable(frame)
+                ? `${ownerName(frame, target.owner, target.owner_id)}${isCapital(frame, target) ? "'s capital" : ""}`
+                : isCapital(frame, target)
+                  ? "their capital"
+                  : target.owner === "rival"
+                    ? ownerName(frame, target.owner, target.owner_id, "rival")
+                    : target.owner === "you"
+                      ? "yours"
+                      : "unheld"}
+            </span>
           </button>
         ) : (
           <button class="route__pick-btn" onClick={() => game.setComposer({ picking: "target" })}>
@@ -468,13 +480,16 @@ export function SalvoPlate({ game, f, transit, onDismiss }: { game: Game; f: Fra
   const answers = salvoAnswers(f, body);
   const over = !!f.match.outcome;
   const any = answers.some((a) => answerInTime(game, a, body, left) === true && a.enabled);
+  const them = playerOf(f, s.transit.owner_id) ?? playerOf(f, f.rival?.id);
   return (
-    <div class="announce announce--salvo" role="alert">
+    <div class={`announce announce--salvo${them && !them.you ? ` pl-${asSlot(them.colour)}` : ""}`} role="alert">
       <span class="announce__mark" aria-hidden="true">
         <Glyph name="salvo" size={26} />
       </span>
       <div class="announce__body">
-        <div class="announce__kicker label">{f.rival?.name ?? "The rival"} launched a strategic strike</div>
+        <div class="announce__kicker label">
+          {them && isTable(f) ? <Mark slot={asSlot(them.colour)} size={9} /> : null} {them?.name ?? "The rival"} launched a strategic strike
+        </div>
         <div class="announce__title">
           {body.name}
           {cap ? <span class="announce__sub">, your capital</span> : null}
@@ -615,24 +630,26 @@ export function SalvoTrack({ game, f, except }: { game: Game; f: Frame; except: 
   return (
     <div class="salvo-track" role="status" aria-live="polite">
       {rows.map((s) => (
-        <SalvoRow key={s.transit.id} game={game} s={s} />
+        <SalvoRow key={s.transit.id} game={game} f={f} s={s} />
       ))}
     </div>
   );
 }
 
-function SalvoRow({ game, s }: { game: Game; s: Salvo }) {
+function SalvoRow({ game, f, s }: { game: Game; f: Frame; s: Salvo }) {
   const left = Math.max(0, s.transit.arrive_tick - game.clock.value);
   const span = Math.max(1, s.transit.arrive_tick - s.transit.depart_tick);
   const p = Math.max(0, Math.min(1, (game.clock.value - s.transit.depart_tick) / span));
   const incoming = s.side === "incoming";
   const name = s.target?.name ?? "a world";
   const odds = incoming ? oddsAt(s.target, s.warheads) : null;
+  const them = incoming ? playerOf(f, s.transit.owner_id) : null;
+  const whose = them && isTable(f) ? `${them.name}'s salvo` : "Rival salvo";
   const tip = incoming
-    ? `Rival salvo at ${name}: ${s.warheads ?? "?"} warheads${odds?.landing !== null && odds ? `, ${odds.landing} would land on its defences as they stand` : ""}. Lands in ${fmtEta(left)}.`
+    ? `${whose} at ${name}: ${s.warheads ?? "?"} warheads${odds?.landing !== null && odds ? `, ${odds.landing} would land on its defences as they stand` : ""}. Lands in ${fmtEta(left)}.`
     : `Your salvo at ${name}: ${s.warheads ?? "?"} warheads, ${s.yield ?? ""} yield. Lands in ${fmtEta(left)}.`;
   return (
-    <div class={`salvo-row salvo-row--${s.side}`} data-tip={tip}>
+    <div class={`salvo-row salvo-row--${s.side}${them ? ` pl-${asSlot(them.colour)}` : ""}`} data-tip={tip}>
       <Glyph name="salvo" size={14} class="salvo-row__mark" />
       <span class="salvo-row__who">
         <span class="salvo-row__name">{incoming ? `Salvo at ${name}` : `Your salvo · ${name}`}</span>
@@ -668,7 +685,8 @@ function SalvoRow({ game, s }: { game: Game; s: Salvo }) {
 export function DeadView({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const ev = [...game.log.value].reverse().find((e) => e.kind === "world_destroyed" && e.body === body.id) ?? null;
   const ago = ev ? Math.max(0, frame.tick - ev.tick) : null;
-  const by = ev?.actor === "you" ? "your strike" : ev?.actor === "rival" ? `${frame.rival?.name ?? "the rival"}'s strike` : "a strategic strike";
+  const who = ev && ev.actor === "rival" ? actorOf(frame, ev) : null;
+  const by = ev?.actor === "you" ? "your strike" : ev?.actor === "rival" ? `${who?.name ?? frame.rival?.name ?? "the rival"}'s strike` : "a strategic strike";
   const t = body.traits;
   return (
     <div class="dead">

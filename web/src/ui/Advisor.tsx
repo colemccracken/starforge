@@ -8,7 +8,9 @@
 import type { ComponentChildren } from "preact";
 import type { Game } from "../game/game";
 import type { Body, Frame, InfraKind } from "../sim/contract";
-import { fallenCapital, hasForces, manifest, origins, relocations } from "../lib/war";
+import { fallenCapital, fallenCapitalOf, hasForces, manifest, origins, relocations } from "../lib/war";
+import { asSlot, isTable, playerOf, standing } from "../lib/players";
+import { Mark } from "./Mark";
 import { Advisor as Picker, type Observation } from "../lib/advisor";
 import { INFRA_NAME, KIND_NAME, MATERIAL_LONG, fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { tierName } from "../lib/text";
@@ -47,6 +49,8 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
     run: () => game.focus(id, infra === undefined ? {} : { infra }),
   });
   const rival = f.rival?.name ?? "The rival";
+  // the opponent an observation is about, by id: at a table always named
+  const nameOf = (id: number | null | undefined) => playerOf(f, id)?.name ?? rival;
   switch (o.kind) {
     case "salvo": {
       const eta = fmtEta(Math.max(0, o.transit.arrive_tick - t));
@@ -55,7 +59,7 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         tone: "alert",
         text: (
           <>
-            {rival}&rsquo;s salvo reaches <strong>{o.target.name}</strong> in <span class="num">{eta}</span>.{" "}
+            {nameOf(o.transit.owner_id)}&rsquo;s salvo reaches <strong>{o.target.name}</strong> in <span class="num">{eta}</span>.{" "}
             {landing === 0 ? (
               <>Its defences stop all of it as they stand.</>
             ) : landing !== null && coming !== null && stops !== null ? (
@@ -79,13 +83,23 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
       // a seat that cannot be taken yet: its panel says why
       const blocked = seat ? null : relocations(f)[0] ?? null;
       const strike = !!fallen && origins(f).some((x) => !x.besieging && x.forces.ships > 0);
+      // what is left of the move, and of the countdown once it lands
+      const lands = rel ? Math.max(0, rel.ticks - (game.clock.value - rel.from)) : 0;
+      const spare = o.remaining - (game.clock.value - f.tick) - lands;
       return {
         tone: "alert",
         text: moving && rel ? (
           <>
-            Capital fallen. It moves to <strong>{moving.name}</strong> in{" "}
-            <span class="num">{fmtEta(Math.max(0, rel.ticks - (game.clock.value - rel.from)))}</span>, with{" "}
-            <span class="num">{fmtEta(o.remaining)}</span> to spare on the countdown.
+            Capital fallen. It moves to <strong>{moving.name}</strong> in <span class="num">{fmtEta(lands)}</span>
+            {spare >= 0 ? (
+              <>
+                , with <span class="num">{fmtEta(spare)}</span> to spare on the countdown.
+              </>
+            ) : (
+              <>
+                , but the countdown ends <span class="num">{fmtEta(-spare)}</span> sooner: retake {fallen ? <strong>{fallen.name}</strong> : "the capital"} as well.
+              </>
+            )}
           </>
         ) : (
           <>
@@ -105,16 +119,23 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
       };
     }
     case "rival_collapse": {
-      const fallen = fallenCapital(f, game.log.value, "rival");
+      const table = isTable(f) && o.player !== undefined;
+      const fallen = table ? fallenCapitalOf(f, game.log.value, o.player!)?.body ?? null : fallenCapital(f, game.log.value, "rival");
+      const holder = fallen && fallen.owner === "rival" ? playerOf(f, fallen.owner_id) : null;
       return {
         tone: "rival",
         text: (
           <>
-            {rival}&rsquo;s capital has fallen: <span class="num">{fmtEta(o.remaining)}</span> for it to recover.
-            {fallen ? (
+            {nameOf(o.player)}&rsquo;s capital has fallen: <span class="num">{fmtEta(o.remaining)}</span> for it to recover.
+            {fallen && fallen.owner === "you" ? (
               <>
                 {" "}
                 Hold <strong>{fallen.name}</strong> until then and it is defeated.
+              </>
+            ) : fallen && holder ? (
+              <>
+                {" "}
+                {holder.name} holds <strong>{fallen.name}</strong>: if it keeps it, {nameOf(o.player)} is out.
               </>
             ) : null}
           </>
@@ -146,7 +167,7 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         text:
           o.stage === "hold" ? (
             <>
-              <strong>{o.body.name}</strong> is occupied: it changes hands
+              <strong>{o.body.name}</strong> is occupied{isTable(f) && o.body.contest ? <> by {nameOf(o.body.contest.attacker_id)}</> : null}: it changes hands
               {o.remaining !== null ? (
                 <>
                   {" "}
@@ -157,7 +178,8 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
             </>
           ) : (
             <>
-              <strong>{o.body.name}</strong> is blockaded: its <Term k="relay">relay</Term> is cut while they hold orbit.
+              <strong>{o.body.name}</strong> is blockaded{isTable(f) && o.body.contest ? <> by {nameOf(o.body.contest.attacker_id)}</> : null}: its{" "}
+              <Term k="relay">relay</Term> is cut while they hold orbit.
               {o.body.local_stock ? <> It runs on its own stock.</> : null}
             </>
           ),
@@ -193,7 +215,7 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         tone: "alert",
         text: (
           <>
-            {rival}&rsquo;s {what} reaches <strong>{o.target.name}</strong> in <span class="num">{eta}</span>.
+            {nameOf(o.transit.owner_id)}&rsquo;s {what} reaches <strong>{o.target.name}</strong> in <span class="num">{eta}</span>.
             {/* the frame does not carry the raid's strength: certain only against an empty garrison */}
             {o.transit.kind === "raid" ? (defence ? " If it gets past the garrison, the relay is cut." : " Its relay will be cut.") : null}
             {o.transit.kind === "assault" && defence !== null ? (
@@ -214,6 +236,7 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         tone: "alert",
         text: (
           <>
+            {isTable(f) ? <>{nameOf(o.player)} is ascending. </> : null}
             {site && site.relay?.status === "cut" ? (
               <>
                 <strong>{site.name}</strong>&rsquo;s <Term k="relay">relay</Term> is cut: the ascension is frozen
@@ -264,7 +287,7 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         tone: o.wins ? "alert" : "rival",
         text: (
           <>
-            {rival} is training for <strong>{o.targetName}</strong>
+            {nameOf(o.player)} is training for <strong>{o.targetName}</strong>
             {o.wins ? ", which wins the match" : null}
             {o.stalled ? (
               <>: stalled.</>
@@ -311,6 +334,20 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
           </>
         ),
         action: show(o.body.id, `Show ${o.body.name}`),
+      };
+    }
+    case "exchange": {
+      const st = o.stuck;
+      const rate = st.offer.rate;
+      return {
+        text: (
+          <>
+            {cap(st.what)} needs <span class="num">{fmtInt(st.short)}</span> more {MATERIAL_LONG[st.material].toLowerCase()}, and none is coming
+            in. The <Term k="exchange">exchange</Term> sells it at <span class="num">{rate}</span> {st.offer.give} for{" "}
+            <span class="num">1</span>.
+          </>
+        ),
+        action: { label: "Exchange…", run: () => game.openExchange({ give: st.offer.give, get: st.material }) },
       };
     }
     case "scarce": {
@@ -365,7 +402,7 @@ function fleetLine(game: Game, f: Frame, t: Frame["transits"][number], target: B
   const show = (id: number, label: string, infra?: InfraKind) => ({ label, run: () => game.focus(id, infra === undefined ? {} : { infra }) });
   const lead = (
     <>
-      {f.rival?.name ?? "The rival"}&rsquo;s fleet reaches <strong>{target.name}</strong> in <span class="num">{fmtEta(eta)}</span>
+      {playerOf(f, t.owner_id)?.name ?? f.rival?.name ?? "The rival"}&rsquo;s fleet reaches <strong>{target.name}</strong> in <span class="num">{fmtEta(eta)}</span>
       {t.forces && hasForces(t.forces) ? <> with {manifest(t.forces)}</> : null}.
     </>
   );
@@ -480,6 +517,24 @@ function cap(s: string): string {
 /** What wins, when there is nothing more pressing to say. */
 function objective(f: Frame): ComponentChildren {
   const goal = tierName(f.match.winning_tier);
+  if (isTable(f)) {
+    // at a table there is no one homeworld to take: conquest is being the last sovereign standing
+    const left = standing(f).length;
+    return (
+      <>
+        {f.match.mode === "full" ? (
+          <>
+            First to complete the <Term k="ascension">ascension</Term> wins
+          </>
+        ) : (
+          <>
+            First to <strong>{goal}</strong> wins
+          </>
+        )}
+        , or be the last sovereign standing{left > 0 ? <> ({left === 1 ? "one rival" : `${left} rivals`} left)</> : null}.
+      </>
+    );
+  }
   const home = f.rival?.home != null ? f.bodies.find((b) => b.id === f.rival!.home) ?? null : null;
   const take = home ? <strong>{home.name}</strong> : "the rival's homeworld";
   if (f.match.mode === "full") {
@@ -527,7 +582,11 @@ export function Advisor({ game }: { game: Game }) {
   );
 }
 
-/** Both sides' tier sigils, side by side; a run's strokes fill as it progresses. */
+/**
+ * Both sides' tier sigils, side by side; a run's strokes fill as it
+ * progresses. At a table the second sigil is the opponent closest to winning
+ * (`frame.rival`), in its colour and with its mark; the rest are on the table.
+ */
 function Race({ f }: { f: Frame }) {
   const goal = f.match.winning_tier;
   const you = f.model.tier;
@@ -535,9 +594,15 @@ function Race({ f }: { f: Frame }) {
   const mine = f.training;
   const theirs = f.rival?.training ?? null;
   const theirKnown = !!theirs && theirs.progress_ticks !== null && theirs.required_ticks !== null;
-  const tip = `You: ${tierName(you)}. ${f.rival?.name ?? "Rival"}: ${tierName(them)}. ${tierName(goal)} wins.`;
+  const table = isTable(f);
+  const lead = table ? playerOf(f, f.rival?.id) : null;
+  const more = table ? Math.max(0, standing(f).length - (lead ? 1 : 0)) : 0;
+  const tip = `You: ${tierName(you)}. ${f.rival?.name ?? "Rival"}: ${tierName(them)}${table ? ", the closest to winning" : ""}. ${tierName(goal)} wins.${
+    more ? ` ${more} more on the table.` : ""
+  }`;
   return (
-    <span class="race" data-tip={tip} aria-label={tip} role="img">
+    <span class={`race${lead ? ` pl-${asSlot(lead.colour)}` : ""}`} data-tip={tip} aria-label={tip} role="img">
+      {lead ? <Mark slot={asSlot(lead.colour)} size={8} /> : null}
       <Sigil tier={you} size={18} next={mine ? { tier: mine.target_tier, progress: mine.progress_ticks / Math.max(1, mine.required_ticks) } : null} />
       <Sigil
         tier={them}

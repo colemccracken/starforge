@@ -86,6 +86,35 @@
   --rival-line: rgba(24, 160, 184, 0.5);
   --rival-strong: rgba(24, 160, 184, 0.26);
 
+  /* ---- The table: three and four players ---------------------------------- */
+  /* Each player has a colour slot (frame.players[].colour): 0 is you (brass),
+     1 the first opponent (the rival teal, so a duel looks as it always did),
+     2 orchid and 3 citron. Orchid is redder and far more saturated than the
+     iris of throughput; citron sits in the one free part of the wheel, the
+     yellow-greens between amber and verdigris. Checked against brass, teal,
+     each other and alert, iris, amber and lapis in normal vision and with
+     protanopia, deuteranopia and tritanopia simulated. Colour never carries a
+     player alone: each also has a mark (star, diamond, triangle, square) and
+     a name. Components take a player's colour from a .pl-N class (table.css),
+     which sets --pc and rebinds the --rival tokens, so anything drawn "in the
+     rival's colour" wears the right player's colour inside it. */
+  --player-0: var(--empire);
+  --player-1: var(--rival);
+  --orchid: #a866e8;
+  --orchid-hi: #c69af2;
+  --orchid-soft: rgba(168, 102, 232, 0.14);
+  --orchid-line: rgba(168, 102, 232, 0.5);
+  --orchid-strong: rgba(168, 102, 232, 0.26);
+  --player-2: var(--orchid);
+  --citron: #a5cf45;
+  --citron-hi: #c2e173;
+  --citron-soft: rgba(165, 207, 69, 0.12);
+  --citron-line: rgba(165, 207, 69, 0.48);
+  --citron-strong: rgba(165, 207, 69, 0.24);
+  --player-3: var(--citron);
+  /* A defeated player's worlds: remnants again, in ivory; their name is struck. */
+  --defeated: var(--ivory-4);
+
   /* ---- Hostile: your raids and assaults --------------------------------- */
   /* The alert red, used as an instrument for acts that harm the other side.
      Always with the hatched edge and the hold-to-confirm ring, never alone. */

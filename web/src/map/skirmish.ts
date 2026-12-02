@@ -9,7 +9,8 @@ import { absolutePosition, clamp, easeOutCubic, indexBodies, projectRadial, type
 import { fmtEta } from "../lib/format";
 import { RADIAL_K } from "./layout";
 import { rgba, type Palette } from "./palette";
-import type { OwnerColours } from "../world/palette";
+import { ownerColour, type OwnerColours } from "../world/palette";
+import { isTable, transitSlot, type Slot } from "../lib/players";
 
 type Ctx = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
@@ -107,6 +108,8 @@ export interface TransitLook {
   /** The rival is coming for one of your worlds. */
   threat: boolean;
   theirs: boolean;
+  /** At a table: the owner's colour slot, so the tag leads with their mark instead of the word RIVAL. */
+  mark: Slot | null;
 }
 
 const WORD: Record<Transit["kind"], string> = {
@@ -128,22 +131,27 @@ export function forcesTag(f: Forces | null): string {
 export function transitLook(tr: Transit, frame: Frame, pal: Palette, owners: OwnerColours, t: number): TransitLook {
   const theirs = tr.owner === "rival";
   const dest = frame.bodies.find((b) => b.id === tr.destination);
+  const table = theirs && isTable(frame);
+  const slot = theirs ? transitSlot(frame, tr) : 0;
+  const mark = table ? slot : null;
+  const theirCol = ownerColour(owners, "rival", slot) ?? owners.rival;
+  const who = theirs && !table ? "RIVAL " : "";
   if (tr.kind === "strike") {
     // a salvo: its route in its owner's colour (yours hostile red), its head and its tag white-hot; at you, the tag is alert
     const threat = theirs && dest?.owner === "you";
-    const col = theirs ? owners.rival : pal.alert;
+    const col = theirs ? theirCol : pal.alert;
     const eta = fmtEta(Math.max(0, tr.arrive_tick - t));
     const n = tr.strike ? ` ${tr.strike.warheads}` : "";
-    return { col, tag: threat ? pal.alert : pal.strike, label: `${theirs ? "RIVAL " : ""}SALVO${n}  ${eta}`, threat, theirs };
+    return { col, tag: threat ? pal.alert : pal.strike, label: `${who}SALVO${n}  ${eta}`, threat, theirs, mark };
   }
   const fleetAttack = tr.kind === "fleet" && !!dest?.owner && dest.owner !== tr.owner;
   const hostile = tr.kind === "raid" || tr.kind === "assault" || fleetAttack;
   // a rival probe surveying your world is watched, not feared: only raids, assaults and attacking fleets threaten
   const threat = theirs && hostile && (dest?.owner === "you" || (!dest?.owner && dest?.intel === "owned"));
-  const col = theirs ? owners.rival : hostile ? pal.alert : tr.kind === "claim" || tr.kind === "fleet" ? owners.you : pal.ivory1;
+  const col = theirs ? theirCol : hostile ? pal.alert : tr.kind === "claim" || tr.kind === "fleet" ? owners.you : pal.ivory1;
   const eta = fmtEta(Math.max(0, tr.arrive_tick - t));
-  const label = `${theirs ? "RIVAL " : ""}${WORD[tr.kind]}${tr.kind === "fleet" ? forcesTag(tr.forces) : ""}  ${eta}`;
-  return { col, tag: threat ? pal.alert : col, label, threat, theirs };
+  const label = `${who}${WORD[tr.kind]}${tr.kind === "fleet" ? forcesTag(tr.forces) : ""}  ${eta}`;
+  return { col, tag: threat ? pal.alert : col, label, threat, theirs, mark };
 }
 
 /** The craft, drawn at the origin pointing along +x. Each kind has its own silhouette. */

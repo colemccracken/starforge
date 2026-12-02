@@ -2,12 +2,14 @@ import { useState } from "preact/hooks";
 import type { AssaultOption, Body, Frame, Infra, RaidOption, UnitOption } from "../sim/contract";
 import type { Game } from "../game/game";
 import { INFRA_NAME, fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
-import { forecastOf, hasForces, holdProgress, isCapital, known, origins, supportRoom } from "../lib/war";
+import { forecastOf, forecastSides, hasForces, holdProgress, isCapital, known, origins, supportRoom } from "../lib/war";
 import { ForcesInline, ForecastView } from "./Forecast";
 import { Glyph } from "./Glyph";
 import { HoldConfirm } from "./PreviewButton";
 import { purseFor } from "../lib/friction";
 import { Bar, Cost, Label, Ring } from "./bits";
+import { asSlot, isTable, playerOf } from "../lib/players";
+import { Mark } from "./Mark";
 
 /** Ticks still to run on a countdown the frame gave at `frame.tick`, at the interpolated clock. */
 function left(game: Game, frame: Frame, ticks: number): number {
@@ -20,10 +22,17 @@ function left(game: Game, frame: Frame, ticks: number): number {
 export function WarChips({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const cap = isCapital(frame, body) && (body.owner === "you" || body.owner === "rival" || body.intel === "owned");
   const c = body.contest;
+  const holder = body.owner === "rival" ? playerOf(frame, body.owner_id) : null;
+  // a siege between two others is not an attack on you: the besieger's colour, not the alert
+  const others = !!c && c.attacker !== "you" && body.owner !== "you";
+  const att = others ? playerOf(frame, c!.attacker_id) : null;
   return (
     <>
       {cap ? (
-        <span class={`chip chip--capital${body.owner === "rival" ? " chip--capital-rival" : ""}`} data-tip="Seat of the sovereign nexus. Losing it starts a collapse.">
+        <span
+          class={`chip chip--capital${body.owner === "rival" ? " chip--capital-rival" : ""}${holder ? ` pl-${asSlot(holder.colour)}` : ""}`}
+          data-tip="Seat of the sovereign nexus. Losing it starts a collapse."
+        >
           <Glyph name="capital" size={12} />
           Capital
         </span>
@@ -35,8 +44,12 @@ export function WarChips({ game, frame, body }: { game: Game; frame: Frame; body
         </span>
       ) : null}
       {c ? (
-        <span class={`chip chip--siege chip--siege-${c.attacker === "you" ? "yours" : "theirs"}`}>
+        <span
+          class={`chip chip--siege chip--siege-${c.attacker === "you" ? "yours" : others ? "others" : "theirs"}${att ? ` pl-${asSlot(att.colour)}` : ""}`}
+          data-tip={others && att ? `${att.name} ${c.stage === "hold" ? "occupies" : "blockades"} this world` : undefined}
+        >
           <Glyph name={c.stage === "hold" ? "hold" : "blockade"} size={12} />
+          {others && att && isTable(frame) ? <Mark slot={asSlot(att.colour)} size={8} /> : null}
           {c.attacker === "you" ? (c.stage === "hold" ? "Your hold" : "Your blockade") : c.stage === "hold" ? "Occupied" : "Blockaded"}
         </span>
       ) : null}
@@ -47,20 +60,32 @@ export function WarChips({ game, frame, body }: { game: Game; frame: Frame; body
 // ------------------------------------------------------------------ contest
 
 /**
- * A siege at one world, from either side: the stage it is at as a short
+ * A siege at one world, from any side: the stage it is at as a short
  * timeline (orbit, surface, capture), who holds what with what, the time
  * left on a hold, and what the player can do about it.
+ *
+ * Three parties at a table: the besieger (in orbit, `attacker_id`), the
+ * world's holder (on the surface, `owner_id`, or no one on a remnant), and
+ * you, watching or about to arrive. The sim's rule for a newcomer: it fights
+ * whoever holds orbit first, then the holder's garrison and defences.
  */
 export function ContestBlock({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const c = body.contest;
   if (!c) return null;
   const yours = c.attacker === "you";
+  const underYou = !yours && body.owner === "you";
+  // a siege between two others (or on a remnant): you are the third party
+  const others = !yours && !underYou;
   const hold = c.stage === "hold";
   const remaining = hold && c.remaining_ticks !== null ? left(game, frame, c.remaining_ticks) : null;
-  const length = game.holds.value.get(body.id) ?? null;
+  const length = c.hold_ticks ?? game.holds.value.get(body.id) ?? null;
   const share = holdProgress({ ...c, remaining_ticks: remaining }, length);
-  const theirs = frame.rival?.name ?? "The rival";
-  // the world's own forces are the defender's: yours when they besiege you, theirs (as seen) when you besiege them
+  const table = isTable(frame);
+  const att = yours ? null : playerOf(frame, c.attacker_id) ?? playerOf(frame, frame.rival?.id);
+  const holder = body.owner === "rival" ? playerOf(frame, body.owner_id) ?? playerOf(frame, frame.rival?.id) : null;
+  const attName = yours ? "You" : att?.name ?? "The rival";
+  const holderName = body.owner === "you" ? "You" : body.owner === "rival" ? holder?.name ?? "The rival" : null;
+  // the world's own forces are the holder's: yours when they besiege you, theirs (as seen) when you or a third party besiege them
   const defender = body.forces;
   const canAct = !frame.match.outcome;
   const reliefFrom = origins(frame).filter((o) => !o.besieging && o.body.id !== body.id && o.forces.ships > 0);
@@ -73,11 +98,13 @@ export function ContestBlock({ game, frame, body }: { game: Game; frame: Frame; 
         <span class="siege__name">{name}</span>
         <span class="siege__who">
           {key === "orbit"
-            ? `${yours ? "You hold" : `${theirs} holds`} it`
+            ? `${attName} ${yours ? "hold" : "holds"} it`
             : key === "surface"
               ? hold
-                ? `${yours ? "Your troops are" : "Their troops are"} down`
-                : `${yours ? `${theirs} holds` : "You hold"} it`
+                ? `${yours ? "Your" : others && table ? `${attName}'s` : "Their"} troops are down`
+                : holderName
+                  ? `${holderName} ${holderName === "You" ? "hold" : "holds"} it`
+                  : "No one holds it"
               : hold && remaining !== null
                 ? `in ${fmtEta(remaining)}`
                 : "after a hold"}
@@ -85,15 +112,42 @@ export function ContestBlock({ game, frame, body }: { game: Game; frame: Frame; 
       </li>
     );
   };
+  const title = yours ? (hold ? "Your hold" : "Your blockade") : others ? (hold ? `Occupied by ${attName}` : `Blockaded by ${attName}`) : hold ? "Occupied" : "Blockaded";
+  const side = (who: "attacker" | "holder") => {
+    const p = who === "attacker" ? att : holder;
+    const mine = who === "attacker" ? yours : underYou;
+    const forces = who === "attacker" ? c.forces : defender;
+    const seen = who === "attacker" ? !!forces && hasForces(forces) : !!forces && known(forces.ships);
+    const label = mine ? "Yours" : who === "attacker" ? attName : holderName ?? "Remnant";
+    return (
+      <span class={`siege__side${!mine && p ? ` pl-${asSlot(p.colour)}` : ""}`}>
+        <span class="label">
+          {table && !mine && p ? <Mark slot={asSlot(p.colour)} size={8} /> : null} {label}
+          <span class="siege__where"> · {who === "attacker" ? "orbit" : "surface"}</span>
+        </span>
+        {seen && forces ? (
+          <ForcesInline forces={forces} class={mine ? "forces--you" : "forces--rival"} />
+        ) : who === "holder" && !holderName ? (
+          <span class="muted small">no garrison</span>
+        ) : (
+          <span class="muted small">unseen</span>
+        )}
+      </span>
+    );
+  };
   return (
-    <div class={`siege siege--${yours ? "yours" : "theirs"} siege--${c.stage}`} role="group" aria-label={yours ? "Your siege" : "Under siege"}>
+    <div
+      class={`siege siege--${yours ? "yours" : others ? "others" : "theirs"} siege--${c.stage}${others && att ? ` pl-${asSlot(att.colour)}` : ""}`}
+      role="group"
+      aria-label={yours ? "Your siege" : others ? `${title} siege` : "Under siege"}
+    >
       <div class="siege__head">
         <Label class="section-label">
-          <Glyph name={hold ? "hold" : "blockade"} size={12} class="siege__mark" />
-          {yours ? (hold ? "Your hold" : "Your blockade") : hold ? "Occupied" : "Blockaded"}
+          {others && table && att ? <Mark slot={asSlot(att.colour)} size={10} /> : <Glyph name={hold ? "hold" : "blockade"} size={12} class="siege__mark" />}
+          {title}
         </Label>
         {remaining !== null ? (
-          <Ring value={share ?? 0} size={44} stroke={3} tone={yours ? "empire" : "alert"}>
+          <Ring value={share ?? 0} size={44} stroke={3} tone={yours ? "empire" : others ? "player" : "alert"}>
             <span class="num siege__clock">{fmtEta(remaining)}</span>
           </Ring>
         ) : null}
@@ -104,24 +158,29 @@ export function ContestBlock({ game, frame, body }: { game: Game; frame: Frame; 
         {stage("capture", "Capture")}
       </ol>
       <div class="siege__sides">
-        <span class="siege__side">
-          <span class="label">{yours ? "Yours" : theirs}</span>
-          {c.forces && hasForces(c.forces) ? <ForcesInline forces={c.forces} class={yours ? "forces--you" : "forces--rival"} /> : <span class="muted small">unseen</span>}
-        </span>
-        <span class="siege__side">
-          <span class="label">{yours ? theirs : "Yours"}</span>
-          {defender && known(defender.ships) ? <ForcesInline forces={defender} class={yours ? "forces--rival" : "forces--you"} /> : <span class="muted small">unseen</span>}
-        </span>
+        {side("attacker")}
+        {side("holder")}
       </div>
       <p class="siege__line">
         {yours
           ? hold
-            ? `The world is yours when the hold runs out, unless ${theirs} wins back orbit and then the surface.`
+            ? holderName
+              ? `The world is yours when the hold runs out, unless ${holderName} wins back orbit and then the surface.`
+              : "The world is yours when the hold runs out, unless another fleet takes orbit from you."
             : "The relay below is cut while you hold orbit. Land ground forces to begin a hold."
-          : hold
-            ? "Win back orbit, then the surface, before the hold runs out, or the world changes hands."
-            : "The relay is cut while they hold orbit. Win orbit back to lift the blockade."}
+          : underYou
+            ? hold
+              ? "Win back orbit, then the surface, before the hold runs out, or the world changes hands."
+              : "The relay is cut while they hold orbit. Win orbit back to lift the blockade."
+            : hold
+              ? `${attName} takes ${body.name}${holderName ? ` from ${holderName}` : ""} when the hold runs out, unless someone wins orbit back first.`
+              : `${attName} holds orbit${holderName ? `, cutting ${holderName}'s relay here` : ""}.`}
       </p>
+      {others ? (
+        <p class="siege__line siege__line--third">
+          A fleet you send fights {attName} for orbit first, then {holderName ? `${holderName}'s garrison and defences` : "whatever holds the surface"}.
+        </p>
+      ) : null}
       {canAct ? (
         <div class="siege__actions">
           {yours ? (
@@ -137,6 +196,15 @@ export function ContestBlock({ game, frame, body }: { game: Game; frame: Frame; 
                 </button>
               ) : null}
             </>
+          ) : others ? (
+            reliefFrom.length ? (
+              <button class="btn btn--small btn--hostile" onClick={() => game.openComposer({ target: body.id, origin: reliefFrom[0]!.body.id })}>
+                <Glyph name="fleet" size={13} />
+                Attack…
+              </button>
+            ) : (
+              <p class="reason">No world of yours has warships to send.</p>
+            )
           ) : reliefFrom.length ? (
             <button class="btn btn--small btn--empire" onClick={() => game.openComposer({ target: body.id, origin: reliefFrom[0]!.body.id })}>
               <Glyph name="fleet" size={13} />
@@ -422,13 +490,17 @@ export function RaidVersus({ option }: { option: RaidOption }) {
 export function AssaultPlan({ game, body, option }: { game: Game; body: Body; option: AssaultOption }) {
   const forecast = forecastOf(option.forecast);
   const fleet = option.forces;
+  const f = game.frame.value;
   if (!forecast || !known(fleet.ships)) return null;
+  // at a table, whom each stage is against (a three-party siege has two)
+  const ids = f && isTable(f) ? forecastSides(body, "attack") : null;
+  const sides = f && ids ? { orbit: playerOf(f, ids.orbit), surface: playerOf(f, ids.surface) } : null;
   return (
     <div class="assault-plan">
       <p class="assault-plan__fleet small">
         Sends <ForcesInline forces={fleet} class="forces--you" />
       </p>
-      <ForecastView forecast={forecast} purpose="attack" fleet={fleet} compact />
+      <ForecastView forecast={forecast} purpose="attack" fleet={fleet} compact sides={sides} />
       {!game.over ? (
         <button class="btn btn--small btn--quiet assault-plan__adjust" onClick={() => game.openComposer({ target: body.id, origin: option.origin, forces: fleet })}>
           <Glyph name="fleet" size={13} />

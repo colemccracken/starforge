@@ -1,0 +1,366 @@
+/**
+ * The table in the UI's pure logic: who is who (lib/players), the exchange
+ * (lib/exchange), three-party forecasts and dated defences (lib/war), the
+ * result at a table (lib/outcome), the log's lines (lib/text), the advisor's
+ * per-opponent and exchange observations, and the game's per-opponent news.
+ */
+import { describe, expect, it } from "vitest";
+import type { Body, Frame, GameEvent, Player } from "../sim/contract";
+import { MockSim } from "../sim/mock/mock";
+import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
+import { parseRivals, tableNews } from "../game/game";
+import { observations } from "./advisor";
+import { ascensions } from "./ascension";
+import { clampAmount, offerFor, priceOf, stuckFor } from "./exchange";
+import { tableResultCopy } from "./outcome";
+import { NameOf, actorOf, asSlot, isTable, markOf, nameOf, ownerName, pressingOrder, slotOf, standing, standings } from "./players";
+import { eventLine, eventTone } from "./text";
+import { fmtDuration } from "./format";
+import { capitalLoser, defenceIntel, fallenCapitalOf, forecastSides, unknownDefence } from "./war";
+
+function frameOf(preset: string): Frame {
+  const sim = new MockSim(PRESET_SEED);
+  applyPreset(sim, preset);
+  return sim.frame(0);
+}
+
+const clone = (f: Frame): Frame => structuredClone(f);
+const body = (f: Frame, id: number): Body => f.bodies.find((b) => b.id === id)!;
+const player = (f: Frame, id: number): Player => f.players.find((p) => p.id === id)!;
+
+function event(over: Partial<GameEvent>): GameEvent {
+  return {
+    index: 0,
+    tick: 100,
+    kind: "survey_launched",
+    tone: "info",
+    body: null,
+    infra: null,
+    actor: null,
+    text: "",
+    transit: null,
+    agent: null,
+    actor_id: null,
+    target_id: null,
+    ...over,
+  };
+}
+
+describe("players: identity at the table", () => {
+  it("gives each slot a mark, so colour never carries a player alone", () => {
+    expect([0, 1, 2, 3].map((n) => markOf(asSlot(n)))).toEqual(["star", "diamond", "triangle", "square"]);
+    expect(asSlot(7)).toBe(0);
+    expect(asSlot(null)).toBe(0);
+  });
+
+  it("reads a four-seat frame as a table, and a duel as a duel", () => {
+    const four = frameOf("tb-midgame");
+    expect(isTable(four)).toBe(true);
+    expect(isTable(frameOf("tb-unknown"))).toBe(false);
+    expect(isTable(frameOf("sk-raid-inbound"))).toBe(false);
+  });
+
+  it("names the viewer 'you' and everyone else by the sim's name", () => {
+    const f = frameOf("tb-midgame");
+    expect(nameOf(f, f.you)).toBe("you");
+    expect(NameOf(f, f.you)).toBe("You");
+    expect(nameOf(f, 3)).toBe("Sovereign 3");
+    expect(nameOf(f, 99)).toBe("the rival");
+    expect(NameOf(f, null, "Someone")).toBe("Someone");
+  });
+
+  it("slots by the roster, falling back to the duel's for an id it does not list", () => {
+    const f = frameOf("tb-midgame");
+    expect(slotOf(f, f.you)).toBe(0);
+    expect(slotOf(f, 3)).toBe(asSlot(player(f, 3).colour));
+    expect(slotOf(f, 99)).toBe(1);
+  });
+
+  it("names a world's holder and an event's actor by id", () => {
+    const f = frameOf("tb-midgame");
+    const ember = body(f, 31);
+    expect(ownerName(f, ember.owner, ember.owner_id)).toBe("Sovereign 2");
+    expect(ownerName(f, "you", 1)).toBe("you");
+    expect(ownerName(f, null, null, "no one")).toBe("no one");
+    expect(actorOf(f, { actor: "rival", actor_id: 3 })?.name).toBe("Sovereign 3");
+    // an older event without an id: the lead opponent
+    expect(actorOf(f, { actor: "rival", actor_id: null })?.id).toBe(f.rival!.id);
+  });
+
+  it("orders the table: the lead first, the rest by seat, the defeated last in the order they fell", () => {
+    const f = clone(frameOf("tb-midgame"));
+    player(f, 2).defeated = true;
+    player(f, 2).defeated_tick = 90;
+    expect(pressingOrder(f).map((p) => p.id)).toEqual([f.rival!.id, ...[3, 4].filter((id) => id !== f.rival!.id), 2]);
+    expect(standing(f).map((p) => p.id)).not.toContain(2);
+  });
+
+  it("puts the winner first in the standings, with the worlds the outcome recorded", () => {
+    const f = frameOf("tb-won-sovereign");
+    const rows = standings(f);
+    expect(rows[0]!.player.you).toBe(true);
+    expect(rows[0]!.winner).toBe(true);
+    // a defeated player keeps the count the outcome recorded, not the zero the roster shows now
+    const s3 = rows.find((r) => r.player.id === 3)!;
+    expect(s3.player.worlds).toBe(0);
+    expect(s3.worlds).toBe(3);
+  });
+
+  it("ranks those still standing above the defeated, the last to fall first", () => {
+    const f = frameOf("tb-you-defeated");
+    const rows = standings(f).slice(1);
+    const firstOut = rows.findIndex((r) => r.player.defeated);
+    expect(firstOut).toBeGreaterThan(-1);
+    expect(rows.slice(firstOut).every((r) => r.player.defeated)).toBe(true);
+    const ticks = rows.slice(firstOut).map((r) => r.player.defeated_tick ?? 0);
+    expect([...ticks].sort((a, b) => b - a)).toEqual(ticks);
+  });
+});
+
+describe("exchange", () => {
+  it("keeps an amount inside the offer: at least one while anything can be bought", () => {
+    expect(clampAmount(5, { max: 3 })).toBe(3);
+    expect(clampAmount(0, { max: 3 })).toBe(1);
+    expect(clampAmount(Number.NaN, { max: 3 })).toBe(1);
+    expect(clampAmount(2.7, { max: 3 })).toBe(2);
+    expect(clampAmount(4, { max: 0 })).toBe(0);
+    expect(clampAmount(4, null)).toBe(0);
+  });
+
+  it("prices at the sim's rate and finds the offer for a pair", () => {
+    const f = frameOf("tb-exchange");
+    const o = offerFor(f, "common", "rare")!;
+    expect(o.rate).toBe(5);
+    expect(priceOf(o, 4)).toBe(20);
+    expect(offerFor(f, "rare", "rare")).toBeNull();
+  });
+
+  it("is stuck only for a refusal of a material you make none of, and names the trade that covers it", () => {
+    // the preset: rare is short, and none is coming in
+    const f = clone(frameOf("tb-exchange"));
+    expect(f.income.rare).toBe(0);
+    const s = stuckFor(f)!;
+    expect(s.material).toBe("rare");
+    expect(s.short).toBeGreaterThan(0);
+    expect(s.offer?.get).toBe("rare");
+    expect(s.offer!.max).toBeGreaterThanOrEqual(s.short);
+    // the smallest shortfall wins
+    const mine = f.bodies.find((b) => b.owner === "you" && b.infrastructure?.some((i) => i.upgrade))!;
+    const infra = mine.infrastructure!.find((i) => i.upgrade)!;
+    infra.upgrade = { ...infra.upgrade!, enabled: false, reason: "Not enough rare materials (have 6, need 10)" };
+    expect(stuckFor(f)!.short).toBe(4);
+    // with any income of it, nobody is stuck: it will come
+    f.income.rare = 1;
+    expect(stuckFor(f)).toBeNull();
+  });
+
+  it("is never stuck where the exchange does not exist", () => {
+    const f = clone(frameOf("tb-exchange"));
+    f.exchange = null;
+    expect(stuckFor(f)).toBeNull();
+  });
+});
+
+describe("war at a table", () => {
+  it("reads whose capital a capital_lost event took, on either engine", () => {
+    // older engines: the loser acted, no target
+    expect(capitalLoser({ kind: "capital_lost", actor: "rival", target_id: null })).toBe("rival");
+    // newer: the captor acted, the loser is the target
+    expect(capitalLoser({ kind: "capital_lost", actor: "rival", target_id: 1 })).toBe("you");
+    expect(capitalLoser({ kind: "capital_lost", actor: "you", target_id: 4 })).toBe("rival");
+  });
+
+  it("finds an opponent's fallen seat and its captor from the log, until it recovers", () => {
+    const f = frameOf("tb-defeated");
+    const log = f.events;
+    const fall = fallenCapitalOf(f, log, 2)!;
+    expect(fall.body.name).toBe("Antares");
+    expect(fall.by).toBe(4);
+    const averted = [...log, event({ kind: "rival_collapse_averted", actor: "rival", actor_id: 2, tick: 999 })];
+    expect(fallenCapitalOf(f, averted, 2)).toBeNull();
+  });
+
+  it("names both parties a fleet fights at a three-party siege: the besieger in orbit, the holder below", () => {
+    const f = frameOf("tb-three-party");
+    const ember = body(f, 31);
+    expect(forecastSides(ember, "attack")).toEqual({ orbit: 4, surface: 2 });
+    // a world nobody besieges: its holder at both stages
+    const quiet = { ...ember, contest: null };
+    expect(forecastSides(quiet, "attack")).toEqual({ orbit: 2, surface: 2 });
+    // relieving your own world: the besieger in orbit, and on the surface only once it has landed
+    const mine = { ...ember, owner: "you" as const, owner_id: 1 };
+    expect(forecastSides(mine, "relief")).toEqual({ orbit: 4, surface: 4 });
+    expect(forecastSides({ ...mine, contest: { ...ember.contest!, stage: "blockade" as const } }, "relief")).toEqual({ orbit: 4, surface: null });
+  });
+
+  it("calls a forecast unknown when a stage's defence was never seen", () => {
+    const base = { orbit: null, surface: null, result: "occupation" as const, hold_ticks: 60, cut_ticks: null, summary: "", stale: false };
+    expect(unknownDefence(base)).toBe(false);
+    expect(unknownDefence({ ...base, result: "unknown" })).toBe(true);
+    const stage = { attack: 10, defence: 0, attacker_wins: true, attacker_losses: { ships: 0, troops: 0 }, defender_losses: { ships: 0, troops: 0 }, defence_known: false };
+    expect(unknownDefence({ ...base, orbit: stage })).toBe(true);
+  });
+
+  it("dates a defence: exact on yours, in view, seen some time ago, or unknown", () => {
+    const d = { orbital: 22, surface: 14 };
+    expect(defenceIntel({ owner: "you", defence: d, intel_tick: 500, garrison: null }, 500)).toEqual({ kind: "own", defence: d });
+    expect(defenceIntel({ owner: "rival", defence: d, intel_tick: 500, garrison: null }, 500)).toEqual({ kind: "live", defence: d });
+    expect(defenceIntel({ owner: "rival", defence: d, intel_tick: 370, garrison: null }, 500)).toEqual({ kind: "seen", defence: d, ago: 130 });
+    expect(defenceIntel({ owner: "rival", defence: null, intel_tick: null, garrison: null }, 500)).toEqual({ kind: "unknown" });
+    // an engine that does not date what it saw keeps the garrison figure
+    expect(defenceIntel({ owner: "rival", defence: null, intel_tick: null, garrison: 9 }, 500)).toEqual({ kind: "legacy", garrison: 9 });
+    // an unheld world that is not a remnant has nothing to say
+    expect(defenceIntel({ owner: null, defence: null, intel_tick: null, garrison: null }, 500)).toBeNull();
+  });
+});
+
+describe("ascensions at a table", () => {
+  it("lists every opponent's ascension, the lead first, each with its player", () => {
+    const f = clone(frameOf("tb-midgame"));
+    const run = { kind: "ascension" as const, target_tier: 5, target_name: "Ascension", progress_ticks: 30, required_ticks: 300, stalled: false, site: 31, interruption: null };
+    player(f, 3).training = { ...run };
+    player(f, 4).training = { ...run, progress_ticks: null, required_ticks: null };
+    f.rival = { ...f.rival!, id: 4 };
+    const all = ascensions(f).filter((a) => a.side === "rival");
+    expect(all.map((a) => a.player)).toEqual([4, 3]);
+    expect(all[0]!.progress).toBeNull();
+    expect(all[1]!.progress).toBeCloseTo(0.1);
+  });
+});
+
+describe("the result at a table", () => {
+  it("won by the model: the nearest rival, the standings", () => {
+    const f = frameOf("tb-won-model");
+    const r = tableResultCopy(f.match.outcome!, f, f.events);
+    expect(r.won).toBe(true);
+    expect(r.kicker).toBe("Match won · the model");
+    expect(r.line).toContain("Sovereign 4, the nearest");
+    expect(r.standings[0]!.player.you).toBe(true);
+    expect(r.standings.map((s) => s.worlds)).toEqual([6, 5, 4, 4]);
+  });
+
+  it("won as the last sovereign: how many fell, the last of them, the capitals you took", () => {
+    const f = frameOf("tb-won-sovereign");
+    const r = tableResultCopy(f.match.outcome!, f, f.events);
+    expect(r.kicker).toBe("Match won · last sovereign standing");
+    expect(r.line).toContain("Three rivals fell");
+    expect(r.line).toContain("the last of them Sovereign 4 at 2:12");
+    expect(r.line).toContain("You took the capitals of Sovereign 3 and Sovereign 4.");
+  });
+
+  it("lost to another's model: who, and where you stood", () => {
+    const f = frameOf("tb-lost-model");
+    const r = tableResultCopy(f.match.outcome!, f, f.events);
+    expect(r.won).toBe(false);
+    expect(r.title).toBe("Sovereign 3 reached Strategic first.");
+    expect(r.line).toContain("Yours stands at");
+  });
+
+  it("your own defeat while others play on: who took your capital, who is closest to winning", () => {
+    const f = frameOf("tb-you-defeated");
+    const r = tableResultCopy(f.match.outcome!, f, f.events);
+    expect(r.out).toBe(true);
+    expect(r.kicker).toBe("Defeated · out of the match");
+    expect(r.title).toBe("Helios fell, and your command collapsed.");
+    expect(r.line).toContain("Sovereign 4 took your capital, Helios,");
+    expect(r.line).toContain("Sovereign 4 is closest to winning");
+    expect(r.standings[0]!.player.id).toBe(4);
+  });
+});
+
+describe("the log at a table", () => {
+  const f = frameOf("tb-midgame");
+  const ember = 31;
+
+  it("names the acting opponent where a duel said 'Rival'", () => {
+    expect(eventLine(event({ kind: "raid_launched", actor: "rival", actor_id: 3, body: ember }), f.bodies, f)).toBe("Sovereign 3's raid launched toward Ember.");
+    expect(eventLine(event({ kind: "world_captured", actor: "rival", actor_id: 4, target_id: 2, body: ember }), f.bodies, f)).toBe("Sovereign 4 took Ember from Sovereign 2.");
+    expect(eventLine(event({ kind: "world_lost", actor: "rival", actor_id: 4, body: ember }), f.bodies, f)).toBe("Ember lost to Sovereign 4.");
+  });
+
+  it("keeps the duel's words in a duel", () => {
+    const duel = frameOf("tb-unknown");
+    const b = duel.bodies.find((x) => x.owner === "you")!;
+    expect(eventLine(event({ kind: "raid_launched", actor: "rival", actor_id: 2, body: b.id }), duel.bodies, duel)).toBe(`Rival raid launched toward ${b.name}.`);
+  });
+
+  it("writes the table's own events", () => {
+    expect(eventLine(event({ kind: "player_defeated", actor: "rival", actor_id: 2, text: "Sovereign 2 was defeated." }), f.bodies, f)).toBe(
+      "Sovereign 2 is out of the match. Its worlds are remnants now.",
+    );
+    expect(eventLine(event({ kind: "foreign_capital_fell", actor: "rival", actor_id: 4, target_id: 2, body: ember }), f.bodies, f)).toBe(
+      "Sovereign 2's capital, Ember, fell to Sovereign 4.",
+    );
+    expect(eventLine(event({ kind: "siege_withdrawn", actor: "rival", actor_id: 4, body: ember }), f.bodies, f)).toBe("Sovereign 4 withdrew from the siege of Ember.");
+    expect(eventLine(event({ kind: "siege_withdrawn", actor: "you", actor_id: 1, body: ember }), f.bodies, f)).toBe("Your fleet withdrew from the siege of Ember.");
+    expect(
+      eventLine(
+        event({ kind: "training_relay_located", actor: "rival", body: ember, text: "Ember supplies the most compute of the surveyed colonies vulnerable to your raid (strength 6)." }),
+        f.bodies,
+        f,
+      ),
+    ).toBe("Raid target: Ember supplies the most compute of Sovereign 2's surveyed colonies your raid can cut (raid strength 6).");
+  });
+
+  it("puts back the durations the sim leaves to duration_ticks", () => {
+    expect(eventLine(event({ kind: "relay_cut", actor: "you", actor_id: 1, target_id: 2, body: ember, duration_ticks: 90 }), f.bodies, f)).toBe(
+      `Ember's relay cut for ${fmtDuration(90)}. It is out of Sovereign 2's network.`,
+    );
+    expect(eventLine(event({ kind: "collapse_started", actor: "you", text: "Your capital fell.", duration_ticks: 120 }), f.bodies, f)).toBe(
+      `Your capital fell. ${fmtDuration(120)} to retake it or move it.`,
+    );
+  });
+
+  it("trusts a viewer-relative tone from an engine that names players, and reads kind and side otherwise", () => {
+    // between two others: plain news, not bad for you
+    expect(eventTone(event({ kind: "world_captured", actor: "rival", actor_id: 4, target_id: 2, tone: "info" }))).toBe("info");
+    // an older event with only a side: the side decides
+    expect(eventTone(event({ kind: "world_captured", actor: "rival", tone: "info" }))).toBe("bad");
+  });
+});
+
+describe("advisor at a table", () => {
+  it("keys and names each opponent's run", () => {
+    const f = clone(frameOf("tb-midgame"));
+    const run = { kind: "training" as const, target_tier: 3, target_name: "Strategic", progress_ticks: null, required_ticks: null, stalled: false, site: null, interruption: null };
+    player(f, 2).training = { ...run };
+    player(f, 3).training = { ...run };
+    const runs = observations(f).filter((o) => o.kind === "rival_run");
+    expect(runs.map((o) => (o.kind === "rival_run" ? o.player : null)).sort()).toEqual([2, 3]);
+    expect(new Set(runs.map((o) => o.key)).size).toBe(2);
+  });
+
+  it("points at the exchange only when stuck for a material you make none of", () => {
+    const f = clone(frameOf("tb-exchange"));
+    const o = observations(f).find((x) => x.kind === "exchange");
+    expect(o?.kind).toBe("exchange");
+    if (o?.kind === "exchange") expect(o.stuck.offer.get).toBe("rare");
+    // making some of it: nothing to point at
+    f.income.rare = 1;
+    expect(observations(f).some((x) => x.kind === "exchange")).toBe(false);
+    // no exchange (the opening, or no capital): silent
+    const none = clone(frameOf("tb-exchange"));
+    none.exchange = null;
+    expect(observations(none).some((x) => x.kind === "exchange")).toBe(false);
+  });
+});
+
+describe("game: per-opponent news and the remembered table", () => {
+  it("reports the first of each kind of change, the lead first", () => {
+    const prev = frameOf("tb-midgame");
+    const f = clone(prev);
+    player(f, 3).defeated = true;
+    player(f, 2).collapse = { remaining_ticks: 120 };
+    player(f, 4).training = { kind: "training", target_tier: 3, target_name: "Strategic", progress_ticks: null, required_ticks: null, stalled: false, site: null, interruption: null };
+    expect(tableNews(prev, f)).toEqual({ defeated: 3, collapse: 2, run: 4 });
+    expect(tableNews(prev, prev)).toEqual({});
+  });
+
+  it("reads the remembered rivals, refusing anything it does not know", () => {
+    expect(parseRivals('["easy","aggressor"]')).toEqual(["easy", "aggressor"]);
+    expect(parseRivals('["easy","easy","easy","easy"]')).toBeNull();
+    expect(parseRivals('["nobody"]')).toBeNull();
+    expect(parseRivals("not json")).toBeNull();
+    expect(parseRivals(null)).toBeNull();
+  });
+});
