@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costEntries, fmtAgo, fmtClock, fmtDuration, fmtEta, fmtInt, fmtPercent, fmtRate, fmtSeed, isFree } from "./format";
+import { costEntries, fmtAgo, fmtClock, fmtCompact, fmtDuration, fmtEta, fmtInt, fmtPercent, fmtRate, fmtSeed, fmtWindow, isFree } from "./format";
 import { verdict } from "./text";
 
 describe("numbers", () => {
@@ -24,6 +24,37 @@ describe("numbers", () => {
     expect(fmtPercent(0.384)).toBe("38%");
     expect(fmtPercent(1.4)).toBe("100%");
     expect(fmtPercent(-1)).toBe("0%");
+  });
+});
+
+describe("compact numbers", () => {
+  it("stays exact below ten thousand, then shortens without rounding up", () => {
+    expect(fmtCompact(9840)).toBe(fmtInt(9840));
+    expect(fmtCompact(48250)).toBe("48.2k");
+    expect(fmtCompact(99999)).toBe("99.9k");
+    expect(fmtCompact(100000)).toBe("100k");
+    expect(fmtCompact(312400)).toBe("312k");
+    expect(fmtCompact(1234567)).toBe("1.2M");
+    expect(fmtCompact(-48250)).toBe("\u221248.2k");
+  });
+
+  it("never grows past six characters for a stockpile", () => {
+    for (const n of [0, 7, 9999, 10000, 54321, 99999, 100000, 999999, 1000000, 98765432]) {
+      expect(fmtCompact(n).length, String(n)).toBeLessThanOrEqual(6);
+    }
+  });
+});
+
+describe("launch windows", () => {
+  const d = fmtDuration;
+  it("shows the trip alone when now is best", () => {
+    expect(fmtWindow(23, null)).toBe(d(23));
+  });
+
+  it("shows now and the better launch the sim found", () => {
+    expect(fmtWindow(23, { best_ticks: 14, wait_ticks: 120 })).toBe(`${d(23)} now, ${d(14)} in ${d(120)}`);
+    expect(fmtWindow(95, { best_ticks: 61, wait_ticks: 24 })).toBe(`${d(95)} now, ${d(61)} in ${d(24)}`);
+    expect(d(120)).toMatch(/^2.min$/);
   });
 });
 

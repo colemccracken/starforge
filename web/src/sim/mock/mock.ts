@@ -181,6 +181,13 @@ const TRANSIT_WORD: Record<ExpeditionKind, string> = {
 export class MockSim implements SimClient {
   readonly kind = "mock" as const;
   private s: MockState;
+  /**
+   * Presets only: launch windows pinned to an absolute tick. The mock's own
+   * window search (like the engine's) almost never finds one in a skirmish
+   * system, whose worlds move slowly against a 180-tick horizon, so the
+   * window state has to be staged to be seen at all. Not saved.
+   */
+  private pinnedWindows = new Map<string, { best_ticks: number; at: number }>();
 
   constructor(seed = 1, mode: MatchMode = "opening") {
     this.s = MockSim.initialState(seed, mode);
@@ -278,6 +285,7 @@ export class MockSim implements SimClient {
 
   newGame(seed: number, mode: MatchMode = "opening"): void {
     this.s = MockSim.initialState(seed, mode);
+    this.pinnedWindows.clear();
   }
 
   load(snapshot: string): void {
@@ -292,6 +300,7 @@ export class MockSim implements SimClient {
       throw new SimError("bad_snapshot", "Snapshot is not a mock save.");
     }
     this.s = st as MockState;
+    this.pinnedWindows.clear();
   }
 
   save(): string {
@@ -494,6 +503,11 @@ export class MockSim implements SimClient {
     const sk = this.s.sk;
     if (!sk) return;
     this.finish(winner, path);
+  }
+
+  /** Presets: a launch window on one option, `wait` ticks from now, at `best` travel ticks. */
+  debugWindow(bodyId: number, kind: ExpeditionKind, best: number, wait: number): void {
+    this.pinnedWindows.set(`${bodyId}:${kind}`, { best_ticks: best, at: this.s.tick + wait });
   }
 
   /** Presets: hold the rival's script still (no new claims or runs). */
@@ -1018,6 +1032,11 @@ export class MockSim implements SimClient {
   /** The engine's launch-window search: sample the horizon, keep the best, report it only when worth the wait. */
   private launchWindow(to: MBody, kind: ExpeditionKind, now: number): LaunchWindow | null {
     if (!this.s.sk) return null;
+    const pinned = this.pinnedWindows.get(`${to.id}:${kind}`);
+    if (pinned) {
+      const wait = pinned.at - this.s.tick;
+      if (wait > 0 && pinned.best_ticks < now) return { best_ticks: pinned.best_ticks, wait_ticks: wait };
+    }
     const threshold = Math.max(5, Math.ceil(now / 5));
     const floor = travelTicks(0, kind);
     if (now - floor < threshold) return null;

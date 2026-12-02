@@ -906,7 +906,7 @@ export class MapRenderer {
       const gk = this.world ? globeness(p.r) : 0;
       const gap = gk * 9;
       ctx.save();
-      // a held world wears its holder's colour: brass for the player, verdigris for the rival
+      // a held world wears its holder's colour: brass for the player, teal for the rival
       const owner = ownerOf(b);
       const ownCol = ownerColour(this.owners, owner);
       if (owner && ownCol) {

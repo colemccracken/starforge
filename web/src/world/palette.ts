@@ -54,7 +54,7 @@ export function readOwnerColours(el: Element = document.documentElement, map: Pa
 }
 
 /**
- * The one place an owner becomes a colour: brass for the player, verdigris
+ * The one place an owner becomes a colour: brass for the player, teal
  * for the rival, null for nobody. Rings, glyphs, captions and globe lights
  * all ask here, so a rival-held world never borrows the player's brass.
  */

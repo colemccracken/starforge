@@ -74,7 +74,7 @@ export function observations(f: Frame): Observation[] {
   if (f.match.mode !== "skirmish" || f.match.outcome) return out;
 
   for (const t of f.transits) {
-    if (t.owner !== "rival") continue;
+    if (t.owner !== "rival" || (t.kind !== "raid" && t.kind !== "assault")) continue;
     const target = bodyById(f, t.destination);
     if (target?.owner === "you") out.push({ kind: "inbound", key: `inbound:${t.id}`, transit: t, target });
   }

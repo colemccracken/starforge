@@ -48,11 +48,21 @@ and a line here.
 | Success | `--success` | `#7acb9b` verdigris | requirement met, good events |
 | Alert | `--alert` | `#ef675c` signal red | stall, offline, shortfall in a cost, bad events |
 | Empire | `--empire` | `#e8d7a8` brass ivory | your mark, owned rings, relay links, claim actions |
+| **Rival** | `--rival` (`-hi` for small text) | `#18a0b8` deep teal | everything the rival holds, sends or announces, and nothing else |
+| Hostile | `--hostile` (= `--alert`) with `--hostile-hatch` | `#ef675c` | your raids and assaults: always with the hatched edge and the hold ring |
 
 Throughput is the hue that belongs to neither energy nor capacity. It exists
 only where the two meet. Degraded uses amber because it is a warning;
 offline and stalled use alert. Map pigments (`--pigment-*`, `--star-*`) are
 for the canvas only and stay muted.
+
+The rival's teal sits between volatiles and capacity, so it was chosen by
+distance, not taste. The first candidate (`#3fb3b5`) was only ΔE2000 8.6 from
+volatiles sea glass and read as "a volatiles thing" next to the droplet.
+`#18a0b8` is darker and more saturated: about 15.9 from volatiles, 15.6 from
+capacity and 28.7 from success. A rival world is never red. Red means
+something bad is happening to you, or you are about to do something hostile.
+The rival is the other side, not an error state.
 
 ## Type
 
@@ -146,6 +156,37 @@ glyph. No emoji, no icon font.
 - The radial projection `r' = R·(r/R)^0.62` gives the inner system room.
   Angles are true.
 
+### The map in a skirmish (`src/map/skirmish.ts`)
+
+- **Sensor coverage** is the union of each owned world's `sensor_radius`. It
+  is drawn as a 3% ivory wash with a fine dotted edge, and the edge is left
+  out wherever it falls inside another circle. The circles are sampled in
+  real space and projected, so they bend with the projection. Coverage fades
+  out as the camera flies into a world.
+- **Rival worlds** wear the teal ring. Their homeworld gets the second ring
+  once it is known. A rival relay link is not drawn: the frame does not say
+  how the rival's network is wired.
+- **Craft** have one silhouette per kind: a probe dart, a colony diamond, a
+  pacify disc, a narrow raid dart with a notched tail, and an assault
+  wedge with a bar behind it. Rival craft are teal and their tags begin
+  `RIVAL`. A rival raid or assault on one of your worlds is the only threat.
+  Its tag turns alert and a beating reticle ring sits on the target. A rival
+  probe or colony package is watched, not feared. Your own raids and
+  assaults are drawn in the hostile red. Only your own transits get the
+  intercept ghost ring.
+- **A cut relay** is drawn as a broken, dashed link with an × at the break
+  and a `RELAY 0:53` countdown. No flow dots run on it, and the owner ring of
+  that world turns dashed.
+- **Sites and remnants** are sparse marks. A singular site is a small ivory
+  four-point star on the body's rim, ivory because it belongs to nobody. A
+  remnant is a dashed alert ring at 60%.
+- **The rival's training run** starts with three teal rings running out from
+  its homeworld. Before the homeworld is known, the system's outer ring
+  flushes teal instead. It plays once.
+- **No reach ring.** Expedition range is not a radius: travel time depends
+  on both bodies' orbits at launch, and every target already shows its own
+  time and window. A ring would claim a precision the frame does not give.
+
 ## World view
 
 Selecting a body flies the camera into it: one continuous zoom, never a cut
@@ -157,7 +198,7 @@ rubble for clusters, always-active lava for volcanic worlds, clean ice for
 compute worlds, plain craters for barren worlds. What the player has not
 surveyed stays a telescope image. Industry is light, seen best at night, in
 the family colours; giants and clusters work from orbit. A held world wears
-its holder's colour (brass for you, verdigris `#3fb3b5` for the rival) on its
+its holder's colour (brass for you, teal `#18a0b8` for the rival) on its
 ring, glyph, caption and lights, always through `ownerColour()`. Singular
 sites are one-off landmarks: a dormant array's lattice, a deep vein's rose
 seam, a tidal furnace's hot band. The globe is never labelled; a small
@@ -185,6 +226,58 @@ an unchanged band. Keep the live dial on the same scale, reserve room for
 the one-line verdict, and show material shortfalls beside their balances in
 the top bar. Disabled actions keep the sim's reason and still preview.
 
+## The match (skirmish)
+
+One human, one scripted rival, one system. The opening's look holds; a
+skirmish adds a second side and the means to hurt it.
+
+- **Rival strip** (top bar, after your model). A run ring, which is an arc
+  when progress is known and a slowly turning dashed ring when it is hidden,
+  around a teal diamond. Then the rival's name label, its tier in serif, its
+  world count, and a fixed-width run slot: `→ Strategic`, `1:24 left`,
+  `progress unknown`, `stalled` or `not training`. The slot keeps its width,
+  so the bar never jumps. A run that would win the match turns the slot
+  alert.
+- **Advisor** (where the opening has its guidance thread). On the left, the
+  race: one row of tier pips for you (circles) and one for the rival
+  (diamonds), up to the winning tier. On the right, either what wins ("First
+  to Strategic wins, or take Antares.") or one observation from the frame:
+  an inbound raid or assault, a cut relay, a rival run, a stall, a launch
+  window, a material nobody is bringing in, or the limiter. Urgent facts
+  stay while they are true. Advice is said for 30 ticks, then rests for 240.
+  Nothing more urgent is ever hidden behind advice (`src/lib/advisor.ts`).
+- **Announcement.** When the rival begins a run, a plate drops in at the top
+  of the map: the kicker, the target tier in serif, and whether finishing it
+  wins. It does not pause the game. It leaves after 9 s, or when the run
+  ends.
+- **Worlds have roles.** The world column leads with the role (serif) and
+  its rule. The levels and the banned families come from the frame's
+  infrastructure rows, never from a table here. A site gets its own ivory
+  block. Chips name the holder (teal), a remnant, the garrison, a cut relay
+  with its countdown, and "out of sensor range". Families with no output
+  number get one line saying what they are for.
+- **Expeditions.** Survey, claim, pacify, raid and assault share one card:
+  the kind, travel time now, the origin, the launch window when the sim
+  offers one ("window: 23 s if sent in 18s"), what it does, the cost, and the
+  button. A disabled card shows the sim's reason. Raids and assaults sit
+  under a separate **Hostile** label, with a hatched alert edge. Their
+  button is a **hold-to-send** control: hold the pointer, Enter or Space for
+  `--hold-ms` (700 ms) while a ring fills, and let go early to cancel. An
+  assistive-tech click arms it, and a second activation within 4 s sends. An
+  assault shows strength against defence on one track, with the sim's
+  numbers and a plain verdict.
+- **Numbers that grow.** Stockpiles in the top bar use `fmtCompact`: exact
+  below 10 000, then `48.2k`, `312k`, `1.2M`. They are never rounded up and
+  never wider than six characters. Everywhere else numbers stay exact.
+- **Result card.** One card for each of won or lost by the model or by
+  conquest. Its top rule is iris for a win by the model, brass for a win by
+  conquest, and teal for any loss, never red. The card states the time, worlds (yours · theirs), both tiers
+  and peak throughput, then offers New skirmish, Look at the system and
+  Title. Losing is said plainly and briefly ("Sovereign 2 reached Strategic
+  first. Yours stands at Analytical."). Once the match is decided nothing
+  steps, no action is offered, and the top bar's speed controls become a
+  way back to the result.
+
 ## Voice
 
 Terse, concrete, a little dry, like an engineer's log.
@@ -211,3 +304,6 @@ Terse, concrete, a little dry, like an engineer's log.
 | Reach for a ring for long processes | Use spinners |
 | Animate values settling into place | Animate idle UI for attention (no pulsing "new!" badges) |
 | Draw unknown things as outlines | Show fake detail for obscured bodies |
+| Use teal only for what the rival holds, sends or announces | Paint the rival red, or use teal as a second accent |
+| Make raids and assaults hold-to-send, under their own label | Put a hostile order one click from a claim |
+| Say "progress unknown" when the frame says null | Guess the rival's progress from its tier or the clock |

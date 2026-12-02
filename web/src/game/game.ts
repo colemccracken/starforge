@@ -418,6 +418,11 @@ export class Game {
     }
     if (fresh.some((e) => SAVE_ON.has(e.kind))) this.autosave(true);
     if (prev && !prev.rival?.training && f.rival?.training) this.announceRivalRun(f);
+    else {
+      // the run it announced has ended (finished, or the rival changed course): the plate goes with it
+      const a = this.announcement.peek();
+      if (a && f.rival?.training?.target_tier !== a.targetTier) this.announcement.value = null;
+    }
     const advanced = fresh.find((e) => e.kind === "training_completed");
     const tierUp = !!advanced && !!prev && f.model.tier > prev.model.tier;
     const decided = !!prev && !prev.match.outcome && !!f.match.outcome;

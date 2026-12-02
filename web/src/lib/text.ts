@@ -268,11 +268,14 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Fr
     case "world_lost":
       return name ? `${name} lost to the rival.` : fallback;
     case "rival_sighted":
-      if (!name) return fallback;
-      return frame?.rival?.home === e.body ? `Rival homeworld found: ${name}.` : `Rival colony sighted on ${name}.`;
+      // the engine's own words say what was sighted (a colony, an expedition, a relay worth raiding)
+      if (name && frame?.rival?.home === e.body && /colony|homeworld/i.test(e.text)) return `Rival homeworld found: ${name}.`;
+      return e.text ? fallback : name ? `Rival sighted near ${name}.` : "Rival sighted.";
     case "rival_claimed":
       return name ? `The rival claimed ${name}.` : fallback;
     case "rival_incoming": {
+      // the engine's line carries the raid's strength against your defence: keep it
+      if (e.text) return fallback;
       if (!name) return fallback;
       const craft = frame?.transits.find((t) => t.owner === "rival" && t.destination === e.body);
       return `Rival ${craft ? RIVAL_CRAFT[craft.kind] : "craft"} inbound on ${name}.`;

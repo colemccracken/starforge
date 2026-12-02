@@ -32,7 +32,8 @@ const CRAFT: Record<string, string> = {
 };
 
 function lineFor(game: Game, f: Frame, o: Observation): Line {
-  const t = game.clock.peek();
+  // countdowns step with the sim, from the frame's own tick
+  const t = f.tick;
   const show = (id: number, label: string, infra?: InfraKind) => ({
     label,
     run: () => game.focus(id, infra === undefined ? {} : { infra }),
@@ -48,7 +49,8 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         text: (
           <>
             {rival}&rsquo;s {what} reaches <strong>{o.target.name}</strong> in <span class="num">{eta}</span>.
-            {o.transit.kind === "raid" ? " Its relay will be cut." : null}
+            {/* the frame does not carry the raid's strength: certain only against an empty garrison */}
+            {o.transit.kind === "raid" ? (defence ? " If it gets past the garrison, the relay is cut." : " Its relay will be cut.") : null}
             {o.transit.kind === "assault" && defence !== null ? (
               <>
                 {" "}

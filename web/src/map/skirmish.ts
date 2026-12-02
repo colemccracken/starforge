@@ -120,8 +120,9 @@ const WORD: Record<Transit["kind"], string> = {
 export function transitLook(tr: Transit, frame: Frame, pal: Palette, owners: OwnerColours, t: number): TransitLook {
   const theirs = tr.owner === "rival";
   const dest = frame.bodies.find((b) => b.id === tr.destination);
-  const threat = theirs && (dest?.owner === "you" || (!dest?.owner && dest?.intel === "owned"));
   const hostile = tr.kind === "raid" || tr.kind === "assault";
+  // a rival probe surveying your world is watched, not feared: only raids and assaults threaten
+  const threat = theirs && hostile && (dest?.owner === "you" || (!dest?.owner && dest?.intel === "owned"));
   const col = theirs ? owners.rival : hostile ? pal.alert : tr.kind === "claim" ? owners.you : pal.ivory1;
   const eta = fmtEta(Math.max(0, tr.arrive_tick - t));
   const label = `${theirs ? "RIVAL " : ""}${WORD[tr.kind]}  ${eta}`;

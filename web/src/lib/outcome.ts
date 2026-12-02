@@ -20,8 +20,8 @@ export function resultCopy(outcome: Outcome, f: Pick<Frame, "model" | "rival" | 
   const won = outcome.winner === "you";
   const rival = f.rival?.name ?? "The rival";
   const winning = outcome.path === "model" && won ? f.model.tier_name : tierName(f.match.winning_tier);
-  const myHome = f.bodies.find((b) => b.is_home)?.name ?? "your homeworld";
-  const theirHome = f.bodies.find((b) => b.id === f.rival?.home)?.name ?? "their homeworld";
+  const myHome = f.bodies.find((b) => b.is_home)?.name ?? "Your homeworld";
+  const theirHome = f.bodies.find((b) => b.id === f.rival?.home)?.name ?? "The rival homeworld";
   const theirTier = f.rival?.model.tier_name;
   if (outcome.path === "model") {
     return won

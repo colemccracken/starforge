@@ -15,7 +15,7 @@ import {
 } from "../lib/format";
 import { HAZARD_LINE, REMNANT_LINE, REMNANT_LINE_SKIRMISH, SITE_LINE, SITE_NAME, TRAIT_NAME, traitMeaning, verdict } from "../lib/text";
 import { HOSTILE, assaultVerdict, projectAction, type ExpeditionKind, type PreviewAction } from "../lib/previewMath";
-import { ROLE, capsLine, familyCaps } from "../lib/roles";
+import { INFRA_PURPOSE, ROLE, capsLine, familyCaps } from "../lib/roles";
 import { fmtWindow } from "../lib/format";
 import { ActionReason, PreviewButton } from "./PreviewButton";
 import { Glyph } from "./Glyph";
@@ -364,18 +364,19 @@ function ExpeditionCard(props: { frame: Frame; body: Body; option: ExpeditionOpt
           {hostile ? <Glyph name={copy.glyph} size={12} class="action__mark" /> : null}
           {copy.title}
         </Label>
-        <span class="action__time" data-tip={option.window ? "Orbits move. Waiting for the launch window makes the trip shorter." : undefined}>
+        <span class="action__time" aria-label={`Travel ${fmtWindow(option.ticks, option.window)}`}>
           <Glyph name="clock" size={12} />
-          <span class="num">{fmtWindow(option.ticks, option.window)}</span>
+          <span class="num">{fmtDuration(option.ticks)}</span>
         </span>
       </div>
       <p class="action__from muted small">
         from {origin}
         {option.window ? (
-          <>
+          <span class="action__window">
             {" · "}
-            <Term k="window">window</Term> in <span class="num">{fmtEta(option.window.wait_ticks)}</span>
-          </>
+            <Term k="window">window</Term>: <span class="num">{fmtDuration(option.window.best_ticks)}</span> if sent in{" "}
+            <span class="num">{fmtEta(option.window.wait_ticks)}</span>
+          </span>
         ) : null}
       </p>
       <p class="action__note">{copy.note(body)}</p>
@@ -449,7 +450,7 @@ function TransitCard({ game, frame, transit }: { game: Game; frame: Frame; trans
   const origin = frame.bodies.find((b) => b.id === transit.origin)?.name ?? "home";
   const theirs = transit.owner === "rival";
   const dest = frame.bodies.find((b) => b.id === transit.destination);
-  const threat = theirs && dest?.owner === "you";
+  const threat = theirs && dest?.owner === "you" && HOSTILE.has(transit.kind);
   return (
     <div class={`action action--transit action--${transit.kind}${theirs ? " action--theirs" : ""}${threat ? " action--threat" : ""}`}>
       <div class="action__head">
@@ -563,10 +564,21 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
             </>
           ) : null}
         </div>
+      ) : INFRA_PURPOSE[infra.kind] && frame.match.mode === "skirmish" ? (
+        <div class="infra__effect infra__purpose muted">
+          {!built ? "Not built. " : null}
+          {INFRA_PURPOSE[infra.kind]}
+        </div>
       ) : !built ? (
         <div class="infra__effect muted">Not built</div>
       ) : null}
-      {cond === "degraded" || cond === "offline" ? (
+      {infra.kind === "relay_uplink" && body.relay?.status === "cut" ? (
+        <div class="infra__warn infra__warn--offline">
+          Cut by a raid. It comes back by itself
+          {body.relay.restore_ticks !== null ? <> in <span class="num">{fmtEta(body.relay.restore_ticks)}</span></> : null}
+          {infra.repair ? ", or can be repaired now." : "."}
+        </div>
+      ) : cond === "degraded" || cond === "offline" ? (
         <div class={`infra__warn infra__warn--${cond}`}>
           {cond === "offline" ? "Offline: producing nothing until repaired." : "Degraded: output reduced until repaired."}
         </div>
@@ -662,10 +674,12 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                     <li key={b.id}>
                       <button class="dir__row" onClick={() => game.focus(b.id)}>
                         <Glyph name={b.kind} size={14} />
-                        <span class="dir__name">{b.name}</span>
-                        {b.site ? <Glyph name="site" size={11} class="dir__site" /> : null}
+                        <span class="dir__name">
+                          <span class="dir__text">{b.name}</span>
+                          {b.site ? <Glyph name="site" size={11} class="dir__site" /> : null}
+                        </span>
                         <span class="dir__meta">
-                          {inbound && b.owner === "you" ? (
+                          {inbound && b.owner === "you" && HOSTILE.has(inbound.kind) ? (
                             <span class="t-alert">rival {CRAFT[inbound.kind]} inbound</span>
                           ) : b.relay?.status === "cut" ? (
                             <span class="t-alert">relay cut</span>
@@ -674,7 +688,7 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                           ) : b.is_home ? (
                             "home"
                           ) : frame.rival?.home === b.id ? (
-                            "their home"
+                            b.owner === "you" ? "taken" : "their home"
                           ) : b.traits?.remnant ? (
                             "remnant"
                           ) : skirmish ? (

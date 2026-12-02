@@ -1,6 +1,6 @@
 import type { Game, Speed } from "../game/game";
 import type { Frame } from "../sim/contract";
-import { MATERIALS, MATERIAL_LONG, fmtClock, fmtEta, fmtInt, fmtRate } from "../lib/format";
+import { MATERIALS, MATERIAL_LONG, fmtClock, fmtCompact, fmtEta, fmtInt, fmtRate } from "../lib/format";
 import { tierName } from "../lib/text";
 import { currentPreview } from "./preview";
 import { Glyph } from "./Glyph";
@@ -44,14 +44,14 @@ export function TopBar({ game }: { game: Game }) {
             <span key={m} class={`stock stock--${m}${price ? " stock--paying" : ""}${price && after < 0 ? " stock--short" : ""}`} data-tip={tip}>
               <Glyph name={m} size={14} />
               <span class="sr-only">{MATERIAL_LONG[m]} </span>
-              <span class="num stock__n">{fmtInt(f.stockpiles[m])}</span>
+              <span class="num stock__n">{fmtCompact(f.stockpiles[m])}</span>
               <span class="stock__aside">
                 <span class={`num stock__rate${f.income[m] < 0 ? " stock__rate--neg" : ""}`}>{fmtRate(f.income[m])}</span>
-                {price > 0 ? <span class="num stock__price">−{fmtInt(price)}</span> : null}
+                {price > 0 ? <span class="num stock__price">−{fmtCompact(price)}</span> : null}
               </span>
               {price > 0 ? (
                 <span class="num stock__after">
-                  → {fmtInt(after)}
+                  → {fmtCompact(after)}
                   {after < 0 && (wait == null
                     ? <span> · <span aria-hidden="true">∞</span><span class="sr-only">no income to cover shortfall</span></span>
                     : ` · ${fmtInt(wait)} s`)}

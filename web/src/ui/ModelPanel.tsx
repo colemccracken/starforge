@@ -68,7 +68,11 @@ function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; p
       <div class="training training--done">
         <Label>Training</Label>
         <p class="muted small">
-          {frame.model.tier >= MAX_TIER ? "The model is at its final tier." : "No further training run is offered yet."}
+          {frame.match.outcome
+            ? "The match is decided."
+            : frame.model.tier >= MAX_TIER
+              ? "The model is at its final tier."
+              : "No further training run is offered yet."}
         </p>
       </div>
     );

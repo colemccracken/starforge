@@ -247,13 +247,18 @@ function applySkirmish(sim: MockSim, name: string, seed: number): PresetResult {
       sim.step(1);
       return { select: m.theirs.id, announce: true };
     case "sk-window": {
-      // run on until a launch window to an unheld world is about to open
-      const soon = () =>
-        sim
-          .frame(sim.debugState.next_event)
-          .bodies.find((b) => !b.owner && [b.survey, b.claim, b.pacify].some((o) => o?.window && o.enabled && o.window.wait_ticks <= 30));
-      sim.runUntil(() => !!soon(), 600);
-      return { select: soon()?.id ?? null };
+      // Neither this mock's window search nor the engine's finds a window in a
+      // skirmish system as it stands (its worlds move too slowly for waiting to
+      // save a fifth of the trip), so the window is staged: a claim on the
+      // farthest unheld surveyed world gets cheaper in 24 s.
+      const f = sim.frame(sim.debugState.next_event);
+      const target = f.bodies
+        .filter((b) => !b.owner && b.claim?.enabled)
+        .sort((a, b) => b.claim!.ticks - a.claim!.ticks)[0];
+      if (!target) return { select: null };
+      sim.debugWindow(target.id, "claim", Math.round(target.claim!.ticks * 0.62), 25);
+      sim.step(1);
+      return { select: target.id };
     }
     case "sk-raid-inbound": {
       sim.debugLaunch("raid", nearestRival(m.colony.id).id, m.colony.id, 44, "rival", 26);

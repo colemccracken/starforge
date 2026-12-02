@@ -10,6 +10,20 @@ export function fmtInt(n: number): string {
   return v < 0 ? `−${s}` : s;
 }
 
+/**
+ * A number for a tight, fixed slot (the top bar's stockpiles): exact below
+ * ten thousand, then compact, so a stockpile that grows into the tens of
+ * thousands never widens the bar. 9 840, 48.2k, 312k, 1.2M.
+ */
+export function fmtCompact(n: number): string {
+  const v = Math.round(n);
+  const a = Math.abs(v);
+  const sign = v < 0 ? "−" : "";
+  if (a < 10000) return fmtInt(v);
+  if (a < 1000000) return `${sign}${a < 100000 ? (Math.floor(a / 100) / 10).toFixed(1) : Math.floor(a / 1000)}k`;
+  return `${sign}${(Math.floor(a / 100000) / 10).toFixed(1)}M`;
+}
+
 /** Signed per-tick rate, e.g. +4, −2, ±0. */
 export function fmtRate(n: number): string {
   const v = Math.round(n);

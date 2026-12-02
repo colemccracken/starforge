@@ -622,9 +622,22 @@
 .dir--rival .dir__meta {
   color: var(--rival-hi);
 }
-.dir__site {
+/* the name keeps its column; a long name ends in an ellipsis and the site mark stays beside it */
+.dir__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dir__text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dir__row .dir__site {
+  flex: none;
   color: var(--ivory-2);
-  margin-left: -2px;
 }
 
 .log__item--rival .log__row {
@@ -805,4 +818,10 @@
   .rival--lit {
     animation: none;
   }
+}
+
+.infra__purpose {
+  display: block;
+  font-size: var(--fs-small);
+  line-height: 1.4;
 }
