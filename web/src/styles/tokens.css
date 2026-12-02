@@ -58,6 +58,25 @@
   --empire-line: rgba(232, 215, 168, 0.36);
   --empire-hi: #f3e6c2;
 
+  /* ---- Rival: the other mind in the system ------------------------------- */
+  /* A deep cold teal: more saturated and bluer than --volatiles (sea glass),
+     greener than --capacity (lapis), far from --success. Everything the rival
+     holds, sends or announces is drawn in it; nothing else is. */
+  --rival: #18a0b8;
+  --rival-hi: #3fbdd2; /* text on dark when small */
+  --rival-soft: rgba(24, 160, 184, 0.14);
+  --rival-line: rgba(24, 160, 184, 0.5);
+  --rival-strong: rgba(24, 160, 184, 0.26);
+
+  /* ---- Hostile: your raids and assaults --------------------------------- */
+  /* The alert red, used as an instrument for acts that harm the other side.
+     Always with the hatched edge and the hold-to-confirm ring, never alone. */
+  --hostile: var(--alert);
+  --hostile-soft: var(--alert-soft);
+  --hostile-line: var(--alert-line);
+  --hostile-hatch: rgba(239, 103, 92, 0.18);
+  --hold-ms: 700ms; /* how long a hostile order is held before it is sent */
+
   /* ---- Map pigments (canvas only) ---------------------------------------- */
   --star-core: #fff4d6;
   --star-glow: #ffcf7a;

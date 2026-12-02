@@ -21,6 +21,25 @@ pub struct EventRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventKind {
+    RaidRepelled {
+        location_id: u32,
+    },
+    RelayCut {
+        location_id: u32,
+        duration: u32,
+    },
+    RelayRestored {
+        location_id: u32,
+    },
+    RivalIncoming {
+        location_id: u32,
+        kind: TransitKind,
+        strength: u32,
+        defence: u32,
+    },
+    TrainingRelayLocated {
+        location_id: u32,
+    },
     RivalSighted {
         location_id: Option<u32>,
     },
@@ -218,6 +237,11 @@ pub enum EventKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum EventDiscriminant {
+    RaidRepelled,
+    RelayCut,
+    RelayRestored,
+    RivalIncoming,
+    TrainingRelayLocated,
     RivalSighted,
     RivalClaimed,
     SessionCreated,
@@ -271,6 +295,11 @@ impl EventDiscriminant {
 impl From<&EventKind> for EventDiscriminant {
     fn from(value: &EventKind) -> Self {
         match value {
+            EventKind::RaidRepelled { .. } => Self::RaidRepelled,
+            EventKind::RelayCut { .. } => Self::RelayCut,
+            EventKind::RelayRestored { .. } => Self::RelayRestored,
+            EventKind::RivalIncoming { .. } => Self::RivalIncoming,
+            EventKind::TrainingRelayLocated { .. } => Self::TrainingRelayLocated,
             EventKind::RivalSighted { .. } => Self::RivalSighted,
             EventKind::RivalClaimed { .. } => Self::RivalClaimed,
             EventKind::SessionCreated { .. } => Self::SessionCreated,

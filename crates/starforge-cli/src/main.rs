@@ -116,18 +116,23 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             println!("{}", cmd_step(args)?);
             Ok(())
         }
-        CliCommand::Survey(args) => opening::expedition(None, args, true),
+        CliCommand::Survey(args) => opening::expedition(None, args, |target| {
+            starforge_core::frame::Command::Survey { target }
+        }),
         CliCommand::Pacify(args) => run_snapshot_player_command_and_print(
             &args.common.session.session,
             args.common.player,
             PlayerScopedCommand::Pacify(args.transit),
         ),
-        CliCommand::Claim(args) => opening::expedition(None, args, false),
-        CliCommand::Assault(args) => run_snapshot_player_command_and_print(
-            &args.common.session.session,
-            args.common.player,
-            PlayerScopedCommand::Assault(args.transit),
-        ),
+        CliCommand::Claim(args) => opening::expedition(None, args, |target| {
+            starforge_core::frame::Command::Claim { target }
+        }),
+        CliCommand::Raid(args) => opening::expedition(None, args, |target| {
+            starforge_core::frame::Command::Raid { target }
+        }),
+        CliCommand::Assault(args) => opening::expedition(None, args, |target| {
+            starforge_core::frame::Command::Assault { target }
+        }),
         CliCommand::Strike(args) => run_snapshot_player_command_and_print(
             &args.common.session.session,
             args.common.player,
@@ -212,20 +217,24 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
         CliCommand::Run(args) => cmd_run_api(api_base, &args.session),
         CliCommand::Pause(args) => cmd_pause_api(api_base, &args.session),
         CliCommand::Step(args) => cmd_step_api(api_base, &args.session.session, args.ticks),
-        CliCommand::Survey(args) => opening::expedition(Some(api_base), args, true),
+        CliCommand::Survey(args) => opening::expedition(Some(api_base), args, |target| {
+            starforge_core::frame::Command::Survey { target }
+        }),
         CliCommand::Pacify(args) => run_api_player_command(
             api_base,
             &args.common.session.session,
             args.common.player,
             PlayerScopedCommand::Pacify(args.transit),
         ),
-        CliCommand::Claim(args) => opening::expedition(Some(api_base), args, false),
-        CliCommand::Assault(args) => run_api_player_command(
-            api_base,
-            &args.common.session.session,
-            args.common.player,
-            PlayerScopedCommand::Assault(args.transit),
-        ),
+        CliCommand::Claim(args) => opening::expedition(Some(api_base), args, |target| {
+            starforge_core::frame::Command::Claim { target }
+        }),
+        CliCommand::Raid(args) => opening::expedition(Some(api_base), args, |target| {
+            starforge_core::frame::Command::Raid { target }
+        }),
+        CliCommand::Assault(args) => opening::expedition(Some(api_base), args, |target| {
+            starforge_core::frame::Command::Assault { target }
+        }),
         CliCommand::Strike(args) => run_api_player_command(
             api_base,
             &args.common.session.session,

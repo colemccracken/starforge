@@ -470,3 +470,6 @@
   color: var(--ivory-1);
   border-color: var(--ivory-3);
 }
+.dev__group {
+  margin: 2px 0 4px;
+}

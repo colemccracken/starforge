@@ -105,24 +105,25 @@ export interface SkGenBody extends GenBody {
 }
 
 const NAMES = {
-  volcanic: ["Cinder", "Kiln", "Caldera", "Ashlar"],
-  barren: ["Vesk", "Karst", "Ostra", "Sable"],
-  asteroid: ["Aster Reach", "The Shoals", "Grist", "Scree", "The Tithe"],
-  giant: ["Boreas", "Nadir", "Anselm", "Corvid"],
-  ice: ["Rime", "Thule", "Orison"],
-  moon: ["Pell", "Lumen", "Tessel", "Calyx", "Wick", "Mote", "Brand"],
+  volcanic: ["Cinder", "Scoria", "Caldera", "Kiln"],
+  barren: ["Flint", "Chert", "Slate", "Shale", "Karst"],
+  asteroid: ["Amber Belt", "Silver Belt", "The Shoals", "Grist"],
+  giant: ["Orison", "Tempest", "Boreas", "Nadir"],
+  ice: ["Rime", "Frost", "Nix", "Thule"],
+  habitable: ["Dawn", "Eos", "Vesper", "Halcyon"],
+  moon: ["Spark", "Ember", "Pell", "Lumen"],
 };
 
-const STAR_PERIOD_AT_HOME = 900;
-const HOME_R = 330;
-const starPeriod = (r: number) => Math.round(STAR_PERIOD_AT_HOME * Math.pow(r / HOME_R, 1.5));
-const moonPeriod = (r: number) => Math.round(110 + r * 2.2);
+/** Periods follow the engine's skirmish layout: inner worlds lap the homes many times a match. */
+const starPeriod = (r: number) => Math.round(580 * Math.pow(r / 75, 1.262));
+const moonPeriod = (_r: number) => 540;
 const deg = (d: number) => Math.round((((d % 360) + 360) % 360) * 1000);
 
 /**
- * A two-player system with intent: the homes on opposite sides of the star,
- * each with an energy and a materials neighbour, and the best worlds and
- * every singular site in the contested middle or held by a remnant.
+ * A two-player system laid out like the engine's: the homes on the outer
+ * orbit, opposite each other, each with a moon and a barren neighbour, and
+ * the contested worlds (every singular site among them) filling the inner
+ * system between them.
  */
 export function generateSkirmish(seed: number): SkGenBody[] {
   const rng = mulberry32(seed ^ 0x2c1b3c6d);
@@ -146,13 +147,13 @@ export function generateSkirmish(seed: number): SkGenBody[] {
   });
   const P = rng() * 360;
   const out: SkGenBody[] = [];
-  let id = 0;
-  const star = (kind: BodyKind, name: string, r: number, phase: number, traits: Traits, extra: Partial<SkGenBody> = {}): SkGenBody => {
+  let id = 1;
+  const add = (kind: BodyKind, name: string, orbit: Orbit, traits: Traits, extra: Partial<SkGenBody> = {}): SkGenBody => {
     const b: SkGenBody = {
       id: id++,
       name,
       kind,
-      orbit: { parent: null, radius: r, phase_mdeg: deg(phase), period_ticks: starPeriod(r) },
+      orbit,
       traits: kind === "volcanic_world" ? { ...traits, hazard: true } : traits,
       is_home: false,
       owner: null,
@@ -163,47 +164,48 @@ export function generateSkirmish(seed: number): SkGenBody[] {
     out.push(b);
     return b;
   };
-  const moon = (parent: SkGenBody, r: number, traits: Traits, extra: Partial<SkGenBody> = {}): SkGenBody => {
-    const b: SkGenBody = {
-      id: id++,
-      name: take("moon"),
-      kind: "moon",
-      orbit: { parent: parent.id, radius: r, phase_mdeg: deg(rng() * 360), period_ticks: moonPeriod(r) },
-      traits,
-      is_home: false,
-      owner: null,
-      site: null,
-      garrison: 0,
-      ...extra,
-    };
-    out.push(b);
-    return b;
-  };
+  const star = (kind: BodyKind, name: string, r: number, phase: number, traits: Traits, extra: Partial<SkGenBody> = {}) =>
+    add(kind, name, { parent: null, radius: r, phase_mdeg: deg(phase), period_ticks: starPeriod(r) }, traits, extra);
+  const moon = (parent: SkGenBody, traits: Traits, extra: Partial<SkGenBody> = {}) =>
+    add("moon", take("moon"), { parent: parent.id, radius: 48, phase_mdeg: parent.orbit.phase_mdeg, period_ticks: moonPeriod(48) }, traits, extra);
   const homeTraits: Traits = { richness: "medium", energy_potential: "medium", build_capacity: "medium", hazard: false, remnant: false };
 
-  // the two homes, opposite each other on one orbit
-  const home = star("habitable_planet", "Helios", HOME_R, P, homeTraits, { is_home: true, owner: "you", garrison: 40 });
-  moon(home, 36, tr({ build_capacity: "high", energy_potential: "low" }));
-  const rival = star("habitable_planet", "Antares", HOME_R, P + 180, homeTraits, { owner: "rival", garrison: 40 });
-  moon(rival, 38, tr({ build_capacity: "high", energy_potential: "low" }));
+  // the two homes, opposite each other on the outer orbit, each with a moon and a barren neighbour
+  const home = star("habitable_planet", "Helios", 760, P, homeTraits, { is_home: true, owner: "you", garrison: 40 });
+  const rival = star("habitable_planet", "Antares", 760, P + 180, homeTraits, { owner: "rival", garrison: 40 });
+  moon(home, tr({ build_capacity: "high", energy_potential: "low" }));
+  star("barren_world", take("barren"), 680, P + 5, tr({ richness: "high", energy_potential: "low" }));
+  moon(rival, tr({ build_capacity: "high", energy_potential: "low" }));
+  star("barren_world", take("barren"), 680, P + 185, tr({ richness: "high", energy_potential: "low" }));
 
-  // safe neighbours: one energy-leaning, one material-leaning each
-  star("volcanic_world", take("volcanic"), 196, P + 34, tr({ energy_potential: "high", build_capacity: "low" }));
-  star("volcanic_world", take("volcanic"), 204, P + 214, tr({ energy_potential: "high", build_capacity: "low" }));
-  star("barren_world", take("barren"), 432, P - 22, tr({ richness: "high", energy_potential: "low" }));
-  star("barren_world", take("barren"), 440, P + 158, tr({ richness: "high", energy_potential: "low" }));
-
-  // the contested middle
-  star("volcanic_world", take("volcanic"), 262, P + 96, tr({ energy_potential: "high", build_capacity: "medium" }), { site: "tidal_furnace" });
-  star("asteroid_cluster", take("asteroid"), 548, P + 84, tr({ richness: "high", energy_potential: "low", build_capacity: "low" }), { site: "deep_vein" });
-  star("asteroid_cluster", take("asteroid"), 590, P + 262, tr({ richness: "high", energy_potential: "low", build_capacity: "low" }));
-  star("asteroid_cluster", take("asteroid"), 572, P + 176, tr({ richness: "medium", energy_potential: "low", build_capacity: "low" }));
-  const g1 = star("gas_giant", take("giant"), 742, P + 92, tr({ energy_potential: "high", build_capacity: "low", richness: "high" }));
-  moon(g1, 46, tr({ build_capacity: "high" }), { site: "dormant_array", garrison: 30, traits: tr({ build_capacity: "high", remnant: true }) });
-  moon(g1, 68, tr({}));
-  star("ice_world", take("ice"), 864, P + 270, tr({ build_capacity: "high", energy_potential: "low" }));
-  const g2 = star("gas_giant", take("giant"), 988, P + 300, tr({ energy_potential: "high", richness: "medium" }));
-  moon(g2, 54, tr({}));
+  // the contested inner system, one orbit every 30 units
+  const inner: Array<[BodyKind, Partial<Traits>, Partial<SkGenBody>]> = [
+    ["gas_giant", { energy_potential: "high", richness: "high" }, {}],
+    ["asteroid_cluster", { richness: "high", energy_potential: "low", build_capacity: "low" }, { site: "deep_vein" }],
+    ["ice_world", { build_capacity: "high", energy_potential: "low" }, {}],
+    ["volcanic_world", { energy_potential: "high", build_capacity: "medium" }, { site: "tidal_furnace" }],
+    ["habitable_planet", { build_capacity: "high", remnant: true }, { site: "dormant_array", garrison: 30 }],
+    ["gas_giant", { energy_potential: "medium" }, {}],
+    ["asteroid_cluster", { richness: "medium", energy_potential: "low", build_capacity: "low" }, {}],
+    ["ice_world", { build_capacity: "high", energy_potential: "low" }, {}],
+    ["volcanic_world", { energy_potential: "high", build_capacity: "low" }, {}],
+    ["barren_world", { richness: "high" }, {}],
+    ["habitable_planet", {}, {}],
+    ["barren_world", { richness: "medium" }, {}],
+    ["ice_world", { build_capacity: "medium" }, {}],
+  ];
+  const word: Record<BodyKind, keyof typeof NAMES> = {
+    gas_giant: "giant",
+    asteroid_cluster: "asteroid",
+    ice_world: "ice",
+    volcanic_world: "volcanic",
+    habitable_planet: "habitable",
+    barren_world: "barren",
+    moon: "moon",
+  };
+  inner.forEach(([kind, t, extra], i) => {
+    star(kind, take(word[kind]), 75 + 30 * i, rng() * 360, tr(t), extra);
+  });
   return out;
 }
 
@@ -213,11 +215,11 @@ export function rivalPlan(bodies: readonly SkGenBody[]): number[] {
   const homeA = home.orbit.phase_mdeg / 1000;
   const angleGap = (b: SkGenBody) => {
     const a = b.orbit.phase_mdeg / 1000;
-    const d = Math.abs(((a - homeA + 540) % 360) - 180);
-    return d;
+    return Math.abs(((a - homeA + 540) % 360) - 180);
   };
+  const near = (b: SkGenBody) => (b.orbit.parent === home.id ? -100 : angleGap(b) - b.orbit.radius / 10);
   return bodies
-    .filter((b) => !b.owner && !b.traits.remnant && b.orbit.parent === null)
-    .sort((a, b) => angleGap(a) + a.orbit.radius / 20 - (angleGap(b) + b.orbit.radius / 20))
+    .filter((b) => !b.owner && !b.traits.remnant)
+    .sort((a, b) => near(a) - near(b))
     .map((b) => b.id);
 }

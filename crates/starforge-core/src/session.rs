@@ -1,3 +1,5 @@
+mod conflict;
+
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap},
@@ -190,7 +192,7 @@ impl GameSession {
             })
             .collect();
         for (player, tuning) in reactions {
-            if let Ok(frame) = self.frame(player, self.event_log.len())
+            if let Ok(frame) = self.frame(player, 0)
                 && let Some(command) = crate::bot::decide_with(&frame, tuning)
             {
                 // All orders, including rejections, enter the ordinary event log.
@@ -314,8 +316,12 @@ impl GameSession {
 
         self.refresh_visibility();
 
+        self.restore_due_relays();
         let arrived_transits = self.state.resolve_arrived_transits();
         for transit in arrived_transits {
+            if self.skirmish_finished() {
+                break;
+            }
             self.handle_arrived_transit(transit);
         }
 
@@ -636,6 +642,15 @@ impl GameSession {
                 destination_location_id,
                 TransitKind::Claim,
             ),
+            CommandKind::DispatchRaidTransit {
+                origin_location_id,
+                destination_location_id,
+            } => self.apply_dispatch_transit(
+                player_id,
+                origin_location_id,
+                destination_location_id,
+                TransitKind::Raid,
+            ),
             CommandKind::DispatchAssaultTransit {
                 origin_location_id,
                 destination_location_id,
@@ -796,6 +811,7 @@ impl GameSession {
         }
 
         self.state.locations.push(LocationState {
+            relay_restore_at: None,
             site: None,
             orbit: None,
             location_id,
@@ -836,6 +852,12 @@ impl GameSession {
         relay_status: RelayStatus,
     ) -> Result<Vec<EventKind>, ValidationError> {
         let location = self.controlled_location_state_mut(player_id, location_id)?;
+        if location.relay_restore_at.is_some() {
+            return Err(ValidationError::new(
+                "relay_cut",
+                "Repair the cut relay to reconnect this world",
+            ));
+        }
         location.relay_status = relay_status.clone();
         self.state.recompute_economy(&self.config.balance);
 
@@ -854,6 +876,18 @@ impl GameSession {
         location_id: u32,
         infrastructure_kind: InfrastructureKind,
     ) -> Result<Vec<EventKind>, ValidationError> {
+        if infrastructure_kind == InfrastructureKind::RelayUplink
+            && self
+                .controlled_location_state(player_id, location_id)?
+                .relay_restore_at
+                .is_some()
+            && let Some(rules) = self.config.balance.conflict()
+        {
+            let cost = rules.restore_cost.clone();
+            self.pay_project_cost(player_id, location_id, true, &cost, "relay repair")?;
+            self.restore_relay(location_id);
+            return Ok(vec![EventKind::RelayRestored { location_id }]);
+        }
         let (
             connected_to_empire,
             build_capacity,
@@ -1030,6 +1064,13 @@ impl GameSession {
         };
         let industry_level = self.player_state(player_id)?.research.industry_level;
 
+        if let Some(error) = self.datacenter_gate(
+            self.player_state(player_id)?.model_tier,
+            &infrastructure_kind,
+            target_level,
+        ) {
+            return Err(error);
+        }
         let preview = self.config.balance.construction(
             &infrastructure_kind,
             build_capacity,
@@ -1117,7 +1158,13 @@ impl GameSession {
                 .saturating_add(u64::from(travel_time_ticks)),
         );
 
+        let force = self.config.balance.conflict().and_then(|rules| match kind {
+            TransitKind::Raid => Some(rules.raid_strength),
+            TransitKind::Assault => Some(self.expedition_strength(player_id)),
+            _ => None,
+        });
         self.state.transits.push(TransitState {
+            force,
             contact_ids: Default::default(),
             transit_id,
             depart_tick: self.state.tick_id,
@@ -1157,6 +1204,20 @@ impl GameSession {
             ));
         }
         match kind {
+            TransitKind::Assault if self.config.balance.conflict().is_some() => {}
+            TransitKind::Raid if self.config.balance.conflict().is_none() => {
+                return Err(ValidationError::new(
+                    "conflict_unavailable",
+                    "Relay raids are unavailable in this scenario",
+                ));
+            }
+            TransitKind::StrategicStrike if self.config.balance.conflict().is_some() => {
+                return Err(ValidationError::new(
+                    "strike_unavailable",
+                    "Strategic strikes are unavailable in a skirmish",
+                ));
+            }
+            TransitKind::Raid => {}
             TransitKind::Assault => {
                 if self.assault_strength(player_id, origin) == 0 {
                     return Err(ValidationError {
@@ -1210,6 +1271,52 @@ impl GameSession {
         Ok(vec![EventKind::LocationSurveyed { location_id }])
     }
 
+    pub(crate) fn datacenter_gate(
+        &self,
+        tier: u8,
+        kind: &InfrastructureKind,
+        target_level: u8,
+    ) -> Option<ValidationError> {
+        if tier == 1
+            && *kind == InfrastructureKind::Datacenter
+            && self
+                .config
+                .balance
+                .skirmish
+                .as_ref()
+                .and_then(|s| s.foundation_datacenter_cap)
+                .is_some_and(|cap| target_level > cap)
+        {
+            return Some(ValidationError::new(
+                "needs_analytical",
+                format!("Reach Analytical to build a level {target_level} datacenter"),
+            ));
+        }
+        None
+    }
+
+    pub(crate) fn training_home_gate(&self, player: PlayerId, tier: u8) -> Option<ValidationError> {
+        let config = self.config.balance.skirmish.as_ref()?;
+        let need = config.strategic_home_datacenter;
+        if tier != self.config.balance.final_tier || need == 0 {
+            return None;
+        }
+        let built = self
+            .state
+            .locations
+            .iter()
+            .find(|b| b.homeworld_of == Some(player) && b.controller == Some(player))
+            .map_or(0, |b| {
+                infrastructure_family_level(&b.infrastructure, InfrastructureKind::Datacenter)
+            });
+        (built < need).then(|| {
+            ValidationError::new(
+                "home_datacenter_level",
+                format!("Strategic needs a level {need} homeworld datacenter (have {built})"),
+            )
+        })
+    }
+
     fn apply_start_training_run(
         &mut self,
         player_id: PlayerId,
@@ -1245,6 +1352,9 @@ impl GameSession {
             .config
             .balance
             .training(target_tier, player.research.models_level);
+        if let Some(error) = self.training_home_gate(player_id, target_tier) {
+            return Err(error);
+        }
         let required_training_throughput = preview.required_throughput;
         if self.config.balance.automatic_priority {
             let available = player
@@ -1475,6 +1585,10 @@ impl GameSession {
                     });
                 }
             }
+            TransitKind::Raid | TransitKind::Assault if transit.force.is_some() => {
+                self.resolve_conflict_arrival(&transit);
+            }
+            TransitKind::Raid => {}
             TransitKind::Assault => {
                 if let Ok(events) = self.resolve_assault_arrival(
                     transit.player_id,
@@ -1514,8 +1628,10 @@ impl GameSession {
         destination_location_id: u32,
         kind: &TransitKind,
     ) -> Result<(), ValidationError> {
+        let conflict_order = self.config.balance.conflict().is_some()
+            && matches!(kind, TransitKind::Raid | TransitKind::Assault);
         if self.config.balance.skirmish.is_some()
-            && matches!(kind, TransitKind::Claim | TransitKind::Pacification)
+            && (conflict_order || matches!(kind, TransitKind::Claim | TransitKind::Pacification))
             && !self
                 .player_state(player_id)?
                 .visibility
@@ -1552,6 +1668,39 @@ impl GameSession {
             }
         }
         match kind {
+            TransitKind::Raid | TransitKind::Assault if conflict_order => {
+                let target = self.location_state(destination_location_id)?;
+                if target.controller.is_none_or(|id| id == player_id) {
+                    return Err(ValidationError::new(
+                        "not_rival_world",
+                        "Choose a world held by the rival",
+                    ));
+                }
+                if *kind == TransitKind::Raid {
+                    if target.homeworld_of.is_some() {
+                        return Err(ValidationError::new(
+                            "homeworld_hub",
+                            "The homeworld is the relay hub and cannot be raided",
+                        ));
+                    }
+                    if target.relay_restore_at.is_some() {
+                        return Err(ValidationError::new(
+                            "already_cut",
+                            "This relay is already cut",
+                        ));
+                    }
+                } else if self.expedition_strength(player_id) == 0 {
+                    return Err(ValidationError::new(
+                        "no_assault_force",
+                        "Build military works on a connected world first",
+                    ));
+                }
+                Ok(())
+            }
+            TransitKind::Raid => Err(ValidationError::new(
+                "conflict_unavailable",
+                "Relay raids are unavailable in this scenario",
+            )),
             TransitKind::Survey => Ok(()),
             TransitKind::Pacification => {
                 if !self.config.balance.allow_pacification {
@@ -2062,7 +2211,18 @@ impl GameSession {
                 })
                 .map(|(i, _)| i)
                 .collect();
+            let relay = self.surveyed_training_relay(id);
             let known = &mut self.state.players[index].visibility;
+            if known.tracked_training_relay != relay {
+                known.tracked_training_relay = relay;
+                if let Some(location_id) = relay {
+                    self.event_log.push(EventRecord {
+                        tick_id: self.state.tick_id,
+                        player_id: Some(id),
+                        kind: EventKind::TrainingRelayLocated { location_id },
+                    });
+                }
+            }
             for (world, home) in sightings {
                 known.sighted_rival_worlds.push(world);
                 if home {
@@ -2086,7 +2246,24 @@ impl GameSession {
                 self.event_log.push(EventRecord {
                     tick_id: self.state.tick_id,
                     player_id: Some(id),
-                    kind: EventKind::RivalSighted { location_id: None },
+                    kind: if let Some(strength) = transit.force
+                        && let Some(rules) = self.config.balance.conflict()
+                        && let Some(target) = self.state.locations.iter().find(|l| {
+                            l.location_id == transit.destination_id && l.controller == Some(id)
+                        }) {
+                        EventKind::RivalIncoming {
+                            location_id: transit.destination_id,
+                            kind: transit.kind.clone(),
+                            strength,
+                            defence: if transit.kind == TransitKind::Raid {
+                                rules.garrison(target)
+                            } else {
+                                rules.defence(target)
+                            },
+                        }
+                    } else {
+                        EventKind::RivalSighted { location_id: None }
+                    },
                 });
             }
         }
@@ -2902,9 +3079,13 @@ impl GameSession {
             return event.player_id == Some(player_id);
         }
         match &event.kind {
-            EventKind::RivalSighted { .. } | EventKind::RivalClaimed { .. } => {
-                event.player_id == Some(player_id)
-            }
+            EventKind::RelayCut { .. }
+            | EventKind::RelayRestored { .. }
+            | EventKind::RaidRepelled { .. } => true,
+            EventKind::TrainingRelayLocated { .. }
+            | EventKind::RivalIncoming { .. }
+            | EventKind::RivalSighted { .. }
+            | EventKind::RivalClaimed { .. } => event.player_id == Some(player_id),
             EventKind::SessionCreated { .. } | EventKind::TickAdvanced { .. } => true,
             EventKind::CommandAccepted { .. }
             | EventKind::CommandApplied { .. }
@@ -3153,7 +3334,7 @@ impl GameSession {
                 position(origin_location_id)?,
                 position(destination_location_id)?,
             );
-            return Ok(self.config.balance.travel.ticks(distance, kind));
+            return Ok(self.config.balance.travel_ticks(distance, kind));
         }
         match kind {
             TransitKind::Survey => {
@@ -3162,6 +3343,7 @@ impl GameSession {
             TransitKind::Pacification
             | TransitKind::Claim
             | TransitKind::Assault
+            | TransitKind::Raid
             | TransitKind::StrategicStrike => {
                 self.travel_time_between(origin_location_id, destination_location_id)
             }
@@ -3236,7 +3418,12 @@ impl GameSession {
             })?;
 
         let mut candidate_indices = Vec::new();
-        candidate_indices.push(target_index);
+        if self.state.locations[target_index]
+            .economy
+            .connected_to_empire
+        {
+            candidate_indices.push(target_index);
+        }
         candidate_indices.extend(
             self.state
                 .locations

@@ -58,7 +58,7 @@ export function LevelPips({ level }: { level: Level3 }) {
 }
 
 /** Thin linear progress, for transits and projects. `value` in [0, 1]. */
-export function Bar({ value, tone }: { value: number; tone?: "alert" | "empire" | "throughput" }) {
+export function Bar({ value, tone }: { value: number; tone?: "alert" | "empire" | "throughput" | "rival" }) {
   const v = Math.max(0, Math.min(1, value));
   return (
     <div class={`bar${tone ? ` bar--${tone}` : ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}>

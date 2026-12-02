@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { Frame } from "../sim/contract";
 import { INFRA_NAME, fmtInt } from "../lib/format";
@@ -15,9 +15,15 @@ interface ButtonProps {
   class: string;
   onGo: () => void;
   children: ComponentChildren;
+  /** Hostile orders: held to send, so they cannot go by a stray click. */
+  hold?: boolean;
 }
 
-export function PreviewButton({ frame, action, class: cls, children, onGo }: ButtonProps) {
+export function PreviewButton(props: ButtonProps) {
+  return props.hold ? <HoldButton {...props} /> : <PlainButton {...props} />;
+}
+
+function PlainButton({ frame, action, class: cls, children, onGo }: ButtonProps) {
   const id = descriptionId(action);
   const { enabled, reason } = action.option;
   const verdict = previewAction(frame, action).verdict;
@@ -48,6 +54,128 @@ export function PreviewButton({ frame, action, class: cls, children, onGo }: But
         {children}
       </button>
       {verdict !== reason ? <span id={id} class="sr-only">{verdict}</span> : null}
+    </>
+  );
+}
+
+/** How long a hostile order is held, from the --hold-ms token. */
+function holdMs(): number {
+  if (typeof document === "undefined") return 700;
+  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--hold-ms"));
+  return Number.isFinite(v) && v > 0 ? v : 700;
+}
+
+/**
+ * Press and hold (pointer, Enter or Space) until the ring fills; letting go
+ * early sends nothing. Assistive tech that clicks without a press gets a
+ * two-step instead: the first activation arms the button, a second within a
+ * few seconds sends it.
+ */
+function HoldButton({ frame, action, class: cls, children, onGo }: ButtonProps) {
+  const id = descriptionId(action);
+  const { enabled, reason } = action.option;
+  const verdict = previewAction(frame, action).verdict;
+  const [state, setState] = useState<"idle" | "holding" | "armed">("idle");
+  const timer = useRef(0);
+  const pressed = useRef(false);
+  const descriptions: string[] = [`${id}-hold`];
+  if (!enabled && reason) descriptions.push(`${id}-reason`);
+  if (verdict !== reason) descriptions.push(id);
+  useLayoutEffect(() => () => {
+    leavePreview(action, "pointer");
+    leavePreview(action, "focus");
+  }, [id]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (state !== "armed") return;
+    const t = setTimeout(() => setState("idle"), 4000);
+    return () => clearTimeout(t);
+  }, [state]);
+
+  const start = () => {
+    if (!enabled || pressed.current) return;
+    pressed.current = true;
+    setState("holding");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      pressed.current = false;
+      setState("idle");
+      onGo();
+    }, holdMs()) as unknown as number;
+  };
+  const cancel = () => {
+    if (!pressed.current) return;
+    pressed.current = false;
+    clearTimeout(timer.current);
+    setState("idle");
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        class={`${cls} btn--hold${state === "holding" ? " is-holding" : ""}${state === "armed" ? " is-armed" : ""}`}
+        aria-disabled={!enabled}
+        aria-describedby={descriptions.join(" ")}
+        onPointerEnter={(e) => {
+          if (e.pointerType !== "touch") enterPreview(action, "pointer");
+        }}
+        onPointerLeave={() => {
+          leavePreview(action, "pointer");
+          cancel();
+        }}
+        onPointerCancel={() => {
+          leavePreview(action, "pointer");
+          cancel();
+        }}
+        onPointerDown={(e) => {
+          if (e.button === 0) start();
+        }}
+        onPointerUp={cancel}
+        onFocus={(e) => {
+          if (e.currentTarget.matches(":focus-visible")) enterPreview(action, "focus");
+        }}
+        onBlur={() => {
+          leavePreview(action, "focus");
+          cancel();
+          setState("idle");
+        }}
+        onKeyDown={(e) => {
+          if (e.key === " " || e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat) start();
+          }
+        }}
+        onKeyUp={(e) => {
+          if (e.key === " " || e.key === "Enter") {
+            e.preventDefault(); // no synthetic click after a held key
+            cancel();
+          }
+        }}
+        onClick={(e) => {
+          // pointer and key presses are handled by the hold; a bare click is assistive tech
+          if (e.detail !== 0 || !enabled) return;
+          if (state === "armed") {
+            setState("idle");
+            onGo();
+          } else setState("armed");
+        }}
+      >
+        <svg class="hold__ring" width="16" height="16" viewBox="-8 -8 16 16" aria-hidden="true">
+          <circle class="hold__track" r="6.5" />
+          <circle class="hold__fill" r="6.5" transform="rotate(-90)" pathLength="100" />
+        </svg>
+        {state === "armed" ? "Again to confirm" : children}
+      </button>
+      <span id={`${id}-hold`} class="sr-only">
+        Hold to send.
+      </span>
+      {verdict !== reason ? (
+        <span id={id} class="sr-only">
+          {verdict}
+        </span>
+      ) : null}
     </>
   );
 }

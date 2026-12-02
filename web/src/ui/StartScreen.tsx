@@ -1,20 +1,50 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Game } from "../game/game";
+import type { MatchMode } from "../sim/contract";
 import { randomSeed } from "../sim/client";
 import { countWord, fmtAgo, fmtClock, fmtSeed } from "../lib/format";
+import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
 import { freeRect, rectOf, sameRect } from "./layout";
 
+const MODES: readonly MatchMode[] = ["opening", "skirmish"];
+const SEED_KEY = "starforge.seed.";
+
+function storedSeed(mode: MatchMode): number | null {
+  try {
+    const n = Number(localStorage.getItem(SEED_KEY + mode));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeSeed(mode: MatchMode, seed: number): void {
+  try {
+    localStorage.setItem(SEED_KEY + mode, String(seed));
+  } catch {
+    /* a convenience only */
+  }
+}
+
 export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: number }) {
-  const [seed, setSeed] = useState(initialSeed);
-  const [draft, setDraft] = useState(fmtSeed(initialSeed));
+  const mode = game.mode.value;
+  const modes = game.modes.value;
+  // one seed per mode: a skirmish seed and an opening seed are different systems
+  const [seeds, setSeeds] = useState<Record<MatchMode, number>>(() => ({
+    opening: mode === "opening" ? initialSeed : storedSeed("opening") ?? initialSeed,
+    skirmish: mode === "skirmish" ? initialSeed : storedSeed("skirmish") ?? randomSeed(),
+  }));
+  const seed = seeds[mode];
+  const [draft, setDraft] = useState(fmtSeed(seed));
   const stage = useRef<HTMLDivElement>(null);
-  const save = game.save.value;
+  const save = game.saves.value[mode];
   const f = game.frame.value;
 
   useEffect(() => {
-    game.preview(seed);
-  }, [seed]);
+    setDraft(fmtSeed(seed));
+    game.preview(seed, mode);
+  }, [seed, mode]);
 
   useEffect(() => {
     const el = stage.current;
@@ -29,19 +59,26 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
     return () => ro.disconnect();
   }, []);
 
-  const reroll = () => {
-    const s = randomSeed();
-    setSeed(s);
-    setDraft(fmtSeed(s));
+  const setSeed = (s: number) => {
+    setSeeds((cur) => ({ ...cur, [mode]: s }));
+    storeSeed(mode, s);
   };
+  const reroll = () => setSeed(randomSeed());
   const commitDraft = () => {
     const n = parseInt(draft.replace(/\D/g, ""), 10);
     if (Number.isFinite(n) && n > 0 && n !== seed) setSeed(n);
     else setDraft(fmtSeed(seed));
   };
+  const start = () => {
+    storeSeed(mode, seed);
+    game.newGame(seed, mode);
+  };
 
-  const count = f?.bodies.length ?? 14;
-  const worlds = countWord(count);
+  const shown = f && f.match.mode === mode ? f : null;
+  const worlds = countWord(shown?.bodies.length ?? (mode === "skirmish" ? 19 : 14));
+  const rivalName = shown?.rival?.name ?? "the rival";
+  const goal = tierName(shown?.match.winning_tier ?? 3);
+  const skirmishReady = modes.includes("skirmish");
 
   return (
     <div class="start">
@@ -51,18 +88,36 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
           <Glyph name="mark" size={30} />
         </div>
         <h1 class="start__title">Starforge</h1>
-        <p class="start__premise">
-          One star, {worlds} worlds, and a machine civilisation that can think only as fast as it can power itself.
-        </p>
-        <p class="start__sub">
-          Your sovereign model runs on <span class="t-throughput">throughput</span>: the lesser of your{" "}
-          <span class="t-energy">energy</span> and your <span class="t-capacity">datacenter capacity</span>. Survey, claim,
-          balance the two, and train the model to its next tier.
-        </p>
+
+        <ModePicker game={game} mode={mode} skirmishReady={skirmishReady} />
+
+        {mode === "opening" ? (
+          <>
+            <p class="start__premise">
+              One star, {worlds} worlds, and a machine civilisation that can think only as fast as it can power itself.
+            </p>
+            <p class="start__sub">
+              Your sovereign model runs on <span class="t-throughput">throughput</span>: the lesser of your{" "}
+              <span class="t-energy">energy</span> and your <span class="t-capacity">datacenter capacity</span>. Survey,
+              claim, balance the two, and train the model to its next tier.
+            </p>
+          </>
+        ) : (
+          <>
+            <p class="start__premise">
+              One star, {worlds} worlds, and another mind across the system that wants the same ones.
+            </p>
+            <p class="start__sub">
+              <span class="t-rival">{rivalName}</span> is training too. Reach <span class="t-throughput">{goal}</span> first,
+              or take its homeworld. Each kind of world is good for one thing; three of them hold something no other world
+              has.
+            </p>
+          </>
+        )}
 
         <div class="start__actions">
-          <button class="btn btn--primary btn--large" onClick={() => game.newGame(seed)} autoFocus>
-            New game
+          <button class="btn btn--primary btn--large" onClick={start} autoFocus>
+            {mode === "skirmish" ? "New skirmish" : "New game"}
           </button>
           <div class="seed">
             <label class="label" for="seed-input">
@@ -79,7 +134,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
               onKeyDown={(e) => {
                 if (e.key === "Enter") (e.target as HTMLInputElement).blur();
               }}
-              aria-label="Seed"
+              aria-label={`Seed for the ${mode}`}
             />
             <button class="icon-btn" onClick={reroll} aria-label="Roll a new seed" data-tip="New seed">
               <Glyph name="reroll" size={15} />
@@ -88,15 +143,21 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
         </div>
 
         {save ? (
-          <button class="continue" onClick={() => game.continueGame()}>
+          <button class="continue" onClick={() => game.continueGame(mode)}>
             <span class="continue__label label">Continue</span>
             <span class="continue__what">
               <span class="continue__tier">{save.tierName}</span>
               <span class="num">
                 {save.worlds} {save.worlds === 1 ? "world" : "worlds"} · {fmtClock(save.tick)}
               </span>
+              {save.mode === "skirmish" && save.rivalTierName ? (
+                <span class="continue__rival num">
+                  rival {save.rivalTierName.toLowerCase()} · {save.rivalWorlds ?? 0}
+                </span>
+              ) : null}
             </span>
             <span class="continue__when muted">
+              {save.winner ? (save.winner === "you" ? "won · " : "lost · ") : ""}
               seed {fmtSeed(save.seed)} · saved {fmtAgo(Date.now() - save.savedAt)}
             </span>
             <Glyph name="arrow" size={14} class="continue__go" />
@@ -120,6 +181,48 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
         </ul>
       </div>
       <div class="start__stage" ref={stage} aria-hidden="true" />
+    </div>
+  );
+}
+
+const MODE_COPY: Record<MatchMode, { name: string; line: string }> = {
+  opening: { name: "Opening", line: "Alone with the star. Learn the instrument." },
+  skirmish: { name: "Skirmish", line: "One rival. First to the top tier, or to its home." },
+};
+
+/** Two choices, a radio group: arrows move between them, the choice previews at once. */
+function ModePicker({ game, mode, skirmishReady }: { game: Game; mode: MatchMode; skirmishReady: boolean }) {
+  const onKey = (e: KeyboardEvent) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    const next = mode === "opening" ? "skirmish" : "opening";
+    if (next === "skirmish" && !skirmishReady) return;
+    game.chooseMode(next);
+    const el = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-mode="${next}"]`);
+    el?.focus();
+  };
+  return (
+    <div class="modes" role="radiogroup" aria-label="Match" onKeyDown={onKey}>
+      {MODES.map((m) => {
+        const on = m === mode;
+        const off = m === "skirmish" && !skirmishReady;
+        return (
+          <button
+            key={m}
+            data-mode={m}
+            role="radio"
+            aria-checked={on}
+            aria-disabled={off}
+            tabIndex={on ? 0 : -1}
+            class={`mode mode--${m}${on ? " is-on" : ""}${off ? " is-off" : ""}`}
+            onClick={() => !off && game.chooseMode(m)}
+            data-tip={off ? "This simulation build cannot play a skirmish yet." : undefined}
+          >
+            <span class="mode__name label">{MODE_COPY[m].name}</span>
+            <span class="mode__line">{off ? "Not in this build yet." : MODE_COPY[m].line}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -69,6 +69,7 @@ export function MapView({ game }: { game: Game }) {
         hovered: game.hovered.peek(),
         reducedMotion: reduced,
         attract: phase === "start",
+        announce: game.announcement.peek(),
       });
     });
 

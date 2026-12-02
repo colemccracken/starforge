@@ -16,11 +16,10 @@
   --globe-scar: #3a3029; /* mine workings cut into the ground */
 
   /* Who holds a world. The player's colour is --empire (brass); the rival's
-     is a cold verdigris, bluer and deeper than --success, paler than
-     --capacity, so it never reads as amber, lapis, iris, alert or success.
-     Every owner-coloured mark (map ring, glyph, caption, globe lights) reads
-     these two through one function, ownerColour() in world/palette.ts. */
-  --owner-rival: #3fb3b5;
+     is --rival (tokens.css). Every owner-coloured mark (map ring, glyph,
+     caption, globe lights) reads these two through one function,
+     ownerColour() in world/palette.ts. */
+  --owner-rival: var(--rival);
 
   /* How much of the view height a world fills when the camera is on it. */
   --world-fill-planet: 0.45;

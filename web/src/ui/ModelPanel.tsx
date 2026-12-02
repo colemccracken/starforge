@@ -1,7 +1,7 @@
 import type { Frame } from "../sim/contract";
 import type { Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, fmtPercent } from "../lib/format";
-import { TIER_LINE } from "../lib/text";
+import { TIER_LINE, tierName } from "../lib/text";
 import { largestPreviewRail, type ActionPreview } from "../lib/previewMath";
 import { currentPreview } from "./preview";
 import { CouplingGauge } from "./CouplingGauge";
@@ -33,6 +33,7 @@ export function ModelPanel({ game }: { game: Game }) {
           <TierRings tier={f.model.tier} training={!!training} />
         </div>
       </header>
+      {f.match.mode === "skirmish" ? <RacePath game={game} f={f} /> : null}
       <CouplingGauge
         compute={compute}
         largestRail={largestPreviewRail(f)}
@@ -88,6 +89,7 @@ function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; p
         <span class="training__name" data-tip={TIER_LINE[opt.target_tier] ?? undefined}>
           {opt.target_name}
         </span>
+        {frame.match.mode === "skirmish" ? <RunStakes frame={frame} target={opt.target_tier} /> : null}
       </div>
       <ul class="reqs">
         <li class={freeOk ? "ok" : ""}>
@@ -148,6 +150,7 @@ function TrainingRun({ game, frame }: { game: Game; frame: Frame }) {
   const progress = Math.min(run.required_ticks, run.progress_ticks + frac) / Math.max(1, run.required_ticks);
   const remaining = run.required_ticks - run.progress_ticks - frac;
   const need = frame.compute.upkeep + run.required_throughput;
+  const cut = frame.bodies.find((b) => b.intel === "owned" && b.relay?.status === "cut") ?? null;
   return (
     <div class={`training training--run${run.stalled ? " training--stalled" : ""}`} aria-live="polite">
       <div class="run">
@@ -156,7 +159,10 @@ function TrainingRun({ game, frame }: { game: Game; frame: Frame }) {
         </Ring>
         <div class="run__text">
           <Label>{run.stalled ? "Training stalled" : "Training"}</Label>
-          <div class="training__name">{run.target_name}</div>
+          <div class="training__name">
+            {run.target_name}
+            {frame.match.mode === "skirmish" ? <RunStakes frame={frame} target={run.target_tier} /> : null}
+          </div>
           {run.stalled ? (
             <p class="reason reason--alert">
               Throughput {fmtInt(frame.compute.throughput)} of {fmtInt(need)} needed. Progress is frozen until it recovers.
@@ -169,11 +175,83 @@ function TrainingRun({ game, frame }: { game: Game; frame: Frame }) {
           )}
         </div>
       </div>
-      {run.stalled ? (
+      {run.stalled && cut ? (
+        <p class="hint">
+          <strong class="t-alert">{cut.name}</strong>&rsquo;s relay is cut, so its compute is out of the pool
+          {cut.relay?.restore_ticks != null ? <> for <span class="num">{fmtEta(cut.relay.restore_ticks)}</span></> : null}. Raise
+          throughput elsewhere, or wait for it.
+        </p>
+      ) : run.stalled ? (
         <p class="hint">
           Restore <strong class={`t-${frame.compute.limiter === "capacity" ? "capacity" : "energy"}`}>{frame.compute.limiter === "capacity" ? "capacity" : "energy"}</strong>: repair or build on any connected world.
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/** What this run means in the match: it wins, or it is one step on the way. */
+function RunStakes({ frame, target }: { frame: Frame; target: number }) {
+  const goal = frame.match.winning_tier;
+  if (target >= goal) return <span class="stakes stakes--wins">wins the match</span>;
+  const left = goal - target;
+  return (
+    <span class="stakes">
+      then {tierName(target + 1)}
+      {left > 1 ? ` and ${left - 1} more` : ""}
+    </span>
+  );
+}
+
+/**
+ * The race on one line: tier stations from the first to the winning one,
+ * you above the line in brass, the rival below in its colour. Positions
+ * come from the frame: tiers reached, plus a run's progress where known.
+ */
+function RacePath({ game, f }: { game: Game; f: Frame }) {
+  const goal = Math.max(2, f.match.winning_tier);
+  const span = goal - 1;
+  const t = game.clock.value;
+  const run = f.training;
+  const frac = run && !run.stalled ? Math.max(0, Math.min(1, t - f.tick)) : 0;
+  const you = Math.min(span, f.model.tier - 1 + (run ? Math.min(1, (run.progress_ticks + frac) / Math.max(1, run.required_ticks)) : 0));
+  const r = f.rival;
+  const rr = r?.training ?? null;
+  const known = !!rr && rr.progress_ticks !== null && rr.required_ticks !== null;
+  const rivalBase = (r?.model.tier ?? 1) - 1;
+  const them = Math.min(span, rivalBase + (known ? rr!.progress_ticks! / Math.max(1, rr!.required_ticks!) : 0));
+  const pct = (x: number) => `${(x / span) * 100}%`;
+  const stations = [];
+  for (let i = 1; i <= goal; i++) {
+    const cls = `path__station${i === goal ? " path__station--goal" : ""}`;
+    stations.push(
+      <span key={i} class={cls} style={{ left: pct(i - 1) }}>
+        <i />
+        <span class="path__name">{tierName(i)}</span>
+      </span>,
+    );
+  }
+  const tip = `To win: ${tierName(goal)}. You: ${f.model.tier_name}${run ? `, training for ${run.target_name}` : ""}. ${r?.name ?? "Rival"}: ${r?.model.tier_name ?? "unknown"}${rr ? `, training for ${rr.target_name}${known ? "" : " (progress unknown)"}` : ""}.`;
+  return (
+    <div class="path" data-tip={tip} role="img" aria-label={tip}>
+      <div class="path__head">
+        <span class="label">Path to win</span>
+        <span class="path__legend">
+          <span class="path__key path__key--you">you</span>
+          <span class="path__key path__key--rival">{r?.name ?? "rival"}</span>
+        </span>
+      </div>
+      <div class="path__track">
+        <i class="path__line" />
+        <i class="path__run path__run--you" style={{ width: pct(you) }} />
+        <i class="path__run path__run--rival" style={{ width: pct(them) }} />
+        {rr && !known ? (
+          <i class="path__run path__run--unknown" style={{ left: pct(rivalBase), width: pct(Math.min(1, span - rivalBase)) }} />
+        ) : null}
+        {stations}
+        <i class="path__dot path__dot--you" style={{ left: pct(you) }} />
+        <i class="path__dot path__dot--rival" style={{ left: pct(them) }} />
+      </div>
     </div>
   );
 }

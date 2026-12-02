@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "preact/hooks";
-import type { Body, ExpeditionOption, Frame, Infra, Transit } from "../sim/contract";
+import type { AssaultOption, Body, ExpeditionOption, Frame, Infra, Transit } from "../sim/contract";
 import type { Game } from "../game/game";
 import {
   CONDITION_NAME,
@@ -13,8 +13,10 @@ import {
   fmtInt,
   fmtRate,
 } from "../lib/format";
-import { HAZARD_LINE, REMNANT_LINE, TRAIT_NAME, traitMeaning, verdict } from "../lib/text";
-import { projectAction, type PreviewAction } from "../lib/previewMath";
+import { HAZARD_LINE, REMNANT_LINE, REMNANT_LINE_SKIRMISH, SITE_LINE, SITE_NAME, TRAIT_NAME, traitMeaning, verdict } from "../lib/text";
+import { HOSTILE, assaultVerdict, projectAction, type ExpeditionKind, type PreviewAction } from "../lib/previewMath";
+import { ROLE, capsLine, familyCaps } from "../lib/roles";
+import { fmtWindow } from "../lib/format";
 import { ActionReason, PreviewButton } from "./PreviewButton";
 import { Glyph } from "./Glyph";
 import { Bar, Cost, Label, LevelPips, Pips, Term } from "./bits";
@@ -25,15 +27,61 @@ export function WorldPanel({ game }: { game: Game }) {
   if (!f) return null;
   const body = id === null ? null : f.bodies.find((b) => b.id === id) ?? null;
   if (!body) return <SystemDirectory game={game} frame={f} />;
+  const holder = body.owner ?? (body.intel === "owned" ? "you" : null);
   return (
-    <section class="panel world" aria-labelledby="world-title" key={body.id}>
+    <section class={`panel world${holder === "rival" ? " world--rival" : ""}`} aria-labelledby="world-title" key={body.id}>
       <BodyHeader game={game} frame={f} body={body} />
       <div class="panel__body">
+        {f.match.mode === "skirmish" ? <RoleBlock frame={f} body={body} /> : null}
+        {body.site ? <SiteBlock body={body} /> : null}
         {body.intel === "obscured" ? <ObscuredView game={game} frame={f} body={body} /> : null}
         {body.intel === "surveyed" ? <SurveyedView game={game} frame={f} body={body} /> : null}
         {body.intel === "owned" ? <OwnedView game={game} frame={f} body={body} /> : null}
       </div>
     </section>
+  );
+}
+
+// ------------------------------------------------------------------ roles
+
+/** What the world is for (copy), and its rules as the frame states them (numbers). */
+function RoleBlock({ frame, body }: { frame: Frame; body: Body }) {
+  const role = ROLE[body.kind];
+  const caps = body.intel === "owned" ? familyCaps(body) : null;
+  const claim = body.claim;
+  return (
+    <div class="role">
+      <p class="role__line">
+        <span class="role__name">{role.name}.</span> {role.line}
+      </p>
+      {caps ? (
+        <p class="role__rule">{capsLine(caps, INFRA_NAME)}</p>
+      ) : claim && !frame.match.outcome ? (
+        <p class="role__rule">
+          Claim costs <Cost cost={claim.cost} />
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function SiteBlock({ body }: { body: Body }) {
+  const site = body.site!;
+  return (
+    <div class={`site site--${site.kind}`}>
+      <div class="site__head">
+        <Glyph name="site" size={14} />
+        <span class="site__name">{SITE_NAME[site.kind]}</span>
+        <span class="label site__tag">Singular site</span>
+      </div>
+      <p class="site__line">{SITE_LINE[site.kind]}</p>
+      {site.output_pct !== null ? (
+        <p class="site__out">
+          <Glyph name="energy" size={12} class="t-energy" />
+          Output now <span class="num t-energy">{fmtInt(site.output_pct)}%</span> of nominal
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -45,6 +93,9 @@ function parentName(frame: Frame, body: Body): string | null {
 function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const parent = parentName(frame, body);
   const status = body.is_home ? "Homeworld" : INTEL_NAME[body.intel];
+  const skirmish = frame.match.mode === "skirmish";
+  const theirs = body.owner === "rival";
+  const theirHome = theirs && frame.rival?.home === body.id;
   return (
     <header class={`panel__head world__head world__head--${body.intel}`}>
       <div class="world__kicker">
@@ -67,11 +118,47 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
             {status}
           </span>
         ) : (
-          <span class={`chip chip--${body.intel}`}>
-            {body.intel === "obscured" ? <Term k="obscured" /> : <Term k="surveyed" />}
-          </span>
+          <>
+            {theirs ? (
+              <span class="chip chip--rival">
+                <Glyph name="rival" size={12} />
+                {theirHome ? "Their homeworld" : frame.rival?.name ?? "Rival"}
+              </span>
+            ) : null}
+            <span class={`chip chip--${body.intel}`}>
+              {body.intel === "obscured" ? <Term k="obscured" /> : <Term k="surveyed" />}
+            </span>
+          </>
         )}
-        {body.intel === "owned" ? (
+        {body.traits?.remnant ? (
+          <span class="chip chip--remnant">
+            <Glyph name="remnant" size={12} />
+            <Term k="remnant">Remnant</Term>
+          </span>
+        ) : null}
+        {body.garrison !== null ? (
+          <span class="world__garrison" data-tip="Defence against an assault, as last seen.">
+            <Glyph name="ground_defense_site" size={13} />
+            <Term k="garrison">Garrison</Term> <span class="num">{fmtInt(body.garrison)}</span>
+          </span>
+        ) : null}
+        {body.relay?.status === "cut" ? (
+          <span class="world__link world__link--cut">
+            <Glyph name="relay_cut" size={13} />
+            <Term k="relay">Relay</Term> cut
+            {body.relay.restore_ticks !== null ? (
+              <>
+                {" "}
+                · back in <span class="num">{fmtEta(body.relay.restore_ticks - (game.clock.value - frame.tick))}</span>
+              </>
+            ) : null}
+          </span>
+        ) : theirs && body.relay ? (
+          <span class="world__link world__link--theirs">
+            <Glyph name="relay" size={13} />
+            Relay online
+          </span>
+        ) : body.intel === "owned" ? (
           body.connected ? (
             <span class="world__link">
               <Glyph name="relay" size={13} />
@@ -84,6 +171,12 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
             </span>
           )
         ) : null}
+        {skirmish && body.intel !== "owned" && !body.in_sensor_range ? (
+          <span class="world__link world__link--dark" data-tip="Outside your sensor range: what you see here is as last seen.">
+            <Glyph name="sensor" size={13} />
+            Out of sensor range
+          </span>
+        ) : null}
       </div>
     </header>
   );
@@ -92,7 +185,7 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
 // ---------------------------------------------------------------- obscured
 
 function ObscuredView({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
-  const inbound = frame.transits.find((t) => t.destination === body.id && t.kind === "survey");
+  const acts = actionsFor(frame, body);
   return (
     <>
       <p class="lede">
@@ -106,29 +199,15 @@ function ObscuredView({ game, frame, body }: { game: Game; frame: Frame; body: B
           </div>
         ))}
       </dl>
-      {inbound ? (
-        <TransitCard game={game} frame={frame} transit={inbound} />
-      ) : body.survey ? (
-        <ExpeditionCard
-          bodyId={body.id}
-          frame={frame}
-          option={body.survey}
-          kind="survey"
-          title="Survey probe"
-          note="Reveals this world's traits on arrival. Permanent."
-          action="Send survey probe"
-          onGo={() => game.command({ type: "survey", target: body.id })}
-        />
-      ) : (
-        <p class="reason">No probe can reach it from your worlds right now.</p>
-      )}
+      <Actions game={game} frame={frame} body={body} acts={acts} />
+      {acts.length === 0 && !frame.match.outcome ? <p class="reason">No probe can reach it from your worlds right now.</p> : null}
     </>
   );
 }
 
 // ---------------------------------------------------------------- surveyed
 
-function Traits({ body, compact }: { body: Body; compact?: boolean }) {
+function Traits({ body, compact, skirmish }: { body: Body; compact?: boolean; skirmish?: boolean }) {
   const t = body.traits;
   if (!t) return null;
   return (
@@ -150,7 +229,7 @@ function Traits({ body, compact }: { body: Body; compact?: boolean }) {
       {t.remnant ? (
         <li class="trait trait--flag trait--remnant">
           <Glyph name="remnant" size={13} />
-          <span class="trait__meaning">{REMNANT_LINE}</span>
+          <span class="trait__meaning">{skirmish ? REMNANT_LINE_SKIRMISH : REMNANT_LINE}</span>
         </li>
       ) : null}
     </ul>
@@ -158,59 +237,154 @@ function Traits({ body, compact }: { body: Body; compact?: boolean }) {
 }
 
 function SurveyedView({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
-  const inbound = frame.transits.find((t) => t.destination === body.id && t.kind === "claim");
+  const skirmish = frame.match.mode === "skirmish";
   return (
     <>
       {body.traits ? <p class="verdict-line">{verdict(body.traits)}</p> : null}
-      <Traits body={body} />
-      {inbound ? (
-        <TransitCard game={game} frame={frame} transit={inbound} />
-      ) : body.claim ? (
-        <ExpeditionCard
-          bodyId={body.id}
-          frame={frame}
-          option={body.claim}
-          kind="claim"
-          title="Colony package"
-          note="Claims the world and links it to your relay network on arrival."
-          action={`Claim ${body.name}`}
-          onGo={() => game.command({ type: "claim", target: body.id })}
-        />
-      ) : null}
+      <Traits body={body} skirmish={skirmish} />
+      <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} />
     </>
   );
 }
 
 // ----------------------------------------------------------- expeditions
 
-function ExpeditionCard(props: {
-  bodyId: number;
-  frame: Frame;
-  option: ExpeditionOption;
-  kind: "survey" | "claim";
+interface ExpCopy {
   title: string;
-  note: string;
-  action: string;
-  onGo: () => void;
-}) {
-  const { frame, option, kind, bodyId } = props;
-  const action: PreviewAction = { bodyId, kind, option };
-  const origin = frame.bodies.find((b) => b.id === option.origin)?.name ?? "your world";
+  note: (b: Body) => string;
+  action: (b: Body) => string;
+  glyph: "probe" | "colony" | "pacify" | "raid" | "assault";
+  btn: string;
+}
+
+const EXP: Record<ExpeditionKind, ExpCopy> = {
+  survey: {
+    title: "Survey probe",
+    note: () => "Reveals this world's traits on arrival. Permanent.",
+    action: () => "Send survey probe",
+    glyph: "probe",
+    btn: "btn--primary",
+  },
+  claim: {
+    title: "Colony package",
+    note: () => "Claims the world and links it to your relay network on arrival.",
+    action: (b) => `Claim ${b.name}`,
+    glyph: "colony",
+    btn: "btn--empire",
+  },
+  pacify: {
+    title: "Pacification force",
+    note: () => "Clears the remnant on arrival. The world can then be claimed.",
+    action: (b) => `Pacify ${b.name}`,
+    glyph: "pacify",
+    btn: "btn--primary",
+  },
+  raid: {
+    title: "Raid",
+    note: (b) => `Cuts ${b.name}'s relay on arrival. While it is down, the world adds nothing to their compute.`,
+    action: (b) => `Raid ${b.name}`,
+    glyph: "raid",
+    btn: "btn--hostile",
+  },
+  assault: {
+    title: "Assault",
+    note: (b) => `Takes ${b.name} if your strength beats its defence when the force lands.`,
+    action: (b) => `Assault ${b.name}`,
+    glyph: "assault",
+    btn: "btn--hostile btn--assault",
+  },
+};
+
+/** Expeditions in the order the panel offers them: making a world yours first, hostile acts last. */
+const ORDER: readonly ExpeditionKind[] = ["pacify", "claim", "survey", "raid", "assault"];
+
+type Act = { kind: "transit"; transit: Transit } | { kind: "option"; exp: ExpeditionKind; option: ExpeditionOption };
+
+/**
+ * Everything the frame says can be done to this world, or is on its way to
+ * it: your transits, the rival's, then each expedition option the sim offers.
+ * Nothing is offered once the match is decided.
+ */
+function actionsFor(frame: Frame, body: Body): Act[] {
+  const out: Act[] = [];
+  const mine = frame.transits.filter((t) => t.destination === body.id && t.owner === "you");
+  const theirs = frame.transits.filter((t) => t.destination === body.id && t.owner === "rival");
+  for (const t of [...theirs, ...mine]) out.push({ kind: "transit", transit: t });
+  if (frame.match.outcome) return out;
+  for (const exp of ORDER) {
+    const option = body[exp];
+    if (!option) continue;
+    if (mine.some((t) => t.kind === exp)) continue;
+    out.push({ kind: "option", exp, option });
+  }
+  return out;
+}
+
+function Actions({ game, frame, body, acts }: { game: Game; frame: Frame; body: Body; acts: Act[] }) {
+  if (!acts.length) return null;
+  const hostile = acts.filter((a) => a.kind === "option" && HOSTILE.has(a.exp));
+  const rest = acts.filter((a) => !(a.kind === "option" && HOSTILE.has(a.exp)));
+  const card = (a: Act) =>
+    a.kind === "transit" ? (
+      <TransitCard key={`t${a.transit.id}`} game={game} frame={frame} transit={a.transit} />
+    ) : (
+      <ExpeditionCard
+        key={a.exp}
+        frame={frame}
+        body={body}
+        kind={a.exp}
+        option={a.option}
+        onGo={() => game.command({ type: a.exp, target: body.id })}
+      />
+    );
   return (
-    <div class={`action action--${kind}`} id={`action-${kind}`}>
+    <div class="actions">
+      {rest.map(card)}
+      {hostile.length ? (
+        <>
+          <Label class="section-label section-label--hostile">Hostile</Label>
+          {hostile.map(card)}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function ExpeditionCard(props: { frame: Frame; body: Body; option: ExpeditionOption; kind: ExpeditionKind; onGo: () => void }) {
+  const { frame, option, kind, body } = props;
+  const copy = EXP[kind];
+  const action: PreviewAction = { bodyId: body.id, kind, option };
+  const origin = frame.bodies.find((b) => b.id === option.origin)?.name ?? "your world";
+  const hostile = HOSTILE.has(kind);
+  const assault = kind === "assault" && "strength" in option ? (option as AssaultOption) : null;
+  return (
+    <div class={`action action--${kind}${hostile ? " action--hostile" : ""}`} id={`action-${kind}`}>
       <div class="action__head">
-        <Label>{props.title}</Label>
-        <span class="action__time">
+        <Label>
+          {hostile ? <Glyph name={copy.glyph} size={12} class="action__mark" /> : null}
+          {copy.title}
+        </Label>
+        <span class="action__time" data-tip={option.window ? "Orbits move. Waiting for the launch window makes the trip shorter." : undefined}>
           <Glyph name="clock" size={12} />
-          <span class="num">{fmtDuration(option.ticks)}</span> from {origin}
+          <span class="num">{fmtWindow(option.ticks, option.window)}</span>
         </span>
       </div>
-      <p class="action__note">{props.note}</p>
+      <p class="action__from muted small">
+        from {origin}
+        {option.window ? (
+          <>
+            {" · "}
+            <Term k="window">window</Term> in <span class="num">{fmtEta(option.window.wait_ticks)}</span>
+          </>
+        ) : null}
+      </p>
+      <p class="action__note">{copy.note(body)}</p>
+      {assault ? <Versus option={assault} /> : null}
       <div class="action__row">
         <Cost cost={option.cost} have={frame.stockpiles} />
-        <PreviewButton frame={frame} action={action} class={`btn ${kind === "claim" ? "btn--empire" : "btn--primary"}`} onGo={props.onGo}>
-          <Glyph name={kind === "claim" ? "colony" : "probe"} size={14} />
-          {props.action}
+        <PreviewButton frame={frame} action={action} class={`btn ${copy.btn}`} onGo={props.onGo} hold={hostile}>
+          <Glyph name={copy.glyph} size={14} />
+          {copy.action(body)}
         </PreviewButton>
       </div>
       <ActionReason frame={frame} action={action} />
@@ -218,22 +392,80 @@ function ExpeditionCard(props: {
   );
 }
 
+/** Strength against defence on one track: exact numbers, the comparison drawn. */
+function Versus({ option }: { option: AssaultOption }) {
+  const top = Math.max(1, option.strength, option.defence) * 1.12;
+  const enough = option.strength > option.defence;
+  return (
+    <div class={`versus${enough ? " versus--enough" : ""}`} role="img" aria-label={assaultVerdict(option)}>
+      <div class="versus__nums">
+        <span>
+          <span class="label">Strength</span> <span class="num versus__you">{fmtInt(option.strength)}</span>
+        </span>
+        <span>
+          <span class="label">
+            <Term k="garrison">Defence</Term>
+          </span>{" "}
+          <span class="num versus__them">{fmtInt(option.defence)}</span>
+        </span>
+      </div>
+      <div class="versus__track">
+        <i class="versus__fill" style={{ width: `${(option.strength / top) * 100}%` }} />
+        <b class="versus__mark" style={{ left: `${(option.defence / top) * 100}%` }} />
+      </div>
+      <p class="versus__verdict">{assaultVerdict(option)}</p>
+    </div>
+  );
+}
+
+const TRANSIT_TITLE: Record<Transit["kind"], string> = {
+  survey: "Probe en route",
+  claim: "Colony package en route",
+  pacify: "Pacification force en route",
+  raid: "Raid en route",
+  assault: "Assault force en route",
+};
+
+const TRANSIT_NOTE: Record<Transit["kind"], string> = {
+  survey: "Traits will be revealed on arrival.",
+  claim: "The relay link lights when it lands.",
+  pacify: "The remnant is cleared when it lands.",
+  raid: "The relay is cut when it lands.",
+  assault: "Strength meets defence when it lands.",
+};
+
+const RIVAL_TITLE: Record<Transit["kind"], string> = {
+  survey: "Rival probe inbound",
+  claim: "Rival colony package inbound",
+  pacify: "Rival force inbound",
+  raid: "Rival raid inbound",
+  assault: "Rival assault inbound",
+};
+
 function TransitCard({ game, frame, transit }: { game: Game; frame: Frame; transit: Transit }) {
   const t = game.clock.value;
   const span = Math.max(1, transit.arrive_tick - transit.depart_tick);
   const p = (t - transit.depart_tick) / span;
   const origin = frame.bodies.find((b) => b.id === transit.origin)?.name ?? "home";
+  const theirs = transit.owner === "rival";
+  const dest = frame.bodies.find((b) => b.id === transit.destination);
+  const threat = theirs && dest?.owner === "you";
   return (
-    <div class={`action action--transit action--${transit.kind}`}>
+    <div class={`action action--transit action--${transit.kind}${theirs ? " action--theirs" : ""}${threat ? " action--threat" : ""}`}>
       <div class="action__head">
-        <Label>{transit.kind === "survey" ? "Probe en route" : "Colony package en route"}</Label>
+        <Label>
+          {theirs ? <Glyph name="inbound" size={12} class="action__mark" /> : null}
+          {theirs ? RIVAL_TITLE[transit.kind] : TRANSIT_TITLE[transit.kind]}
+        </Label>
         <span class="action__time">
           arrives in <span class="num">{fmtEta(transit.arrive_tick - t)}</span>
         </span>
       </div>
-      <Bar value={p} tone={transit.kind === "claim" ? "empire" : undefined} />
+      <Bar value={p} tone={threat ? "alert" : theirs ? "rival" : transit.kind === "claim" ? "empire" : HOSTILE.has(transit.kind) ? "alert" : undefined} />
       <p class="action__note">
-        Launched from {origin}. {transit.kind === "survey" ? "Traits will be revealed on arrival." : "The relay link lights when it lands."}
+        {theirs
+          ? `Launched by ${frame.rival?.name ?? "the rival"} from ${origin}.`
+          : `Launched from ${origin}. ${TRANSIT_NOTE[transit.kind]}`}
       </p>
     </div>
   );
@@ -268,7 +500,8 @@ function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body
           )}
         </div>
       ) : null}
-      <Traits body={body} compact />
+      <Traits body={body} compact skirmish={frame.match.mode === "skirmish"} />
+      <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} />
       <Label class="section-label">Infrastructure</Label>
       <ul class="infra-list">
         {active.map((inf) => (
@@ -340,7 +573,7 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
       ) : null}
       {infra.project ? (
         <ProjectProgress game={game} frame={frame} infra={infra} />
-      ) : action ? (
+      ) : action && !frame.match.outcome ? (
         <div class="infra__action">
           <span class="infra__cost">
             <Cost cost={action.option.cost} have={frame.stockpiles} />
@@ -359,7 +592,7 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
           </PreviewButton>
         </div>
       ) : null}
-      {action ? <ActionReason frame={frame} action={action} /> : null}
+      {action && !frame.match.outcome ? <ActionReason frame={frame} action={action} /> : null}
     </li>
   );
 }
@@ -385,14 +618,26 @@ function ProjectProgress({ game, frame, infra }: { game: Game; frame: Frame; inf
 
 // ------------------------------------------------------------- directory
 
+const CRAFT: Record<Transit["kind"], string> = {
+  survey: "probe",
+  claim: "colony",
+  pacify: "pacify",
+  raid: "raid",
+  assault: "assault",
+};
+
 function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
+  const skirmish = frame.match.mode === "skirmish";
+  const unheld = (b: Body) => b.owner !== "rival" && b.intel !== "owned";
   const groups: Array<{ key: string; title: string; bodies: Body[] }> = [
     { key: "owned", title: "Your worlds", bodies: frame.bodies.filter((b) => b.intel === "owned") },
-    { key: "surveyed", title: "Surveyed", bodies: frame.bodies.filter((b) => b.intel === "surveyed") },
-    { key: "obscured", title: "Obscured", bodies: frame.bodies.filter((b) => b.intel === "obscured") },
+    { key: "rival", title: frame.rival?.name ?? "Rival", bodies: frame.bodies.filter((b) => b.owner === "rival") },
+    { key: "surveyed", title: "Surveyed", bodies: frame.bodies.filter((b) => b.intel === "surveyed" && unheld(b)) },
+    { key: "obscured", title: "Obscured", bodies: frame.bodies.filter((b) => b.intel === "obscured" && unheld(b)) },
   ];
-  const transitTo = new Map<number, Transit>();
-  for (const t of frame.transits) transitTo.set(t.destination, t);
+  const mine = new Map<number, Transit>();
+  const theirs = new Map<number, Transit>();
+  for (const t of frame.transits) (t.owner === "rival" ? theirs : mine).set(t.destination, t);
   return (
     <section class="panel world world--directory" aria-labelledby="dir-title">
       <header class="panel__head">
@@ -411,19 +656,29 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
               </Label>
               <ul>
                 {g.bodies.map((b) => {
-                  const tr = transitTo.get(b.id);
+                  const tr = mine.get(b.id);
+                  const inbound = theirs.get(b.id);
                   return (
                     <li key={b.id}>
                       <button class="dir__row" onClick={() => game.focus(b.id)}>
                         <Glyph name={b.kind} size={14} />
                         <span class="dir__name">{b.name}</span>
+                        {b.site ? <Glyph name="site" size={11} class="dir__site" /> : null}
                         <span class="dir__meta">
-                          {tr ? (
-                            <span class="t-ivory">
-                              {tr.kind === "survey" ? "probe" : "colony"} en route
-                            </span>
+                          {inbound && b.owner === "you" ? (
+                            <span class="t-alert">rival {CRAFT[inbound.kind]} inbound</span>
+                          ) : b.relay?.status === "cut" ? (
+                            <span class="t-alert">relay cut</span>
+                          ) : tr ? (
+                            <span class="t-ivory">{CRAFT[tr.kind]} en route</span>
                           ) : b.is_home ? (
                             "home"
+                          ) : frame.rival?.home === b.id ? (
+                            "their home"
+                          ) : b.traits?.remnant ? (
+                            "remnant"
+                          ) : skirmish ? (
+                            ROLE[b.kind].name.toLowerCase()
                           ) : (
                             KIND_NAME[b.kind].toLowerCase()
                           )}
@@ -440,4 +695,3 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
     </section>
   );
 }
-

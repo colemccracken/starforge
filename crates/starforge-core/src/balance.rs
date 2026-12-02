@@ -363,8 +363,11 @@ impl crate::BalanceConfig {
             .skirmish
             .as_ref()
             .and_then(|s| {
-                s.build_cost_by_level
-                    .get(usize::from(target_level.saturating_sub(1)))
+                let index = usize::from(target_level.saturating_sub(1));
+                s.family_cost_by_level
+                    .get(kind)
+                    .and_then(|levels| levels.get(index))
+                    .or_else(|| s.build_cost_by_level.get(index))
             })
             .copied()
             .unwrap_or(level);
@@ -377,6 +380,11 @@ impl crate::BalanceConfig {
             .saturating_mul(level)
             .saturating_mul(self.build_duration_multiplier)
             .max(1);
+        if *kind == InfrastructureKind::GroundDefenseSite
+            && let Some(c) = self.conflict()
+        {
+            preview.duration_ticks = c.garrison_build_ticks.saturating_mul(level).max(1);
+        }
         preview
     }
     pub fn repair(
@@ -438,6 +446,14 @@ impl crate::BalanceConfig {
 
     pub fn expedition_cost(&self, kind: &crate::TransitKind) -> ResourceStockpiles {
         match kind {
+            crate::TransitKind::Raid => self
+                .conflict()
+                .map(|c| c.raid_cost.clone())
+                .unwrap_or_default(),
+            crate::TransitKind::Assault => self
+                .conflict()
+                .map(|c| c.assault_cost.clone())
+                .unwrap_or_default(),
             crate::TransitKind::Survey => self.survey_cost.clone(),
             crate::TransitKind::Pacification => self
                 .skirmish

@@ -93,6 +93,8 @@ while (true) {
     const claim = choose('claim'), pacify = choose('pacify'), survey = choose('survey');
     if (repair) command({type:'repair', body:repair.b.id, infra:repair.i.kind});
     else if (f.training_option?.enabled) command({type:'start_training'});
+    else if (f.model.tier >= 2 && owned.find(b => b.is_home).infrastructure.some(i => i.kind === 'datacenter' && i.upgrade?.enabled))
+        command({type:'upgrade',body:owned.find(b => b.is_home).id, infra:'datacenter'});
     else if (upgrade && (!f.training || owned.length >= 4))
         command({type:'upgrade', body:upgrade.b.id, infra:limiter});
     else if (claim) command({type:'claim',target:claim.id});
@@ -106,5 +108,79 @@ while (true) {
 }
 assert.equal(result.winner, 'you');
 assert.equal(result.path, 'model');
+assert.ok(result.tick >= 690, 'Strategic rush finished too early');
 assert.equal(step(100), result.tick);
 console.log(`ABI skirmish: player 1 beat the easy rival at tick ${result.tick}.`);
+
+// A single raid during Analytical. Replay the same position without the raid to
+// measure how much time the defender loses, including its ordinary repair policy.
+call({op:'new_game', seed:42, mode:'skirmish'});
+const district = frame().bodies;
+const rivalMoon = district.find(b => b.kind === 'moon' && b.orbit.parent !== district.find(h => h.is_home).id).id;
+command({type:'survey', target:rivalMoon});
+let raidFrame = frame();
+while (!raidFrame.rival.training || !raidFrame.bodies.find(b => b.id === rivalMoon).raid?.enabled) {
+    assert.ok(raidFrame.tick < 700, 'no surveyed raid target during training');
+    step(1);
+    raidFrame = frame(raidFrame.next_event_index);
+}
+const raidTarget = raidFrame.bodies.find(b => b.id === rivalMoon);
+const control = call({op:'save'}).snapshot;
+command({type:'raid', target:raidTarget.id});
+step(raidTarget.raid.ticks);
+let attacked = frame();
+assert.ok(attacked.events.some(e => e.kind === 'relay_cut' && e.body === raidTarget.id));
+const cutTick = attacked.tick;
+const finishRun = () => {
+    while (frame().rival.model.tier === 1) {
+        assert.ok(frame().tick < 1400);
+        step(1);
+    }
+    return frame().tick;
+};
+const disrupted = finishRun();
+call({op:'load',snapshot:control});
+const uninterrupted = finishRun();
+assert.ok(disrupted - uninterrupted >= 20 && disrupted - uninterrupted <= 60);
+console.log(`ABI raid cut ${raidTarget.name} at tick ${cutTick}. Easy reached Analytical at ${disrupted}, compared with ${uninterrupted} without the raid.`);
+
+// Build from ordinary claims and pooled materials, survey the rival hub and
+// commit the force shown in its assault option.
+call({op:'new_game',seed:42,mode:'skirmish'});
+const sky = frame().bodies;
+const homeOrbit = sky.find(b => b.is_home).orbit.radius;
+const oppositePlanet = sky.find(b => b.survey && b.kind === 'habitable_planet' && b.orbit.radius === homeOrbit);
+command({type:'survey',target:oppositePlanet.id});
+let conquest;
+let cursorWar = 0;
+while (true) {
+    const f = frame(cursorWar);
+    cursorWar = f.next_event_index;
+    if (f.match.outcome) { conquest = f.match.outcome; break; }
+    assert.ok(f.tick < 2400, 'conquest timed out');
+    const owned = f.bodies.filter(b => b.owner === 'you');
+    const works = owned.flatMap(b => b.infrastructure.filter(i => i.kind === 'military_works' && i.upgrade?.enabled)
+        .map(i => ({b, i}))).sort((a,b) => a.i.level-b.i.level || a.b.id-b.b.id)[0];
+    const hub = f.bodies.find(b => b.id === f.rival.home);
+    const a = hub?.assault;
+    const inFlight = f.transits.some(t => t.owner === 'you' && t.kind === 'assault');
+    const nearest = action => f.bodies.filter(b => b[action]?.enabled)
+        .sort((a,b) => a[action].ticks - b[action].ticks)[0];
+    const claim = nearest('claim'), survey = nearest('survey');
+    if (a?.enabled && a.strength > a.defence) command({type:'assault',target:hub.id});
+    else if (!inFlight && works && (!a || a.strength <= a.defence)) command({type:'upgrade',body:works.b.id,infra:works.i.kind});
+    else if (claim) command({type:'claim',target:claim.id});
+    else if (survey) command({type:'survey',target:survey.id});
+    else {
+        const bestMine = owned.flatMap(b => b.infrastructure.filter(i => i.kind === 'mining_site' && i.upgrade?.enabled)
+            .map(i => ({b,i}))).sort((a,b) => a.i.level-b.i.level)[0];
+        if (bestMine && f.stockpiles.common >= 4000) command({type:'upgrade',body:bestMine.b.id,infra:'mining_site'});
+    }
+    step(6);
+}
+assert.equal(conquest.winner,'you');
+assert.equal(conquest.path,'conquest');
+assert.ok(conquest.tick >= 690, 'conquest rush finished too early');
+assert.equal(step(100),conquest.tick);
+assert.ok(frame().events.some(e => e.kind === 'world_captured' && e.body === oppositePlanet.id));
+console.log(`ABI conquest: captured the easy rival's command nexus at tick ${conquest.tick}.`);

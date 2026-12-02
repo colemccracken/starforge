@@ -16,6 +16,7 @@ import { WorldView, type GlobeItem, type Prepared, type WorldInput } from "../wo
 import { globeness, worldZoom } from "../world/zoom";
 import { ownerOf } from "../world/params";
 import { ownerColour, readOwnerColours, type OwnerColours } from "../world/palette";
+import { RIPPLE_MS, craftPath, drawCutRelay, drawRipple, drawSensors, drawThreatRing, relayCut, siteMark, transitLook } from "./skirmish";
 
 type Ctx = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
@@ -41,6 +42,8 @@ export interface RenderInput {
   reducedMotion: boolean;
   /** Start screen: no labels, no marks, just the instrument turning. */
   attract: boolean;
+  /** A rival training run was just announced: ripple out from its homeworld. */
+  announce?: { home: number | null; at: number } | null;
 }
 
 const REVEAL_MS = 1700;
@@ -349,6 +352,9 @@ export class MapRenderer {
     this.drawGraduation(star);
     this.drawBelt(frame, t, star);
     this.drawOrbits(input, byId, star);
+    if (!input.attract && frame.match.mode === "skirmish") {
+      drawSensors(ctx, frame, t, { outer: this.proj.outer, toScreen: (x, y) => this.cam.toScreen(x, y) }, this.owners.you, 1 - this.worldness);
+    }
     if (!input.attract) this.drawRelays(frame, byId, input);
     this.drawStar(star, now, input.reducedMotion);
     if (!input.attract) this.drawTransits(frame, input, byId, star);
@@ -361,6 +367,12 @@ export class MapRenderer {
     }
     if (!input.attract) {
       this.drawMarks(input, byId);
+      const a = input.announce;
+      if (a && input.now - a.at < RIPPLE_MS + 900) {
+        const origin = a.home === null ? null : byId.get(a.home) ?? null;
+        const ringR = this.proj.orbitRadius(this.proj.outer) * this.cam.scale + 22;
+        drawRipple(ctx, origin, ringR, star, this.owners.rival, input.now - a.at, input.reducedMotion);
+      }
       this.drawLabels(input, byId, star);
     }
     this.world?.render(prepared, winput);
@@ -620,9 +632,24 @@ export class MapRenderer {
     const pal = this.pal;
     ctx.save();
     for (const b of frame.bodies) {
-      if (b.is_home || b.intel !== "owned" || !b.connected) continue;
+      if (b.is_home || b.intel !== "owned") continue;
       const p = byId.get(b.id);
       if (!p) continue;
+      if (relayCut(b)) {
+        // cut by a raid: the link broken, nothing flowing, and when it comes back
+        const dx = p.x - h.x;
+        const dy = p.y - h.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len;
+        const uy = dy / len;
+        const a = { x: h.x + ux * (h.r + 6), y: h.y + uy * (h.r + 6) };
+        const z = { x: p.x - ux * (p.r + 6), y: p.y - uy * (p.r + 6) };
+        const left = b.relay?.restore_ticks;
+        const label = left == null ? "RELAY CUT" : `RELAY  ${fmtEta(Math.max(0, left - (input.t - frame.tick)))}`;
+        drawCutRelay(ctx, a, z, pal.alert, pal.ink0, pal.fontMono, label);
+        continue;
+      }
+      if (!b.connected) continue;
       const started = this.claims.get(b.id);
       let draw = 1;
       let flare = 0;
@@ -680,12 +707,12 @@ export class MapRenderer {
       const c = transferControl(a, b, star, 0.16);
       const span = Math.max(1, tr.arrive_tick - tr.depart_tick);
       const p = clamp((input.t - tr.depart_tick) / span, 0, 1);
-      const isClaim = tr.kind === "claim";
-      const col = isClaim ? this.owners.you : pal.ivory1;
+      const look = transitLook(tr, frame, pal, this.owners, input.t);
+      const col = look.col;
       ctx.save();
       // whole route, dashed
-      ctx.setLineDash([2, 5]);
-      ctx.strokeStyle = rgba(col, 0.32);
+      ctx.setLineDash(look.theirs ? [1, 4] : [2, 5]);
+      ctx.strokeStyle = rgba(col, look.threat ? 0.5 : 0.32);
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -694,6 +721,7 @@ export class MapRenderer {
       ctx.setLineDash([]);
       // travelled portion, solid
       ctx.strokeStyle = rgba(col, 0.7);
+      ctx.lineWidth = tr.kind === "assault" ? 1.6 : 1;
       ctx.beginPath();
       const steps = 28;
       for (let i = 0; i <= steps; i++) {
@@ -702,15 +730,20 @@ export class MapRenderer {
         else ctx.lineTo(q.x, q.y);
       }
       ctx.stroke();
+      ctx.lineWidth = 1;
       // intercept: where the destination will be on arrival
       const dest = byId.get(tr.destination);
       const dr = dest ? dest.r : 5;
-      ctx.setLineDash([1.5, 3]);
-      ctx.strokeStyle = rgba(col, 0.45);
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, dr + 4, 0, TAU);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (look.threat) {
+        drawThreatRing(ctx, b, dr, pal.alert, input.now, input.reducedMotion);
+      } else {
+        ctx.setLineDash([1.5, 3]);
+        ctx.strokeStyle = rgba(col, 0.45);
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, dr + 4, 0, TAU);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       // the craft
       const pos = bezier(a, c, b, p);
       const tan = bezierTangent(a, c, b, Math.min(0.999, Math.max(0.001, p)));
@@ -720,25 +753,12 @@ export class MapRenderer {
       ctx.fillStyle = col;
       ctx.strokeStyle = pal.ink0;
       ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      if (isClaim) {
-        ctx.moveTo(6, 0);
-        ctx.lineTo(0, -4);
-        ctx.lineTo(-6, 0);
-        ctx.lineTo(0, 4);
-      } else {
-        ctx.moveTo(6, 0);
-        ctx.lineTo(-4, -4);
-        ctx.lineTo(-2, 0);
-        ctx.lineTo(-4, 4);
-      }
-      ctx.closePath();
+      craftPath(ctx, tr.kind);
       ctx.stroke();
       ctx.fill();
       ctx.restore();
       // ETA tag
-      const eta = Math.max(0, tr.arrive_tick - input.t);
-      const label = `${isClaim ? "COLONY" : "PROBE"}  ${fmtEta(eta)}`;
+      const label = look.label;
       ctx.save();
       ctx.font = `500 10px ${pal.fontMono}`;
       ctx.textBaseline = "middle";
@@ -753,14 +773,14 @@ export class MapRenderer {
       ctx.lineWidth = 3;
       ctx.strokeStyle = rgba(pal.ink0, 0.9);
       ctx.strokeText(label, lx, ly);
-      ctx.fillStyle = rgba(col, 0.92);
+      ctx.fillStyle = rgba(look.tag, 0.92);
       ctx.fillText(label, lx, ly);
       ctx.restore();
       // In a world view, an expedition to or from this world that is off
       // screen still shows: a pointer at the edge of the view, with its tag.
       if (this.worldness > 0.5) {
         const viewed = this.focusId ?? this.leaving;
-        if (viewed !== null && (tr.origin === viewed || tr.destination === viewed)) this.edgeTag(pos, label, col);
+        if (viewed !== null && (tr.origin === viewed || tr.destination === viewed)) this.edgeTag(pos, label, look.tag);
       }
     }
   }
@@ -878,7 +898,7 @@ export class MapRenderer {
   private drawMarks(input: RenderInput, byId: Map<number, Placed>): void {
     const ctx = this.ctx;
     const pal = this.pal;
-    const destinations = new Set(input.frame.transits.map((t) => t.destination));
+    const destinations = new Set(input.frame.transits.filter((t) => t.owner !== "rival").map((t) => t.destination));
     for (const p of this.placed) {
       const b = p.body;
       if (p.x < -p.r * 2 - 60 || p.x > this.w + p.r * 2 + 60 || p.y < -p.r * 2 - 60 || p.y > this.h + p.r * 2 + 60) continue;
@@ -902,10 +922,14 @@ export class MapRenderer {
         const rr = p.r + 4.5 + gap;
         ctx.strokeStyle = rgba(ownCol, 0.85 - 0.4 * gk);
         ctx.lineWidth = 1;
+        // a cut relay breaks the holder's ring too
+        if (relayCut(b)) ctx.setLineDash([2.5, 3]);
         ctx.beginPath();
         ctx.arc(p.x, p.y, rr, -Math.PI / 2, -Math.PI / 2 + TAU * sweep);
         ctx.stroke();
-        if (b.is_home && owner === "you") {
+        ctx.setLineDash([]);
+        const home2 = (b.is_home && owner === "you") || (owner === "rival" && input.frame.rival?.home === b.id);
+        if (home2) {
           ctx.strokeStyle = rgba(ownCol, 0.3);
           ctx.beginPath();
           ctx.arc(p.x, p.y, rr + 3.5, 0, TAU);
@@ -918,6 +942,20 @@ export class MapRenderer {
           ctx.arc(p.x, p.y, rr + easeOutCubic(ping) * 36, 0, TAU);
           ctx.stroke();
         }
+      }
+      // a singular site, and a remnant still holding its world: small, on the rim
+      if (b.site && b.intel !== "obscured") {
+        const rr = p.r + 4.5 + gap;
+        siteMark(ctx, p.x + rr * 0.72, p.y + rr * 0.72, 3.2 + gk * 1.2, pal.ivory1, pal.ink0);
+      }
+      if (b.traits?.remnant) {
+        ctx.setLineDash([1.5, 2.5]);
+        ctx.strokeStyle = rgba(pal.alert, 0.6);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r + 4.5 + gap, 0, TAU);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
       if (destinations.has(b.id) && b.id !== input.selected) {
         ctx.setLineDash([2, 3]);
@@ -996,7 +1034,7 @@ export class MapRenderer {
         if (b.kind === "asteroid_cluster" && zoom < 1.25 && b.intel === "obscured" && !destinations.has(b.id)) continue;
       }
       const name = b.name;
-      const sub = focus ? subline(b) : null;
+      const sub = focus ? subline(b, input.frame) : null;
       const nameSize = b.kind === "moon" || b.kind === "asteroid_cluster" ? 14 : 16;
       ctx.font = `italic 500 ${nameSize}px ${pal.fontSerif}`;
       const nw = ctx.measureText(name).width;
@@ -1082,13 +1120,15 @@ export class MapRenderer {
   }
 }
 
-function subline(b: Body): string {
+function subline(b: Body, f: Frame): string {
   const cls = KIND_NAME[b.kind].toUpperCase();
   const owner = ownerOf(b);
-  if (owner === "you") return b.is_home ? `HOMEWORLD · ${cls}` : `YOURS · ${cls}`;
-  if (owner === "rival") return `RIVAL · ${cls}`;
-  if (b.intel === "surveyed") return `SURVEYED · ${cls}`;
-  return `OBSCURED · ${cls}`;
+  if (owner === "you") return b.is_home ? `HOMEWORLD · ${cls}` : relayCut(b) ? `RELAY CUT · ${cls}` : `YOURS · ${cls}`;
+  if (owner === "rival") return f.rival?.home === b.id ? `RIVAL HOMEWORLD · ${cls}` : `RIVAL · ${cls}`;
+  const dark = f.match.mode === "skirmish" && !b.in_sensor_range ? " · OUT OF RANGE" : "";
+  if (b.traits?.remnant) return `REMNANT · ${cls}${dark}`;
+  if (b.intel === "surveyed") return `SURVEYED · ${cls}${dark}`;
+  return `OBSCURED · ${cls}${dark}`;
 }
 
 function overlapArea(a: LabelBox, b: LabelBox): number {

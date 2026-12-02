@@ -44,6 +44,15 @@ export function fmtEta(ticks: number): string {
   return fmtClock(t);
 }
 
+/**
+ * Travel time now, and the better launch the sim found if waiting beats it:
+ * "23 s now, 14 s in 2 min". Just "23 s" when now is best.
+ */
+export function fmtWindow(ticks: number, window: { best_ticks: number; wait_ticks: number } | null): string {
+  if (!window) return fmtDuration(ticks);
+  return `${fmtDuration(ticks)} now, ${fmtDuration(window.best_ticks)} in ${fmtDuration(window.wait_ticks)}`;
+}
+
 export function fmtPercent(fraction: number): string {
   return `${Math.floor(Math.max(0, Math.min(1, fraction)) * 100)}%`;
 }

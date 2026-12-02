@@ -156,3 +156,11 @@ entries:
       - command_kind.start_training_run
     related_ids:
       - ai.training_runs
+  - id: commands.dispatch_raid_transit
+    title: DispatchRaidTransit
+    kind: command
+    parent_id: commands
+    summary: Dispatches a raid against a surveyed colony relay.
+    status: implemented
+    implementation_keys:
+      - command_kind.dispatch_raid_transit

@@ -22,16 +22,25 @@ export function EventLog({ game }: { game: Game }) {
         <ol class="log__list" aria-live="polite">
           {recent.map((e) => {
             const body = e.body;
+            const theirs = e.actor === "rival";
             const content = (
               <>
                 <span class="log__time num">{fmtClock(e.tick)}</span>
                 <i class={`log__dot log__dot--${e.tone}`} aria-hidden="true" />
-                <span class="log__text">{eventLine(e, f.bodies)}</span>
+                <span class="log__text">
+                  {theirs ? (
+                    <span class="log__who" data-tip={`${f.rival?.name ?? "The rival"} did this.`}>
+                      <Glyph name="rival" size={11} />
+                      <span class="sr-only">Rival: </span>
+                    </span>
+                  ) : null}
+                  {eventLine(e, f.bodies, f)}
+                </span>
                 {body !== null ? <Glyph name="eye" size={12} class="log__go" /> : null}
               </>
             );
             return (
-              <li key={e.index} class={`log__item log__item--${e.tone}`}>
+              <li key={e.index} class={`log__item log__item--${e.tone}${theirs ? " log__item--rival" : ""}`}>
                 {body !== null ? (
                   <button class="log__row" onClick={() => game.focus(body, { infra: e.infra })}>
                     {content}

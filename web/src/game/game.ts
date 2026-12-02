@@ -4,8 +4,9 @@
  * rules; it steps the sim, reads frames and forwards commands.
  */
 import { batch, signal } from "@preact/signals";
-import type { Command, EventTone, Frame, GameEvent, InfraKind } from "../sim/contract";
+import type { Command, EventTone, Frame, GameEvent, InfraKind, MatchMode, Outcome } from "../sim/contract";
 import type { SimClient } from "../sim/client";
+import { normalizeFrame } from "../sim/normalize";
 import { localSaveStore, saveKey, type SaveRecord, type SaveStore } from "./save";
 
 export type Speed = 0 | 1 | 2 | 4;
@@ -17,6 +18,24 @@ export interface Celebration {
   tier: number;
   /** The opening just finished: show the end card after the beat. */
   opening: boolean;
+  /** A skirmish was decided: the result card follows any beat. */
+  outcome: Outcome | null;
+}
+
+/**
+ * The rival began a training run. The most important thing that can happen
+ * to the player, so it gets a beat of its own rather than a log line.
+ */
+export interface Announcement {
+  id: number;
+  targetTier: number;
+  targetName: string;
+  /** Completing this run wins the rival the match. */
+  wins: boolean;
+  /** The rival homeworld, when known: the map ripples out from it. */
+  home: number | null;
+  /** performance.now() when it was announced. */
+  at: number;
 }
 
 export interface Toast {
@@ -35,15 +54,23 @@ const AUTOSAVE_MS = 20000;
 const MAX_STEPS_PER_FRAME = 8;
 const ATTRACT_RATE = 3; // visual ticks per second on the start screen
 const LOG_LIMIT = 80;
+const MODE_KEY = "starforge.mode";
 const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "survey_arrived",
   "claim_arrived",
   "project_completed",
   "training_started",
   "training_completed",
+  "pacify_arrived",
+  "relay_cut",
+  "world_captured",
+  "world_lost",
+  "match_won",
+  "match_lost",
 ]);
 
 type FrameListener = (now: number) => void;
+type Saves = Record<MatchMode, SaveRecord | null>;
 
 export class Game {
   readonly frame = signal<Frame | null>(null);
@@ -51,12 +78,17 @@ export class Game {
   readonly clock = signal(0);
   readonly speed = signal<Speed>(1);
   readonly phase = signal<Phase>("start");
+  /** The mode chosen on the start screen (and of the match being played). */
+  readonly mode = signal<MatchMode>("opening");
+  /** Which modes this sim build can play. The real wasm learnt skirmishes later. */
+  readonly modes = signal<readonly MatchMode[]>(["opening"]);
   readonly selected = signal<number | null>(null);
   readonly hovered = signal<number | null>(null);
   readonly log = signal<GameEvent[]>([]);
   readonly celebration = signal<Celebration | null>(null);
+  readonly announcement = signal<Announcement | null>(null);
   readonly toast = signal<Toast | null>(null);
-  readonly save = signal<SaveRecord | null>(null);
+  readonly saves = signal<Saves>({ opening: null, skirmish: null });
   readonly savedFlash = signal(0);
   /** Ask the map to bring a body into view. */
   readonly focusRequest = signal<{ id: number; at: number } | null>(null);
@@ -77,14 +109,29 @@ export class Game {
   private toastSeq = 0;
   private listeners = new Set<FrameListener>();
 
-  private readonly store: SaveStore;
+  private readonly stores: Record<MatchMode, SaveStore>;
 
   constructor(
     readonly sim: SimClient,
-    store?: SaveStore,
+    stores?: Partial<Record<MatchMode, SaveStore>>,
   ) {
-    this.store = store ?? localSaveStore(undefined, saveKey(sim.kind));
-    this.save.value = this.compatibleSave();
+    this.stores = {
+      opening: stores?.opening ?? localSaveStore(undefined, saveKey(sim.kind, "opening")),
+      skirmish: stores?.skirmish ?? localSaveStore(undefined, saveKey(sim.kind, "skirmish")),
+    };
+    this.modes.value = probeModes(sim);
+    this.mode.value = this.initialMode();
+    this.readSaves();
+  }
+
+  /** The record for the mode on the start screen. */
+  get save(): SaveRecord | null {
+    return this.saves.value[this.mode.value];
+  }
+
+  /** True once the match has a result: the sim no longer advances and nothing can be ordered. */
+  get over(): boolean {
+    return !!this.frame.value?.match.outcome;
   }
 
   // ------------------------------------------------------------- lifecycle
@@ -110,24 +157,35 @@ export class Game {
     return () => this.listeners.delete(fn);
   }
 
+  /** Choose a mode on the start screen; it is remembered for next time. */
+  chooseMode(mode: MatchMode): void {
+    if (!this.modes.peek().includes(mode)) return;
+    this.mode.value = mode;
+    try {
+      localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      /* storage unavailable: remembering is a convenience */
+    }
+  }
+
   /** Show a system on the start screen without starting play. */
-  preview(seed: number): void {
+  preview(seed: number, mode: MatchMode = this.mode.peek()): void {
     this.guard(() => {
-      this.sim.newGame(seed);
+      this.sim.newGame(seed, mode);
       this.resetSession();
       this.phase.value = "start";
       this.refresh(false);
     });
   }
 
-  newGame(seed: number): void {
+  newGame(seed: number, mode: MatchMode = this.mode.peek()): void {
     this.guard(() => {
-      this.sim.newGame(seed);
+      this.sim.newGame(seed, mode);
       this.resetSession();
       batch(() => {
+        this.mode.value = mode;
         this.phase.value = "playing";
         this.speed.value = 1;
-        this.selected.value = this.homeId();
       });
       this.refresh(false);
       this.selected.value = this.homeId();
@@ -135,14 +193,15 @@ export class Game {
     });
   }
 
-  continueGame(): boolean {
-    const rec = this.compatibleSave();
+  continueGame(mode: MatchMode = this.mode.peek()): boolean {
+    const rec = this.saves.peek()[mode];
     if (!rec) return false;
     let ok = false;
     this.guard(() => {
       this.sim.load(rec.snapshot);
       this.resetSession();
       this.celebrated = rec.finished;
+      this.mode.value = mode;
       this.phase.value = "playing";
       this.speed.value = 1;
       this.refresh(false);
@@ -153,33 +212,43 @@ export class Game {
   }
 
   /** Jump into an already-prepared sim state (dev presets). */
-  adoptCurrent(select: number | null, opts: { showEndCard?: boolean } = {}): void {
+  adoptCurrent(select: number | null, opts: { showEndCard?: boolean; announce?: boolean } = {}): void {
     this.resetSession();
     this.phase.value = "playing";
     this.speed.value = 1;
     this.refresh(false);
-    this.selected.value = select ?? this.homeId();
     const f = this.frame.value;
+    if (f) this.mode.value = f.match.mode;
+    this.selected.value = select ?? this.homeId();
     if (f?.opening?.finished) {
       this.celebrated = true;
       if (opts.showEndCard) {
         this.speed.value = 0;
-        this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: true };
+        this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: true, outcome: null };
       }
     }
+    if (f?.match.outcome) {
+      this.celebrated = true;
+      this.speed.value = 0;
+      if (opts.showEndCard) this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: false, outcome: f.match.outcome };
+    }
+    if (f && opts.announce) this.announceRivalRun(f);
   }
 
   toMenu(): void {
     this.autosave(true);
-    this.save.value = this.compatibleSave();
-    this.celebration.value = null;
-    this.phase.value = "start";
+    this.readSaves();
+    batch(() => {
+      this.celebration.value = null;
+      this.announcement.value = null;
+      this.phase.value = "start";
+    });
   }
 
   // ------------------------------------------------------------------ play
 
   setSpeed(s: Speed): void {
-    if (this.celebration.value) return;
+    if (this.celebration.value || this.over) return;
     if (s !== 0) this.resumeSpeed = s;
     this.speed.value = s;
   }
@@ -189,6 +258,10 @@ export class Game {
   }
 
   command(cmd: Command): boolean {
+    if (this.over) {
+      this.notify("The match has ended.", "info");
+      return false;
+    }
     let ok = false;
     this.guard(() => {
       const res = this.sim.command(cmd);
@@ -222,21 +295,34 @@ export class Game {
     this.recentreRequest.value++;
   }
 
+  /** Close the card. After a skirmish result the system stays on screen, stopped. */
   keepPlaying(): void {
     this.celebration.value = null;
-    this.speed.value = this.resumeSpeed || 1;
+    this.speed.value = this.over ? 0 : this.resumeSpeed || 1;
+  }
+
+  /** Reopen the result card of a decided match. */
+  showResult(): void {
+    const f = this.frame.value;
+    if (!f?.match.outcome) return;
+    this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: false, outcome: f.match.outcome };
   }
 
   /** Called by the overlay when the tier beat has played. */
   finishBeat(): void {
     const c = this.celebration.value;
     if (!c) return;
-    if (c.opening) this.celebration.value = { ...c, stage: "card" };
+    if (c.opening || c.outcome) this.celebration.value = { ...c, stage: "card" };
     else this.keepPlaying();
+  }
+
+  dismissAnnouncement(): void {
+    this.announcement.value = null;
   }
 
   /** Dev tools: advance immediately, processing events as live. */
   stepNow(ticks: number): void {
+    if (this.over) return;
     this.guard(() => {
       this.sim.step(ticks);
       this.refresh(true);
@@ -263,7 +349,11 @@ export class Game {
     this.lastTs = ts;
     const f = this.frame.value;
     if (f) {
-      if (this.phase.value === "playing" && !this.celebration.value && !this.error.value) {
+      if (this.phase.value === "playing" && f.match.outcome) {
+        // decided: the sim no longer advances, so neither does the clock
+        this.acc = 0;
+        this.clock.value = f.tick;
+      } else if (this.phase.value === "playing" && !this.celebration.value && !this.error.value) {
         const sp = this.speed.value;
         if (sp > 0) {
           this.acc += dt * sp;
@@ -278,7 +368,7 @@ export class Game {
           }
         }
         const cur = this.frame.value ?? f;
-        this.clock.value = cur.tick + this.acc;
+        this.clock.value = cur.match.outcome ? cur.tick : cur.tick + this.acc;
       } else if (this.phase.value === "start") {
         this.acc += dt * ATTRACT_RATE;
         this.clock.value = f.tick + this.acc;
@@ -298,6 +388,7 @@ export class Game {
     batch(() => {
       this.log.value = [];
       this.celebration.value = null;
+      this.announcement.value = null;
       this.selected.value = null;
       this.hovered.value = null;
       this.error.value = null;
@@ -308,7 +399,7 @@ export class Game {
   /** Read the frame. `live` events trigger saves and celebrations; history does not. */
   private refresh(live: boolean): void {
     const prev = this.frame.value;
-    const f = this.sim.frame(this.nextEvent);
+    const f = normalizeFrame(this.sim.frame(this.nextEvent));
     this.nextEvent = f.next_event_index;
     const fresh = f.events;
     batch(() => {
@@ -322,23 +413,45 @@ export class Game {
       if (!live) this.clock.value = f.tick + this.acc;
     });
     if (!live) {
-      if (f.opening?.finished) this.celebrated = true;
+      if (f.opening?.finished || f.match.outcome) this.celebrated = true;
       return;
     }
     if (fresh.some((e) => SAVE_ON.has(e.kind))) this.autosave(true);
+    if (prev && !prev.rival?.training && f.rival?.training) this.announceRivalRun(f);
     const advanced = fresh.find((e) => e.kind === "training_completed");
+    const tierUp = !!advanced && !!prev && f.model.tier > prev.model.tier;
+    const decided = !!prev && !prev.match.outcome && !!f.match.outcome;
     const justFinished = !!prev && !prev.opening?.finished && !!f.opening?.finished;
-    if (justFinished && !this.celebrated) {
+    if (decided && !this.celebrated) {
       this.celebrated = true;
-      this.beginCelebration(f, true);
-    } else if (advanced && prev && f.model.tier > prev.model.tier) {
-      this.beginCelebration(f, false);
+      this.announcement.value = null;
+      const outcome = f.match.outcome!;
+      // winning by the model earns the tier beat first; every other result goes straight to the card
+      this.beginCelebration(f, { opening: false, outcome, stage: tierUp && outcome.winner === "you" ? "beat" : "card" });
+    } else if (justFinished && !this.celebrated) {
+      this.celebrated = true;
+      this.beginCelebration(f, { opening: true, outcome: null, stage: "beat" });
+    } else if (tierUp && !f.match.outcome) {
+      this.beginCelebration(f, { opening: false, outcome: null, stage: "beat" });
     }
   }
 
-  private beginCelebration(f: Frame, opening: boolean): void {
+  private announceRivalRun(f: Frame): void {
+    const run = f.rival?.training;
+    if (!run) return;
+    this.announcement.value = {
+      id: (this.announcement.peek()?.id ?? 0) + 1,
+      targetTier: run.target_tier,
+      targetName: run.target_name,
+      wins: run.target_tier >= f.match.winning_tier,
+      home: f.rival?.home ?? null,
+      at: performance.now(),
+    };
+  }
+
+  private beginCelebration(f: Frame, c: Pick<Celebration, "opening" | "outcome" | "stage">): void {
     if (this.speed.value !== 0) this.resumeSpeed = this.speed.value;
-    this.celebration.value = { stage: "beat", tier: f.model.tier, tierName: f.model.tier_name, opening };
+    this.celebration.value = { ...c, tier: f.model.tier, tierName: f.model.tier_name };
     this.autosave(true);
   }
 
@@ -355,21 +468,28 @@ export class Game {
     this.lastSaveWall = performance.now();
     if (!force && f.tick === this.lastSavedTick) return;
     try {
+      const mode = f.match.mode;
       const snapshot = this.sim.save();
       const rec: SaveRecord = {
         v: 1,
         sim: this.sim.kind,
+        mode,
         seed: f.seed,
         tick: f.tick,
         tierName: f.model.tier_name,
         worlds: f.bodies.filter((b) => b.intel === "owned").length,
-        finished: !!f.opening?.finished,
+        finished: mode === "skirmish" ? !!f.match.outcome : !!f.opening?.finished,
         savedAt: Date.now(),
         snapshot,
       };
-      if (this.store.write(rec)) {
+      if (f.rival) {
+        rec.rivalTierName = f.rival.model.tier_name;
+        rec.rivalWorlds = f.rival.worlds;
+      }
+      if (f.match.outcome) rec.winner = f.match.outcome.winner;
+      if (this.stores[mode].write(rec)) {
         this.lastSavedTick = f.tick;
-        this.save.value = rec;
+        this.saves.value = { ...this.saves.value, [mode]: rec };
         this.savedFlash.value = performance.now();
       }
     } catch (err) {
@@ -377,14 +497,29 @@ export class Game {
     }
   }
 
-  private compatibleSave(): SaveRecord | null {
-    const rec = this.store.read();
-    return rec && rec.sim === this.sim.kind ? rec : null;
+  private readSaves(): void {
+    const read = (mode: MatchMode): SaveRecord | null => {
+      const rec = this.stores[mode].read();
+      if (!rec || rec.sim !== this.sim.kind || (rec.mode ?? "opening") !== mode) return null;
+      return rec;
+    };
+    this.saves.value = { opening: read("opening"), skirmish: read("skirmish") };
   }
 
-  discardSave(): void {
-    this.store.clear();
-    this.save.value = null;
+  discardSave(mode: MatchMode = this.mode.peek()): void {
+    this.stores[mode].clear();
+    this.saves.value = { ...this.saves.value, [mode]: null };
+  }
+
+  private initialMode(): MatchMode {
+    let want: string | null = null;
+    try {
+      want = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("mode");
+      want ??= typeof localStorage === "undefined" ? null : localStorage.getItem(MODE_KEY);
+    } catch {
+      want = null;
+    }
+    return want === "skirmish" && this.modes.peek().includes("skirmish") ? "skirmish" : "opening";
   }
 
   private guard(fn: () => void): void {
@@ -396,5 +531,20 @@ export class Game {
       this.speed.value = 0;
       this.error.value = msg;
     }
+  }
+}
+
+/**
+ * Which match modes a sim can play. A build that predates skirmishes accepts
+ * the request but plays the opening, which shows in `match.mode`. Probing
+ * starts a throwaway session; callers start the real one afterwards.
+ */
+export function probeModes(sim: SimClient): readonly MatchMode[] {
+  try {
+    sim.newGame(1, "skirmish");
+    const f = normalizeFrame(sim.frame(0));
+    return f.match.mode === "skirmish" ? ["opening", "skirmish"] : ["opening"];
+  } catch {
+    return ["opening"];
   }
 }

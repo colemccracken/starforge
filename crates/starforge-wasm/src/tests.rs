@@ -674,11 +674,13 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
         for kind in ["raid", "assault"] {
             let error = order(&mut sim, kind, 2);
             assert_eq!(error["ok"], false);
-            assert!(
-                error["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("not available yet")
+            assert_eq!(
+                error["code"],
+                if mode == "opening" {
+                    "conflict_unavailable"
+                } else {
+                    "location_not_surveyed"
+                }
             );
         }
     }
@@ -744,8 +746,14 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     );
     ok(&mut sim, json!({"op":"step","ticks":90}));
     let f = read(&mut sim);
+    let mut run_frame = f.clone();
+    while run_frame["rival"]["training"].is_null() {
+        assert!(run_frame["tick"].as_u64().unwrap() < 500);
+        ok(&mut sim, json!({"op":"step","ticks":6}));
+        run_frame = read(&mut sim);
+    }
     keys(
-        &f["rival"]["training"],
+        &run_frame["rival"]["training"],
         "target_name target_tier progress_ticks required_ticks stalled",
     );
     assert!(
@@ -848,4 +856,93 @@ fn explicit_opening_keeps_stepping_after_analytical_with_neutral_fields() {
             .filter_map(|b| b.survey.as_ref())
             .all(|o| o.window.is_none())
     );
+}
+
+#[test]
+fn native_dispatch_offers_and_launches_surveyed_combat_options() {
+    let mut sim = Simulator::default();
+    ok(
+        &mut sim,
+        json!({"op":"new_game","seed":42,"mode":"skirmish"}),
+    );
+    let mut snap = sim.session.as_ref().unwrap().snapshot();
+    snap.state.locations[0].stockpiles = starforge_core::ResourceStockpiles {
+        common_materials: 100_000,
+        volatiles: 10_000,
+        rare_materials: 10_000,
+    };
+    ok(
+        &mut sim,
+        json!({"op":"load","snapshot":snap.to_json().unwrap()}),
+    );
+    for cmd in [
+        json!({"type":"upgrade","body":1,"infra":"military_works"}),
+        json!({"type":"survey","target":5}),
+        json!({"type":"survey","target":2}),
+    ] {
+        ok(&mut sim, json!({"op":"command","command":cmd}));
+    }
+    ok(&mut sim, json!({"op":"step","ticks":100}));
+    let read =
+        |sim: &mut Simulator| ok(sim, json!({"op":"frame","events_from":0}))["frame"].clone();
+    let f = read(&mut sim);
+    assert!(f["bodies"][1]["raid"].is_null());
+    let colony = &f["bodies"][4];
+    assert_eq!(colony["owner"], "rival");
+    keys(&colony["raid"], "cost origin ticks enabled reason window");
+    keys(
+        &colony["assault"],
+        "cost origin ticks enabled reason window strength defence",
+    );
+    assert!(colony["assault"]["strength"].as_u64() > colony["assault"]["defence"].as_u64());
+    for kind in ["raid", "assault"] {
+        ok(
+            &mut sim,
+            json!({"op":"command","command":{"type":kind,"target":5}}),
+        );
+        let f = read(&mut sim);
+        assert_eq!(f["bodies"][4][kind]["enabled"], false);
+        assert!(
+            f["bodies"][4][kind]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("on its way")
+        );
+        let craft = f["transits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["kind"] == kind)
+            .unwrap();
+        keys(
+            craft,
+            "id kind owner origin destination depart_tick arrive_tick",
+        );
+    }
+    let s = ok(&mut sim, json!({"op":"save"}))["snapshot"].clone();
+    let mut restored = Simulator::default();
+    ok(&mut restored, json!({"op":"load","snapshot":s}));
+    for step in [100, 45, 55] {
+        for game in [&mut sim, &mut restored] {
+            ok(game, json!({"op":"step","ticks":step}));
+        }
+        assert_eq!(read(&mut sim), read(&mut restored));
+    }
+    for kind in [
+        "raid_launched",
+        "raid_arrived",
+        "relay_cut",
+        "assault_launched",
+        "assault_arrived",
+        "world_captured",
+    ] {
+        assert!(
+            read(&mut sim)["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == kind),
+            "{kind}"
+        );
+    }
 }

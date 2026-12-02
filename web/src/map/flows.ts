@@ -66,7 +66,8 @@ export function drawRelayFlow(ctx: Ctx, pal: Palette, input: RelayFlowInput): vo
   const s = style ??= readFlowStyle();
   const cycles = now / s.traverse;
   const seed = flowPhase(body.id * GOLDEN_TURN);
-  if (network?.frame !== frame) network = { frame, profile: networkProfile(frame.bodies) };
+  // a world whose relay is cut carries nothing, so it takes no share of the dots
+  if (network?.frame !== frame) network = { frame, profile: networkProfile(frame.bodies.filter((b) => b.relay?.status !== "cut")) };
   const ux = dx / length;
   const uy = dy / length;
 

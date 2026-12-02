@@ -171,5 +171,6 @@ entries:
       - transit_kind.survey
       - transit_kind.pacification
       - transit_kind.claim
+      - transit_kind.raid
       - transit_kind.assault
       - transit_kind.strategic_strike

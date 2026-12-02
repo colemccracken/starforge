@@ -318,12 +318,45 @@ pub(crate) struct SeatEvents {
     by_player: std::collections::BTreeMap<PlayerId, Vec<GameEvent>>,
 }
 
+impl Command {
+    pub fn dispatch_from(&self, origin_location_id: u32) -> Option<CommandKind> {
+        Some(match *self {
+            Command::Survey { target } => CommandKind::DispatchSurveyTransit {
+                origin_location_id,
+                destination_location_id: target,
+            },
+            Command::Claim { target } => CommandKind::DispatchClaimTransit {
+                origin_location_id,
+                destination_location_id: target,
+            },
+            Command::Pacify { target } => CommandKind::DispatchPacificationTransit {
+                origin_location_id,
+                destination_location_id: target,
+            },
+            Command::Raid { target } => CommandKind::DispatchRaidTransit {
+                origin_location_id,
+                destination_location_id: target,
+            },
+            Command::Assault { target } => CommandKind::DispatchAssaultTransit {
+                origin_location_id,
+                destination_location_id: target,
+            },
+            _ => return None,
+        })
+    }
+}
 impl GameSession {
     pub fn issue_frame_command(
         &mut self,
         player: PlayerId,
         command: Command,
     ) -> Result<(), ValidationError> {
+        if self.skirmish_finished() {
+            return Err(ValidationError::new(
+                "game_already_over",
+                "The match has ended",
+            ));
+        }
         let command = self.resolve_frame_command(player, command)?;
         self.issue_command_now(player, command)
     }
@@ -333,33 +366,30 @@ impl GameSession {
         command: Command,
     ) -> Result<CommandKind, ValidationError> {
         Ok(match command {
-            Command::Survey { target } | Command::Claim { target } | Command::Pacify { target } => {
+            Command::Survey { target }
+            | Command::Claim { target }
+            | Command::Pacify { target }
+            | Command::Raid { target }
+            | Command::Assault { target } => {
                 let kind = match command {
+                    Command::Raid { .. } | Command::Assault { .. }
+                        if self.config().balance.conflict().is_none() =>
+                    {
+                        return Err(ValidationError::new(
+                            "conflict_unavailable",
+                            "This scenario does not offer raids or assaults",
+                        ));
+                    }
+                    Command::Raid { .. } => TransitKind::Raid,
+                    Command::Assault { .. } => TransitKind::Assault,
                     Command::Survey { .. } => TransitKind::Survey,
                     Command::Pacify { .. } => TransitKind::Pacification,
                     _ => TransitKind::Claim,
                 };
                 let (origin_location_id, _) = self.fastest_origin(player, target, &kind)?;
-                match kind {
-                    TransitKind::Survey => CommandKind::DispatchSurveyTransit {
-                        origin_location_id,
-                        destination_location_id: target,
-                    },
-                    TransitKind::Pacification => CommandKind::DispatchPacificationTransit {
-                        origin_location_id,
-                        destination_location_id: target,
-                    },
-                    _ => CommandKind::DispatchClaimTransit {
-                        origin_location_id,
-                        destination_location_id: target,
-                    },
-                }
-            }
-            Command::Raid { .. } | Command::Assault { .. } => {
-                return Err(ValidationError::new(
-                    "not_available_yet",
-                    "Raids and assaults are not available yet",
-                ));
+                command
+                    .dispatch_from(origin_location_id)
+                    .expect("expedition command")
             }
             Command::Upgrade { body, infra } => CommandKind::QueueInfrastructureDevelopment {
                 location_id: body,
@@ -436,9 +466,9 @@ impl GameSession {
         now: u32,
     ) -> Option<LaunchWindow> {
         let config = self.config().balance.skirmish.as_ref()?;
-        let travel = &self.config().balance.travel;
+        let balance = &self.config().balance;
         let threshold = 5.max(now.div_ceil(5));
-        let floor = travel.ticks(0, kind);
+        let floor = balance.travel_ticks(0, kind);
         if now.saturating_sub(floor) < threshold {
             return None;
         }
@@ -463,7 +493,7 @@ impl GameSession {
             let dest = self.position_at(target, tick)?;
             for &origin in &origins {
                 let distance = orbit::distance(self.position_at(origin, tick)?, dest);
-                let ticks = travel.ticks(distance, kind);
+                let ticks = balance.travel_ticks(distance, kind);
                 if ticks < best.best_ticks {
                     best = LaunchWindow {
                         best_ticks: ticks,
@@ -518,6 +548,8 @@ impl GameSession {
                 .controller
                 .filter(|_| owned || (skirmish.is_some() && (in_sensor_range || surveyed)))
                 .map(|actor| Owner::from_seat(id, actor));
+            let conflict = self.config().balance.conflict();
+            let target = conflict.filter(|_| surveyed && owner == Some(Owner::Rival));
             bodies.push(Body {
                 owner,
                 in_sensor_range,
@@ -530,12 +562,32 @@ impl GameSession {
                         output_pct: l.furnace_output_pct(self.current_tick().0),
                     }),
                 relay: (owned || (surveyed && owner == Some(Owner::Rival))).then(|| Relay {
-                    status: "online".into(),
-                    restore_ticks: None,
+                    status: if l.relay_restore_at.is_some() {
+                        "cut"
+                    } else {
+                        "online"
+                    }
+                    .into(),
+                    restore_ticks: l.relay_restore_at.map(|t| {
+                        t.0.saturating_sub(self.current_tick().0)
+                            .min(u64::from(u32::MAX)) as u32
+                    }),
                 }),
-                garrison: None,
-                raid: None,
-                assault: None,
+                garrison: conflict
+                    .filter(|_| {
+                        owned || surveyed && (owner.is_some() || l.hostile_remnant.is_some())
+                    })
+                    .map(|c| c.garrison(l)),
+                raid: target
+                    .filter(|_| l.homeworld_of.is_none())
+                    .and_then(|_| self.expedition(p, l.location_id, TransitKind::Raid)),
+                assault: target.and_then(|c| {
+                    Some(AssaultOption {
+                        expedition: self.expedition(p, l.location_id, TransitKind::Assault)?,
+                        strength: self.expedition_strength(id),
+                        defence: c.defence(l),
+                    })
+                }),
                 pacify: (skirmish.is_some()
                     && surveyed
                     && l.hostile_remnant.is_some()
@@ -614,7 +666,12 @@ impl GameSession {
                 (t.player_id == id || sensors.as_ref().is_some_and(|s| self.sees_craft(s, t)))
                     && (matches!(t.kind, TransitKind::Survey | TransitKind::Claim)
                         || (skirmish.is_some()
-                            && matches!(t.kind, TransitKind::Pacification | TransitKind::Assault)))
+                            && matches!(
+                                t.kind,
+                                TransitKind::Pacification
+                                    | TransitKind::Raid
+                                    | TransitKind::Assault
+                            )))
             })
             .filter_map(|t| {
                 Some(Transit {
@@ -672,6 +729,9 @@ impl GameSession {
                     "Needs {} relay-connected worlds (have {worlds})",
                     req.minimum_worlds
                 ));
+            }
+            if let Some(error) = self.training_home_gate(id, target) {
+                blockers.push(error.message);
             }
             if !self.player_has_research_site(id) {
                 blockers.push("Needs a working nexus and datacenter on one world".into());
@@ -746,7 +806,7 @@ impl GameSession {
                 outcome: match self.state().victory {
                     VictoryState::Won { winner } if skirmish.is_some() => Some(Outcome {
                         winner: Owner::from_seat(id, winner),
-                        path: "model".into(),
+                        path: self.victory_path().unwrap_or("model").into(),
                         tick: self.current_tick().0,
                     }),
                     _ => None,
@@ -827,15 +887,15 @@ impl GameSession {
                 remaining_ticks: s.remaining_ticks,
                 total_ticks: s.total_ticks,
             });
-        let option = |preview: ProjectPreview| {
-            let available = if l.economy.connected_to_empire {
+        let option = |preview: ProjectPreview, cut_repair: bool| {
+            let available = if cut_repair || l.economy.connected_to_empire {
                 &p.economy.connected_stockpiles
             } else {
                 &l.stockpiles
             };
             let reason = if self.skirmish_finished() {
                 Some("The match has ended".into())
-            } else if project.is_some() {
+            } else if project.is_some() && !cut_repair {
                 Some("Work is already underway on this family".into())
             } else {
                 available.shortfall(&preview.cost).map(|e| e.message)
@@ -848,30 +908,60 @@ impl GameSession {
             }
         };
         let upgrade = (offered && level < max_level).then(|| {
-            option(balance.construction(
-                kind,
-                l.build_capacity.clone(),
-                l.has_environmental_hazard,
-                p.research.industry_level,
-                level + 1,
-            ))
-        });
-        let repair = family
-            .filter(|s| s.condition != InfrastructureCondition::Operational)
-            .map(|s| {
-                option(balance.repair(
+            let mut upgrade = option(
+                balance.construction(
                     kind,
-                    &s.condition,
                     l.build_capacity.clone(),
                     l.has_environmental_hazard,
                     p.research.industry_level,
-                ))
-            });
+                    level + 1,
+                ),
+                false,
+            );
+            if !self.skirmish_finished()
+                && let Some(error) = self.datacenter_gate(p.model_tier, kind, level + 1)
+            {
+                upgrade.enabled = false;
+                upgrade.reason = Some(error.message);
+            }
+            upgrade
+        });
+        let cut_repair = balance
+            .conflict()
+            .filter(|_| *kind == InfrastructureKind::RelayUplink && l.relay_restore_at.is_some());
+        let repair = if let Some(c) = cut_repair {
+            Some(option(
+                ProjectPreview {
+                    cost: c.restore_cost.clone(),
+                    duration_ticks: 0,
+                },
+                true,
+            ))
+        } else {
+            family
+                .filter(|s| s.condition != InfrastructureCondition::Operational)
+                .map(|s| {
+                    option(
+                        balance.repair(
+                            kind,
+                            &s.condition,
+                            l.build_capacity.clone(),
+                            l.has_environmental_hazard,
+                            p.research.industry_level,
+                        ),
+                        false,
+                    )
+                })
+        };
         Some(Infra {
             kind: <&str>::from(kind).into(),
             level,
             max_level,
-            condition: family.map(|s| <&str>::from(&s.condition).into()),
+            condition: if cut_repair.is_some() {
+                Some("offline".into())
+            } else {
+                family.map(|s| <&str>::from(&s.condition).into())
+            },
             effect: effect(l, kind, level, max_level, balance, self.current_tick().0),
             upgrade,
             repair,
@@ -892,6 +982,11 @@ impl GameSession {
                         | EventKind::TrainingRunCompleted { .. }
                         | EventKind::TrainingStalled
                         | EventKind::VictoryDeclared { .. }
+                        | EventKind::RelayCut { .. }
+                        | EventKind::RelayRestored { .. }
+                        | EventKind::RaidRepelled { .. }
+                        | EventKind::AssaultRepelled { .. }
+                        | EventKind::LocationCaptured { .. }
                 );
                 // Earlier snapshots didn't stamp an owner on wear or completion.
                 let owner = record.player_id.or_else(|| match record.kind {
@@ -940,6 +1035,19 @@ impl GameSession {
             skirmish.then(|| Owner::from_seat(viewer, record.player_id.unwrap_or(viewer)));
         let rival = actor == Some(Owner::Rival);
         let (kind, tone, text) = match &record.kind {
+            TrainingRelayLocated { location_id } => {
+                actor = Some(Owner::Rival);
+                infra = Some("relay_uplink".into());
+                let strength = self.config().balance.conflict()?.raid_strength;
+                (
+                    "rival_sighted",
+                    "info",
+                    format!(
+                        "{} supplies the most compute of the surveyed colonies vulnerable to your raid (strength {strength}).",
+                        world(*location_id)
+                    ),
+                )
+            }
             RivalSighted { location_id } => {
                 actor = Some(Owner::Rival);
                 (
@@ -973,6 +1081,118 @@ impl GameSession {
                 "warn",
                 format!("The rival reached {}", tier_name(*achieved_tier)),
             ),
+            RivalIncoming {
+                location_id,
+                kind,
+                strength,
+                defence,
+            } => {
+                actor = Some(Owner::Rival);
+                (
+                    "rival_incoming",
+                    "warn",
+                    format!(
+                        "Incoming rival {} at {} (strength {strength}, your defence {defence})",
+                        <&str>::from(kind),
+                        world(*location_id)
+                    ),
+                )
+            }
+            TransitDispatched {
+                destination_id,
+                kind: k @ (TransitKind::Raid | TransitKind::Assault),
+                ..
+            } => (
+                if *k == TransitKind::Raid {
+                    "raid_launched"
+                } else {
+                    "assault_launched"
+                },
+                "info",
+                format!(
+                    "Your {} launched toward {}",
+                    <&str>::from(k),
+                    world(*destination_id)
+                ),
+            ),
+            TransitArrived {
+                destination_id,
+                kind: k @ (TransitKind::Raid | TransitKind::Assault),
+                ..
+            } => (
+                if *k == TransitKind::Raid {
+                    "raid_arrived"
+                } else {
+                    "assault_arrived"
+                },
+                "info",
+                format!(
+                    "Your {} arrived at {}",
+                    <&str>::from(k),
+                    world(*destination_id)
+                ),
+            ),
+            RaidRepelled { location_id } | AssaultRepelled { location_id, .. } => {
+                let raid = matches!(record.kind, RaidRepelled { .. });
+                let action = if raid { "raid" } else { "assault" };
+                let name = world(*location_id);
+                (
+                    if raid {
+                        "raid_repelled"
+                    } else {
+                        "assault_repelled"
+                    },
+                    if rival { "good" } else { "bad" },
+                    if rival {
+                        format!("Your garrison on {name} repelled the rival {action}")
+                    } else {
+                        format!("The defenders on {name} repelled your {action}")
+                    },
+                )
+            }
+            RelayCut {
+                location_id,
+                duration,
+            } => {
+                let name = world(*location_id);
+                (
+                    "relay_cut",
+                    if rival { "bad" } else { "good" },
+                    if rival {
+                        format!("The rival cut your relay on {name} for {duration} ticks")
+                    } else {
+                        format!("Your raid cut the relay on {name} for {duration} ticks")
+                    },
+                )
+            }
+            RelayRestored { location_id } => (
+                "relay_restored",
+                if rival { "warn" } else { "good" },
+                format!("{} is back on the relay network", world(*location_id)),
+            ),
+            LocationCaptured { location_id, .. } if skirmish => {
+                let name = world(*location_id);
+                if rival {
+                    ("world_lost", "bad", format!("The rival captured {name}"))
+                } else {
+                    ("world_captured", "good", format!("You captured {name}"))
+                }
+            }
+            VictoryDeclared { winner, reason } if skirmish && reason == "homeworld_captured" => {
+                if *winner == viewer {
+                    (
+                        "match_won",
+                        "good",
+                        "You captured the rival homeworld command nexus".into(),
+                    )
+                } else {
+                    (
+                        "match_lost",
+                        "bad",
+                        "The rival captured your homeworld command nexus".into(),
+                    )
+                }
+            }
             VictoryDeclared { winner, .. } if skirmish => {
                 actor = Some(Owner::from_seat(viewer, *winner));
                 if *winner == viewer {

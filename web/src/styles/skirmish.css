@@ -1,0 +1,808 @@
+/*
+ * The skirmish: the rival on the instrument, the race, world roles, hostile
+ * orders and the result. Same tokens, lines and motion as everything else;
+ * the rival is drawn in --rival and nothing else is. See web/DESIGN.md.
+ */
+
+.t-rival {
+  color: var(--rival-hi);
+}
+
+/* ---- start screen: the match choice ---------------------------------------- */
+
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+  max-width: 440px;
+  margin: 0 0 var(--sp-5);
+}
+.mode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px 11px;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--veil);
+  text-align: left;
+  color: var(--ivory-2);
+  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.mode:hover:not(.is-off) {
+  border-color: var(--ivory-3);
+}
+.mode.is-on {
+  border-color: var(--ivory-1);
+  background: var(--ink-2);
+  box-shadow: inset 0 2px 0 var(--empire);
+}
+.mode--skirmish.is-on {
+  box-shadow: inset 0 2px 0 var(--rival);
+}
+.mode.is-on .mode__name {
+  color: var(--ivory-1);
+}
+.mode.is-off {
+  border-style: dashed;
+  color: var(--ivory-4);
+  cursor: not-allowed;
+}
+.mode__line {
+  font: italic 500 15px / 1.25 var(--font-serif);
+}
+.continue__rival {
+  color: var(--rival-hi);
+}
+
+/* ---- top bar ---------------------------------------------------------------- */
+
+@media (max-width: 1520px) {
+  .topbar--skirmish .wordmark {
+    display: none;
+  }
+}
+@media (max-width: 1440px) {
+  .topbar--skirmish .topbar__stock > .label,
+  .topbar--skirmish .topbar__tp > .label {
+    display: none;
+  }
+  .topbar--skirmish {
+    gap: var(--sp-3);
+  }
+  .topbar--skirmish > * + *:not(.topbar__spacer):not(.speed):not(.topbar__menu) {
+    padding-left: var(--sp-3);
+  }
+}
+
+.topbar--skirmish .saved {
+  top: -11px;
+  right: 0;
+  margin: 0;
+  font-size: 8.5px;
+}
+
+.rival {
+  gap: 9px;
+  transition: background var(--dur-3) var(--ease-out);
+}
+.rival__ring {
+  flex: none;
+  overflow: visible;
+}
+.rival__ring circle,
+.rival__ring path {
+  fill: none;
+  stroke-width: 1.5;
+}
+.rival__track {
+  stroke: var(--rival-strong);
+}
+.rival__arc {
+  stroke: var(--rival);
+  transition: stroke-dasharray var(--dur-3) var(--ease-out);
+}
+.rival__unknown {
+  stroke: var(--rival);
+  stroke-dasharray: 2 3;
+  animation: rival-spin 9s linear infinite;
+  transform-origin: center;
+}
+@keyframes rival-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.rival__core {
+  stroke: var(--rival);
+  stroke-width: 1.25;
+}
+.rival__ring.is-run .rival__core {
+  fill: var(--rival);
+}
+.rival__ring.is-stalled .rival__arc {
+  stroke: var(--ivory-3);
+}
+.rival__who {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+.rival__name {
+  color: var(--rival-hi);
+  line-height: 1;
+}
+.rival__line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.rival__tier {
+  font: 500 17px / 1 var(--font-serif);
+  color: var(--ivory-1);
+}
+.rival__worlds {
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+}
+.rival__worlds .num {
+  font-size: var(--fs-num-s);
+  color: var(--ivory-1);
+}
+/* fixed width: a run starting or ending never moves anything to its right */
+.rival__run {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  width: 108px;
+  gap: 3px;
+  line-height: 1;
+}
+.rival__target {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+}
+.rival__target .glyph {
+  color: var(--rival);
+}
+.rival__left {
+  font: 500 9.5px / 1 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--ivory-3);
+}
+.rival__left.num {
+  font: 500 var(--fs-num-s) / 1 var(--font-mono);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ivory-2);
+}
+.rival__left--wins.num {
+  color: var(--alert);
+}
+.rival__idle {
+  font: 500 9.5px / 1 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--ivory-4);
+}
+.rival--wins .rival__target {
+  color: var(--alert);
+}
+.rival--lit {
+  animation: rival-lit 2.6s var(--ease-out) 2;
+}
+@keyframes rival-lit {
+  0%,
+  100% {
+    background: transparent;
+  }
+  30% {
+    background: var(--rival-soft);
+  }
+}
+
+.over {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 112px;
+  height: 28px;
+  padding: 0 10px;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--ink-2);
+  color: var(--ivory-1);
+  font-size: var(--fs-small);
+  transition: border-color var(--dur-1) var(--ease-out);
+}
+.over:hover {
+  border-color: var(--ivory-3);
+}
+.over--won .label {
+  color: var(--empire);
+}
+.over--lost .label {
+  color: var(--rival-hi);
+}
+
+/* ---- the advisor line ------------------------------------------------------------ */
+
+.race {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: none;
+  padding-right: 2px;
+}
+.race__row {
+  display: flex;
+  gap: 4px;
+}
+.race__row i {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-round);
+  border: var(--hair) solid var(--ivory-4);
+}
+.race__row--you i.on {
+  background: var(--empire);
+  border-color: var(--empire);
+}
+.race__row--you i.next {
+  border-color: var(--empire);
+}
+.race__row--rival i {
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.86);
+}
+.race__row--rival i.on {
+  background: var(--rival);
+  border-color: var(--rival);
+}
+.race__row--rival i.next {
+  border-color: var(--rival);
+}
+.advisor .guide__text {
+  animation: guide-in var(--dur-3) var(--ease-out);
+}
+.guide--rival {
+  border-color: var(--rival-line);
+}
+
+/* ---- the rival's announcement ----------------------------------------------------- */
+
+.announce {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  width: min(480px, 100%);
+  margin: var(--sp-2) auto 0;
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4);
+  border: var(--hair) solid var(--rival-line);
+  border-top: 2px solid var(--rival);
+  border-radius: var(--radius);
+  background: linear-gradient(var(--rival-soft), transparent 70%), var(--veil-deep);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 18px 50px var(--shadow);
+  animation: announce-in var(--dur-3) var(--ease-out);
+}
+@keyframes announce-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+.announce--wins {
+  border-top-color: var(--alert);
+}
+.announce__mark {
+  color: var(--rival);
+  padding-top: 2px;
+}
+.announce__body {
+  flex: 1;
+  min-width: 0;
+}
+.announce__kicker {
+  color: var(--rival-hi);
+}
+.announce__title {
+  font: 500 var(--fs-h1) / 1.1 var(--font-serif);
+  color: var(--ivory-1);
+  margin: 2px 0 4px;
+}
+.announce__line {
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  color: var(--ivory-2);
+}
+.announce--wins .announce__line {
+  color: var(--ivory-1);
+}
+.announce__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+}
+
+/* ---- world panel: roles, sites, holders ------------------------------------------ */
+
+.world--rival .world__name {
+  color: var(--ivory-1);
+}
+.world--rival::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: var(--rival);
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.chip--rival {
+  color: var(--rival-hi);
+  border-color: var(--rival-line);
+  background: var(--rival-soft);
+}
+.chip--remnant {
+  color: var(--globe-remnant, var(--alert));
+  border-style: dashed;
+}
+.world__garrison {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.world__garrison .glyph {
+  color: var(--ivory-3);
+}
+.world__garrison .num {
+  color: var(--ivory-1);
+}
+.world__link--cut,
+.world__link--cut .glyph {
+  color: var(--alert);
+}
+.world__link--cut .num {
+  color: var(--ivory-1);
+}
+.world__link--theirs .glyph {
+  color: var(--rival);
+}
+.world__link--dark,
+.world__link--dark .glyph {
+  color: var(--ivory-3);
+}
+
+.role {
+  margin-bottom: var(--sp-3);
+}
+.role__line {
+  font: italic 500 16px / 1.35 var(--font-serif);
+  color: var(--ivory-2);
+}
+.role__name {
+  font-style: normal;
+  color: var(--ivory-1);
+}
+.role__rule {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+}
+
+.site {
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3) 10px;
+  border: var(--hair) solid var(--line-2);
+  border-left: 2px solid var(--ivory-2);
+  border-radius: var(--radius);
+  background: var(--ink-2);
+}
+.site__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.site__head .glyph {
+  color: var(--ivory-1);
+}
+.site__name {
+  font: 500 17px / 1.2 var(--font-serif);
+  color: var(--ivory-1);
+}
+.site__tag {
+  margin-left: auto;
+  font-size: 9.5px;
+}
+.site__line {
+  margin-top: 4px;
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  color: var(--ivory-2);
+}
+.site__out {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+}
+
+/* ---- expeditions ------------------------------------------------------------------- */
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.actions .section-label {
+  margin: var(--sp-2) 0 0;
+}
+.section-label--hostile {
+  color: var(--hostile);
+}
+.action__from {
+  margin-top: 2px;
+}
+.action__from + .action__note {
+  margin-top: 4px;
+}
+.action__mark {
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+.action--pacify {
+  border-color: var(--line-3);
+}
+
+/* Hostile orders read differently from everything else: a hatched edge, red
+   instruments, and a button that has to be held. */
+.action--hostile {
+  position: relative;
+  padding-left: calc(var(--sp-3) + 6px);
+  border-color: var(--hostile-line);
+  background:
+    repeating-linear-gradient(-45deg, var(--hostile-hatch) 0 2px, transparent 2px 6px) left / 6px 100% no-repeat,
+    var(--ink-1);
+}
+.action--hostile .action__head .label {
+  color: var(--hostile);
+}
+.action--assault {
+  border-style: solid;
+  border-width: var(--hair) var(--hair) var(--hair) var(--hair);
+  box-shadow: inset 0 0 0 1px var(--hostile-soft);
+}
+
+.btn--hostile {
+  background: transparent;
+  border-color: var(--hostile);
+  color: var(--hostile);
+}
+.btn--hostile:hover:not([aria-disabled="true"]) {
+  background: var(--hostile-soft);
+}
+.btn--assault {
+  border-width: 1.5px;
+}
+.btn[aria-disabled="true"].btn--hostile {
+  border: var(--hair) dashed var(--line-2);
+  color: var(--ivory-4);
+  cursor: not-allowed;
+}
+
+.btn--hold {
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.hold__ring {
+  flex: none;
+  margin-left: -2px;
+}
+.hold__ring circle {
+  fill: none;
+  stroke-width: 1.5;
+}
+.hold__track {
+  stroke: currentColor;
+  stroke-opacity: 0.3;
+}
+.hold__fill {
+  stroke: currentColor;
+  stroke-dasharray: 0 100;
+}
+.btn--hold.is-holding .hold__fill {
+  stroke-dasharray: 100 100;
+  transition: stroke-dasharray var(--hold-ms) linear;
+}
+.btn--hold.is-holding {
+  background: var(--hostile-soft);
+}
+.btn--hold.is-armed {
+  background: var(--hostile);
+  color: var(--ink-0);
+}
+.btn--hold .glyph {
+  display: none;
+}
+.btn[aria-disabled="true"] .hold__ring {
+  opacity: 0.4;
+}
+
+.versus {
+  margin: 0 0 var(--sp-3);
+}
+.versus__nums {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+  font-size: var(--fs-small);
+}
+.versus__you {
+  color: var(--empire);
+}
+.versus__them {
+  color: var(--rival-hi);
+}
+.versus__track {
+  position: relative;
+  height: 4px;
+  background: var(--ink-4);
+}
+.versus__fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--empire-line);
+}
+.versus--enough .versus__fill {
+  background: var(--empire);
+}
+.versus__mark {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--rival);
+}
+.versus__verdict {
+  margin-top: 6px;
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+
+.action--theirs {
+  border-color: var(--rival-line);
+}
+.action--theirs .action__head .label {
+  color: var(--rival-hi);
+}
+.action--threat {
+  border-color: var(--alert-line);
+  background: linear-gradient(var(--alert-soft), transparent), var(--ink-1);
+}
+.action--threat .action__head .label {
+  color: var(--alert);
+}
+.bar--rival .bar__fill {
+  background: var(--rival);
+}
+
+/* ---- directory and log ---------------------------------------------------------------- */
+
+.dir--rival .glyph {
+  color: var(--rival);
+}
+.dir--rival .dir__meta {
+  color: var(--rival-hi);
+}
+.dir__site {
+  color: var(--ivory-2);
+  margin-left: -2px;
+}
+
+.log__item--rival .log__row {
+  box-shadow: inset 2px 0 0 var(--rival-strong);
+}
+.log__who {
+  display: inline-flex;
+  margin-right: 5px;
+  color: var(--rival);
+  vertical-align: -1px;
+}
+
+/* ---- model panel: the path to win ---------------------------------------------------- */
+
+.stakes {
+  margin-left: 8px;
+  font: 500 9.5px / 1 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--ivory-3);
+  vertical-align: 4px;
+}
+.stakes--wins {
+  color: var(--throughput);
+}
+
+.path {
+  margin: 0 var(--sp-4) var(--sp-2);
+  padding: 6px 0 2px;
+}
+.path__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 9px;
+}
+.path__legend {
+  display: inline-flex;
+  gap: var(--sp-3);
+  font-size: 11px;
+  color: var(--ivory-3);
+}
+.path__key::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+.path__key--you::before {
+  border-radius: var(--radius-round);
+  background: var(--empire);
+}
+.path__key--rival::before {
+  background: var(--rival);
+  transform: rotate(45deg);
+}
+.path__track {
+  position: relative;
+  height: 34px;
+  margin: 0 30px 0 28px;
+}
+.path__line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 8px;
+  height: 1px;
+  background: var(--line-2);
+}
+.path__run {
+  position: absolute;
+  left: 0;
+  height: 2px;
+  transition: width var(--dur-3) var(--ease-out);
+}
+.path__run--you {
+  top: 2px;
+  background: var(--empire);
+}
+.path__run--rival {
+  top: 13px;
+  background: var(--rival);
+}
+.path__run--unknown {
+  top: 13px;
+  height: 0;
+  border-top: 2px dotted var(--rival-line);
+}
+.path__station {
+  position: absolute;
+  top: 4px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.path__station i {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-round);
+  border: var(--hair) solid var(--ivory-3);
+  background: var(--ink-1);
+}
+.path__station--goal i {
+  border-color: var(--throughput);
+  box-shadow: 0 0 0 3px var(--throughput-soft);
+}
+.path__name {
+  margin-top: 9px;
+  font-size: 10.5px;
+  color: var(--ivory-3);
+  white-space: nowrap;
+}
+.path__station--goal .path__name {
+  color: var(--throughput);
+}
+.path__dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  transition: left var(--dur-3) var(--ease-out);
+}
+.path__dot--you {
+  top: -1.5px;
+  border-radius: var(--radius-round);
+  background: var(--empire);
+  box-shadow: 0 0 0 2px var(--ink-1);
+}
+.path__dot--rival {
+  top: 10.5px;
+  background: var(--rival);
+  transform: rotate(45deg) scale(0.86);
+  box-shadow: 0 0 0 2px var(--ink-1);
+}
+
+/* ---- the result ------------------------------------------------------------------------ */
+
+.endcard--model {
+  border-top-color: var(--throughput);
+}
+.endcard--conquest {
+  border-top-color: var(--empire);
+}
+.endcard--conquest .endcard__kicker {
+  color: var(--empire);
+}
+.endcard--lost {
+  border-top-color: var(--rival);
+}
+.endcard--lost .endcard__mark {
+  color: var(--rival);
+}
+.endcard--lost .endcard__kicker {
+  color: var(--ivory-3);
+}
+.endcard--lost .endcard__title {
+  color: var(--ivory-2);
+}
+.endcard--result {
+  width: min(580px, calc(100vw - 32px));
+}
+.endcard__vs {
+  margin: 0 6px;
+  color: var(--ivory-4);
+}
+.endcard__tiers {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font: 500 15px / 1.15 var(--font-serif);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rival__unknown,
+  .rival--lit {
+    animation: none;
+  }
+}

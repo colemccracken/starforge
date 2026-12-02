@@ -222,11 +222,17 @@ impl SingularSite {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SkirmishConfig {
+    pub strategic_home_datacenter: u8,
+    pub foundation_datacenter_cap: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<ConflictConfig>,
     pub sensor_radius: u32,
     pub window_horizon: u32,
     pub window_sample: std::num::NonZeroU32,
     pub pacify_cost: crate::ResourceStockpiles,
     pub build_cost_by_level: Vec<u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub family_cost_by_level: BTreeMap<crate::InfrastructureKind, Vec<u32>>,
     pub standard: BotTuning,
     pub personalities: BTreeMap<PlayerId, Personality>,
     pub reaction_ticks: std::num::NonZeroU32,
@@ -241,10 +247,15 @@ pub enum Personality {
     #[default]
     Easy,
     Standard,
+    Aggressor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BotTuning {
+    #[serde(default)]
+    pub defend_contacts: bool,
+    #[serde(default)]
+    pub aggressive: bool,
     pub reaction_ticks: std::num::NonZeroU32,
     pub save_ticks: u32,
     #[serde(default)]
@@ -261,6 +272,9 @@ pub struct BotTuning {
 impl Default for SkirmishConfig {
     fn default() -> Self {
         Self {
+            strategic_home_datacenter: 0,
+            foundation_datacenter_cap: None,
+            conflict: None,
             sensor_radius: 260,
             window_horizon: 180,
             window_sample: 6.try_into().unwrap(),
@@ -269,7 +283,10 @@ impl Default for SkirmishConfig {
             personalities: BTreeMap::new(),
             pacify_cost: Default::default(),
             build_cost_by_level: Vec::new(),
+            family_cost_by_level: BTreeMap::new(),
             standard: BotTuning {
+                defend_contacts: true,
+                aggressive: false,
                 reaction_ticks: 15.try_into().unwrap(),
                 save_ticks: 20,
                 training_buffer: 60,
@@ -283,10 +300,46 @@ impl Default for SkirmishConfig {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ConflictConfig {
+    pub raid_cost: crate::ResourceStockpiles,
+    pub assault_cost: crate::ResourceStockpiles,
+    pub restore_cost: crate::ResourceStockpiles,
+    pub raid_strength: u32,
+    pub cut_ticks: [u32; 5],
+    pub garrison_per_level: u32,
+    pub force_per_level: u32,
+    pub nexus_defence: u32,
+    pub home_bonus: u32,
+    pub assault_travel_multiplier: u32,
+    pub garrison_build_ticks: u32,
+}
+
+impl BalanceConfig {
+    pub fn conflict(&self) -> Option<&ConflictConfig> {
+        self.skirmish.as_ref()?.conflict.as_ref()
+    }
+
+    pub fn travel_ticks(&self, distance: u32, kind: &crate::TransitKind) -> u32 {
+        let ticks = self.travel.ticks(distance, kind);
+        if *kind == crate::TransitKind::Assault
+            && let Some(c) = self.conflict()
+        {
+            ticks.saturating_mul(c.assault_travel_multiplier)
+        } else {
+            ticks
+        }
+    }
+}
+
 impl SkirmishConfig {
     pub fn tuning(&self, player: PlayerId) -> BotTuning {
         match self.personalities.get(&player).copied().unwrap_or_default() {
             Personality::Standard => self.standard,
+            Personality::Aggressor => BotTuning {
+                aggressive: true,
+                ..self.standard
+            },
             Personality::Easy => BotTuning::easy(self.reaction_ticks),
         }
     }
@@ -295,6 +348,8 @@ impl SkirmishConfig {
 impl BotTuning {
     pub fn easy(reaction_ticks: std::num::NonZeroU32) -> Self {
         Self {
+            defend_contacts: false,
+            aggressive: false,
             reaction_ticks,
             save_ticks: 0,
             training_buffer: 0,

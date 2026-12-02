@@ -494,6 +494,24 @@ pub(crate) fn render_event(event: &EventKind) -> String {
         EventKind::PlayerDefeated { player_id, reason } => {
             format!("player P{} defeated ({})", player_id.0, reason)
         }
+        EventKind::TrainingRelayLocated { location_id } => {
+            format!("Surveys identify the relay on #{location_id} as the largest raid target")
+        }
+        EventKind::RivalIncoming {
+            location_id,
+            kind,
+            strength,
+            defence,
+        } => format!(
+            "Incoming {} at #{location_id} with strength {strength}, defence {defence}",
+            <&str>::from(kind)
+        ),
+        EventKind::RaidRepelled { location_id } => format!("Raid repelled at #{location_id}"),
+        EventKind::RelayCut {
+            location_id,
+            duration,
+        } => format!("Relay cut at #{location_id} for {duration} ticks"),
+        EventKind::RelayRestored { location_id } => format!("Relay restored at #{location_id}"),
         EventKind::RivalSighted { location_id } => location_id.map_or_else(
             || "Rival expedition sighted".into(),
             |id| format!("Rival sighted on world {id}"),
@@ -576,6 +594,7 @@ pub(crate) fn render_transit_kind(kind: &TransitKind) -> &'static str {
         TransitKind::Survey => "survey",
         TransitKind::Pacification => "pacify",
         TransitKind::Claim => "claim",
+        TransitKind::Raid => "raid",
         TransitKind::Assault => "assault",
         TransitKind::StrategicStrike => "strategic-strike",
     }

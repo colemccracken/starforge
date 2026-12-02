@@ -39,7 +39,7 @@ const FALLBACK = {
   remnant: "#e0566c",
   shimmer: "#c8d6e6",
   scar: "#3a3029",
-  rival: "#3fb3b5",
+  rival: "#18a0b8",
   rare: "#d39cc0",
 };
 

@@ -2,16 +2,22 @@ use super::*;
 use cli::{ExpeditionArgs, FrameArgs, SessionPlayerArgs};
 use starforge_core::frame::Command;
 
+fn command_message(order: &Command) -> &'static str {
+    match order {
+        Command::Raid { .. } => "raid expedition queued",
+        Command::Assault { .. } => "assault expedition queued",
+        Command::Survey { .. } => "survey expedition queued",
+        Command::Claim { .. } => "claim expedition queued",
+        _ => "training run started",
+    }
+}
+
 pub(super) fn command(
     base: Option<&str>,
     args: SessionPlayerArgs,
     command: Command,
 ) -> Result<(), DynError> {
-    let message = match command {
-        Command::Survey { .. } => "survey expedition queued",
-        Command::Claim { .. } => "claim expedition queued",
-        _ => "training run started",
-    };
+    let message = command_message(&command);
     if let Some(base) = base {
         let id = parse_session_id_arg(&args.session.session)?;
         let summary: ApiSessionSummary = api_post_json(
@@ -32,26 +38,13 @@ pub(super) fn command(
 pub(super) fn expedition(
     base: Option<&str>,
     args: ExpeditionArgs,
-    survey: bool,
+    order: fn(u32) -> Command,
 ) -> Result<(), DynError> {
     let target = args.destination;
     if let Some(origin) = args.origin {
-        let kind = if survey {
-            CommandKind::DispatchSurveyTransit {
-                origin_location_id: origin,
-                destination_location_id: target,
-            }
-        } else {
-            CommandKind::DispatchClaimTransit {
-                origin_location_id: origin,
-                destination_location_id: target,
-            }
-        };
-        let message = if survey {
-            "survey expedition queued"
-        } else {
-            "claim expedition queued"
-        };
+        let flight = order(target);
+        let kind = flight.dispatch_from(origin).expect("expedition order");
+        let message = command_message(&flight);
         if let Some(base) = base {
             cmd_mutate_api(
                 base,
@@ -69,15 +62,7 @@ pub(super) fn expedition(
             Ok(())
         }
     } else {
-        command(
-            base,
-            args.common,
-            if survey {
-                Command::Survey { target }
-            } else {
-                Command::Claim { target }
-            },
-        )
+        command(base, args.common, order(target))
     }
 }
 
@@ -161,6 +146,21 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             if let Some(radius) = b.sensor_radius {
                 print!("    sensor radius {radius}");
             }
+            if let Some(g) = b.garrison {
+                print!("    garrison {g}");
+            }
+            if let Some(r) = b.relay {
+                print!("    relay {}", r.status);
+                if let Some(t) = r.restore_ticks {
+                    print!(" ({t} ticks left)");
+                }
+            }
+            if let Some(a) = &b.assault {
+                print!(
+                    "    assault strength {} vs defence {}",
+                    a.strength, a.defence
+                );
+            }
             if let Some(site) = b.site {
                 print!("    {}", site.kind);
                 if let Some(pct) = site.output_pct {
@@ -172,6 +172,8 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             ("survey", b.survey),
             ("claim", b.claim),
             ("pacify", b.pacify),
+            ("raid", b.raid),
+            ("assault", b.assault.map(|a| a.expedition)),
         ]
         .into_iter()
         .filter_map(|(action, option)| option.map(|o| (action, o)))
@@ -238,7 +240,11 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
         }
     }
     for t in f.transits {
-        if skirmish {
+        if t.owner == starforge_core::frame::Owner::Rival
+            && matches!(t.kind.as_str(), "raid" | "assault")
+        {
+            print!("Incoming hostile expedition    ");
+        } else if skirmish {
             print!("{:?} expedition    ", t.owner);
         }
         println!(

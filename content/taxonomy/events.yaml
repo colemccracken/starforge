@@ -332,3 +332,43 @@ entries:
     status: implemented
     implementation_keys:
       - event_kind.rival_claimed
+  - id: events.raid_repelled
+    title: RaidRepelled
+    kind: event
+    parent_id: events
+    summary: The target garrison stopped the raid.
+    status: implemented
+    implementation_keys:
+      - event_kind.raid_repelled
+  - id: events.relay_cut
+    title: RelayCut
+    kind: event
+    parent_id: events
+    summary: A raid disconnected a colony until repair or automatic restoration.
+    status: implemented
+    implementation_keys:
+      - event_kind.relay_cut
+  - id: events.relay_restored
+    title: RelayRestored
+    kind: event
+    parent_id: events
+    summary: A cut relay rejoined the network.
+    status: implemented
+    implementation_keys:
+      - event_kind.relay_restored
+  - id: events.rival_incoming
+    title: RivalIncoming
+    kind: event
+    parent_id: events
+    summary: Sensors first detected an attack bound for an owned world.
+    status: implemented
+    implementation_keys:
+      - event_kind.rival_incoming
+  - id: events.training_relay_located
+    title: TrainingRelayLocated
+    kind: event
+    parent_id: events
+    summary: Survey intelligence identifies the largest exposed colony relay during rival training.
+    status: implemented
+    implementation_keys:
+      - event_kind.training_relay_located

@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { Game } from "../game/game";
 import { mapControls } from "../map/MapView";
+import { Advisor } from "./Advisor";
+import { Announcement } from "./Announcement";
 import { EventLog } from "./EventLog";
 import { Glyph } from "./Glyph";
 import { Guidance } from "./Guidance";
@@ -10,6 +12,7 @@ import { WorldPanel } from "./WorldPanel";
 import { freeRect, rectOf, sameRect } from "./layout";
 
 export function Hud({ game }: { game: Game }) {
+  const skirmish = game.frame.value?.match.mode === "skirmish";
   const centre = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = centre.current;
@@ -25,14 +28,15 @@ export function Hud({ game }: { game: Game }) {
   }, []);
 
   return (
-    <div class="hud">
+    <div class={`hud${skirmish ? " hud--skirmish" : ""}${game.over ? " hud--over" : ""}`}>
       <TopBar game={game} />
       <aside class="col col--left" aria-label="Sovereign model and log">
         <ModelPanel game={game} />
         <EventLog game={game} />
       </aside>
       <div class="centre" ref={centre}>
-        <Guidance game={game} />
+        {skirmish ? <Advisor game={game} /> : <Guidance game={game} />}
+        <Announcement game={game} />
         <Toast game={game} />
         <div class="map-controls" role="group" aria-label="Map controls">
           <button class="icon-btn" onClick={() => mapControls.zoomIn()} aria-label="Zoom in" data-tip="Zoom in (+)">

@@ -456,7 +456,7 @@ fn bot_matches_finish_using_only_valid_orders() {
             }
             if tick.is_multiple_of(u64::from(delay.get())) {
                 for player in [HUMAN, PlayerId(2)] {
-                    let view = game.frame(player, usize::MAX).unwrap();
+                    let view = game.frame(player, 0).unwrap();
                     if let Some(command) = bot::decide(&view, delay) {
                         game.issue_frame_command(player, command)
                             .unwrap_or_else(|error| {
@@ -560,11 +560,9 @@ fn fog_hides_rival_economy_unseen_colonies_and_historical_claims() {
         (&"obscured".to_owned(), None, false)
     );
     assert!(home.relay.is_none() && home.sensor_radius.is_none() && home.site.is_none());
-    assert!(
-        f.bodies
-            .iter()
-            .all(|b| b.raid.is_none() && b.assault.is_none() && b.garrison.is_none())
-    );
+    assert!(f.bodies.iter().all(|b| b.raid.is_none()
+        && b.assault.is_none()
+        && (b.garrison.is_some() == (b.intel == "owned"))));
 
     // Changing every private economic value on the rival home leaves the entire viewer frame identical.
     let mut altered = game.snapshot();
@@ -829,7 +827,7 @@ fn standard_matches_are_deterministic_and_terminal_from_both_seats() {
                 {
                     continue;
                 }
-                let view = first.frame(id, usize::MAX).unwrap();
+                let view = first.frame(id, 0).unwrap();
                 if let Some(command) = bot::decide_with(&view, tuning) {
                     first.issue_frame_command(id, command).unwrap();
                 }
@@ -1001,5 +999,529 @@ fn surveyed_remnant_has_launch_forecasts_for_both_expeditions() {
             target.pacify
         };
         assert_eq!(predicted.unwrap().ticks, window.best_ticks);
+    }
+}
+
+const DEFENDER: PlayerId = PlayerId(2);
+
+// A remote forward colony supplies the defender's reservation. Neither bot makes
+// decisions here, so the tests can compare alternative orders on the same tick.
+fn conflict_fixture(home_force_level: u8, guard: u8) -> GameSession {
+    let mut b = compiled(42, &[]);
+    b.game_config.balance.home_stockpiles = Some(ResourceStockpiles {
+        common_materials: 100_000,
+        volatiles: 10_000,
+        rare_materials: 10_000,
+    });
+    let analytical = b.game_config.balance.training_tiers.get_mut(&2).unwrap();
+    analytical.minimum_worlds = 2;
+    analytical.required_throughput = 45;
+    let worlds = &mut b.scenario_config.starting_locations;
+    let seed = |kind, tier| InfrastructureSeed {
+        kind,
+        tier,
+        starts_online: true,
+        starts_damaged: false,
+    };
+    if home_force_level > 0 {
+        worlds[0]
+            .starting_infrastructure
+            .push(seed(Family::MilitaryWorks, home_force_level));
+    }
+    let colony = &mut worlds[4];
+    colony.territory = TerritoryState::Owned;
+    colony.controller = Some(DEFENDER);
+    colony.relay_status = RelayStatus::Connected;
+    colony.starting_infrastructure = [
+        Family::RelayUplink,
+        Family::CommandNexus,
+        Family::Datacenter,
+        Family::MiningSite,
+        Family::EnergyProducer,
+    ]
+    .map(|kind| seed(kind, 1))
+    .into();
+    if guard > 0 {
+        colony
+            .starting_infrastructure
+            .push(seed(Family::GroundDefenseSite, guard));
+    }
+    session(b)
+}
+
+fn scout_conflict(game: &mut GameSession) {
+    for target in [2, 5] {
+        game.issue_frame_command(HUMAN, Command::Survey { target })
+            .unwrap();
+    }
+    game.advance_ticks(100);
+}
+
+#[test]
+fn cut_changes_compute_income_and_training_until_timer_or_paid_repair() {
+    let mut game = conflict_fixture(1, 0);
+    let fog = frame(&game);
+    assert!(fog.bodies[4].garrison.is_none() && fog.bodies[4].relay.is_none());
+    assert_eq!(
+        game.issue_frame_command(HUMAN, Command::Raid { target: 5 })
+            .unwrap_err()
+            .code,
+        "location_not_surveyed"
+    );
+    scout_conflict(&mut game);
+    assert_eq!(
+        game.issue_frame_command(HUMAN, Command::Raid { target: 2 })
+            .unwrap_err()
+            .code,
+        "homeworld_hub"
+    );
+    game.issue_frame_command(DEFENDER, Command::StartTraining)
+        .unwrap();
+    let surveyed = frame(&game);
+    let ticks = surveyed.bodies[4].raid.as_ref().unwrap().ticks;
+    game.issue_frame_command(HUMAN, Command::Raid { target: 5 })
+        .unwrap();
+    assert!(!frame(&game).bodies[4].raid.as_ref().unwrap().enabled);
+    let defender = |g: &GameSession| g.frame(DEFENDER, 0).unwrap();
+    assert!(defender(&game).transits.is_empty());
+    assert!(
+        defender(&game)
+            .events
+            .iter()
+            .all(|e| e.kind != "rival_incoming")
+    );
+    let base = defender(&game);
+    for _ in 0..ticks {
+        game.advance_tick();
+        let f = defender(&game);
+        if f.events.iter().any(|e| e.kind == "rival_incoming") {
+            assert!(f.transits.iter().any(|t| t.kind == "raid"));
+            break;
+        }
+    }
+    let eta = surveyed.tick + u64::from(ticks);
+    game.advance_ticks((eta - game.current_tick().0) as u32);
+    let f = defender(&game);
+    assert_eq!(
+        f.events
+            .iter()
+            .filter(|e| e.kind == "rival_incoming")
+            .count(),
+        1
+    );
+    let colony = &f.bodies[4];
+    let relay = colony.relay.as_ref().unwrap();
+    assert_eq!((&*relay.status, colony.connected), ("cut", Some(false)));
+    let output = colony.output.as_ref().unwrap();
+    assert_eq!(f.compute.capacity + output.capacity, base.compute.capacity);
+    assert_eq!(f.compute.energy + output.energy, base.compute.energy);
+    assert_eq!(f.income.common + output.income.common, base.income.common);
+    let run = f.training.as_ref().unwrap();
+    assert!(run.stalled);
+    let duration = relay.restore_ticks.unwrap();
+    let local = game.state().locations[4].stockpiles.clone();
+    let mut paid = game.clone();
+    let repair = family(colony, "relay_uplink").unwrap().repair.unwrap();
+    assert_eq!((repair.enabled, repair.ticks), (true, 0));
+    let held = paid.state().locations[4].stockpiles.common_materials;
+    paid.issue_frame_command(
+        DEFENDER,
+        Command::Repair {
+            body: 5,
+            infra: Family::RelayUplink,
+        },
+    )
+    .unwrap();
+    let fixed = defender(&paid);
+    assert_eq!(
+        fixed.stockpiles.common,
+        f.stockpiles.common + held - repair.cost.common
+    );
+    assert_eq!(fixed.bodies[4].connected, Some(true));
+    assert!(!fixed.training.unwrap().stalled);
+    assert!(fixed.events.iter().any(|e| e.kind == "relay_restored"));
+    game.advance_ticks(duration - 1);
+    assert_eq!(game.state().locations[4].stockpiles, local);
+    assert_eq!(
+        defender(&game).bodies[4]
+            .relay
+            .as_ref()
+            .unwrap()
+            .restore_ticks,
+        Some(1)
+    );
+    game.advance_tick();
+    assert_eq!(defender(&game).bodies[4].connected, Some(true));
+    assert_eq!(game.state().locations[4].stockpiles, local);
+    assert_eq!(
+        defender(&game).training.unwrap().progress_ticks,
+        run.progress_ticks
+    );
+    game.advance_tick();
+    assert_eq!(
+        defender(&game).training.unwrap().progress_ticks,
+        run.progress_ticks + 1
+    );
+}
+
+#[test]
+fn a_detected_attack_leaves_time_to_build_and_repel_both_expeditions() {
+    let mut game = conflict_fixture(1, 0);
+    scout_conflict(&mut game);
+    let opts = frame(&game);
+    let assault = opts.bodies[4].assault.as_ref().unwrap();
+    assert!(assault.strength > assault.defence);
+    let costs = opts.bodies[4].raid.as_ref().unwrap().cost.common + assault.expedition.cost.common;
+    let before = opts.stockpiles.common;
+    for order in [Command::Raid { target: 5 }, Command::Assault { target: 5 }] {
+        game.issue_frame_command(HUMAN, order).unwrap();
+    }
+    assert_eq!(frame(&game).stockpiles.common, before - costs);
+    let mut built = false;
+    for _ in 0..assault.expedition.ticks {
+        game.advance_tick();
+        let f = game.frame(DEFENDER, 0).unwrap();
+        if !built && f.transits.iter().any(|t| t.kind == "raid") {
+            let build = family(&f.bodies[4], "ground_defense_site")
+                .unwrap()
+                .upgrade
+                .unwrap();
+            assert!(
+                build.enabled
+                    && f.tick + u64::from(build.ticks)
+                        < f.transits
+                            .iter()
+                            .find(|t| t.kind == "raid")
+                            .unwrap()
+                            .arrive_tick
+            );
+            game.issue_frame_command(
+                DEFENDER,
+                Command::Upgrade {
+                    body: 5,
+                    infra: Family::GroundDefenseSite,
+                },
+            )
+            .unwrap();
+            built = true;
+        }
+    }
+    assert!(built);
+    for seat in [HUMAN, DEFENDER] {
+        let f = game.frame(seat, 0).unwrap();
+        for kind in ["raid_repelled", "assault_repelled"] {
+            let e = f.events.iter().find(|e| e.kind == kind).unwrap();
+            assert_eq!(e.tone, if seat == HUMAN { "bad" } else { "good" });
+        }
+    }
+    assert_eq!(game.state().locations[4].controller, Some(DEFENDER));
+}
+
+#[test]
+fn a_cut_colony_and_its_buildings_transfer_on_arrival_and_flights_survive_load() {
+    let mut game = conflict_fixture(2, 0);
+    scout_conflict(&mut game);
+    let buildings = game.state().locations[4]
+        .infrastructure
+        .iter()
+        .map(|i| (i.kind.clone(), i.tier))
+        .collect::<Vec<_>>();
+    game.issue_frame_command(HUMAN, Command::Assault { target: 5 })
+        .unwrap();
+    game.advance_ticks(75);
+    game.issue_frame_command(HUMAN, Command::Raid { target: 5 })
+        .unwrap();
+    game.advance_ticks(60);
+    let mut restored = GameSession::from_snapshot_json(&game.snapshot_json().unwrap()).unwrap();
+    assert_eq!(restored.state().transits.len(), 2);
+    for ticks in [40, 24, 1, 20] {
+        for g in [&mut game, &mut restored] {
+            g.advance_ticks(ticks);
+        }
+        assert_eq!(game.state_hash(), restored.state_hash());
+        for seat in [HUMAN, DEFENDER] {
+            assert_eq!(game.frame(seat, 0), restored.frame(seat, 0));
+        }
+    }
+    assert!(
+        !game
+            .frame(HUMAN, 0)
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.kind == "relay_restored")
+    );
+    let colony = &game.state().locations[4];
+    assert_eq!(colony.controller, Some(HUMAN));
+    assert!(colony.economy.connected_to_empire && colony.relay_restore_at.is_none());
+    assert_eq!(
+        buildings,
+        colony
+            .infrastructure
+            .iter()
+            .map(|i| (i.kind.clone(), i.tier))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        game.frame(HUMAN, 0)
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.kind == "world_captured")
+    );
+    assert!(
+        game.frame(DEFENDER, 0)
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.kind == "world_lost")
+    );
+}
+
+#[test]
+fn taking_the_home_nexus_uses_committed_force_and_freezes_both_seats() {
+    let mut game = conflict_fixture(5, 0);
+    scout_conflict(&mut game);
+    // Additional connected industrial worlds. Preserve the stock and supply
+    // assumptions of the real ruleset, including the full homeworld bonus.
+    let mut snap = game.snapshot();
+    for (index, level) in [(3, 3), (10, 5), (2, 2)] {
+        let l = &mut snap.state.locations[index];
+        l.controller = Some(HUMAN);
+        l.territory = TerritoryState::Owned;
+        l.relay_status = RelayStatus::Connected;
+        for (kind, tier) in [(Family::RelayUplink, 1), (Family::MilitaryWorks, level)] {
+            l.infrastructure.push(starforge_core::InfrastructureState {
+                kind,
+                tier,
+                condition: starforge_core::InfrastructureCondition::Operational,
+                wear: 0,
+            });
+        }
+    }
+    let mut game = GameSession::from_snapshot(snap);
+    let f = frame(&game);
+    let a = f.bodies[1].assault.as_ref().unwrap();
+    assert!(a.strength > a.defence);
+    game.issue_frame_command(HUMAN, Command::Assault { target: 2 })
+        .unwrap();
+    game.issue_command_now(
+        HUMAN,
+        CommandKind::SetRelayStatus {
+            location_id: 11,
+            relay_status: RelayStatus::Disconnected,
+        },
+    )
+    .unwrap();
+    assert!(frame(&game).bodies[1].assault.as_ref().unwrap().strength <= a.defence);
+    game.advance_ticks(a.expedition.ticks);
+    for (seat, event) in [(HUMAN, "match_won"), (DEFENDER, "match_lost")] {
+        let f = game.frame(seat, 0).unwrap();
+        let outcome = f.r#match.outcome.unwrap();
+        assert_eq!((outcome.path.as_str(), outcome.tick), ("conquest", f.tick));
+        assert_eq!(
+            outcome.winner == starforge_core::frame::Owner::You,
+            seat == HUMAN
+        );
+        assert!(f.events.iter().any(|e| e.kind == event));
+        assert!(
+            game.issue_frame_command(seat, Command::StartTraining)
+                .is_err()
+        );
+    }
+    let hash = game.state_hash();
+    game.advance_ticks(20);
+    assert_eq!(hash, game.state_hash());
+}
+
+#[test]
+fn a_far_assault_can_be_stopped_after_the_first_sensor_warning() {
+    let mut game = conflict_fixture(1, 0);
+    scout_conflict(&mut game);
+    game.issue_frame_command(HUMAN, Command::Assault { target: 5 })
+        .unwrap();
+    let (sighted, eta) = loop {
+        let f = game.frame(DEFENDER, 0).unwrap();
+        if let Some(t) = f.transits.iter().find(|t| t.kind == "assault") {
+            assert_eq!(
+                f.events
+                    .iter()
+                    .filter(|e| e.kind == "rival_incoming")
+                    .count(),
+                1
+            );
+            break (f.tick, t.arrive_tick);
+        }
+        assert!(f.tick < 300 && f.events.iter().all(|e| e.kind != "rival_incoming"));
+        game.advance_tick();
+    };
+    let ticks = family(
+        &game.frame(DEFENDER, 0).unwrap().bodies[4],
+        "ground_defense_site",
+    )
+    .unwrap()
+    .upgrade
+    .unwrap()
+    .ticks;
+    assert!(eta - sighted >= u64::from(ticks));
+    game.issue_frame_command(
+        DEFENDER,
+        Command::Upgrade {
+            body: 5,
+            infra: Family::GroundDefenseSite,
+        },
+    )
+    .unwrap();
+    game.advance_ticks((eta - sighted) as u32);
+    assert!(
+        game.frame(DEFENDER, 0)
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.kind == "assault_repelled")
+    );
+}
+
+#[test]
+fn relay_levels_shorten_cuts_and_raid_orders_check_the_quoted_cost() {
+    let mut game = conflict_fixture(1, 0);
+    scout_conflict(&mut game);
+    let mut previous = u32::MAX;
+    for level in 1..=2 {
+        // This colony is a moon, with a two-level cap.
+        if level > 1 {
+            let f = game.frame(DEFENDER, 0).unwrap();
+            let up = family(&f.bodies[4], "relay_uplink")
+                .unwrap()
+                .upgrade
+                .unwrap();
+            game.issue_frame_command(
+                DEFENDER,
+                Command::Upgrade {
+                    body: 5,
+                    infra: Family::RelayUplink,
+                },
+            )
+            .unwrap();
+            game.advance_ticks(up.ticks);
+        }
+        let ticks = frame(&game).bodies[4].raid.as_ref().unwrap().ticks;
+        game.issue_frame_command(HUMAN, Command::Raid { target: 5 })
+            .unwrap();
+        game.advance_ticks(ticks);
+        let relay = frame(&game).bodies[4].relay.clone().unwrap();
+        let duration = relay.restore_ticks.unwrap();
+        assert!(duration < previous);
+        previous = duration;
+        assert_eq!(
+            game.issue_frame_command(HUMAN, Command::Raid { target: 5 })
+                .unwrap_err()
+                .code,
+            "already_cut"
+        );
+        game.advance_ticks(duration);
+    }
+    let mut snap = game.snapshot();
+    snap.state.locations[0].stockpiles = Default::default();
+    let mut poor = GameSession::from_snapshot(snap);
+    let opt = frame(&poor).bodies[4].raid.clone().unwrap();
+    assert!(!opt.enabled);
+    assert_eq!(
+        Some(
+            poor.issue_frame_command(HUMAN, Command::Raid { target: 5 })
+                .unwrap_err()
+                .message
+        ),
+        opt.reason
+    );
+}
+
+#[test]
+fn aggressor_orders_and_hash_repeat_through_the_deciding_tick() {
+    let mut bundle = compiled(42, &[HUMAN, DEFENDER]);
+    bundle
+        .game_config
+        .balance
+        .skirmish
+        .as_mut()
+        .unwrap()
+        .personalities
+        .insert(HUMAN, starforge_core::config::Personality::Aggressor);
+    let mut game = session(bundle.clone());
+    game.advance_ticks(3600);
+    assert!(game.victory_path().is_some());
+    let mut copy = session(bundle);
+    copy.advance_ticks(3600);
+    assert_eq!(game.state_hash(), copy.state_hash());
+    assert_eq!(game.replay_log(), copy.replay_log());
+    assert!(
+        !game
+            .event_log()
+            .iter()
+            .any(|e| matches!(e.kind, starforge_core::EventKind::CommandRejected { .. }))
+    );
+}
+
+#[test]
+fn training_intel_and_the_bot_rank_only_surveyed_exposed_relays() {
+    let game = conflict_fixture(1, 0);
+    let mut snap = game.snapshot();
+    let extra = &mut snap.state.locations[5];
+    extra.controller = Some(DEFENDER);
+    extra.territory = TerritoryState::Owned;
+    extra.relay_status = RelayStatus::Connected;
+    for (kind, tier) in [
+        (Family::RelayUplink, 1),
+        (Family::EnergyProducer, 3),
+        (Family::Datacenter, 1),
+    ] {
+        extra
+            .infrastructure
+            .push(starforge_core::InfrastructureState {
+                kind,
+                tier,
+                condition: starforge_core::InfrastructureCondition::Operational,
+                wear: 0,
+            });
+    }
+    // Leave the raider enough for a flight. Fortifying the hub is already done.
+    snap.state.locations[0]
+        .infrastructure
+        .push(starforge_core::InfrastructureState {
+            kind: Family::GroundDefenseSite,
+            tier: 1,
+            condition: starforge_core::InfrastructureCondition::Operational,
+            wear: 0,
+        });
+    let mut game = GameSession::from_snapshot(snap);
+    game.issue_frame_command(DEFENDER, Command::StartTraining)
+        .unwrap();
+    let latest = |f: &Frame| {
+        f.events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "rival_sighted" && e.infra.as_deref() == Some("relay_uplink"))
+            .and_then(|e| e.body)
+    };
+    assert_eq!(latest(&game.frame(HUMAN, 0).unwrap()), None);
+    for target in [5, 6] {
+        game.issue_frame_command(HUMAN, Command::Survey { target })
+            .unwrap();
+        let f = game.frame(HUMAN, 0).unwrap();
+        assert!(f.bodies[(target - 1) as usize].relay.is_none());
+        let arrival = f
+            .transits
+            .iter()
+            .find(|t| t.destination == target)
+            .unwrap()
+            .arrive_tick;
+        game.advance_ticks((arrival - f.tick) as u32);
+        let mut f = game.frame(HUMAN, 0).unwrap();
+        assert_eq!(latest(&f), Some(target));
+        f.tick = 216; // An Easy raid decision, with the same visible options.
+        assert_eq!(
+            bot::decide(&f, 18.try_into().unwrap()),
+            Some(Command::Raid { target })
+        );
     }
 }

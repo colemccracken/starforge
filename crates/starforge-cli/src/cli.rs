@@ -110,7 +110,8 @@ pub(crate) enum Command {
     Survey(ExpeditionArgs),
     Pacify(TransitArgs),
     Claim(ExpeditionArgs),
-    Assault(TransitArgs),
+    Raid(ExpeditionArgs),
+    Assault(ExpeditionArgs),
     Strike(TransitArgs),
     #[command(name = "develop", aliases = ["build","upgrade"])]
     Build(InfrastructureArgs),
@@ -133,6 +134,7 @@ pub(crate) enum PlayerScopedCommand {
     Map,
     Events(PlayerEventsArgs),
     Pacify(TransitSpec),
+    Raid(TransitSpec),
     Assault(TransitSpec),
     Strike(TransitSpec),
     #[command(name = "develop", aliases = ["build","upgrade"])]
@@ -340,6 +342,10 @@ impl PlayerScopedCommand {
                 origin_location_id: args.origin,
                 destination_location_id: args.destination,
             }),
+            Self::Raid(args) => Some(starforge_core::CommandKind::DispatchRaidTransit {
+                origin_location_id: args.origin,
+                destination_location_id: args.destination,
+            }),
             Self::Assault(args) => Some(starforge_core::CommandKind::DispatchAssaultTransit {
                 origin_location_id: args.origin,
                 destination_location_id: args.destination,
@@ -382,6 +388,7 @@ impl PlayerScopedCommand {
         match self {
             Self::Status | Self::Map | Self::Events(_) => None,
             Self::Pacify(_) => Some("pacification expedition queued"),
+            Self::Raid(_) => Some("raid expedition queued"),
             Self::Assault(_) => Some("assault expedition queued"),
             Self::Strike(_) => Some("strategic strike queued"),
             Self::Build(_) => Some("development queued"),
@@ -398,8 +405,9 @@ fn parse_personality(value: &str) -> Result<starforge_core::config::Personality,
     use starforge_core::config::Personality;
     match value {
         "easy" => Ok(Personality::Easy),
+        "aggressor" => Ok(Personality::Aggressor),
         "standard" => Ok(Personality::Standard),
-        _ => Err("Expected easy or standard".into()),
+        _ => Err("Expected easy, standard or aggressor".into()),
     }
 }
 

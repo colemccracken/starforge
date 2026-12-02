@@ -1,18 +1,21 @@
 /**
  * The payoff. A full-screen beat when the model advances a tier, then (for
- * the opening) a card with the run's numbers and a choice to keep playing.
+ * the opening) a card with the run's numbers and a choice to keep playing,
+ * or (for a decided skirmish) the result card.
  */
 import { useEffect } from "preact/hooks";
 import type { Celebration as C, Game } from "../game/game";
 import { randomSeed } from "../sim/client";
 import { countWord, fmtClock, fmtInt } from "../lib/format";
 import { TIER_LINE } from "../lib/text";
+import { resultCopy } from "../lib/outcome";
 import { Glyph } from "./Glyph";
 
 export function Celebration({ game }: { game: Game }) {
   const c = game.celebration.value;
   if (!c) return null;
-  return c.stage === "beat" ? <TierBeat c={c} onDone={() => game.finishBeat()} /> : <EndCard game={game} c={c} />;
+  if (c.stage === "beat") return <TierBeat c={c} onDone={() => game.finishBeat()} />;
+  return c.outcome ? <ResultCard game={game} c={c} /> : <EndCard game={game} c={c} />;
 }
 
 function TierBeat({ c, onDone }: { c: C; onDone: () => void }) {
@@ -98,6 +101,74 @@ function EndCard({ game, c }: { game: Game; c: C }) {
           </button>
           <button class="btn btn--quiet btn--large" onClick={() => game.newGame(randomSeed())}>
             New system
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The end of a skirmish: who won and how, the honest numbers, and a way to
+ * start another. Losing gets the same card, quieter, and no consolation.
+ */
+function ResultCard({ game, c }: { game: Game; c: C }) {
+  const f = game.frame.value;
+  const stats = game.stats.value;
+  if (!f || !c.outcome) return null;
+  const copy = resultCopy(c.outcome, f);
+  const mine = f.bodies.filter((b) => b.intel === "owned").length;
+  const rival = f.rival;
+  const tone = copy.won ? (c.outcome.path === "conquest" ? "conquest" : "model") : "lost";
+  return (
+    <div class={`endcard-wrap endcard-wrap--${tone}`} role="dialog" aria-modal="true" aria-labelledby="end-title">
+      <div class={`endcard endcard--result endcard--${tone}`}>
+        <div class="endcard__mark" aria-hidden="true">
+          <Glyph name={copy.won ? "mark" : "rival"} size={22} />
+        </div>
+        <div class="label endcard__kicker">{copy.kicker}</div>
+        <h2 id="end-title" class="endcard__title">
+          {copy.title}
+        </h2>
+        <p class="endcard__line">{copy.line}</p>
+        <dl class="endcard__stats endcard__stats--vs">
+          <div>
+            <dt>Time</dt>
+            <dd class="num">{fmtClock(c.outcome.tick)}</dd>
+          </div>
+          <div>
+            <dt>Worlds</dt>
+            <dd class="num">
+              <span class="t-empire">{fmtInt(mine)}</span>
+              {rival ? (
+                <>
+                  <span class="endcard__vs">·</span>
+                  <span class="t-rival">{fmtInt(rival.worlds)}</span>
+                </>
+              ) : null}
+            </dd>
+          </div>
+          <div>
+            <dt>Tiers</dt>
+            <dd class="endcard__tiers">
+              <span class="t-empire">{f.model.tier_name}</span>
+              {rival ? <span class="t-rival">{rival.model.tier_name}</span> : null}
+            </dd>
+          </div>
+          <div>
+            <dt>Peak throughput</dt>
+            <dd class="num t-throughput">{fmtInt(Math.max(stats.peakThroughput, f.compute.throughput))}</dd>
+          </div>
+        </dl>
+        <div class="endcard__actions">
+          <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), "skirmish")} autoFocus>
+            New skirmish
+          </button>
+          <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
+            Look at the system
+          </button>
+          <button class="btn btn--quiet btn--large" onClick={() => game.toMenu()}>
+            Title
           </button>
         </div>
       </div>

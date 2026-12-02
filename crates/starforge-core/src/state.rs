@@ -115,6 +115,9 @@ impl GameState {
                 continue;
             }
 
+            if location.relay_restore_at.is_some() {
+                continue;
+            }
             location
                 .stockpiles
                 .add_assign(&location.economy.extraction_output);
@@ -338,6 +341,8 @@ impl PlayerState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocationState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_restore_at: Option<TickId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<crate::config::SingularSite>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orbit: Option<crate::orbit::Orbit>,
@@ -398,6 +403,7 @@ impl LocationState {
         );
 
         Self {
+            relay_restore_at: None,
             site: location.site,
             orbit: location.orbit,
             location_id: location.location_id,
@@ -483,6 +489,9 @@ fn normalize_infrastructure_family_states(
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransitState {
+    /// Strength is committed at launch, even if the origin later changes hands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force: Option<u32>,
     /// Stable contact number for each seat that has seen this flight.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub contact_ids: BTreeMap<PlayerId, u32>,
@@ -498,6 +507,9 @@ pub struct TransitState {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VisibilityState {
+    /// Last relay identified by this seat's surveys during an announced run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracked_training_relay: Option<u32>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub last_contact_id: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -615,6 +627,7 @@ pub enum TransitKind {
     Survey,
     Pacification,
     Claim,
+    Raid,
     Assault,
     StrategicStrike,
 }

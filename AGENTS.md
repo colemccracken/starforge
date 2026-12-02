@@ -56,7 +56,7 @@ npm run typecheck && npm test && npm run build
 it first, then both sides. `web/DESIGN.md` is the design language. Opening balance
 lives in `content/ruleset.opening.yaml`; rerun `make wasm` after changing it.
 
-`make wasm-smoke` checks the ABI and plays seed 42 through both the opening and a skirmish in Node. It uses the packaged module under `target/`. Only `make wasm` publishes to `web/public/`.
+`make wasm-smoke` checks the ABI and plays the opening, model victory, relay raid and conquest scripts in Node. It uses the packaged module under `target/`. Only `make wasm` publishes to `web/public/`.
 The CLI uses the same simulation. From the repository root, create a fresh snapshot
 and inspect the available actions with the following commands.
 
@@ -101,5 +101,10 @@ cli=target/debug/starforge-cli
 
 Player 1 uses the opening commands. Every step also advances the bot. A surveyed
 remnant can be cleared with `pacify -s skirmish.json -p 1 --origin 1 --destination ID`.
-Claim after arrival. The first player to reach Strategic (tier 3) wins. The
+Claim after arrival. Survey a rival colony and use `raid -s skirmish.json -p 1 --target ID`
+to cut its uplink. The owner can restore it immediately with `repair --body ID --infra relay_uplink`
+and the usual session and player flags. Build military works and use `assault -s skirmish.json -p 1 --target ID`
+to capture a surveyed world. Reaching Strategic or taking the rival home nexus wins.
+The frame gives the launch strength, target defence and sensor-visible incoming flights.
+Use `--p1 aggressor --p2 standard` to exercise military play. The
 harness reports games still in progress at tick 3600 as unfinished. It logs intervals over 40 ticks and the three longest for the chosen side. Use `new_game` with `"mode":"skirmish"` in the browser ABI. An omitted mode starts the opening.

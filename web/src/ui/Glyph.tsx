@@ -34,7 +34,15 @@ export type GlyphName =
   | "reroll"
   | "arrow"
   | "menu"
-  | "eye";
+  | "eye"
+  | "rival"
+  | "pacify"
+  | "raid"
+  | "assault"
+  | "sensor"
+  | "site"
+  | "relay_cut"
+  | "inbound";
 
 const P: Record<GlyphName, JSX.Element> = {
   // compute
@@ -231,6 +239,66 @@ const P: Record<GlyphName, JSX.Element> = {
     <g>
       <path d="M1.8 8S4.2 3.8 8 3.8 14.2 8 14.2 8 11.8 12.2 8 12.2 1.8 8 1.8 8z" />
       <circle cx="8" cy="8" r="1.8" />
+    </g>
+  ),
+  // skirmish
+  /** The rival's mark: the empire mark's ring, with a hollow square core. */
+  rival: (
+    <g>
+      <circle cx="8" cy="8" r="6.6" />
+      <path d="M8 4.4 11.6 8 8 11.6 4.4 8z" />
+    </g>
+  ),
+  pacify: (
+    <g>
+      <circle cx="8" cy="8" r="5.6" stroke-dasharray="2.2 1.6" />
+      <path d="m5.4 8.2 1.8 1.8 3.5-3.8" />
+    </g>
+  ),
+  /** A raid: a link struck through. */
+  raid: (
+    <g>
+      <circle cx="3.6" cy="11.4" r="1.6" />
+      <circle cx="12.4" cy="4.6" r="1.6" />
+      <path d="M5 10.3 6.6 9M9.4 7 11 5.7" />
+      <path d="m6.2 5.6 3.6 4.8" />
+    </g>
+  ),
+  /** An assault: a reticle. */
+  assault: (
+    <g>
+      <circle cx="8" cy="8" r="4.6" />
+      <path d="M8 1.4v3.2M8 11.4v3.2M1.4 8h3.2M11.4 8h3.2" />
+      <circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  sensor: (
+    <g>
+      <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
+      <path d="M5.2 5.2a4 4 0 0 0 0 5.6M10.8 5.2a4 4 0 0 1 0 5.6" />
+      <path d="M3.1 3.1a7 7 0 0 0 0 9.8M12.9 3.1a7 7 0 0 1 0 9.8" stroke-opacity="0.6" />
+    </g>
+  ),
+  /** A singular site: a four-point star in a fine ring. */
+  site: (
+    <g>
+      <circle cx="8" cy="8" r="6.4" stroke-opacity="0.55" />
+      <path d="M8 3.2 9 7l3.8 1L9 9l-1 3.8L7 9 3.2 8 7 7z" />
+    </g>
+  ),
+  relay_cut: (
+    <g>
+      <circle cx="3.6" cy="11.4" r="1.6" />
+      <circle cx="12.4" cy="4.6" r="1.6" />
+      <path d="M5 10.3 6.5 9.2M9.5 6.8 11 5.7" />
+      <path d="M7 6.4 9 9.6" />
+    </g>
+  ),
+  inbound: (
+    <g>
+      <circle cx="8" cy="8" r="2.4" />
+      <path d="M1.8 8h3.2M3.6 6.2 5.4 8 3.6 9.8" />
+      <path d="M11.4 4.6a4.8 4.8 0 0 1 0 6.8" stroke-opacity="0.6" />
     </g>
   ),
 };

@@ -1,4 +1,4 @@
-//! Both personalities issue ordinary orders using only their own player frame.
+//! Skirmish personalities issue ordinary orders using only their own player frame.
 use crate::{
     InfrastructureKind,
     config::BotTuning,
@@ -38,6 +38,9 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             body: body.id,
             infra: kind.clone(),
         });
+    }
+    if let Some(order) = conflict_order(frame, tuning) {
+        return Some(order);
     }
     if frame.training_option.as_ref().is_some_and(|o| o.enabled) {
         return Some(Command::StartTraining);
@@ -164,7 +167,6 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     {
         return Some(Command::Survey { target });
     }
-    // Run 3: consider a raid on a surveyed rival contributor before mining.
     if saving {
         return None;
     }
@@ -186,20 +188,277 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
                     infra: infra.clone(),
                 });
             }
-            if frame.compute.free < tuning.training_buffer {
-                return upgrade(
+            if frame.compute.free < tuning.training_buffer
+                && let Some(order) = upgrade(
                     families(),
                     if frame.compute.energy < frame.compute.capacity {
                         InfrastructureKind::EnergyProducer
                     } else {
                         InfrastructureKind::Datacenter
                     },
-                );
+                )
+            {
+                return Some(order);
             }
-            return None;
+            if frame.bodies.iter().all(|b| b.garrison.is_none()) {
+                return None;
+            }
+            // Invest the reserve while training. New colonies and repairs still take priority.
+            if let Some(order) = upgrade(families(), InfrastructureKind::GroundDefenseSite) {
+                return Some(order);
+            }
         }
     }
-    upgrade(families(), InfrastructureKind::MiningSite)
+    upgrade(families(), InfrastructureKind::MiningSite).or_else(|| {
+        frame.training.as_ref()?;
+        upgrade(
+            families().filter(|(b, _)| {
+                b.garrison.is_some()
+                    && !b.is_home
+                    && b.output.as_ref().is_some_and(|o| o.capacity + o.energy > 0)
+            }),
+            InfrastructureKind::RelayUplink,
+        )
+    })
+}
+
+fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
+    use crate::frame::Owner;
+    let home = frame.bodies.iter().find(|b| b.is_home)?;
+    home.garrison?;
+    let rival = frame.rival.as_ref()?;
+    let standard = tuning.defend_contacts;
+    let fortify = |body: &Body| {
+        body.infrastructure
+            .as_ref()?
+            .iter()
+            .find(|i| {
+                i.kind == "ground_defense_site" && i.upgrade.as_ref().is_some_and(|o| o.enabled)
+            })
+            .map(|_| Command::Upgrade {
+                body: body.id,
+                infra: InfrastructureKind::GroundDefenseSite,
+            })
+    };
+    if standard {
+        for t in frame
+            .transits
+            .iter()
+            .filter(|t| t.owner == Owner::Rival && matches!(t.kind.as_str(), "raid" | "assault"))
+        {
+            if let Some(target) = frame.bodies.iter().find(|b| b.id == t.destination)
+                && (t.kind == "assault" || target.garrison == Some(0))
+                && let Some(build) = fortify(target)
+            {
+                return Some(build);
+            }
+        }
+    }
+    let hub_guard = home
+        .infrastructure
+        .iter()
+        .flatten()
+        .find(|i| i.kind == "ground_defense_site")?;
+    let spare_for_guard = hub_guard.level == 0 && frame.stockpiles.common >= 3000
+        || !standard
+            && hub_guard.level == 1
+            && frame.model.tier >= 2
+            && rival.home.is_some()
+            && frame.stockpiles.common >= 32_000;
+    if spare_for_guard && let Some(order) = fortify(home) {
+        return Some(order);
+    }
+    if tuning.aggressive
+        && let Some(order) = conquest_order(frame, rival)
+    {
+        return Some(order);
+    }
+    if frame.model.tier >= 2
+        && frame.training.is_none()
+        && let Some(order) = upgrade(
+            home.infrastructure.iter().flatten().map(|i| (home, i)),
+            InfrastructureKind::Datacenter,
+        )
+    {
+        return Some(order);
+    }
+    if let Some(order) = raid_order(frame, rival, home.id, tuning) {
+        return Some(order);
+    }
+    // Established Standard networks protect valuable surveyed approaches and their hub.
+    if standard && frame.model.tier >= 2 && frame.stockpiles.common >= 4500 {
+        if hub_guard.level < 2
+            && let Some(order) = fortify(home)
+        {
+            return Some(order);
+        }
+        if let Some(order) = frame
+            .bodies
+            .iter()
+            .filter(|b| {
+                b.garrison == Some(0)
+                    && b.output
+                        .as_ref()
+                        .is_some_and(|o| o.energy >= 40 || o.capacity >= 40)
+            })
+            .find_map(fortify)
+        {
+            return Some(order);
+        }
+    }
+    None
+}
+
+fn conquest_order(frame: &Frame, rival: &crate::frame::Rival) -> Option<Command> {
+    use crate::frame::Owner;
+    if (frame.training.is_some() || frame.model.tier >= 2) && frame.income.common < 200 {
+        let mine = frame
+            .bodies
+            .iter()
+            .filter(|b| b.connected == Some(true))
+            .flat_map(|b| b.infrastructure.iter().flatten().map(move |i| (b, i)))
+            .filter(|(_, i)| {
+                i.kind == "mining_site" && i.upgrade.as_ref().is_some_and(|o| o.enabled)
+            })
+            .filter_map(|(b, i)| {
+                let e = i.effect.as_ref()?;
+                (e.stat == "common").then_some((
+                    e.next.saturating_sub(e.current),
+                    Reverse(i.level),
+                    Reverse(b.id),
+                ))
+            })
+            .max();
+        if let Some((gain, _, Reverse(body))) = mine
+            && gain >= 8
+        {
+            return Some(Command::Upgrade {
+                body,
+                infra: InfrastructureKind::MiningSite,
+            });
+        }
+    }
+    if frame.model.tier >= 2 {
+        let owns_role = |kind: &str| {
+            frame
+                .bodies
+                .iter()
+                .any(|b| b.owner == Some(Owner::You) && b.kind == kind)
+        };
+        let strategic_colony = |b: &Body| {
+            (matches!(b.kind.as_str(), "gas_giant" | "asteroid_cluster") && !owns_role(&b.kind))
+                || b.site.as_ref().is_some_and(|s| s.kind == "dormant_array")
+                || (b.garrison == Some(0)
+                    && b.traits
+                        .as_ref()
+                        .is_some_and(|t| t.richness == "high" || t.energy_potential == "high"))
+        };
+        // Scout hub candidates before committing to a long chain of colony battles.
+        if let Some(b) = frame
+            .bodies
+            .iter()
+            .filter(|b| {
+                b.kind == "habitable_planet" && b.survey.as_ref().is_some_and(|o| o.enabled)
+            })
+            .min_by_key(|b| {
+                (
+                    Some(b.id) != rival.home,
+                    b.survey.as_ref().unwrap().ticks,
+                    b.id,
+                )
+            })
+        {
+            return Some(Command::Survey { target: b.id });
+        }
+        if let Some(target) = frame
+            .bodies
+            .iter()
+            .filter(|b| {
+                (Some(b.id) == rival.home
+                    || (strategic_colony(b)
+                        && frame.tick.is_multiple_of(120)
+                        && !frame
+                            .transits
+                            .iter()
+                            .any(|t| t.kind == "assault" && t.owner == Owner::You)))
+                    && b.assault
+                        .as_ref()
+                        .is_some_and(|a| a.expedition.enabled && a.strength > a.defence)
+            })
+            .min_by_key(|b| {
+                (
+                    Some(b.id) != rival.home,
+                    b.assault.as_ref().unwrap().expedition.ticks,
+                    b.id,
+                )
+            })
+        {
+            return Some(Command::Assault { target: target.id });
+        }
+        if let Some(order) = upgrade(
+            frame
+                .bodies
+                .iter()
+                .flat_map(|b| b.infrastructure.iter().flatten().map(move |i| (b, i))),
+            InfrastructureKind::MilitaryWorks,
+        ) {
+            return Some(order);
+        }
+    }
+    None
+}
+
+fn raid_order(
+    frame: &Frame,
+    rival: &crate::frame::Rival,
+    home: u32,
+    tuning: BotTuning,
+) -> Option<Command> {
+    use crate::frame::Owner;
+    let cadence = u64::from(tuning.reaction_ticks.get()) * 4;
+    if rival.training.is_some()
+        && rival.worlds >= 2
+        && frame.tick.is_multiple_of(cadence)
+        && !frame
+            .transits
+            .iter()
+            .any(|t| t.kind == "raid" && t.owner == Owner::You)
+    {
+        let contact = frame
+            .events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "rival_sighted" && e.infra.as_deref() == Some("relay_uplink"));
+        if let Some(target) = contact.and_then(|e| e.body)
+            && frame.bodies.iter().any(|b| {
+                b.id == target
+                    && b.garrison == Some(0)
+                    && b.raid.as_ref().is_some_and(|o| o.enabled)
+            })
+        {
+            return Some(Command::Raid { target });
+        }
+        // Start reconnaissance on sighted colonies or a moon outside our home district.
+        if let Some(b) = frame
+            .bodies
+            .iter()
+            .filter(|b| {
+                b.survey.as_ref().is_some_and(|o| o.enabled)
+                    && (b.owner == Some(Owner::Rival) && Some(b.id) != rival.home
+                        || b.kind == "moon" && b.orbit.parent != Some(home))
+            })
+            .min_by_key(|b| {
+                (
+                    b.owner != Some(Owner::Rival),
+                    b.survey.as_ref().unwrap().ticks,
+                    b.id,
+                )
+            })
+        {
+            return Some(Command::Survey { target: b.id });
+        }
+    }
+    None
 }
 
 fn upgrade<'a>(

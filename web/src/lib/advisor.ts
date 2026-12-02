@@ -1,0 +1,195 @@
+/**
+ * The skirmish advisor: at most one concrete observation drawn from the
+ * frame, chosen so the line holds still. Pure and frame-only; the component
+ * turns an observation into words.
+ *
+ * Rules for not nagging:
+ *  - An observation keeps the line while it stays true, unless something
+ *    more urgent appears.
+ *  - Advice (a window, a missing material, the limiter, a rival run that
+ *    does not yet decide anything) is said for a while, then retires and
+ *    stays quiet for longer before it may return. Urgent facts (an inbound
+ *    raid, a cut relay, a stalled run, a rival run that would win) stay while
+ *    they are true.
+ *  - Time is game time, so a paused game never runs advice out.
+ */
+import type { Body, Frame, InfraKind, Transit } from "../sim/contract";
+import { MATERIALS, type Material } from "./format";
+import { raiseTarget, sideToRaise } from "./guide";
+
+export type Observation =
+  | { kind: "inbound"; key: string; transit: Transit; target: Body }
+  | { kind: "relay_cut"; key: string; body: Body; restore: number | null; stalled: boolean }
+  | { kind: "rival_run"; key: string; target: number; targetName: string; remaining: number | null; wins: boolean; stalled: boolean; home: Body | null }
+  | { kind: "stalled"; key: string; side: "energy" | "capacity"; focus: { body: Body; infra: InfraKind } | null }
+  | { kind: "window"; key: string; body: Body; action: WindowAction; now: number; best: number; wait: number }
+  | { kind: "scarce"; key: string; material: Material; source: Body | null }
+  | { kind: "limiter"; key: string; side: "energy" | "capacity"; have: number; need: number; focus: { body: Body; infra: InfraKind } | null };
+
+export type WindowAction = "survey" | "claim" | "pacify";
+
+/** Lower is more urgent. */
+const PRIORITY: Record<Observation["kind"], number> = {
+  inbound: 0,
+  relay_cut: 1,
+  rival_run: 2,
+  stalled: 3,
+  window: 4,
+  scarce: 5,
+  limiter: 6,
+};
+
+/**
+ * Observations that stay while they are true; the rest are advice and retire.
+ * A rival run is urgent only when finishing it wins the match: an earlier
+ * run is announced, said once, and then left to the rival strip.
+ */
+const URGENT: ReadonlySet<Observation["kind"]> = new Set(["inbound", "relay_cut", "stalled"]);
+
+/** Ticks advice is shown before it retires, and ticks it then stays quiet. */
+export const ADVICE_HOLD = 30;
+export const ADVICE_REST = 240;
+/** A window is worth mentioning when it opens this soon. */
+export const WINDOW_SOON = 40;
+
+/** The material each role kind is the large source of. */
+const SOURCE_KIND: Partial<Record<Material, Body["kind"]>> = {
+  volatiles: "gas_giant",
+  rare: "asteroid_cluster",
+};
+
+function bodyById(f: Frame, id: number | null): Body | null {
+  return id === null ? null : f.bodies.find((b) => b.id === id) ?? null;
+}
+
+/** Ticks to reach a body by the expedition the frame offers for it, for ranking "nearest". */
+function reachTicks(b: Body): number | null {
+  const o = b.claim ?? b.pacify ?? b.survey;
+  return o ? o.ticks : null;
+}
+
+/** Every observation true of this frame, most urgent first. */
+export function observations(f: Frame): Observation[] {
+  const out: Observation[] = [];
+  if (f.match.mode !== "skirmish" || f.match.outcome) return out;
+
+  for (const t of f.transits) {
+    if (t.owner !== "rival") continue;
+    const target = bodyById(f, t.destination);
+    if (target?.owner === "you") out.push({ kind: "inbound", key: `inbound:${t.id}`, transit: t, target });
+  }
+
+  const stalled = !!f.training?.stalled;
+  for (const b of f.bodies) {
+    if (b.owner === "you" && b.relay?.status === "cut") {
+      out.push({ kind: "relay_cut", key: `cut:${b.id}`, body: b, restore: b.relay.restore_ticks, stalled });
+    }
+  }
+
+  const run = f.rival?.training;
+  if (run) {
+    const remaining = run.progress_ticks !== null && run.required_ticks !== null ? Math.max(0, run.required_ticks - run.progress_ticks) : null;
+    out.push({
+      kind: "rival_run",
+      key: `rival_run:${run.target_tier}`,
+      target: run.target_tier,
+      targetName: run.target_name,
+      remaining,
+      wins: run.target_tier >= f.match.winning_tier,
+      stalled: !!run.stalled,
+      home: bodyById(f, f.rival?.home ?? null),
+    });
+  }
+
+  if (stalled && !out.some((o) => o.kind === "relay_cut")) {
+    const side = sideToRaise(f);
+    out.push({ kind: "stalled", key: "stalled", side, focus: raiseTarget(f, side) });
+  }
+
+  const windows = windowsSoon(f);
+  if (windows[0]) out.push(windows[0]);
+
+  for (const m of MATERIALS) {
+    const kind = SOURCE_KIND[m];
+    if (!kind || f.income[m] > 0) continue;
+    out.push({ kind: "scarce", key: `scarce:${m}`, material: m, source: nearestSource(f, kind) });
+  }
+
+  const opt = f.training_option;
+  if (opt && opt.owned_worlds >= opt.required_worlds && opt.available_throughput < opt.required_throughput && f.compute.limiter !== "balanced") {
+    const side = f.compute.limiter;
+    out.push({ kind: "limiter", key: `limiter:${side}`, side, have: opt.available_throughput, need: opt.required_throughput, focus: raiseTarget(f, side) });
+  }
+
+  return out.sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind]);
+}
+
+/** Launch windows about to open on worlds worth reaching, soonest first. */
+export function windowsSoon(f: Frame): Extract<Observation, { kind: "window" }>[] {
+  const out: Extract<Observation, { kind: "window" }>[] = [];
+  for (const b of f.bodies) {
+    if (b.owner === "you" || b.owner === "rival") continue;
+    for (const action of ["pacify", "claim", "survey"] as const) {
+      const o = b[action];
+      if (!o?.window || !o.enabled || o.window.wait_ticks > WINDOW_SOON) continue;
+      if (f.transits.some((t) => t.owner === "you" && t.destination === b.id)) continue;
+      out.push({ kind: "window", key: `window:${action}:${b.id}`, body: b, action, now: o.ticks, best: o.window.best_ticks, wait: o.window.wait_ticks });
+      break;
+    }
+  }
+  return out.sort((a, b) => a.wait - b.wait || b.now - b.best - (a.now - a.best));
+}
+
+/** The nearest world of a source kind that nobody is known to hold. */
+export function nearestSource(f: Frame, kind: Body["kind"]): Body | null {
+  let best: Body | null = null;
+  let bestT = Infinity;
+  for (const b of f.bodies) {
+    if (b.kind !== kind || b.owner) continue;
+    const t = reachTicks(b);
+    if (t !== null && t < bestT) {
+      best = b;
+      bestT = t;
+    }
+  }
+  return best;
+}
+
+export function isUrgent(o: Observation): boolean {
+  return URGENT.has(o.kind) || (o.kind === "rival_run" && o.wins);
+}
+
+/** Remembers what the line said, so it holds still and retires advice. */
+export class Advisor {
+  private current: { key: string; since: number } | null = null;
+  private resting = new Map<string, number>();
+
+  /** The observation to show at tick `tick`, or null for a quiet line. */
+  pick(f: Frame, tick: number = f.tick): Observation | null {
+    const all = observations(f);
+    for (const [key, until] of this.resting) if (tick >= until) this.resting.delete(key);
+    const live = all.filter((o) => !this.resting.has(o.key));
+    const cur = this.current ? live.find((o) => o.key === this.current!.key) ?? null : null;
+
+    if (cur && !isUrgent(cur) && tick - this.current!.since >= ADVICE_HOLD) {
+      // said long enough: retire it, and let the line fall quiet or move on
+      this.resting.set(cur.key, tick + ADVICE_REST);
+      this.current = null;
+      return this.pick(f, tick);
+    }
+    const top = live[0] ?? null;
+    if (cur && top && PRIORITY[top.kind] >= PRIORITY[cur.kind]) return cur;
+    if (!top) {
+      this.current = null;
+      return null;
+    }
+    if (!cur || top.key !== cur.key) this.current = { key: top.key, since: tick };
+    return top;
+  }
+
+  reset(): void {
+    this.current = null;
+    this.resting.clear();
+  }
+}
+

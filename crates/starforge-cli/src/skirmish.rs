@@ -50,10 +50,13 @@ fn useful_affordable(f: &Frame) -> bool {
         return true;
     }
     f.bodies.iter().any(|b| {
-        [&b.survey, &b.claim, &b.pacify]
+        [&b.survey, &b.claim, &b.pacify, &b.raid]
             .into_iter()
             .flatten()
             .any(|o| o.enabled)
+            || b.assault
+                .as_ref()
+                .is_some_and(|a| a.expedition.enabled && a.strength > a.defence)
             || b.infrastructure.iter().flatten().any(|i| {
                 i.repair.as_ref().is_some_and(|o| o.enabled)
                     || (i.upgrade.as_ref().is_some_and(|o| o.enabled)
@@ -108,13 +111,24 @@ pub(super) fn bot_matches(
         label,
         ..Default::default()
     });
+    let mut responded = [0_u32; 2]; // Repelled, captured after a defensive build order.
     let mut both_sources = 0;
     let mut analytical = Vec::new();
     let mut finishes = Vec::new();
     let mut wins = [0_u32; 2];
+    let mut conquests = [0_u32; 2];
+    let mut totals = [[0_u32; 4]; 2];
+    let mut isolated = [0_u64; 2];
+    let mut lost_income = [
+        starforge_core::ResourceStockpiles::default(),
+        starforge_core::ResourceStockpiles::default(),
+    ];
+    let mut stalled = [0_u64; 2];
     let mut world_totals = [0_u64; 2];
     let mut tier_totals = [0_u64; 2];
-    println!("seed winner tick  P1(worlds tier)  P2(worlds tier)");
+    println!(
+        "seed winner tick  P1(worlds tier)  P2(worlds tier)  P1/P2 [raids launched, cuts, repelled, captures]"
+    );
     for seed in first..=last {
         let mut harness = starforge_scenarios::spatial_skirmish_harness(seed)?;
         let config = harness
@@ -133,12 +147,95 @@ pub(super) fn bot_matches(
         let mut game = harness.instantiate_session(SessionId::new(1));
         while game.current_tick().0 < 3600 && game.state().victory == VictoryState::Ongoing {
             measure(&game, side, seed, &mut stretches)?;
+            for (i, p) in game.state().players.iter().enumerate() {
+                let mut energy = p.economy.total_connected_energy;
+                let mut capacity = p.economy.total_connected_datacenter_capacity;
+                let mut cut = false;
+                for b in
+                    game.state().locations.iter().filter(|b| {
+                        b.controller == Some(p.player_id) && b.relay_restore_at.is_some()
+                    })
+                {
+                    isolated[i] += 1;
+                    lost_income[i].add_assign(&b.economy.extraction_output);
+                    energy += b.economy.generated_energy;
+                    capacity += b.economy.datacenter_capacity;
+                    cut = true;
+                }
+                if cut
+                    && p.training.as_ref().is_some_and(|r| {
+                        r.stalled
+                            && energy
+                                .min(capacity)
+                                .saturating_sub(p.throughput.reserved_for_model_upkeep)
+                                >= r.required_training_throughput
+                            && game
+                                .state()
+                                .locations
+                                .iter()
+                                .filter(|l| l.controller == Some(p.player_id))
+                                .count()
+                                >= game
+                                    .config()
+                                    .balance
+                                    .training(r.target_tier, p.research.models_level)
+                                    .minimum_worlds
+                    })
+                {
+                    stalled[i] += 1;
+                }
+            }
             game.advance_tick();
         }
         for span in &mut stretches {
             span.observe(false, seed, game.current_tick().0);
         }
+        let mut counts = [[0_u32; 4]; 2];
+        let mut warnings = std::collections::BTreeMap::new();
         for event in game.event_log() {
+            match event.kind {
+                EventKind::RivalIncoming {
+                    location_id,
+                    kind: starforge_core::TransitKind::Assault,
+                    ..
+                } => {
+                    warnings.insert(location_id, false);
+                }
+                EventKind::InfrastructureDevelopmentQueued {
+                    location_id,
+                    kind: starforge_core::InfrastructureKind::GroundDefenseSite,
+                    ..
+                } => {
+                    if let Some(built) = warnings.get_mut(&location_id) {
+                        *built = true;
+                    }
+                }
+                EventKind::LocationCaptured { location_id, .. }
+                | EventKind::AssaultRepelled { location_id, .. } => {
+                    if warnings.remove(&location_id) == Some(true) {
+                        responded[usize::from(matches!(
+                            event.kind,
+                            EventKind::LocationCaptured { .. }
+                        ))] += 1;
+                    }
+                }
+                _ => {}
+            }
+            let metric = match event.kind {
+                EventKind::TransitDispatched {
+                    kind: starforge_core::TransitKind::Raid,
+                    ..
+                } => Some(0),
+                EventKind::RelayCut { .. } => Some(1),
+                EventKind::RaidRepelled { .. } => Some(2),
+                EventKind::LocationCaptured { .. } => Some(3),
+                _ => None,
+            };
+            if let (Some(metric), Some(actor)) = (metric, event.player_id) {
+                let i = usize::from(actor == PlayerId(2));
+                counts[i][metric] += 1;
+                totals[i][metric] += 1;
+            }
             if event.player_id == Some(side)
                 && matches!(
                     event.kind,
@@ -195,11 +292,16 @@ pub(super) fn bot_matches(
                 }
                 wins[side] += 1;
                 finishes.push(tick);
-                format!("P{} (model)", winner.0)
+                let path = game.victory_path().expect("recorded victory");
+                conquests[side] += u32::from(path == "conquest");
+                format!("P{} ({path})", winner.0)
             }
             VictoryState::Ongoing => "unfinished".into(),
         };
-        println!("{seed} {outcome} {tick}  {}  {}", sides[0], sides[1]);
+        println!(
+            "{seed} {outcome} {tick}  {}  {}  {:?}/{:?}",
+            sides[0], sides[1], counts[0], counts[1]
+        );
     }
     println!(
         "P1 wins {}  P2 wins {}  unfinished {}",
@@ -232,9 +334,33 @@ pub(super) fn bot_matches(
                 / 2.0
         );
     }
+    println!(
+        "Garrison ordered after assault warning: {} held, {} lost",
+        responded[0], responded[1]
+    );
     stretches[0].report("No work or useful affordable action");
     stretches[1].report("Training only");
     for side in 0..2 {
+        println!(
+            "P{} model {} conquest {}  raids launched {} landed {} repelled {}  captures {}",
+            side + 1,
+            wins[side] - conquests[side],
+            conquests[side],
+            totals[side][0],
+            totals[side][1],
+            totals[side][2],
+            totals[side][3]
+        );
+        let withheld = &lost_income[side];
+        println!(
+            "P{} disruption: {} cut-world ticks, {} training ticks held by cuts, withheld {}/{}/{} materials",
+            side + 1,
+            isolated[side],
+            stalled[side],
+            withheld.common_materials,
+            withheld.volatiles,
+            withheld.rare_materials
+        );
         let tenths = |sum: u64| {
             let scaled = (10 * sum + u64::from(count / 2)) / u64::from(count);
             format!("{}.{}", scaled / 10, scaled % 10)

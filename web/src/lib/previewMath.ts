@@ -1,8 +1,17 @@
-import type { Body, Compute, ExpeditionOption, Frame, Infra, InfraEffect, InfraKind, ProjectOption, Resources } from "../sim/contract";
+import type { AssaultOption, Body, Compute, ExpeditionOption, Frame, Infra, InfraEffect, InfraKind, ProjectOption, Resources } from "../sim/contract";
 import { MATERIALS, STAT_NAME, countWord, fmtDuration, fmtInt, type Material } from "./format";
 
+/** The expeditions a world can be the target of. Raid and assault are the hostile ones. */
+export type ExpeditionKind = "survey" | "claim" | "pacify" | "raid" | "assault";
+export const EXPEDITIONS: readonly ExpeditionKind[] = ["survey", "claim", "pacify", "raid", "assault"];
+export const HOSTILE: ReadonlySet<ExpeditionKind> = new Set(["raid", "assault"]);
+
+export function isExpedition(name: string): name is ExpeditionKind {
+  return (EXPEDITIONS as readonly string[]).includes(name);
+}
+
 export type PreviewAction =
-  | { bodyId: number; kind: "survey" | "claim"; option: ExpeditionOption }
+  | { bodyId: number; kind: ExpeditionKind; option: ExpeditionOption }
   | { bodyId: number; kind: "upgrade" | "repair"; infra: InfraKind; option: ProjectOption; effect: InfraEffect | null };
 
 export function projectAction(body: Body, infra: Infra): PreviewAction | null {
@@ -21,9 +30,9 @@ export function projectAction(body: Body, infra: Infra): PreviewAction | null {
 export function findAction(frame: Frame, bodyId: number, name: string): PreviewAction | null {
   const body = frame.bodies.find(b => b.id === bodyId);
   if (!body) return null;
-  if (name === "survey" || name === "claim") {
+  if (isExpedition(name)) {
     const option = body[name];
-    if (!option || frame.transits.some(t => t.destination === bodyId && t.kind === name)) return null;
+    if (!option || frame.transits.some(t => t.owner === "you" && t.destination === bodyId && t.kind === name)) return null;
     return { bodyId, kind: name, option };
   }
   const infra = body.infrastructure?.find(i => i.kind === name);
@@ -67,7 +76,7 @@ export function payment(stock: Resources, income: Resources, cost: Resources): P
 }
 
 // Both sims put the first blocker in reason. The contract has no separate blocker code.
-export function costBlocked(option: ProjectOption): boolean {
+export function costBlocked(option: Pick<ProjectOption, "enabled" | "reason">): boolean {
   return !option.enabled && !!option.reason?.startsWith("Not enough ");
 }
 
@@ -106,7 +115,9 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
   }
   const paid = payment(frame.stockpiles, frame.income, action.option.cost);
   let verdict: string;
-  if (!action.option.enabled && action.option.reason && !costBlocked(action.option)) {
+  if (action.kind === "assault" && "strength" in action.option) {
+    verdict = assaultVerdict(action.option);
+  } else if (!action.option.enabled && action.option.reason && !costBlocked(action.option)) {
     verdict = action.option.reason;
   } else if (change.throughput !== 0) {
     verdict = `Throughput ${fmtInt(c.throughput)} → ${fmtInt(throughput)}.`;
@@ -124,6 +135,13 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
     verdict = `Affordable in ${fmtInt(paid.wait)} s.`;
   } else if (action.kind === "survey") {
     verdict = `Traits revealed in ${fmtDuration(action.option.ticks)}.`;
+  } else if (action.kind === "pacify") {
+    verdict = `Remnant cleared in ${fmtDuration(action.option.ticks)}.`;
+  } else if (action.kind === "raid") {
+    const name = frame.bodies.find(b => b.id === action.bodyId)?.name ?? "its";
+    verdict = `Cuts ${name}'s relay in ${fmtDuration(action.option.ticks)}.`;
+  } else if (action.kind === "assault") {
+    verdict = assaultVerdict(action.option);
   } else if (action.kind === "repair") {
     verdict = "Repair cost covered.";
   } else {
@@ -139,4 +157,13 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
     newlyMeetsThroughput: crosses,
     verdict,
   };
+}
+
+/** Strength against defence decides an assault; say it plainly, with the frame's two numbers. */
+export function assaultVerdict(option: ExpeditionOption | AssaultOption): string {
+  if (!("strength" in option)) return `Lands in ${fmtDuration(option.ticks)}.`;
+  const { strength, defence } = option;
+  return strength > defence
+    ? `Strength ${fmtInt(strength)} against defence ${fmtInt(defence)}, as last seen.`
+    : `Strength ${fmtInt(strength)} against defence ${fmtInt(defence)}: not enough.`;
 }
