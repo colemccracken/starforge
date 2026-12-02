@@ -14,6 +14,7 @@ import "./styles/world.css";
 import "./styles/preview.css";
 import "./styles/skirmish.css";
 import "./styles/mind.css";
+import "./styles/war.css";
 
 import { render } from "preact";
 import { Game } from "./game/game";
@@ -22,6 +23,7 @@ import { MockSim } from "./sim/mock/mock";
 import { applyPreset } from "./sim/mock/presets";
 import { chooseSim, simPreference } from "./sim/select";
 import { App } from "./ui/App";
+import { adoptPreset } from "./ui/DevPanel";
 
 async function boot(): Promise<void> {
   const params = new URLSearchParams(location.search);
@@ -34,8 +36,7 @@ async function boot(): Promise<void> {
   const seed = Number.isFinite(seedParam) && seedParam > 0 ? Math.floor(seedParam) : randomSeed();
 
   if (state && sim instanceof MockSim) {
-    const res = applyPreset(sim, state);
-    game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce, mind: res.mind });
+    adoptPreset(game, applyPreset(sim, state));
   }
 
   game.run();

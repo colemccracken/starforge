@@ -2,7 +2,21 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Game } from "../game/game";
 import { MockSim } from "../sim/mock/mock";
-import { PRESETS, applyPreset } from "../sim/mock/presets";
+import { PRESETS, applyPreset, type PresetResult } from "../sim/mock/presets";
+
+/** Put the game into a preset's state: play (with whatever it opens), or the start screen. */
+export function adoptPreset(game: Game, res: PresetResult): void {
+  game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce, mind: res.mind });
+  if (res.composer) game.openComposer(res.composer);
+  if (res.relocation) {
+    const tick = game.frame.peek()?.tick ?? 0;
+    game.relocation.value = { body: res.relocation.body, from: tick - res.relocation.done, ticks: res.relocation.ticks };
+  }
+  if (res.start) {
+    game.chooseMode(res.start);
+    game.phase.value = "start";
+  }
+}
 
 export function DevPanel({ game, note }: { game: Game; note: string | null }) {
   const [open, setOpen] = useState(false);
@@ -17,8 +31,7 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
 
   const run = (name: string) => {
     if (!mock) return;
-    const res = applyPreset(mock, name);
-    game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce, mind: res.mind });
+    adoptPreset(game, applyPreset(mock, name));
     const url = new URL(location.href);
     url.searchParams.set("state", name);
     history.replaceState(null, "", url);
@@ -41,7 +54,7 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
           </div>
           {note ? <p class="dev__note">{note}</p> : null}
           {mock
-            ? (["opening", "skirmish", "mind", "full"] as const).map((group) => (
+            ? (["opening", "skirmish", "mind", "war", "full"] as const).map((group) => (
                 <div key={group}>
                   <div class="dev__group label">{group}</div>
                   <div class="dev__grid">

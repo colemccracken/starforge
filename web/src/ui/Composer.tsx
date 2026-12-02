@@ -1,0 +1,245 @@
+import { useEffect, useRef } from "preact/hooks";
+import type { Body, Command, Frame } from "../sim/contract";
+import type { Composer as ComposerState, Game } from "../game/game";
+import { fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
+import { availableAt, forecastOf, incoming, origins, purposeOf, type Purpose } from "../lib/war";
+import { HoldConfirm } from "./PreviewButton";
+import { ForcesInline, ForecastView } from "./Forecast";
+import { Glyph } from "./Glyph";
+import { Cost, Label } from "./bits";
+
+const TITLE: Record<Purpose, (o: Body | null, t: Body) => string> = {
+  attack: (_o, t) => `Attack ${t.name}`,
+  relief: (_o, t) => `Relieve ${t.name}`,
+  reinforce: (_o, t) => `Reinforce ${t.name}`,
+  withdraw: (o, t) => `Withdraw ${o ? `from ${o.name} ` : ""}to ${t.name}`,
+  flyby: (_o, t) => `Fly by ${t.name}`,
+};
+
+const SEND: Record<Purpose, string> = {
+  attack: "Launch the attack",
+  relief: "Send the relief",
+  reinforce: "Send",
+  withdraw: "Withdraw",
+  flyby: "Send",
+};
+
+/** Orders that start a fight are held to send; the rest are a plain press. */
+const FIGHTS: ReadonlySet<Purpose> = new Set<Purpose>(["attack", "relief"]);
+
+/**
+ * The fleet composer: one order, put together in the open. Where from, where
+ * to, how many of each; then, from the sim's preview, when it lands, how the
+ * fight goes stage by stage, and what it costs. Nothing here is computed: the
+ * forecast, the travel time, the window and the reason are the sim's.
+ */
+export function Composer({ game }: { game: Game }) {
+  const c = game.composer.value;
+  const f = game.frame.value;
+  const ref = useRef<HTMLDivElement>(null);
+  const open = !!c;
+  useEffect(() => {
+    if (open) ref.current?.querySelector<HTMLElement>(".composer__focus")?.focus({ preventScroll: true });
+  }, [open]);
+  if (!c || !f) return null;
+  const origin = c.origin === null ? null : f.bodies.find((b) => b.id === c.origin) ?? null;
+  const target = c.target === null ? null : f.bodies.find((b) => b.id === c.target) ?? null;
+  const purpose = purposeOf(f, c.origin, c.target);
+  const title = purpose && target ? TITLE[purpose](origin, target) : "Send a fleet";
+  return (
+    <div
+      class={`composer${purpose ? ` composer--${purpose}` : ""}${c.picking ? " composer--picking" : ""}`}
+      ref={ref}
+      role="dialog"
+      aria-label={`Fleet order: ${title}`}
+    >
+      <header class="composer__head">
+        <Glyph name="fleet" size={15} class="composer__mark" />
+        <div class="composer__titles">
+          <Label>Fleet order</Label>
+          <h3 class="composer__title">{title}</h3>
+        </div>
+        <button class="icon-btn" onClick={() => game.closeComposer()} aria-label="Close fleet order" data-tip="Close (Esc)">
+          <Glyph name="close" size={14} />
+        </button>
+      </header>
+      <div class="composer__body">
+        <Route game={game} frame={f} c={c} origin={origin} target={target} />
+        {origin ? <Steppers game={game} frame={f} c={c} /> : null}
+        {origin && target ? <Outcome game={game} frame={f} c={c} purpose={purpose} /> : null}
+      </div>
+    </div>
+  );
+}
+
+function Route({ game, frame, c, origin, target }: { game: Game; frame: Frame; c: ComposerState; origin: Body | null; target: Body | null }) {
+  const list = origins(frame).filter((o) => o.body.id !== c.target);
+  const choosing = c.picking === "origin" || (origin === null && c.picking !== "target");
+  return (
+    <div class="route">
+      <div class={`route__end${c.picking === "origin" ? " is-picking" : ""}`}>
+        <span class="route__label label">From</span>
+        {origin ? (
+          <button class="route__world composer__focus" onClick={() => game.setComposer({ picking: c.picking === "origin" ? null : "origin" })}>
+            <span class="route__name">{origin.name}</span>
+            {origin.contest?.attacker === "you" ? <span class="route__note">your siege</span> : null}
+          </button>
+        ) : (
+          <span class="route__pick composer__focus" tabIndex={-1}>
+            Choose below or on the map
+          </span>
+        )}
+      </div>
+      {choosing || list.length > 1 ? (
+        <ul class="route__origins" aria-label="Worlds with forces">
+          {list.length === 0 ? <li class="muted small">No world of yours has forces to send.</li> : null}
+          {list.map((o) => (
+            <li key={o.body.id}>
+              <button
+                class={`origin${o.body.id === c.origin ? " is-on" : ""}`}
+                aria-pressed={o.body.id === c.origin}
+                onClick={() => game.setComposer({ origin: o.body.id, picking: c.target === null ? "target" : null })}
+              >
+                <span class="origin__name">{o.body.name}</span>
+                {o.besieging ? <span class="origin__note">siege</span> : null}
+                <ForcesInline forces={o.forces} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div class={`route__end${c.picking === "target" ? " is-picking" : ""}`}>
+        <span class="route__label label">To</span>
+        {target ? (
+          <button class="route__world" onClick={() => game.setComposer({ picking: c.picking === "target" ? null : "target" })}>
+            <span class="route__name">{target.name}</span>
+            <span class="route__note">{target.owner === "rival" ? frame.rival?.name ?? "rival" : target.owner === "you" ? "yours" : "unheld"}</span>
+          </button>
+        ) : (
+          <button class="route__pick-btn" onClick={() => game.setComposer({ picking: "target" })}>
+            <Glyph name="mark" size={12} />
+            {c.picking === "target" ? "Pick a world on the map" : "Pick on the map"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Steppers({ game, frame, c }: { game: Game; frame: Frame; c: ComposerState }) {
+  const have = availableAt(frame, c.origin);
+  const row = (key: "ships" | "troops", name: string, glyph: "warship" | "ground_force") => {
+    const n = c[key];
+    const max = have[key];
+    return (
+      <div class="stepper" role="group" aria-label={name}>
+        <Glyph name={glyph} size={14} class="stepper__glyph" />
+        <span class="stepper__name">{name}</span>
+        <button class="icon-btn stepper__btn" aria-label={`One fewer ${name.toLowerCase()}`} disabled={n <= 0} onClick={() => game.setComposer({ [key]: n - 1 })}>
+          <Glyph name="minus" size={12} />
+        </button>
+        <span class="num stepper__n" aria-live="polite">
+          {fmtInt(n)}
+        </span>
+        <button class="icon-btn stepper__btn" aria-label={`One more ${name.toLowerCase()}`} disabled={n >= max} onClick={() => game.setComposer({ [key]: n + 1 })}>
+          <Glyph name="plus" size={12} />
+        </button>
+        <button class="stepper__all" disabled={n === max} onClick={() => game.setComposer({ [key]: max })}>
+          of <span class="num">{fmtInt(max)}</span>
+        </button>
+      </div>
+    );
+  };
+  return (
+    <div class="steppers">
+      {row("ships", "Warships", "warship")}
+      {row("troops", "Ground forces", "ground_force")}
+    </div>
+  );
+}
+
+function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: ComposerState; purpose: Purpose | null }) {
+  if (c.origin === null || c.target === null) return null;
+  if (c.ships + c.troops === 0) return <p class="reason">Choose what to send.</p>;
+  const cmd: Command = { type: "send_fleet", origin: c.origin, target: c.target, ships: c.ships, troops: c.troops };
+  const res = game.previewCommand(cmd);
+  if (!res.ok) return <p class="reason">{res.message}</p>;
+  const p = res.preview;
+  const forecast = p.enabled ? forecastOf(p.forecast) : null;
+  const fights = !!purpose && FIGHTS.has(purpose);
+  // a fight has a forecast, and the sim's sentence under it says the rest; a plain move has the sim's detail
+  const shown = forecast && fights ? forecast : null;
+  const label = purpose ? SEND[purpose] : "Send";
+  const t = game.clock.value - frame.tick;
+  const id = `composer-${c.origin}-${c.target}`;
+  // a rival fleet bound for the same world: which lands first
+  const theirs = purpose === "reinforce" || purpose === "relief" ? incoming(frame).find((i) => i.body.id === c.target) ?? null : null;
+  const race = theirs ? theirs.transit.arrive_tick - frame.tick : null;
+  return (
+    <>
+      {p.ticks !== null ? (
+        <div class="arrival">
+          <Glyph name="clock" size={14} />
+          <span class="arrival__line">
+            {purpose === "flyby" ? "Over the world in " : "Lands in "}
+            <span class="num arrival__n">{fmtEta(p.ticks)}</span>
+          </span>
+          {race !== null && p.ticks !== null ? (
+            <span class={`arrival__race${p.ticks < race ? " is-first" : " is-late"}`}>
+              {p.ticks < race ? (
+                <>
+                  <span class="num">{fmtEta(race - p.ticks)}</span> before {frame.rival?.name ?? "the rival"}&rsquo;s fleet
+                </>
+              ) : (
+                <>
+                  After {frame.rival?.name ?? "the rival"}&rsquo;s fleet, which lands in <span class="num">{fmtEta(race)}</span>
+                </>
+              )}
+            </span>
+          ) : null}
+          {p.window ? (
+            <span class="arrival__window">
+              or <span class="num">{fmtDuration(p.window.best_ticks)}</span> if sent in <span class="num">{fmtEta(Math.max(0, p.window.wait_ticks - t))}</span>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {shown ? <ForecastView forecast={shown} purpose={purpose!} fleet={c} /> : null}
+      {p.detail && !shown ? <p class="composer__detail">{p.detail}</p> : null}
+      {!p.enabled && p.reason ? (
+        <p class="reason" id={`${id}-reason`}>
+          {p.reason}
+        </p>
+      ) : null}
+      <div class="composer__send">
+        {!isFree(p.cost) ? <Cost cost={p.cost} have={frame.stockpiles} /> : <span />}
+        {fights ? (
+          <HoldConfirm
+            class={`btn ${purpose === "attack" ? "btn--hostile btn--assault" : "btn--empire"}`}
+            onGo={() => game.sendComposer()}
+            note="Flights cannot be recalled."
+            id={id}
+            enabled={p.enabled}
+            describedBy={!p.enabled && p.reason ? `${id}-reason` : undefined}
+          >
+            <Glyph name="fleet" size={14} />
+            {label}
+          </HoldConfirm>
+        ) : (
+          <button
+            type="button"
+            class="btn btn--empire"
+            aria-disabled={!p.enabled}
+            aria-describedby={!p.enabled && p.reason ? `${id}-reason` : undefined}
+            onClick={() => {
+              if (p.enabled) game.sendComposer();
+            }}
+          >
+            <Glyph name="fleet" size={14} />
+            {label}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}

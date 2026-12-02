@@ -216,6 +216,25 @@ guessed.
   rays stop and the ring goes dashed. The site's sub-line reads `ASCENDING`
   or `RIVAL ASCENSION`, with `INTERRUPTED` when it is. A built complex on
   your world gets a small iris spire on the rim.
+- **Fleets** are three darts in a V: a formation, not one craft. The tag carries what is
+  aboard when known (`FLEET 4·6  1:12`, warships·ground forces). A rival
+  fleet bound for one of your worlds is a threat like a raid: alert tag and
+  the beating reticle. Your own attacking fleets are hostile red; a move
+  between your worlds is brass.
+- **Forces** sit under a world as a small mono tally (`3·5`) in the holder's
+  colour. A rival tally seen only in the past is drawn at 55% with a dashed
+  underline: last seen, not known.
+- **A siege** is a cordon: a slowly turning ring of short arcs in the
+  attacker's colour around the world; during a hold, an outer arc fills as
+  the hold runs out. A tag names it
+  (`BLOCKADE`, `HOLDING  0:33`, or for the rival at yours `BLOCKADED`,
+  `OCCUPIED  1:10`). A world you just took and that is still settling wears
+  a dotted ring and `SETTLING · 1:23`. Capitals (only where there is a
+  rival) get the second ring and `CAPITAL` in the sub-line.
+- **The composer on the map.** While the composer is open the order is drawn
+  as a dashed route from origin to target with a ring on each end (hostile
+  red for an attack on a rival world, brass for anything to your own). While it is picking an end, the map shows a
+  crosshair and a click sets that end instead of selecting.
 - **No reach ring.** Expedition range is not a radius: travel time depends
   on both bodies' orbits at launch, and every target already shows its own
   time and window. A ring would claim a precision the frame does not give.
@@ -336,9 +355,10 @@ A full match (`mode: "full"`) is the same instrument with the whole climb:
 five tiers, agents and research, and the ascension as the last run.
 
 - **Top bar.** Your model is its sigil and tier name (no label). In a match,
-  the wordmark goes below 1520px wide and the Stock, Throughput and
-  limiter labels below 1440px: the limiter lives on the gauge, and so does
-  the allocation. The bar fits 1280 with a cost preview showing.
+  the wordmark goes at 1760px wide and below, and the Stock, Throughput and
+  limiter labels at 1600px and below: the limiter lives on the gauge, and so
+  does the allocation. The bar fits 1280 with a cost preview showing, and
+  with a collapse clock in the wordmark's place.
 - **Rival strip** (top bar, after your model). The rival's sigil, its next
   tier's strokes filling with its run (faint and breathing when progress is
   hidden, grey when stalled, iris-white when it ascends). Then the rival's
@@ -390,6 +410,97 @@ five tiers, agents and research, and the ascension as the last run.
   steps, no action is offered, and the top bar's speed controls become a
   way back to the result.
 
+## War (`src/ui/Composer.tsx`, `Forecast.tsx`, `War.tsx`)
+
+War is a second instrument inside the match. It follows the same rules: the
+frame and the preview say every number and every rule sentence, unknowns
+are drawn as unknowns, and anything hostile is held to send.
+
+- **Forces and building.** A world you hold shows **Forces** (warships and
+  ground forces as glyph tallies) with Send from here… and Reinforce…, then
+  one row per unit: the strength and `used/total` support (alert when full),
+  a count stepper capped by the support left, the total cost and time from
+  the `build_unit` preview, a progress ring with "Next in 0:13 · 2 waiting",
+  Cancel waiting (waiting units are refunded; the one in progress finishes),
+  and the sim's reason when it cannot build. Units are paid up front and
+  share one queue per world. A rival world shows "Forces here" in sensor
+  range, or "as last seen".
+- **Orbit and surface.** Orbital installations sit under an **Orbit** label
+  with a row of berths ("Three berths, two taken": filled rings for taken,
+  hollow for free) and the surface families under **Surface**. A full orbit
+  says so in the sim's reason on the refused row. A family's purpose line is
+  `infra.description` when the frame sends it.
+- **The fleet composer** is the centrepiece: a drawer in the map column (the
+  mind's slot; one drawer at a time), titled by purpose: Attack, Relieve,
+  Reinforce, Withdraw to, Fly by. From and To are buttons; either can be
+  picked on the map. From lists every world with forces, including a siege
+  of yours ("your siege"), since a fleet holding a blockade can withdraw to a
+  world you own (and only there). Steppers choose warships and ground forces
+  "of N". Under them, from the `send_fleet` preview: "Lands in 2:18" (with
+  the launch window, "or 1:50 if sent in 0:12"), a race line when a rival
+  fleet is bound for the same world ("0:08 before Sovereign 2's fleet" or
+  "After Sovereign 2's fleet, which lands in 0:26"), then the forecast. A
+  fight (attack, relief) opens with everything the origin has and sends on
+  hold; a move opens with one warship and sends on a plain button.
+  Withdrawing from a siege opens with the whole siege, because the last
+  warship must take the troops. Flights cannot be recalled: the hold says
+  so. Esc closes the composer, or first stops picking.
+- **The forecast** (`ForecastView`) reads like the battle it predicts:
+  a verdict line with its glyph ("Lands; the hold begins", "Takes orbit; a
+  blockade, no landing", "Takes orbit; the landing fails", "Lost in orbit";
+  for a relief, "Relieves the world" or "Wins back orbit"), then one row per
+  stage. Orbit and
+  Landing each get a versus track (your strength from the left in your
+  colour, their defence as a tick, the sim's numbers) and a loss line ("You
+  lose 1 warship. They lose 2 ground forces."). A stage the fleet never
+  reaches says "Not reached"; no troops aboard says "No ground forces
+  aboard"; the Hold row gives the time to capture. A **stale** forecast
+  (from an old survey) is marked as such under the stages, and a zero
+  defence from an old survey reads "No defence known", never 0. The sim's
+  summary sentence closes it.
+- **Contest, both directions.** A world under siege gets a contest block
+  above everything else in its panel: a ring with the hold clock filling,
+  three steps (Orbit, Surface, Capture) saying who holds each, both sides'
+  forces, one sentence on what happens next, and the actions that apply:
+  Withdraw… and Reinforce the siege… for yours; Relieve… for the rival's at
+  your world (or why nothing can). The world's header chips say
+  `YOUR BLOCKADE`, `YOUR HOLD`, `BLOCKADED`, `OCCUPIED`.
+- **Incoming.** When a rival fleet comes into sight bound for one of your
+  worlds, a plate drops in: "Sovereign 2 fleet inbound", "Helios, your
+  capital in 0:37", what it carries against what you have there, and
+  Reinforce…, Show, Dismiss. It stays 20 s or until the fleet lands. The
+  advisor names the one thing that can still land in time, in order: a
+  reinforcement that lands first, a unit built there, a lattice or ground
+  defence level raised there; otherwise "Nothing of yours can reach it or be
+  raised there before it lands."
+- **After capture** a world is damaged (orbital defences offline, the rest
+  degraded) and settling: a dotted ring on the map, `SETTLING · 1:23` in its
+  header and a line in its panel ("Taken recently and still settling:
+  underproductive and vulnerable for 1:23.").
+- **Capital and collapse.** When your capital falls the top bar's wordmark
+  becomes the collapse clock (`COLLAPSE 1:55`, alert, a button that reopens
+  the plate). The plate is the heaviest after the ascension's: "Your
+  capital has fallen", the countdown in large mono ("1:55 to recover"), the
+  sim's sentence while it is fresh (it counts in ticks as of the fall, so it
+  is dropped once the clock has moved), and the two ways out, numbered:
+  1. Retake the fallen world (Attack…, or "no warships to send");
+  2. Move the capital to a world you hold: its cost and time from the frame,
+     and the sim's reason when it cannot (Show opens that world, where
+     Relocate is a hold-to-confirm control). While the capital moves, the
+     row and the clock say "moving · 0:56".
+  The rival's collapse is the same plate in teal, saying what holding the
+  world does. The rival strip's run slot turns into "Collapse · 2:07 left".
+  The result card tells the story ("Helios fell, and your command
+  collapsed." / "Antares fell, and Sovereign 2 never recovered.").
+- **Raids and assaults.** A raid card shows Raid against Orbital defence on
+  one track and what landing does ("Lands: the relay goes dark for 0:40").
+  An assault card is the composer's shorthand: what it sends, a compact
+  forecast and "Adjust the fleet…" to open the composer.
+- **Log.** War events read as the acting side's (the engine's actor),
+  coloured by kind and actor, not the sim's tone. Repeats fold: sightings,
+  the same unit finishing at the same world, and the alerts about one rival
+  fleet fold into one line with a count.
+
 ## The ascension
 
 The last run of a full match, and the best thing in the interface. It is
@@ -408,8 +519,9 @@ from anywhere on screen.
   exposed relay launch with strength 52."); and what it means, from frame
   numbers ("If it completes, Sovereign 2 wins the match. It needs 6 min 05 s
   of channelling."). Five iris rings run out from the site and, for the
-  rival's, the camera turns to it. The drawer closes so the plate has the
-  stage. It stays 15 s.
+  rival's, the camera turns to it, but only when nothing is open: a selected
+  world, the fleet composer or the mind keeps the camera where you put it.
+  The drawer closes so the plate has the stage. It stays 15 s.
 - **While it runs**, a tracker sits at the top of the map for each side
   ascending: sigil with progress, whose, where, a hairline progress bar
   (dashed when unknown), time left or "progress unknown", and, when
@@ -462,3 +574,5 @@ Terse, concrete, a little dry, like an engineer's log.
 | Use the tier sigil wherever a tier is shown, for either side | Draw tier as pips in one place and a sigil in another |
 | Keep `--ascend` for the ascension | Use the ascension's light for any other emphasis |
 | Show a shed load where it would sit, dashed | Hide a paused project or a suspended agent from the dial |
+| Mark a forecast from an old survey as stale, and say "No defence known" | Show 0 defence for a world you have not seen lately |
+| Put a fight on hold-to-send, and a move between your own worlds on a plain button | Make every fleet order a hold, or any fight a click |

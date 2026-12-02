@@ -37,6 +37,13 @@ function body(id: number, o: Partial<Orbit>): Body {
     pacify: null,
     raid: null,
     assault: null,
+    is_capital: false,
+    forces: null,
+    orbital_slots: null,
+    units: null,
+    contest: null,
+    relocate: null,
+    pacifying_ticks: null,
   };
 }
 

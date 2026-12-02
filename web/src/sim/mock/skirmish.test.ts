@@ -11,7 +11,7 @@ import { PRESETS, PRESET_SEED, applyPreset } from "./presets";
 
 const OWNERS = new Set([null, "you", "rival"]);
 const SITES = new Set(["dormant_array", "deep_vein", "tidal_furnace"]);
-const TRANSIT_KINDS = new Set(["survey", "claim", "pacify", "raid", "assault"]);
+const TRANSIT_KINDS = new Set(["survey", "claim", "pacify", "raid", "assault", "fleet"]);
 const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "survey_launched",
   "survey_arrived",
@@ -62,6 +62,24 @@ const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "rival_ascension_started",
   "rival_ascension_interrupted",
   "rival_research_completed",
+  "unit_built",
+  "fleet_launched",
+  "fleet_arrived",
+  "orbit_won",
+  "orbit_lost",
+  "blockade_started",
+  "blockade_lifted",
+  "landing_won",
+  "landing_lost",
+  "occupation_started",
+  "occupation_broken",
+  "capital_lost",
+  "capital_relocated",
+  "collapse_started",
+  "collapse_averted",
+  "rival_collapse_started",
+  "rival_collapse_averted",
+  "rival_fleet_sighted",
 ]);
 
 const BODY_KEYS: ReadonlyArray<keyof Body> = [
@@ -86,6 +104,13 @@ const BODY_KEYS: ReadonlyArray<keyof Body> = [
   "pacify",
   "raid",
   "assault",
+  "is_capital",
+  "forces",
+  "orbital_slots",
+  "units",
+  "contest",
+  "relocate",
+  "pacifying_ticks",
 ];
 
 function checkOption(o: ExpeditionOption | null, where: string): void {
@@ -174,8 +199,37 @@ function checkFrame(f: Frame, label: string): void {
     }
   }
 
+  // the war, as the contract's comments state it
+  expect(f.collapse === null || f.collapse.remaining_ticks >= 0, `${label}: collapse`).toBe(true);
+  expect(f.bodies.filter((b) => b.owner === "you" && b.is_capital).length, `${label}: at most one capital`).toBeLessThanOrEqual(1);
+  if (f.bodies.some((b) => b.owner === "you" && b.is_capital)) expect(f.collapse, `${label}: no collapse while you hold a capital`).toBeNull();
+  for (const b of f.bodies) {
+    const where = `${label} · ${b.name}`;
+    if (b.forces) expect(b.forces.ships >= 0 && b.forces.troops >= 0, `${where}: forces`).toBe(true);
+    if (b.orbital_slots) expect(b.orbital_slots.used, `${where}: berths`).toBeLessThanOrEqual(b.orbital_slots.total);
+    if (b.units) {
+      expect(b.owner, `${where}: units only at your worlds`).toBe("you");
+      for (const u of b.units) {
+        if (u.enabled) expect(u.reason, where).toBeNull();
+        else expect(typeof u.reason, `${where}: a disabled unit says why`).toBe("string");
+        expect(u.remaining_ticks === null || u.queued > 0, `${where}: building implies queued`).toBe(true);
+      }
+    }
+    if (b.relocate) {
+      expect(b.owner, `${where}: relocate only to your worlds`).toBe("you");
+      expect(b.is_capital, `${where}: never to the capital`).toBe(false);
+    }
+    if (b.contest) {
+      expect(["blockade", "hold"]).toContain(b.contest.stage);
+      expect(b.contest.stage === "hold", `${where}: a hold has its clock`).toBe(b.contest.remaining_ticks !== null);
+      expect(b.contest.attacker, `${where}: the attacker is not the holder`).not.toBe(b.owner);
+    }
+    if (b.pacifying_ticks !== null) expect(b.pacifying_ticks).toBeGreaterThan(0);
+  }
+
   for (const t of f.transits) {
     expect(["you", "rival"]).toContain(t.owner);
+    if (t.kind === "fleet" && t.owner === "you") expect(t.forces, `${label}: your fleet's forces are exact`).not.toBeNull();
     expect(TRANSIT_KINDS.has(t.kind)).toBe(true);
     expect(ids.has(t.origin) && ids.has(t.destination)).toBe(true);
     expect(t.arrive_tick).toBeGreaterThanOrEqual(t.depart_tick);
@@ -286,6 +340,90 @@ describe("skirmish presets", () => {
           break;
         case "sk-lost-conquest":
           expect(f.match.outcome).toMatchObject({ winner: "rival", path: "conquest" });
+          break;
+        default:
+          throw new Error(`no expectations for ${p.name}`);
+      }
+    });
+  }
+
+  // the war presets: a contract-valid frame, in the state each name promises
+  for (const p of PRESETS.filter((x) => x.group === "war")) {
+    it(`${p.name} produces a contract-valid frame in its state`, () => {
+      const sim = new MockSim(PRESET_SEED);
+      const res = applyPreset(sim, p.name);
+      const f = sim.frame(0);
+      checkFrame(f, p.name);
+      const sel = f.bodies.find((b) => b.id === res.select) ?? null;
+      const home = f.bodies.find((b) => b.is_home)!;
+      switch (p.name) {
+        case "war-start":
+          expect(res.start).toBe("skirmish");
+          break;
+        case "war-slots-full":
+          expect(sel?.orbital_slots?.used).toBe(sel?.orbital_slots?.total);
+          break;
+        case "war-building":
+          expect(sel?.units?.some((u) => u.remaining_ticks !== null)).toBe(true);
+          break;
+        case "war-compose-win":
+        case "war-compose-lose":
+        case "war-compose-stale": {
+          const c = res.composer!;
+          const pv = sim.preview({ type: "send_fleet", origin: c.origin!, target: c.target!, ships: c.forces!.ships, troops: c.forces!.troops });
+          expect(pv.ok).toBe(true);
+          if (!pv.ok) break;
+          const fc = pv.preview.forecast!;
+          if (p.name === "war-compose-win") expect(fc.result).toBe("occupation");
+          if (p.name === "war-compose-lose") expect(fc.result).toBe("repelled_in_orbit");
+          if (p.name === "war-compose-stale") expect(fc.stale).toBe(true);
+          break;
+        }
+        case "war-fleet":
+          expect(f.transits.filter((t) => t.kind === "fleet" && t.owner === "you")).toHaveLength(2);
+          break;
+        case "war-incoming":
+          expect(f.transits.some((t) => t.kind === "fleet" && t.owner === "rival" && f.bodies.find((b) => b.id === t.destination)?.owner === "you")).toBe(true);
+          expect(res.announce).toBe(true);
+          break;
+        case "war-blockading":
+          expect(sel?.contest).toMatchObject({ attacker: "you", stage: "blockade" });
+          break;
+        case "war-holding":
+          expect(sel?.contest).toMatchObject({ attacker: "you", stage: "hold" });
+          break;
+        case "war-besieged":
+          expect(sel?.contest).toMatchObject({ attacker: "rival", stage: "hold" });
+          expect(sel?.owner).toBe("you");
+          break;
+        case "war-relief":
+          expect(sel?.contest?.attacker).toBe("rival");
+          expect(f.transits.some((t) => t.owner === "you" && t.destination === res.select && t.arrive_tick - f.tick < 12)).toBe(true);
+          break;
+        case "war-captured":
+          expect(sel?.owner).toBe("you");
+          expect(sel?.pacifying_ticks).not.toBeNull();
+          break;
+        case "war-collapse":
+          expect(f.collapse).not.toBeNull();
+          expect(home.owner).toBe("rival");
+          break;
+        case "war-rival-collapse":
+          expect(f.rival!.collapse).not.toBeNull();
+          expect(sel?.owner).toBe("you");
+          break;
+        case "war-relocating":
+          expect(f.collapse).not.toBeNull();
+          expect(sel?.relocate?.enabled).toBe(false);
+          expect(res.relocation?.body).toBe(res.select);
+          break;
+        case "war-won-conquest":
+          expect(f.match.outcome).toMatchObject({ winner: "you", path: "conquest" });
+          expect(f.events.some((e) => e.kind === "rival_collapse_started")).toBe(true);
+          break;
+        case "war-lost-conquest":
+          expect(f.match.outcome).toMatchObject({ winner: "rival", path: "conquest" });
+          expect(f.events.some((e) => e.kind === "collapse_started")).toBe(true);
           break;
         default:
           throw new Error(`no expectations for ${p.name}`);

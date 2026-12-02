@@ -206,11 +206,34 @@ function HoldButton({ frame, action, class: cls, children, onGo }: ButtonProps) 
  * destroys its progress. Same hold, same ring, same two-step for assistive
  * tech; `note` says what is lost.
  */
-export function HoldConfirm({ class: cls, children, onGo, note, id }: { class: string; children: ComponentChildren; onGo: () => void; note: string; id: string }) {
-  const hold = useHold(true, onGo);
+export function HoldConfirm({
+  class: cls,
+  children,
+  onGo,
+  note,
+  id,
+  enabled = true,
+  describedBy,
+}: {
+  class: string;
+  children: ComponentChildren;
+  onGo: () => void;
+  note: string;
+  id: string;
+  /** False holds nothing: the button stays, greyed, with the sim's reason beside it. */
+  enabled?: boolean;
+  describedBy?: string;
+}) {
+  const hold = useHold(enabled, onGo);
   return (
     <>
-      <button type="button" class={`${cls} ${hold.cls}`} aria-describedby={`${id}-hold`} {...hold.handlers}>
+      <button
+        type="button"
+        class={`${cls} ${hold.cls}`}
+        aria-disabled={!enabled}
+        aria-describedby={describedBy ? `${id}-hold ${describedBy}` : `${id}-hold`}
+        {...hold.handlers}
+      >
         <HoldRing />
         {hold.state === "armed" ? "Again to confirm" : children}
       </button>

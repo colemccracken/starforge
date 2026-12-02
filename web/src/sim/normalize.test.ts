@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Frame } from "./contract";
 import { MockSim } from "./mock/mock";
 import { PRESET_SEED, applyPreset } from "./mock/presets";
-import { normalizeFrame, type RawFrame } from "./normalize";
+import { EMPTY_FORECAST, normalizeFrame, normalizePreview, type RawFrame } from "./normalize";
 
 const SKIRMISH_BODY_KEYS = ["owner", "in_sensor_range", "sensor_radius", "site", "relay", "garrison", "pacify", "raid", "assault"] as const;
 
@@ -67,5 +67,77 @@ describe("normalizeFrame", () => {
     expect(normalizeFrame(f)).toEqual(f);
     const partial = { ...strip(f), match: { mode: "skirmish" as const, winning_tier: 3 } };
     expect(normalizeFrame(partial).match).toEqual({ mode: "skirmish", winning_tier: 3, outcome: null });
+  });
+});
+
+/** A skirmish frame as a build from before the war would send it. */
+function prewar(f: Frame): RawFrame {
+  const raw = structuredClone(f) as unknown as Record<string, unknown>;
+  delete raw.collapse;
+  delete raw.path;
+  const rival = raw.rival as Record<string, unknown> | null;
+  if (rival) {
+    delete rival.personality;
+    delete rival.collapse;
+  }
+  for (const b of raw.bodies as Array<Record<string, unknown>>) {
+    for (const k of ["is_capital", "forces", "orbital_slots", "units", "contest", "relocate", "pacifying_ticks"]) delete b[k];
+    const raid = b.raid as Record<string, unknown> | null;
+    if (raid) for (const k of ["strength", "defence", "cut_ticks"]) delete raid[k];
+    const assault = b.assault as Record<string, unknown> | null;
+    if (assault) for (const k of ["forces", "forecast"]) delete assault[k];
+    for (const i of (b.infrastructure as Array<Record<string, unknown>> | null) ?? []) {
+      delete i.orbital;
+      delete i.description;
+    }
+  }
+  for (const t of raw.transits as Array<Record<string, unknown>>) delete t.forces;
+  for (const e of raw.events as Array<Record<string, unknown>>) delete e.transit;
+  return raw as unknown as RawFrame;
+}
+
+describe("normalizeFrame, the war", () => {
+  it("fills a frame from before the war with neutral values, and unknown numbers as not stated", () => {
+    const sim = new MockSim(PRESET_SEED);
+    applyPreset(sim, "sk-hostile");
+    const n = normalizeFrame(prewar(sim.frame(0)));
+    expect(n.collapse).toBeNull();
+    expect(n.path).toEqual([]);
+    expect(n.rival!.personality).toBe("easy");
+    expect(n.rival!.collapse).toBeNull();
+    for (const b of n.bodies) {
+      expect(b.is_capital).toBe(false);
+      for (const k of ["forces", "orbital_slots", "units", "contest", "relocate", "pacifying_ticks"] as const) expect(b[k]).toBeNull();
+      if (b.raid) {
+        // never zero: a missing strength must not read as a raid that cannot land
+        expect(Number.isNaN(b.raid.defence)).toBe(true);
+        expect(Number.isNaN(b.raid.cut_ticks)).toBe(true);
+      }
+      if (b.assault) {
+        expect(Number.isNaN(b.assault.forces.ships)).toBe(true);
+        expect(b.assault.forecast).toEqual(EMPTY_FORECAST);
+      }
+      for (const i of b.infrastructure ?? []) expect(i.orbital).toBe(false);
+    }
+    expect(n.bodies.some((b) => b.raid || b.assault)).toBe(true);
+    for (const t of n.transits) expect(t.forces).toBeNull();
+    for (const e of n.events) expect(e.transit).toBeNull();
+  });
+
+  it("keeps the old raid strength field an older build sent", () => {
+    const sim = new MockSim(PRESET_SEED);
+    applyPreset(sim, "sk-hostile");
+    const raw = prewar(sim.frame(0)) as unknown as { bodies: Array<{ raid: Record<string, unknown> | null }> };
+    const b = raw.bodies.find((x) => x.raid)!;
+    b.raid!.raid_strength = 6;
+    const n = normalizeFrame(raw as unknown as RawFrame);
+    expect(n.bodies.find((x) => x.raid)!.raid!.strength).toBe(6);
+  });
+
+  it("makes a preview whole", () => {
+    const p = normalizePreview({ enabled: false, cost: { common: 0, volatiles: 0, rare: 0 } } as Parameters<typeof normalizePreview>[0]);
+    expect(p.reason).toBeNull();
+    expect(p.ticks).toBeNull();
+    expect(p.forecast).toBeNull();
   });
 });

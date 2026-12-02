@@ -145,7 +145,7 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
   const f = game.frame.value;
   const stats = game.stats.value;
   if (!f || !c.outcome) return null;
-  const copy = resultCopy(c.outcome, f);
+  const copy = resultCopy(c.outcome, f, game.log.value);
   const mine = f.bodies.filter((b) => b.intel === "owned").length;
   const rival = f.rival;
   const tone = copy.won ? (c.outcome.path === "conquest" ? "conquest" : f.match.mode === "full" ? "ascension" : "model") : "lost";

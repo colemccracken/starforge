@@ -7,6 +7,7 @@ const row = (kind: InfraKind, max_level: number): Infra => ({
   kind,
   level: 0,
   max_level,
+  orbital: false,
   condition: null,
   effect: null,
   upgrade: null,

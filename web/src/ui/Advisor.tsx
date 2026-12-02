@@ -7,7 +7,8 @@
  */
 import type { ComponentChildren } from "preact";
 import type { Game } from "../game/game";
-import type { Frame, InfraKind } from "../sim/contract";
+import type { Body, Frame, InfraKind } from "../sim/contract";
+import { fallenCapital, hasForces, manifest, origins, relocations } from "../lib/war";
 import { Advisor as Picker, type Observation } from "../lib/advisor";
 import { INFRA_NAME, KIND_NAME, MATERIAL_LONG, fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { tierName } from "../lib/text";
@@ -34,6 +35,7 @@ const CRAFT: Record<string, string> = {
   pacify: "force",
   raid: "raid",
   assault: "assault force",
+  fleet: "fleet",
 };
 
 function lineFor(game: Game, f: Frame, o: Observation): Line {
@@ -45,7 +47,120 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
   });
   const rival = f.rival?.name ?? "The rival";
   switch (o.kind) {
+    case "collapse": {
+      const fallen = fallenCapital(f, game.log.value, "you");
+      const rel = game.relocation.value;
+      const moving = rel ? f.bodies.find((b) => b.id === rel.body) ?? null : null;
+      const seat = relocations(f).find((b) => b.relocate?.enabled) ?? null;
+      // a seat that cannot be taken yet: its panel says why
+      const blocked = seat ? null : relocations(f)[0] ?? null;
+      const strike = !!fallen && origins(f).some((x) => !x.besieging && x.forces.ships > 0);
+      return {
+        tone: "alert",
+        text: moving && rel ? (
+          <>
+            Capital fallen. It moves to <strong>{moving.name}</strong> in{" "}
+            <span class="num">{fmtEta(Math.max(0, rel.ticks - (game.clock.value - rel.from)))}</span>, with{" "}
+            <span class="num">{fmtEta(o.remaining)}</span> to spare on the countdown.
+          </>
+        ) : (
+          <>
+            Capital fallen: <span class="num">{fmtEta(o.remaining)}</span> to retake {fallen ? <strong>{fallen.name}</strong> : "it"} or move
+            the capital{seat ? <> to a world like <strong>{seat.name}</strong></> : null}.
+          </>
+        ),
+        action: moving
+          ? undefined
+          : seat
+            ? show(seat.id, `Show ${seat.name}`)
+            : strike
+              ? { label: `Attack ${fallen!.name}`, run: () => game.openComposer({ target: fallen!.id }) }
+              : blocked
+                ? show(blocked.id, `Show ${blocked.name}`)
+                : undefined,
+      };
+    }
+    case "rival_collapse": {
+      const fallen = fallenCapital(f, game.log.value, "rival");
+      return {
+        tone: "rival",
+        text: (
+          <>
+            {rival}&rsquo;s capital has fallen: <span class="num">{fmtEta(o.remaining)}</span> for it to recover.
+            {fallen ? (
+              <>
+                {" "}
+                Hold <strong>{fallen.name}</strong> until then and it is defeated.
+              </>
+            ) : null}
+          </>
+        ),
+        action: fallen ? show(fallen.id, `Show ${fallen.name}`) : undefined,
+      };
+    }
+    case "besieged": {
+      // a free reserve first; failing that, a fleet that would have to lift its own siege to come
+      const able = origins(f).filter((x) => x.body.id !== o.body.id && x.forces.ships > 0);
+      const from = able.find((x) => !x.besieging) ?? able[0] ?? null;
+      // a relief already in flight: say when it lands, not offer another
+      const relief = f.transits.find((tr) => tr.owner === "you" && tr.kind === "fleet" && tr.destination === o.body.id) ?? null;
+      if (relief) {
+        return {
+          tone: "alert",
+          text: (
+            <>
+              <strong>{o.body.name}</strong> is {o.stage === "hold" ? "occupied" : "blockaded"}. Your relief lands in{" "}
+              <span class="num">{fmtEta(Math.max(0, relief.arrive_tick - t))}</span>
+              {relief.forces && hasForces(relief.forces) ? <> with {manifest(relief.forces)}</> : null}.
+            </>
+          ),
+          action: show(o.body.id, `Show ${o.body.name}`),
+        };
+      }
+      return {
+        tone: "alert",
+        text:
+          o.stage === "hold" ? (
+            <>
+              <strong>{o.body.name}</strong> is occupied: it changes hands
+              {o.remaining !== null ? (
+                <>
+                  {" "}
+                  in <span class="num">{fmtEta(o.remaining)}</span>
+                </>
+              ) : null}{" "}
+              unless you win back orbit and then the surface.
+            </>
+          ) : (
+            <>
+              <strong>{o.body.name}</strong> is blockaded: its <Term k="relay">relay</Term> is cut while they hold orbit.
+            </>
+          ),
+        action: from ? { label: "Relieve…", run: () => game.openComposer({ target: o.body.id, origin: from.body.id }) } : show(o.body.id, `Show ${o.body.name}`),
+      };
+    }
+    case "siege":
+      return {
+        text:
+          o.stage === "hold" ? (
+            <>
+              Your hold on <strong>{o.body.name}</strong>
+              {o.remaining !== null ? (
+                <>
+                  : <span class="num">{fmtEta(o.remaining)}</span> until it is yours
+                </>
+              ) : null}
+              . Keep orbit.
+            </>
+          ) : (
+            <>
+              Your fleet blockades <strong>{o.body.name}</strong>. Land ground forces to begin the hold.
+            </>
+          ),
+        action: show(o.body.id, `Show ${o.body.name}`),
+      };
     case "inbound": {
+      if (o.transit.kind === "fleet") return fleetLine(game, f, o.transit, o.target);
       const eta = fmtEta(o.transit.arrive_tick - t);
       const what = CRAFT[o.transit.kind] ?? o.transit.kind;
       const defence = o.target.garrison;
@@ -191,6 +306,84 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
           : undefined,
       };
   }
+}
+
+/**
+ * A rival fleet bound for one of your worlds, and the one thing the frame
+ * says could meet it in time: a reinforcement that lands first, a unit
+ * built there before it lands, or a defence raised there first. The times
+ * are the sim's previews; nothing here is guessed.
+ */
+function fleetLine(game: Game, f: Frame, t: Frame["transits"][number], target: Body): Line {
+  const eta = t.arrive_tick - f.tick;
+  const show = (id: number, label: string, infra?: InfraKind) => ({ label, run: () => game.focus(id, infra === undefined ? {} : { infra }) });
+  const lead = (
+    <>
+      {f.rival?.name ?? "The rival"}&rsquo;s fleet reaches <strong>{target.name}</strong> in <span class="num">{fmtEta(eta)}</span>
+      {t.forces && hasForces(t.forces) ? <> with {manifest(t.forces)}</> : null}.
+    </>
+  );
+  // 1. a reinforcement that lands before it
+  let best: { body: Body; ticks: number; forces: { ships: number; troops: number } } | null = null;
+  for (const o of origins(f)) {
+    if (o.besieging || o.body.id === target.id || o.forces.ships < 1) continue;
+    const res = game.previewCommand({ type: "send_fleet", origin: o.body.id, target: target.id, ships: o.forces.ships, troops: o.forces.troops });
+    if (!res.ok || !res.preview.enabled || res.preview.ticks === null || res.preview.ticks >= eta) continue;
+    if (!best || res.preview.ticks < best.ticks) best = { body: o.body, ticks: res.preview.ticks, forces: o.forces };
+  }
+  if (best) {
+    const b = best;
+    return {
+      tone: "alert",
+      text: (
+        <>
+          {lead} {manifest(b.forces)} from {b.body.name} would land first, in <span class="num">{fmtEta(b.ticks)}</span>.
+        </>
+      ),
+      action: { label: "Reinforce…", run: () => game.openComposer({ target: target.id, origin: b.body.id, forces: b.forces }) },
+    };
+  }
+  // 2. a unit built there in time
+  for (const u of target.units ?? []) {
+    if (!u.enabled) continue;
+    const res = game.previewCommand({ type: "build_unit", body: target.id, unit: u.unit, count: 1 });
+    const ticks = res.ok && res.preview.enabled ? res.preview.ticks : null;
+    if (ticks === null || ticks >= eta) continue;
+    return {
+      tone: "alert",
+      text: (
+        <>
+          {lead} A {u.name.toLowerCase()} built there would be ready in <span class="num">{fmtEta(ticks)}</span>.
+        </>
+      ),
+      action: show(target.id, `Show ${target.name}`),
+    };
+  }
+  // 3. a defence raised there in time
+  for (const kind of ["defense_lattice", "ground_defense_site"] as const) {
+    const inf = target.infrastructure?.find((i) => i.kind === kind);
+    const up = inf?.upgrade;
+    if (!inf || !up || !up.enabled || up.ticks >= eta) continue;
+    return {
+      tone: "alert",
+      text: (
+        <>
+          {lead} {inf.level > 0 ? `Another level of ${INFRA_NAME[kind].toLowerCase()}` : `A ${INFRA_NAME[kind].toLowerCase()}`} there would be up in{" "}
+          <span class="num">{fmtEta(up.ticks)}</span>.
+        </>
+      ),
+      action: show(target.id, `${INFRA_NAME[kind]}`, kind),
+    };
+  }
+  return {
+    tone: "alert",
+    text: (
+      <>
+        {lead} Nothing of yours can reach it or be raised there before it lands.
+      </>
+    ),
+    action: show(target.id, `Show ${target.name}`),
+  };
 }
 
 /** One option against the rival's ascension, from the frame: what, from where, and whether it can go. */

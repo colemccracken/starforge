@@ -91,6 +91,10 @@ const FAMILY_COLOUR: Record<InfraKind, "energy" | "capacity" | "owner" | "ivory2
   military_works: "ivory2",
   ground_defense_site: "ivory2",
   ascension_complex: "owner",
+  defense_lattice: "owner",
+  sensor_array: "owner",
+  compute_platform: "capacity",
+  harvest_platform: "ivory2",
 };
 
 const NO_SPECKS: readonly Speck[] = Object.freeze([]);
@@ -525,7 +529,7 @@ export class WorldView {
     ctx.restore();
   }
 
-  /** Families in orbit: the relay satellite, the shipyard, and all industry on worlds without ground. */
+  /** Families in orbit: the orbital installations, and all industry on worlds without ground. */
   private orbiting(p: Prepared): Array<{ slot: OrbitSlot; look: SiteLook }> {
     const b = p.item.body;
     if (b.intel !== "owned") return [];
@@ -591,12 +595,10 @@ export class WorldView {
         ctx.lineTo(s * 1.9, 0);
         ctx.stroke();
       }
-      ctx.rotate(Math.PI / 4);
       ctx.fillStyle = on > 0 ? rgba(col, 0.35 + 0.6 * on * lit) : rgba(pal.ink0, 0.9);
       ctx.strokeStyle = on > 0 ? rgba(col, 0.9) : rgba(pal.ivory4, 0.9);
       ctx.lineWidth = 1;
-      ctx.fillRect(-s * 0.6, -s * 0.6, s * 1.2, s * 1.2);
-      ctx.strokeRect(-s * 0.6, -s * 0.6, s * 1.2, s * 1.2);
+      platformShape(ctx, look.kind, s);
       ctx.restore();
       if (look.project !== null) this.projectRing(ctx, x, y, s * 2.6, look.project, input);
       if (look.offline) this.alertTick(ctx, x, y, s + 3, item.x, item.y);
@@ -915,4 +917,36 @@ function cross(a: Vec3, b: Vec3): Vec3 {
 function norm(a: Vec3): Vec3 {
   const l = Math.hypot(a[0], a[1], a[2]) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
+}
+
+/**
+ * Each orbital installation has its own silhouette, so a world's orbit reads
+ * at a glance: lattice a triangle, sensors a dish, compute a slab, harvest a
+ * scoop; everything else (relay body, shipyard, industry over a giant) the
+ * small diamond it always was. Fill and stroke are set by the caller.
+ */
+function platformShape(ctx: Ctx, kind: InfraKind, s: number): void {
+  ctx.beginPath();
+  if (kind === "defense_lattice") {
+    ctx.moveTo(0, -s * 0.95);
+    ctx.lineTo(s * 0.85, s * 0.55);
+    ctx.lineTo(-s * 0.85, s * 0.55);
+    ctx.closePath();
+  } else if (kind === "sensor_array") {
+    ctx.arc(0, 0, s * 0.8, Math.PI * 0.15, Math.PI * 1.15);
+    ctx.closePath();
+  } else if (kind === "compute_platform") {
+    ctx.rect(-s * 0.9, -s * 0.4, s * 1.8, s * 0.8);
+  } else if (kind === "harvest_platform") {
+    ctx.moveTo(-s * 0.85, -s * 0.5);
+    ctx.lineTo(s * 0.85, -s * 0.5);
+    ctx.lineTo(s * 0.4, s * 0.55);
+    ctx.lineTo(-s * 0.4, s * 0.55);
+    ctx.closePath();
+  } else {
+    ctx.rotate(Math.PI / 4);
+    ctx.rect(-s * 0.6, -s * 0.6, s * 1.2, s * 1.2);
+  }
+  ctx.fill();
+  ctx.stroke();
 }

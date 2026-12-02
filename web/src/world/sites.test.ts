@@ -18,6 +18,7 @@ import {
 import { worldSeed } from "./params";
 
 const infra = (i: Partial<Infra>): Infra => ({
+  orbital: false,
   kind: "energy_producer",
   level: 1,
   max_level: 5,
@@ -55,12 +56,19 @@ describe("ground sites", () => {
 });
 
 describe("orbit slots", () => {
-  it("hold only the relay and shipyard on worlds with ground, everything else on giants and clusters", () => {
-    expect(orbitSlots({ seed: 9, cls: "ice" }).map((s) => s.kind)).toEqual(["relay_uplink", "shipyard_ring"]);
-    expect(orbitSlots({ seed: 9, cls: "rocks" }).length).toBe(8);
+  it("hold only the orbital installations on worlds with ground, everything else on giants and clusters", () => {
+    expect(orbitSlots({ seed: 9, cls: "ice" }).map((s) => s.kind)).toEqual([
+      "relay_uplink",
+      "shipyard_ring",
+      "defense_lattice",
+      "sensor_array",
+      "compute_platform",
+      "harvest_platform",
+    ]);
+    expect(orbitSlots({ seed: 9, cls: "rocks" }).length).toBe(12);
     // a gas giant has no surface, so no datacenter
     const giant = orbitSlots({ seed: 9, cls: "giant" }).map((s) => s.kind);
-    expect(giant.length).toBe(7);
+    expect(giant.length).toBe(11);
     expect(giant).not.toContain("datacenter");
     expect(familyOnWorld("giant", "datacenter")).toBe(false);
     expect(familyOnWorld("ice", "datacenter")).toBe(true);
@@ -74,6 +82,15 @@ describe("orbit slots", () => {
     }
     // the same families on a cluster are ordinary orbits
     for (const s of orbitSlots({ seed: 9, cls: "rocks" })) expect(s.alt).toBeGreaterThanOrEqual(SKIM_ALT);
+  });
+
+  it("keep the relay and shipyard where they were before the war-stage platforms were added", () => {
+    // the first two orbits are drawn first, so appending kinds cannot move them
+    const ice = orbitSlots({ seed: 33, cls: "ice" });
+    const rocks = orbitSlots({ seed: 33, cls: "rocks" });
+    expect(ice[0]!.phase).toBe(rocks[0]!.phase);
+    expect(ice[1]!.e1).toEqual(rocks[1]!.e1);
+    expect(rocks.slice(2, 8).map((s) => s.kind)).toEqual(["command_nexus", "energy_producer", "datacenter", "mining_site", "military_works", "ground_defense_site"]);
   });
 
   it("keep the other families' orbits when the datacenter is dropped", () => {

@@ -8,7 +8,15 @@
  *    named and shown. When it leaves, the ascension stays on screen as a
  *    tracker (AscensionTrack) until it ends.
  *
- * Neither pauses the game. The plate says what happened and what it means;
+ *  - A rival fleet bound for one of your worlds came into sight: when it
+ *    lands, what it carries against what you have there, and a way to
+ *    reinforce. It leaves when the fleet lands or after a while.
+ *  - A side lost its capital: the gravest plate. The countdown, the sim's
+ *    sentence and the two ways out (retake it, or move the capital), with
+ *    their costs and times from the frame. It stays until dismissed; the top
+ *    bar keeps the countdown either way.
+ *
+ * None pauses the game. The plate says what happened and what it means;
  * the advisor line beneath says what can be done about it, so the two never
  * repeat each other.
  */
@@ -17,29 +25,210 @@ import type { Announcement as A, Game } from "../game/game";
 import type { Frame } from "../sim/contract";
 import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { ascensions, interruptionReason, latestAscensionNote, type Ascension } from "../lib/ascension";
+import { fallenCapital, hasForces, isCapital, manifest, origins, relocations } from "../lib/war";
+import { ForcesInline } from "./Forecast";
+import { Cost } from "./bits";
 import { Glyph } from "./Glyph";
 import { Sigil } from "./Sigil";
 import { Term } from "./bits";
 
 const STAY_MS = 9000;
 const ASCENSION_STAY_MS = 15000;
+const INCOMING_STAY_MS = 20000;
 
 export function Announcement({ game }: { game: Game }) {
   const a = game.announcement.value;
   const f = game.frame.value;
   useEffect(() => {
-    if (!a) return;
+    // a collapse stays until dismissed: it is the gravest state, and the top bar keeps its clock
+    if (!a || a.kind === "collapse") return;
     const id = setTimeout(
       () => {
         if (game.announcement.peek()?.id === a.id) game.dismissAnnouncement();
       },
-      a.kind === "ascension" ? ASCENSION_STAY_MS : STAY_MS,
+      a.kind === "ascension" ? ASCENSION_STAY_MS : a.kind === "incoming" ? INCOMING_STAY_MS : STAY_MS,
     );
     return () => clearTimeout(id);
   }, [a?.id]);
   if (!f) return null;
   if (!a) return <AscensionTrack game={game} f={f} />;
-  return a.kind === "ascension" ? <AscensionPlate game={game} f={f} a={a} /> : <RunPlate game={game} f={f} a={a} />;
+  if (a.kind === "ascension") return <AscensionPlate game={game} f={f} a={a} />;
+  if (a.kind === "incoming") return <IncomingPlate game={game} f={f} a={a} />;
+  if (a.kind === "collapse") return <CollapsePlate game={game} f={f} a={a} />;
+  return <RunPlate game={game} f={f} a={a} />;
+}
+
+function Dismiss({ game }: { game: Game }) {
+  return (
+    <button class="icon-btn" onClick={() => game.dismissAnnouncement()} aria-label="Dismiss" data-tip="Dismiss">
+      <Glyph name="close" size={13} />
+    </button>
+  );
+}
+
+/** A rival fleet in sight, bound for one of your worlds. */
+function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
+  const t = f.transits.find((x) => x.id === a.transit);
+  const body = f.bodies.find((b) => b.id === a.body);
+  if (!t || !body) return null;
+  const eta = Math.max(0, t.arrive_tick - game.clock.value);
+  const cap = isCapital(f, body);
+  const theirs = t.forces && hasForces(t.forces) ? t.forces : null;
+  const yours = body.forces && hasForces(body.forces) ? body.forces : null;
+  const from = origins(f).filter((o) => !o.besieging && o.body.id !== body.id && o.forces.ships > 0);
+  return (
+    <div class={`announce announce--incoming${cap ? " announce--wins" : ""}`} role="alert" key={a.id}>
+      <span class="announce__mark" aria-hidden="true">
+        <Glyph name="fleet" size={22} />
+      </span>
+      <div class="announce__body">
+        <div class="announce__kicker label">{f.rival?.name ?? "The rival"} fleet inbound</div>
+        <div class="announce__title">
+          {body.name}
+          {cap ? <span class="announce__sub">, your capital</span> : null}
+          <span class="announce__eta">
+            {" "}
+            in <span class="num">{fmtEta(eta)}</span>
+          </span>
+        </div>
+        <p class="announce__line announce__versus">
+          <span>
+            It carries {theirs ? <ForcesInline forces={theirs} class="forces--rival" /> : <span class="muted">what sensors cannot yet read</span>}
+          </span>
+          <span>
+            You have {yours ? <ForcesInline forces={yours} class="forces--you" /> : "no forces"} there
+          </span>
+        </p>
+      </div>
+      <div class="announce__actions">
+        {from.length && !f.match.outcome ? (
+          <button
+            class="btn btn--empire btn--small"
+            onClick={() => {
+              game.openComposer({ target: body.id, origin: from[0]!.body.id });
+              game.dismissAnnouncement();
+            }}
+          >
+            <Glyph name="fleet" size={12} />
+            Reinforce…
+          </button>
+        ) : null}
+        <button
+          class="btn btn--quiet btn--small"
+          onClick={() => {
+            game.focus(body.id);
+            game.dismissAnnouncement();
+          }}
+        >
+          Show
+          <Glyph name="arrow" size={12} />
+        </button>
+        <Dismiss game={game} />
+      </div>
+    </div>
+  );
+}
+
+/** A side lost its capital: the countdown, the sim's sentence, the two ways out. */
+function CollapsePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
+  const yours = a.side === "you";
+  const c = yours ? f.collapse : f.rival?.collapse ?? null;
+  if (!c) return null;
+  const left = Math.max(0, c.remaining_ticks - (game.clock.value - f.tick));
+  const fallen = fallenCapital(f, game.log.value, a.side);
+  const who = yours ? "Your" : `${f.rival?.name ?? "The rival"}'s`;
+  return (
+    <div class={`announce announce--collapse announce--${a.side}`} role="alert" key={a.id}>
+      <span class="announce__mark" aria-hidden="true">
+        <Glyph name="collapse" size={26} />
+      </span>
+      <div class="announce__body">
+        <div class="announce__kicker label">{who} capital has fallen</div>
+        <div class="announce__title">
+          <span class="num">{fmtEta(left)}</span> {yours ? "to recover" : "for them to recover"}
+        </div>
+        {a.line ? <p class="announce__line announce__line--sim">{a.line}</p> : null}
+        {yours ? <WaysOut game={game} f={f} fallen={fallen} /> : (
+          <p class="announce__line">
+            {fallen ? `Hold ${fallen.name}: if they neither retake it nor move their capital in time, they are defeated.` : "If they neither retake their capital nor move it in time, they are defeated."}
+          </p>
+        )}
+      </div>
+      <div class="announce__actions">
+        <Dismiss game={game} />
+      </div>
+    </div>
+  );
+}
+
+/** Retake the fallen seat, or move the capital: what each costs and takes, from the frame. */
+function WaysOut({ game, f, fallen }: { game: Game; f: Frame; fallen: ReturnType<typeof fallenCapital> }) {
+  const rel = game.relocation.value;
+  const moving = rel ? f.bodies.find((b) => b.id === rel.body) ?? null : null;
+  const seats = relocations(f).slice(0, 2);
+  const attack = fallen?.assault ?? null;
+  // a fleet at a siege can only withdraw home, so only a free reserve can strike back
+  const strike = origins(f).some((o) => o.forces.ships > 0 && !o.besieging);
+  return (
+    <ol class="ways">
+      <li class="way">
+        <span class="way__n num">1</span>
+        <span class="way__what">
+          Retake {fallen ? fallen.name : "the capital"}
+          {!strike ? (
+            <span class="way__cost"> · no warships to send</span>
+          ) : attack && attack.forces.ships + attack.forces.troops > 0 ? (
+            <span class="way__cost">
+              {" · "}
+              {manifest(attack.forces)} can reach it in <span class="num">{fmtDuration(attack.ticks)}</span>
+            </span>
+          ) : null}
+        </span>
+        {fallen && strike && !f.match.outcome ? (
+          <button
+            class="btn btn--small btn--hostile"
+            onClick={() => {
+              game.openComposer({ target: fallen.id });
+              game.dismissAnnouncement();
+            }}
+          >
+            Attack…
+          </button>
+        ) : null}
+      </li>
+      <li class="way">
+        <span class="way__n num">2</span>
+        {moving && rel ? (
+          <span class="way__what">
+            Moving the capital to {moving.name}: seated in{" "}
+            <span class="num">{fmtEta(Math.max(0, rel.ticks - (game.clock.value - rel.from)))}</span>
+          </span>
+        ) : seats.length ? (
+          <>
+            <span class="way__what">
+              Move the capital to {seats[0]!.name}
+              <span class="way__cost way__cost--line">
+                <Cost cost={seats[0]!.relocate!.cost} have={f.stockpiles} /> <span class="num">{fmtDuration(seats[0]!.relocate!.ticks)}</span>
+              </span>
+              {!seats[0]!.relocate!.enabled && seats[0]!.relocate!.reason ? <span class="way__why">{seats[0]!.relocate!.reason}</span> : null}
+            </span>
+            <button
+              class="btn btn--small btn--quiet"
+              onClick={() => {
+                game.focus(seats[0]!.id);
+                game.dismissAnnouncement();
+              }}
+            >
+              Show
+              <Glyph name="arrow" size={12} />
+            </button>
+          </>
+        ) : (
+          <span class="way__what">No world of yours can take the capital.</span>
+        )}
+      </li>
+    </ol>
+  );
 }
 
 function RunPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
@@ -77,9 +266,7 @@ function RunPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
             <Glyph name="arrow" size={12} />
           </button>
         ) : null}
-        <button class="icon-btn" onClick={() => game.dismissAnnouncement()} aria-label="Dismiss" data-tip="Dismiss">
-          <Glyph name="close" size={13} />
-        </button>
+        <Dismiss game={game} />
       </div>
     </div>
   );

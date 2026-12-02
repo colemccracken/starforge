@@ -1,4 +1,4 @@
-import type { MatchMode, Owner } from "../sim/contract";
+import type { MatchMode, Owner, Personality } from "../sim/contract";
 import type { SimKind } from "../sim/client";
 
 const KEY = "starforge.save.v1";
@@ -28,6 +28,10 @@ export interface SaveRecord {
   rivalWorlds?: number;
   /** Skirmish only: who won, once decided. */
   winner?: Owner;
+  /** The rival personality the match was started with (absent in older saves). */
+  rival?: Personality;
+  /** The player's capital relocation under way when saved: the frame carries only the destination's disabled option. */
+  relocation?: { body: number; from: number; ticks: number };
   savedAt: number;
   snapshot: string;
 }

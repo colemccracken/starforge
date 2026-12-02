@@ -26,12 +26,16 @@ import {
   drawCutRelay,
   drawRipple,
   drawSensors,
+  drawSiege,
+  drawTag,
   drawThreatRing,
+  forcesTag,
   relayCut,
   siteMark,
   transitLook,
 } from "./skirmish";
 import { ascensions } from "../lib/ascension";
+import { hasForces, isCapital } from "../lib/war";
 
 type Ctx = CanvasRenderingContext2D;
 const TAU = Math.PI * 2;
@@ -58,7 +62,11 @@ export interface RenderInput {
   /** Start screen: no labels, no marks, just the instrument turning. */
   attract: boolean;
   /** A rival training run (or either side's ascension) was just announced: ripple out from its homeworld or site. */
-  announce?: { home: number | null; site?: number | null; kind?: "training" | "ascension"; side?: "you" | "rival"; at: number } | null;
+  announce?: { home: number | null; site?: number | null; kind?: "training" | "ascension" | "incoming" | "collapse"; side?: "you" | "rival"; at: number } | null;
+  /** The fleet being composed: its route is drawn, and while it picks, worlds answer the pointer. */
+  composer?: { origin: number | null; target: number | null; picking: "origin" | "target" | null } | null;
+  /** The longest hold seen per contested world, for the draining ring. */
+  holds?: ReadonlyMap<number, number>;
 }
 
 const REVEAL_MS = 1700;
@@ -382,9 +390,11 @@ export class MapRenderer {
     }
     if (!input.attract) {
       this.drawMarks(input, byId);
+      this.drawComposer(input, byId, star);
       const a = input.announce;
       const heavy = a?.kind === "ascension";
-      if (a && input.now - a.at < (heavy ? ASCENSION_RIPPLE_MS : RIPPLE_MS) + 900) {
+      // runs ripple out; an incoming attack and a collapse have their own marks on the map
+      if (a && (a.kind === undefined || a.kind === "training" || a.kind === "ascension") && input.now - a.at < (heavy ? ASCENSION_RIPPLE_MS : RIPPLE_MS) + 900) {
         const from = heavy ? a.site ?? null : a.home;
         const origin = from === null || from === undefined ? null : byId.get(from) ?? null;
         const ringR = this.proj.orbitRadius(this.proj.outer) * this.cam.scale + 22;
@@ -738,7 +748,7 @@ export class MapRenderer {
       ctx.setLineDash([]);
       // travelled portion, solid
       ctx.strokeStyle = rgba(col, 0.7);
-      ctx.lineWidth = tr.kind === "assault" ? 1.6 : 1;
+      ctx.lineWidth = tr.kind === "assault" || tr.kind === "fleet" ? 1.6 : 1;
       ctx.beginPath();
       const steps = 28;
       for (let i = 0; i <= steps; i++) {
@@ -940,14 +950,15 @@ export class MapRenderer {
         const rr = p.r + 4.5 + gap;
         ctx.strokeStyle = rgba(ownCol, 0.85 - 0.4 * gk);
         ctx.lineWidth = 1;
-        // a cut relay breaks the holder's ring too
+        // a cut relay breaks the holder's ring too; a world still settling after capture wears it dotted
         if (relayCut(b)) ctx.setLineDash([2.5, 3]);
+        else if (b.pacifying_ticks !== null) ctx.setLineDash([0.8, 2.6]);
         ctx.beginPath();
         ctx.arc(p.x, p.y, rr, -Math.PI / 2, -Math.PI / 2 + TAU * sweep);
         ctx.stroke();
         ctx.setLineDash([]);
-        const home2 = (b.is_home && owner === "you") || (owner === "rival" && input.frame.rival?.home === b.id);
-        if (home2) {
+        // the second ring marks the capital: the seat of the sovereign nexus
+        if (isCapital(input.frame, b)) {
           ctx.strokeStyle = rgba(ownCol, 0.3);
           ctx.beginPath();
           ctx.arc(p.x, p.y, rr + 3.5, 0, TAU);
@@ -963,6 +974,7 @@ export class MapRenderer {
       }
       const asc = channelling.get(b.id);
       if (asc) drawAscensionMark(ctx, p, p.r + gap, pal.ascend, asc.progress, asc.stalled, input.now, input.reducedMotion);
+      this.drawWar(input, p, gap);
       if (b.infrastructure?.some((x) => x.kind === "ascension_complex" && x.level > 0)) {
         const rr = p.r + 4.5 + gap;
         complexMark(ctx, p.x - rr * 0.72, p.y + rr * 0.72, 3.4 + gk * 1.2, pal.ascend, pal.ink0);
@@ -1017,6 +1029,100 @@ export class MapRenderer {
       ctx.restore();
     }
     void byId;
+  }
+
+  /**
+   * War marks at one world: a siege's cordon (and hold clock), and the
+   * forces stationed there as a small mono tally under the rim. The
+   * player's are exact; the rival's are the last seen, dimmed and underlined
+   * with dashes when the world is out of sensor range.
+   */
+  private drawWar(input: RenderInput, p: Placed, gap: number): void {
+    const b = p.body;
+    const ctx = this.ctx;
+    const pal = this.pal;
+    const c = b.contest;
+    if (c) {
+      const defending = b.owner === "you";
+      const col = c.attacker === "you" ? this.owners.you : this.owners.rival;
+      const len = input.holds?.get(b.id) ?? null;
+      const left = c.stage === "hold" && c.remaining_ticks !== null && len ? Math.max(0, c.remaining_ticks - (input.t - input.frame.tick)) / len : null;
+      drawSiege(ctx, p, p.r + gap, col, c.stage, left, input.now, input.reducedMotion);
+      const clock = c.stage === "hold" && c.remaining_ticks !== null ? `  ${fmtEta(Math.max(0, c.remaining_ticks - (input.t - input.frame.tick)))}` : "";
+      const word = c.stage === "hold" ? (defending ? "OCCUPIED" : "HOLDING") : defending ? "BLOCKADED" : "BLOCKADE";
+      const box = drawTag(ctx, `${word}${clock}`, p.x, p.y - p.r - gap - 24, defending ? pal.alert : col, pal.ink0, pal.fontMono, "center");
+      this.tagBoxes.push(box);
+    }
+    const f = b.forces;
+    if (!hasForces(f) || (b.owner !== "you" && b.owner !== "rival")) return;
+    const stale = b.owner === "rival" && !b.in_sensor_range;
+    const col = b.owner === "you" ? this.owners.you : this.owners.rival;
+    const text = forcesTag(f).trim();
+    const y = p.y + p.r + gap + 13;
+    ctx.save();
+    ctx.globalAlpha = stale ? 0.55 : 0.95;
+    const box = drawTag(ctx, text, p.x, y, col, pal.ink0, pal.fontMono, "center");
+    if (stale) {
+      ctx.strokeStyle = rgba(col, 0.8);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([1.5, 2]);
+      ctx.beginPath();
+      ctx.moveTo(box.x + 2, y + 7);
+      ctx.lineTo(box.x + box.w - 2, y + 7);
+      ctx.stroke();
+    }
+    ctx.restore();
+    this.tagBoxes.push(box);
+  }
+
+  /** The fleet being composed: the route as it would fly, dashed, and while picking, a hint ring under the pointer. */
+  private drawComposer(input: RenderInput, byId: Map<number, Placed>, star: Vec): void {
+    const c = input.composer;
+    if (!c) return;
+    const ctx = this.ctx;
+    const pal = this.pal;
+    const o = c.origin === null ? null : byId.get(c.origin) ?? null;
+    const t = c.target === null ? null : byId.get(c.target) ?? null;
+    const target = c.target === null ? null : input.frame.bodies.find((b) => b.id === c.target) ?? null;
+    const attack = target?.owner === "rival";
+    const col = attack ? pal.alert : this.owners.you;
+    ctx.save();
+    if (o && t) {
+      const ctl = transferControl(o, t, star, 0.16);
+      ctx.setLineDash([5, 5]);
+      ctx.lineDashOffset = input.reducedMotion ? 0 : -input.now / 60;
+      ctx.strokeStyle = rgba(col, 0.75);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y);
+      ctx.quadraticCurveTo(ctl.x, ctl.y, t.x, t.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = rgba(col, 0.9);
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, t.r + 12, 0, TAU);
+      ctx.stroke();
+    }
+    if (o) {
+      ctx.strokeStyle = rgba(this.owners.you, 0.8);
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, o.r + 12, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (c.picking && input.hovered !== null && input.hovered !== c.origin) {
+      const h = byId.get(input.hovered);
+      if (h && h.body.intel !== "obscured") {
+        ctx.strokeStyle = rgba(h.body.owner === "rival" ? pal.alert : pal.ivory1, 0.8);
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, h.r + 12, 0, TAU);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   private drawLabels(input: RenderInput, byId: Map<number, Placed>, star: Vec): void {
@@ -1150,8 +1256,16 @@ function subline(b: Body, f: Frame): string {
   const owner = ownerOf(b);
   const asc = ascensions(f).find((a) => a.site?.id === b.id);
   if (asc) return asc.side === "you" ? `ASCENDING${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}` : `RIVAL ASCENSION${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}`;
-  if (owner === "you") return b.is_home ? `HOMEWORLD · ${cls}` : relayCut(b) ? `RELAY CUT · ${cls}` : `YOURS · ${cls}`;
-  if (owner === "rival") return f.rival?.home === b.id ? `RIVAL HOMEWORLD · ${cls}` : `RIVAL · ${cls}`;
+  const cap = isCapital(f, b);
+  if (owner === "you") {
+    if (b.contest) return `${b.contest.stage === "hold" ? "OCCUPIED" : "BLOCKADED"} · ${cls}`;
+    if (b.pacifying_ticks !== null) return `SETTLING · ${cls}`;
+    return cap ? (b.is_home ? `CAPITAL · ${cls}` : `NEW CAPITAL · ${cls}`) : b.is_home ? `HOMEWORLD · ${cls}` : relayCut(b) ? `RELAY CUT · ${cls}` : `YOURS · ${cls}`;
+  }
+  if (owner === "rival") {
+    if (b.contest?.attacker === "you") return `${b.contest.stage === "hold" ? "YOUR HOLD" : "YOUR BLOCKADE"} · ${cls}`;
+    return cap ? `RIVAL CAPITAL · ${cls}` : f.rival?.home === b.id ? `RIVAL HOMEWORLD · ${cls}` : `RIVAL · ${cls}`;
+  }
   const dark = isMatch(f.match.mode) && !b.in_sensor_range ? " · OUT OF RANGE" : "";
   if (b.traits?.remnant) return `REMNANT · ${cls}${dark}`;
   if (b.intel === "surveyed") return `SURVEYED · ${cls}${dark}`;

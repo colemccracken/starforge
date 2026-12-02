@@ -139,6 +139,8 @@ describe("the ascension, read from the frame", () => {
   it("reads a raid's strength only when the sim sends a number", () => {
     const base = { cost: { common: 1, volatiles: 1, rare: 1 }, ticks: 1, origin: 1, enabled: true, reason: null, window: null };
     expect(raidStrength({ ...base, raid_strength: 52 } as typeof base)).toBe(52);
+    expect(raidStrength({ ...base, strength: 61, defence: 40, cut_ticks: 60 } as typeof base)).toBe(61);
+    expect(raidStrength({ ...base, strength: Number.NaN } as typeof base)).toBeNull();
     expect(raidStrength(base)).toBeNull();
     expect(raidStrength({ ...base, raid_strength: "52" } as unknown as typeof base)).toBeNull();
     expect(raidStrength(null)).toBeNull();
@@ -166,6 +168,7 @@ describe("the log", () => {
     body,
     infra,
     actor: "rival",
+    transit: null,
     text,
   });
   const bodies = [{ id: 1, owner: "you" }, { id: 2, owner: "rival" }] as Body[];

@@ -60,13 +60,14 @@ export interface Counter {
   /** True for the ascension site itself; false for a world that feeds the rival's compute. */
   atSite: boolean;
   option: ExpeditionOption;
-  /** Raid launch strength when the frame carries it (`raid.raid_strength`, read defensively). */
+  /** Raid launch strength when the frame states it (`raid.strength`; normalize maps the older `raid_strength`). */
   strength: number | null;
 }
 
 /** A raid's launch strength, if this build of the sim reports one. */
 export function raidStrength(o: ExpeditionOption | null | undefined): number | null {
-  const v = (o as (ExpeditionOption & { raid_strength?: unknown }) | null | undefined)?.raid_strength;
+  const r = o as (ExpeditionOption & { strength?: unknown; raid_strength?: unknown }) | null | undefined;
+  const v = r?.strength ?? r?.raid_strength;
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 

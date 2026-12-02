@@ -70,6 +70,8 @@ export function MapView({ game }: { game: Game }) {
         reducedMotion: reduced,
         attract: phase === "start",
         announce: game.announcement.peek(),
+        composer: game.composer.peek(),
+        holds: game.holds.peek(),
       });
     });
 
@@ -98,6 +100,12 @@ export function MapView({ game }: { game: Game }) {
       }),
       effect(() => {
         if (game.recentreRequest.value > 0) r.recentre(true);
+      }),
+      effect(() => {
+        // picking an end of a fleet order happens at system zoom, where every world is in reach
+        const picking = game.composer.value?.picking ?? null;
+        if (picking && r.worldId !== null) r.leaveWorld("home");
+        canvas.style.cursor = picking ? "crosshair" : "grab";
       }),
     ];
 
@@ -176,7 +184,8 @@ export function MapView({ game }: { game: Game }) {
         const hit = hitTest(r.placed, p.x, p.y);
         const id = hit ? hit.body.id : null;
         if (game.hovered.peek() !== id) game.hovered.value = id;
-        canvas.style.cursor = hit && hit.body.id !== r.worldId ? "pointer" : "grab";
+        const picking = !!game.composer.peek()?.picking;
+        canvas.style.cursor = picking ? (hit ? "pointer" : "crosshair") : hit && hit.body.id !== r.worldId ? "pointer" : "grab";
         return;
       }
       if (pointers.size === 2) {
@@ -208,7 +217,9 @@ export function MapView({ game }: { game: Game }) {
           const p = local(e);
           const hit = hitTest(r.placed, p.x, p.y);
           const viewing = r.worldId;
-          if (hit) {
+          if (hit && game.pick(hit.body.id)) {
+            // the composer took the click: one end of the fleet order
+          } else if (hit) {
             if (hit.body.id !== viewing) {
               game.select(hit.body.id);
               r.enterWorld(hit.body.id);
@@ -221,7 +232,7 @@ export function MapView({ game }: { game: Game }) {
           }
         }
         downAt = null;
-        canvas.style.cursor = "grab";
+        canvas.style.cursor = game.composer.peek()?.picking ? "crosshair" : "grab";
       }
       if (pointers.size < 2) pinchDist = 0;
     };

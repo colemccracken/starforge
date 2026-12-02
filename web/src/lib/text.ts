@@ -3,7 +3,7 @@
  * Copy explains what the sim reports; it never states a rule the sim does
  * not, so numbers always come from the frame.
  */
-import type { Body, Frame, GameEvent, Level3, SiteKind, Traits, Transit } from "../sim/contract";
+import type { Body, EventTone, Frame, GameEvent, Level3, SiteKind, Traits, Transit } from "../sim/contract";
 import { INFRA_NAME } from "./format";
 
 export type GlossaryKey =
@@ -234,6 +234,7 @@ const RIVAL_CRAFT: Record<Transit["kind"], string> = {
   pacify: "force",
   raid: "raid",
   assault: "assault force",
+  fleet: "fleet",
 };
 
 /**
@@ -241,6 +242,50 @@ const RIVAL_CRAFT: Record<Transit["kind"], string> = {
  * detail. Anything the rival did reads as theirs ("Rival raid ..."), so the
  * log tells the two sides apart at a glance even before its marker.
  */
+/**
+ * How an event reads for the player: good, bad or plain news. The war's
+ * events say who acted (`actor`), not whether it went your way, and the
+ * sim's own tone is the same either way round; this reads both.
+ */
+export function eventTone(e: Pick<GameEvent, "kind" | "actor" | "tone" | "body">, bodies: readonly Pick<Body, "id" | "owner">[] = []): EventTone {
+  const mine = e.actor === "you";
+  const theirs = e.actor === "rival";
+  switch (e.kind) {
+    case "orbit_won":
+    case "landing_won":
+    case "blockade_started":
+    case "occupation_started":
+    case "world_captured":
+      return mine ? "good" : theirs ? "bad" : e.tone;
+    case "orbit_lost":
+    case "landing_lost":
+    case "world_lost":
+      return mine ? "bad" : theirs ? (e.kind === "world_lost" ? "bad" : "good") : e.tone;
+    case "blockade_lifted":
+    case "occupation_broken": {
+      const body = e.body === null ? undefined : bodies.find((b) => b.id === e.body);
+      if (body?.owner === "you") return "good";
+      return theirs ? "bad" : "info";
+    }
+    case "capital_lost":
+      return mine ? "bad" : theirs ? "good" : e.tone;
+    case "capital_relocated":
+      return mine ? "good" : "warn";
+    case "collapse_started":
+    case "match_lost":
+      return "bad";
+    case "collapse_averted":
+    case "rival_collapse_started":
+    case "match_won":
+      return "good";
+    case "rival_collapse_averted":
+    case "rival_incoming":
+      return "warn";
+    default:
+      return e.tone;
+  }
+}
+
 export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Frame, "rival" | "transits" | "match"> | null): string {
   const body = e.body === null ? null : bodies.find((b) => b.id === e.body) ?? null;
   const name = body?.name ?? null;
@@ -317,7 +362,7 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: Pick<Fr
       if (o.path === "model" && frame?.match.mode === "full")
         return o.winner === "you" ? "Match won: your ascension completed." : "Match lost: the rival's ascension completed.";
       if (o.path === "model") return o.winner === "you" ? "Match won: your model got there first." : "Match lost: the rival's model got there first.";
-      return o.winner === "you" ? "Match won: their homeworld is taken." : "Match lost: your homeworld is taken.";
+      return o.winner === "you" ? "Match won: the rival's sovereign command fell." : "Match lost: your sovereign command fell.";
     }
     default:
       return fallback;

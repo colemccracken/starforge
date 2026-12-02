@@ -4,10 +4,11 @@
  * rules; it steps the sim, reads frames and forwards commands.
  */
 import { batch, signal } from "@preact/signals";
-import type { Command, EventTone, Frame, GameEvent, InfraKind, MatchMode, Outcome, Owner } from "../sim/contract";
-import type { SimClient } from "../sim/client";
+import type { Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Outcome, Owner, Personality } from "../sim/contract";
+import type { PreviewResult, SimClient } from "../sim/client";
 import { normalizeFrame } from "../sim/normalize";
 import { isMatch } from "../lib/mode";
+import { availableAt, clampFleet, defaultOrigin, incoming, isCapital, purposeOf } from "../lib/war";
 import { localSaveStore, saveKey, type SaveRecord, type SaveStore } from "./save";
 
 export type Speed = 0 | 1 | 2 | 4;
@@ -35,7 +36,11 @@ export interface Celebration {
 export interface Announcement {
   id: number;
   side: Owner;
-  kind: "training" | "ascension";
+  /**
+   * "incoming": a rival attack on one of your worlds came into sight.
+   * "collapse": a side lost its capital and the countdown began.
+   */
+  kind: "training" | "ascension" | "incoming" | "collapse";
   targetTier: number;
   targetName: string;
   /** Completing this run wins the match. */
@@ -48,6 +53,30 @@ export interface Announcement {
   line: string | null;
   /** performance.now() when it was announced. */
   at: number;
+  /** "incoming": the craft and the world it is bound for. */
+  transit?: number;
+  body?: number;
+}
+
+/**
+ * The fleet composer: an order being put together. Opened from a world you
+ * send from ("send from here", then pick a target on the map) or from a
+ * target ("attack" / "reinforce"); the map picks the other end.
+ */
+export interface Composer {
+  origin: number | null;
+  target: number | null;
+  ships: number;
+  troops: number;
+  /** Which end the next map click sets, if either. */
+  picking: "origin" | "target" | null;
+}
+
+/** The player's own capital relocation, remembered from the order (the frame carries only the destination's disabled option). */
+export interface Relocation {
+  body: number;
+  from: number;
+  ticks: number;
 }
 
 export interface Toast {
@@ -67,6 +96,8 @@ const MAX_STEPS_PER_FRAME = 8;
 const ATTRACT_RATE = 3; // visual ticks per second on the start screen
 const LOG_LIMIT = 160;
 const MODE_KEY = "starforge.mode";
+const RIVAL_KEY = "starforge.rival";
+const PERSONALITIES: readonly Personality[] = ["easy", "standard", "aggressor"];
 const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "survey_arrived",
   "claim_arrived",
@@ -82,6 +113,13 @@ const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "research_completed",
   "ascension_started",
   "rival_ascension_started",
+  "fleet_launched",
+  "occupation_started",
+  "capital_lost",
+  "capital_relocated",
+  "collapse_started",
+  "collapse_averted",
+  "rival_collapse_started",
 ]);
 
 type FrameListener = (now: number) => void;
@@ -116,6 +154,14 @@ export class Game {
   readonly mind = signal<MindTab | null>(null);
   readonly stats = signal<Stats>({ peakThroughput: 0, probes: 0, colonies: 0 });
   readonly error = signal<string | null>(null);
+  /** The rival personality chosen for each competitive mode on the start screen. */
+  readonly rivals = signal<Record<"skirmish" | "full", Personality>>({ skirmish: "easy", full: "easy" });
+  /** The fleet order being composed, or null. */
+  readonly composer = signal<Composer | null>(null);
+  /** The capital relocation the player ordered, while it runs. */
+  readonly relocation = signal<Relocation | null>(null);
+  /** The longest hold seen at each contested world: the sim gives only what remains. */
+  readonly holds = signal<ReadonlyMap<number, number>>(new Map());
 
   private acc = 0;
   private lastTs = 0;
@@ -127,6 +173,8 @@ export class Game {
   private resumeSpeed: Speed = 1;
   private toastSeq = 0;
   private listeners = new Set<FrameListener>();
+  private previews = new Map<string, PreviewResult>();
+  private previewTick = -1;
 
   private readonly stores: Record<MatchMode, SaveStore>;
 
@@ -141,7 +189,24 @@ export class Game {
     };
     this.modes.value = probeModes(sim);
     this.mode.value = this.initialMode();
+    this.rivals.value = initialRivals();
     this.readSaves();
+  }
+
+  /** The rival personality for a mode (the opening has no rival). */
+  rivalFor(mode: MatchMode = this.mode.peek()): Personality | undefined {
+    return mode === "opening" ? undefined : this.rivals.peek()[mode];
+  }
+
+  /** Choose the rival for a competitive mode; remembered per mode. */
+  chooseRival(p: Personality, mode: MatchMode = this.mode.peek()): void {
+    if (mode === "opening") return;
+    this.rivals.value = { ...this.rivals.peek(), [mode]: p };
+    try {
+      localStorage.setItem(`${RIVAL_KEY}.${mode}`, p);
+    } catch {
+      /* storage unavailable: remembering is a convenience */
+    }
   }
 
   /** The record for the mode on the start screen. */
@@ -200,7 +265,7 @@ export class Game {
 
   newGame(seed: number, mode: MatchMode = this.mode.peek()): void {
     this.guard(() => {
-      this.sim.newGame(seed, mode);
+      this.sim.newGame(seed, mode, this.rivalFor(mode));
       this.resetSession();
       batch(() => {
         this.mode.value = mode;
@@ -226,6 +291,9 @@ export class Game {
       this.speed.value = 1;
       this.refresh(false);
       this.selected.value = this.homeId();
+      if (rec.relocation) this.relocation.value = rec.relocation;
+      const f = this.frame.peek();
+      if (f) this.resumePlates(f);
       ok = true;
     });
     return ok;
@@ -252,7 +320,8 @@ export class Game {
       this.speed.value = 0;
       if (opts.showEndCard) this.celebration.value = { stage: "card", tier: f.model.tier, tierName: f.model.tier_name, opening: false, outcome: f.match.outcome, added: [] };
     }
-    if (f && opts.announce) {
+    const plated = !!f && this.resumePlates(f);
+    if (f && opts.announce && !plated) {
       const asc = f.rival?.training?.kind === "ascension" ? "rival" : f.training?.kind === "ascension" ? "you" : null;
       if (asc) this.announceAscension(f, asc, null);
       else this.announceRivalRun(f);
@@ -261,6 +330,7 @@ export class Game {
   }
 
   toMenu(): void {
+    this.composer.value = null;
     this.autosave(true);
     this.readSaves();
     batch(() => {
@@ -296,10 +366,101 @@ export class Game {
         ok = true;
         if (cmd.type === "survey") this.bumpStat("probes");
         if (cmd.type === "claim") this.bumpStat("colonies");
+        if (cmd.type === "relocate_capital") {
+          const rel = this.sim.preview(cmd);
+          const ticks = rel.ok ? rel.preview.ticks : null;
+          this.relocation.value = { body: cmd.body, from: this.frame.peek()?.tick ?? 0, ticks: ticks ?? 0 };
+        }
       }
       this.refresh(true);
-      if (ok && (cmd.type === "start_training" || cmd.type === "claim")) this.autosave(true);
+      if (ok && (cmd.type === "start_training" || cmd.type === "claim" || cmd.type === "send_fleet" || cmd.type === "relocate_capital")) this.autosave(true);
     });
+    return ok;
+  }
+
+  /**
+   * A dry run: what `cmd` would cost, take and lead to, now. Answers are
+   * kept for the current tick, so a panel can ask on every render.
+   */
+  previewCommand(cmd: Command): PreviewResult {
+    const tick = this.frame.peek()?.tick ?? -1;
+    const key = JSON.stringify(cmd);
+    if (this.previewTick !== tick) {
+      this.previewTick = tick;
+      this.previews.clear();
+    }
+    const hit = this.previews.get(key);
+    if (hit) return hit;
+    let res: PreviewResult = { ok: false, code: "unavailable", message: "The sim could not plan this." };
+    try {
+      res = this.sim.preview(cmd);
+    } catch (err) {
+      res = { ok: false, code: "error", message: err instanceof Error ? err.message : String(err) };
+    }
+    this.previews.set(key, res);
+    return res;
+  }
+
+  // -------------------------------------------------------------- composer
+
+  /** Open the composer. From an origin, the map then picks the target; from a target, the origin defaults to the shorthand's. */
+  openComposer(at: { origin?: number; target?: number; forces?: Forces }): void {
+    const f = this.frame.peek();
+    if (!f || this.over) return;
+    let origin = at.origin ?? null;
+    const target = at.target ?? null;
+    const t = target === null ? null : f.bodies.find((b) => b.id === target) ?? null;
+    // an attack or a relief is a fight: it opens with everything the origin has; a move opens with one warship
+    const fight = !!t && (t.owner === "rival" || (t.owner === "you" && !!t.contest && t.contest.attacker !== "you"));
+    if (origin === null && t && fight) origin = defaultOrigin(f, t);
+    const have = availableAt(f, origin);
+    const want = at.forces ?? (fight || purposeOf(f, origin, target) === "withdraw" ? have : { ships: Math.min(1, have.ships), troops: 0 });
+    const fleet = clampFleet(want, have);
+    // one drawer at a time: the composer takes the centre stage from the mind
+    this.mind.value = null;
+    this.composer.value = {
+      origin,
+      target,
+      ...fleet,
+      picking: target === null ? "target" : origin === null ? "origin" : null,
+    };
+  }
+
+  /** Change the order being composed; the fleet stays inside what the origin has. */
+  setComposer(patch: Partial<Composer>): void {
+    const c = this.composer.peek();
+    const f = this.frame.peek();
+    if (!c || !f) return;
+    const next = { ...c, ...patch };
+    if (patch.origin !== undefined && patch.origin !== c.origin && patch.ships === undefined) {
+      // a new origin: offer what it has, the same way the composer opened
+      const have = availableAt(f, next.origin);
+      next.ships = Math.min(Math.max(1, c.ships), have.ships);
+      next.troops = Math.min(c.troops, have.troops);
+    }
+    const fleet = clampFleet(next, availableAt(f, next.origin));
+    this.composer.value = { ...next, ...fleet };
+  }
+
+  /** A map click while the composer is picking: set that end of the order instead of selecting. Returns true when used. */
+  pick(id: number): boolean {
+    const c = this.composer.peek();
+    if (!c?.picking) return false;
+    if (c.picking === "target") this.setComposer({ target: id === c.origin ? c.target : id, picking: null });
+    else this.setComposer({ origin: id, picking: c.target === null ? "target" : null });
+    return true;
+  }
+
+  closeComposer(): void {
+    this.composer.value = null;
+  }
+
+  /** Issue the composed order. */
+  sendComposer(): boolean {
+    const c = this.composer.peek();
+    if (!c || c.origin === null || c.target === null) return false;
+    const ok = this.command({ type: "send_fleet", origin: c.origin, target: c.target, ships: c.ships, troops: c.troops });
+    if (ok) this.composer.value = null;
     return ok;
   }
 
@@ -323,6 +484,7 @@ export class Game {
   /** Open the mind drawer on a tab; the same tab again closes it. */
   openMind(tab: MindTab | null, toggle = false): void {
     this.mind.value = toggle && this.mind.peek() === tab ? null : tab;
+    if (this.mind.peek()) this.composer.value = null;
   }
 
   /** Close the card. After a skirmish result the system stays on screen, stopped. */
@@ -415,7 +577,12 @@ export class Game {
     this.nextEvent = 0;
     this.celebrated = false;
     this.lastSavedTick = -1;
+    this.previews.clear();
+    this.previewTick = -1;
     batch(() => {
+      this.composer.value = null;
+      this.relocation.value = null;
+      this.holds.value = new Map();
       this.log.value = [];
       this.firstSighting.value = null;
       this.celebration.value = null;
@@ -447,6 +614,7 @@ export class Game {
       const st = this.stats.value;
       if (f.compute.throughput > st.peakThroughput) this.stats.value = { ...st, peakThroughput: f.compute.throughput };
       if (!live) this.clock.value = f.tick + this.acc;
+      this.trackWar(f);
     });
     if (!live) {
       if (f.opening?.finished || f.match.outcome) this.celebrated = true;
@@ -460,13 +628,18 @@ export class Game {
       this.announceAscension(f, "rival", startedEvent("rival_ascension_started"));
     } else if (prev && f.training?.kind === "ascension" && prev.training?.kind !== "ascension") {
       this.announceAscension(f, "you", startedEvent("ascension_started"));
+    } else if (prev && !prev.collapse && f.collapse) {
+      this.announceCollapse("you", startedEvent("collapse_started"));
+    } else if (prev && !prev.rival?.collapse && f.rival?.collapse) {
+      this.announceCollapse("rival", startedEvent("rival_collapse_started"));
     } else if (prev && theirs && (!was || was.target_tier !== theirs.target_tier)) {
       this.announceRivalRun(f);
+    } else if (prev && this.newIncoming(prev, f)) {
+      // announced inside newIncoming
     } else {
-      // the run it announced has ended (finished, abandoned, lost): the plate goes with it
+      // what the plate announced is over (the run ended, the fleet landed, the collapse was averted): the plate goes
       const a = this.announcement.peek();
-      const run = a?.side === "you" ? f.training : theirs;
-      if (a && (!run || run.target_tier !== a.targetTier || run.kind !== a.kind)) this.announcement.value = null;
+      if (a && !this.stillTrue(a, f)) this.announcement.value = null;
     }
     const advanced = fresh.find((e) => e.kind === "training_completed");
     const tierUp = !!advanced && !!prev && f.model.tier > prev.model.tier;
@@ -488,6 +661,115 @@ export class Game {
     }
   }
 
+  /** Whether an announcement still describes the frame. */
+  private stillTrue(a: Announcement, f: Frame): boolean {
+    if (a.kind === "incoming") return f.transits.some((t) => t.id === a.transit);
+    if (a.kind === "collapse") return a.side === "you" ? !!f.collapse : !!f.rival?.collapse;
+    const run = a.side === "you" ? f.training : f.rival?.training ?? null;
+    return !!run && run.target_tier === a.targetTier && run.kind === a.kind;
+  }
+
+  /**
+   * A rival attack on one of your worlds came into sight: announce it, unless
+   * a heavier plate (a winning run, an ascension, a collapse) is up.
+   */
+  private newIncoming(prev: Frame, f: Frame): boolean {
+    const before = new Set(incoming(prev).map((i) => i.transit.id));
+    const fresh = incoming(f).find((i) => !before.has(i.transit.id));
+    if (!fresh) return false;
+    const a = this.announcement.peek();
+    if (a && (a.kind === "collapse" || a.kind === "ascension" || (a.kind === "training" && a.wins))) return true;
+    this.announceIncoming(f, fresh);
+    return true;
+  }
+
+  /** On loading a match mid-war the standing plates come back: a collapse first, then an attack in sight. */
+  private resumePlates(f: Frame): boolean {
+    if (f.match.outcome) return false;
+    if (f.collapse) this.showCollapse("you");
+    else if (f.rival?.collapse) this.showCollapse("rival");
+    else {
+      const first = incoming(f)[0];
+      if (!first) return false;
+      this.announceIncoming(f, first);
+    }
+    return true;
+  }
+
+  private announceIncoming(f: Frame, fresh: ReturnType<typeof incoming>[number]): void {
+    const a = this.announcement.peek();
+    this.announcement.value = {
+      id: (a?.id ?? 0) + 1,
+      side: "rival",
+      kind: "incoming",
+      targetTier: 0,
+      targetName: "",
+      wins: isCapital(f, fresh.body),
+      home: f.rival?.home ?? null,
+      site: null,
+      line: null,
+      at: performance.now(),
+      transit: fresh.transit.id,
+      body: fresh.body.id,
+    };
+  }
+
+  /** Bring the collapse plate back (from the top bar's countdown). */
+  showCollapse(side: Owner): void {
+    const log = this.log.peek();
+    const kind = side === "you" ? "collapse_started" : "rival_collapse_started";
+    let line: string | null = null;
+    // the sim's sentence counts the time left as it stood when the capital fell;
+    // once the clock has moved it would contradict the countdown, so the plate drops it
+    const now = this.frame.peek()?.tick ?? 0;
+    for (let i = log.length - 1; i >= 0; i--) {
+      const e = log[i]!;
+      if (e.kind !== kind) continue;
+      if (now - e.tick <= 2) line = e.text;
+      break;
+    }
+    this.announceCollapse(side, line);
+  }
+
+  /** A side lost its capital: the gravest state. The plate stays while the countdown runs. */
+  private announceCollapse(side: Owner, line: string | null): void {
+    this.announcement.value = {
+      id: (this.announcement.peek()?.id ?? 0) + 1,
+      side,
+      kind: "collapse",
+      targetTier: 0,
+      targetName: "",
+      wins: true,
+      home: null,
+      site: null,
+      line,
+      at: performance.now(),
+    };
+  }
+
+  /** War bookkeeping each frame: hold lengths, the relocation's end, a composer whose order no longer makes sense. */
+  private trackWar(f: Frame): void {
+    const holds = this.holds.peek();
+    let changed = false;
+    const next = new Map<number, number>();
+    for (const b of f.bodies) {
+      const c = b.contest;
+      if (c?.stage !== "hold" || c.remaining_ticks === null) continue;
+      const len = Math.max(holds.get(b.id) ?? 0, c.remaining_ticks);
+      next.set(b.id, len);
+      if (holds.get(b.id) !== len) changed = true;
+    }
+    if (changed || next.size !== holds.size) this.holds.value = next;
+    const rel = this.relocation.peek();
+    if (rel) {
+      const dest = f.bodies.find((b) => b.id === rel.body);
+      // over when the seat has moved, the destination is lost, or it may be ordered again
+      if (!dest || dest.is_capital || dest.owner !== "you" || dest.relocate?.enabled) this.relocation.value = null;
+    }
+    const c = this.composer.peek();
+    if (c && f.match.outcome) this.composer.value = null;
+  }
+
   private announceRivalRun(f: Frame): void {
     const run = f.rival?.training;
     if (!run) return;
@@ -507,8 +789,9 @@ export class Game {
 
   /**
    * Either side began an ascension: the heaviest beat in the game. The site
-   * is revealed, so the map turns to it (the rival's) and the drawer closes
-   * so the plate has the stage.
+   * is revealed. The map turns to the rival's site only when the player has
+   * nothing open (no world panel, drawer or composer); otherwise the plate's
+   * "Show" does it when they are ready.
    */
   private announceAscension(f: Frame, side: Owner, line: string | null): void {
     const run = side === "you" ? f.training : f.rival?.training;
@@ -525,8 +808,8 @@ export class Game {
       line,
       at: performance.now(),
     };
-    this.mind.value = null;
-    if (side === "rival" && run.site !== null) this.focus(run.site);
+    const idle = this.selected.peek() === null && this.mind.peek() === null && this.composer.peek() === null;
+    if (side === "rival" && run.site !== null && idle) this.focus(run.site);
   }
 
   private beginCelebration(f: Frame, c: Pick<Celebration, "opening" | "outcome" | "stage" | "added">): void {
@@ -565,8 +848,11 @@ export class Game {
       if (f.rival) {
         rec.rivalTierName = f.rival.model.tier_name;
         rec.rivalWorlds = f.rival.worlds;
+        rec.rival = f.rival.personality;
       }
       if (f.match.outcome) rec.winner = f.match.outcome.winner;
+      const rel = this.relocation.peek();
+      if (rel) rec.relocation = rel;
       if (this.stores[mode].write(rec)) {
         this.lastSavedTick = f.tick;
         this.saves.value = { ...this.saves.value, [mode]: rec };
@@ -631,4 +917,16 @@ export function probeModes(sim: SimClient): readonly MatchMode[] {
     }
   }
   return modes;
+}
+
+function initialRivals(): Record<"skirmish" | "full", Personality> {
+  const read = (mode: "skirmish" | "full"): Personality => {
+    try {
+      const v = typeof localStorage === "undefined" ? null : localStorage.getItem(`${RIVAL_KEY}.${mode}`);
+      return PERSONALITIES.find((p) => p === v) ?? "easy";
+    } catch {
+      return "easy";
+    }
+  };
+  return { skirmish: read("skirmish"), full: read("full") };
 }

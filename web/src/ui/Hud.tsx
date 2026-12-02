@@ -3,6 +3,7 @@ import type { Game } from "../game/game";
 import { mapControls } from "../map/MapView";
 import { Advisor } from "./Advisor";
 import { Announcement } from "./Announcement";
+import { Composer } from "./Composer";
 import { EventLog } from "./EventLog";
 import { Glyph } from "./Glyph";
 import { Guidance } from "./Guidance";
@@ -38,8 +39,9 @@ export function Hud({ game }: { game: Game }) {
       </aside>
       <div class="centre" ref={centre}>
         {skirmish ? <Advisor game={game} /> : <Guidance game={game} />}
-        <div class={`centre__stage${game.mind.value ? " centre__stage--drawer" : ""}`}>
+        <div class={`centre__stage${game.mind.value ? " centre__stage--drawer" : ""}${game.composer.value ? " centre__stage--composer" : ""}`}>
           <MindDrawer game={game} />
+          <Composer game={game} />
           <Announcement game={game} />
           <Toast game={game} />
         </div>

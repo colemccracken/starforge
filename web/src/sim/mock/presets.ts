@@ -3,8 +3,9 @@
  * viewed and screenshotted without playing for minutes. Reached with
  * `?state=<name>` or from the dev panel (backtick key).
  */
-import type { MatchMode } from "../contract";
+import type { Forces, MatchMode } from "../contract";
 import type { MockSim, MockState } from "./mock";
+import { SK } from "./skirmish";
 
 export interface PresetInfo {
   name: string;
@@ -12,7 +13,7 @@ export interface PresetInfo {
   note: string;
   mode: MatchMode;
   /** The dev panel's heading. */
-  group: "opening" | "skirmish" | "mind" | "full";
+  group: "opening" | "skirmish" | "mind" | "war" | "full";
 }
 
 const OPENING_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
@@ -59,6 +60,28 @@ const MIND_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
   { name: "mind-tierup", label: "Tier-up beat", note: "The run to Strategic completes in 3 s" },
 ];
 
+/** The war, in a skirmish at Analytical with shipyard, works and forces on both sides. */
+const WAR_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
+  { name: "war-start", label: "Rival choice", note: "Start screen: choose the rival's personality" },
+  { name: "war-slots-full", label: "Orbit full", note: "Homeworld's three berths taken; another orbital install refused" },
+  { name: "war-building", label: "Building units", note: "Warships and ground forces queued at the homeworld" },
+  { name: "war-compose-win", label: "Composer: wins", note: "Fleet composer: an attack that lands and begins a hold" },
+  { name: "war-compose-lose", label: "Composer: loses", note: "Fleet composer: an attack lost in orbit" },
+  { name: "war-compose-stale", label: "Composer: stale", note: "Fleet composer against an old survey" },
+  { name: "war-fleet", label: "Fleets in flight", note: "Your attack fleet en route, and a reinforcement" },
+  { name: "war-incoming", label: "Incoming attack", note: "A rival fleet closing on your colony" },
+  { name: "war-blockading", label: "You blockade", note: "Your fleet holds orbit at a rival colony" },
+  { name: "war-holding", label: "You hold", note: "Your troops are down at a rival colony; the hold runs" },
+  { name: "war-besieged", label: "Besieged", note: "The rival holds your colony; the hold runs" },
+  { name: "war-relief", label: "Relief arriving", note: "Your colony blockaded; your relief lands in seconds" },
+  { name: "war-captured", label: "Just captured", note: "A rival colony just taken: damaged and settling" },
+  { name: "war-collapse", label: "Your collapse", note: "Your capital fell; the countdown runs" },
+  { name: "war-rival-collapse", label: "Rival collapse", note: "You took the rival's capital; its countdown runs" },
+  { name: "war-relocating", label: "Relocating", note: "Your capital moving to a colony during your collapse" },
+  { name: "war-won-conquest", label: "Won: conquest", note: "Result card after the rival's collapse ran out" },
+  { name: "war-lost-conquest", label: "Lost: conquest", note: "Result card after your collapse ran out" },
+];
+
 const FULL_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
   { name: "full-start", label: "Full match", note: "Full match, tick 0" },
   { name: "full-complex", label: "Complex built", note: "Transcendent, ascension complex built, ascension offered" },
@@ -73,6 +96,7 @@ export const PRESETS: readonly PresetInfo[] = [
   ...OPENING_PRESETS.map((p) => ({ ...p, mode: "opening" as const, group: "opening" as const })),
   ...SKIRMISH_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "skirmish" as const })),
   ...MIND_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "mind" as const })),
+  ...WAR_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "war" as const })),
   ...FULL_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "full" as const })),
 ];
 
@@ -84,6 +108,12 @@ export interface PresetResult {
   announce?: boolean;
   /** Open the mind drawer on this tab. */
   mind?: "agents" | "research";
+  /** Open the fleet composer with this order. */
+  composer?: { origin?: number; target?: number; forces?: Forces };
+  /** Show the start screen in this mode instead of play. */
+  start?: MatchMode;
+  /** The player's capital relocation under way (the game remembers it from the order). */
+  relocation?: { body: number; ticks: number; done: number };
 }
 
 export const PRESET_SEED = 482913;
@@ -91,6 +121,7 @@ export const PRESET_SEED = 482913;
 export function applyPreset(sim: MockSim, name: string, seed = PRESET_SEED): PresetResult {
   if (name.startsWith("sk-")) return applySkirmish(sim, name, seed);
   if (name.startsWith("mind-")) return applyMind(sim, name, seed);
+  if (name.startsWith("war-")) return applyWar(sim, name, seed);
   if (name.startsWith("full-")) return applyFull(sim, name, seed);
   sim.newGame(seed);
   const st = () => sim.debugState;
@@ -215,8 +246,10 @@ function midgame(sim: MockSim) {
   const theirMoon = find((b) => b.orbit.parent === theirs.id);
   const colony = at(285); // an ice world: compute
   const forge = at(315); // a volcanic world: energy
+  // the barren world beside home: five worlds, the engine's gate for the winning run
+  const neighbour = find((b) => b.kind === "barren_world" && b.orbit.parent === null && b.orbit.radius === 680 && Math.abs(b.orbit.phase_mdeg - home.orbit.phase_mdeg) < 20000);
   sim.debugQuietRival(360);
-  for (const id of [myMoon.id, colony.id, forge.id]) sim.debugGive(id, "you");
+  for (const id of [myMoon.id, colony.id, forge.id, neighbour.id]) sim.debugGive(id, "you");
   for (const id of [theirMoon.id, at(75).id, at(255).id]) sim.debugGive(id, "rival");
   sim.debugLevel(home.id, "energy_producer", 2);
   sim.debugLevel(home.id, "datacenter", 2);
@@ -324,6 +357,8 @@ function applySkirmish(sim: MockSim, name: string, seed: number): PresetResult {
     case "sk-won-conquest":
       m.theirs.intel = "owned";
       m.theirs.owner = "you";
+      // taken, so no longer anyone's seat
+      m.theirs.capital = false;
       sim.debugOutcome("you", "conquest");
       return { select: m.theirs.id, showEndCard: true };
     case "sk-lost-conquest":
@@ -395,9 +430,162 @@ function applyMind(sim: MockSim, name: string, seed: number): PresetResult {
     }
     case "mind-tierup":
       sim.debugDeploy(["maintenance_overseer", "scout_director"]);
-      sim.debugRun(3, 87);
+      sim.debugRun(3, SK.training[3]!.required_ticks - 3);
       sim.step(1);
       return { select: null };
+    default:
+      return { select: null };
+  }
+}
+
+// ----------------------------------------------------------------------- war
+
+type WarPreset = (typeof WAR_PRESETS)[number]["name"];
+
+/**
+ * The mind midgame gone to war: Analytical, a shipyard ring, military works
+ * and a defence lattice at home (all three berths taken), four warships and
+ * six ground forces stationed there; the rival's capital and nearest colony
+ * surveyed and garrisoned; the standard rival.
+ */
+function wargame(sim: MockSim) {
+  const m = mindgame(sim);
+  const st = m.st;
+  sim.debugPersonality("standard");
+  sim.debugLevel(m.home.id, "shipyard_ring", 1);
+  sim.debugLevel(m.home.id, "military_works", 1);
+  sim.debugLevel(m.home.id, "defense_lattice", 1);
+  sim.debugForces(m.home.id, { ships: 4, troops: 6 });
+  const near = st()
+    .bodies.filter((b) => b.owner === "rival" && !b.rival_home && b.orbit.parent === null)
+    .sort((a, b) => Math.abs(a.orbit.radius - m.home.orbit.radius) - Math.abs(b.orbit.radius - m.home.orbit.radius));
+  const target = near[0] ?? m.theirs;
+  target.intel = "surveyed";
+  m.theirs.intel = "surveyed";
+  sim.debugForces(target.id, { ships: 1, troops: 2 });
+  sim.debugForces(m.theirs.id, { ships: 3, troops: 5 });
+  sim.debugLevel(m.theirs.id, "defense_lattice", 1);
+  // surveyed just now: forecasts against them are current, not stale
+  sim.debugSee(target.id);
+  sim.debugSee(m.theirs.id);
+  sim.grant({ common: 2400, volatiles: 1200, rare: 1200 });
+  sim.debugQuietRival(900);
+  sim.step(1);
+  return { ...m, target };
+}
+
+function applyWar(sim: MockSim, name: string, seed: number): PresetResult {
+  sim.newGame(seed, "skirmish");
+  const preset = name as WarPreset;
+  if (preset === "war-start") return { select: null, start: "skirmish" };
+  const m = wargame(sim);
+  const frame = () => sim.frame(sim.debugState.next_event);
+  const view = (id: number) => frame().bodies.find((b) => b.id === id)!;
+  const nearestRival = (to: number) => {
+    const p = view(to);
+    return m
+      .st()
+      .bodies.filter((b) => b.owner === "rival")
+      .sort((a, b) => Math.abs(a.orbit.radius - p.orbit.radius) - Math.abs(b.orbit.radius - p.orbit.radius))[0]!;
+  };
+  /** Fall at a world: a hold about to end, then run it out. */
+  const fall = (id: number, attacker: "you" | "rival") => {
+    sim.debugContest(id, attacker, "hold", { ships: 3, troops: 3 }, 1);
+    sim.step(2);
+  };
+  switch (preset) {
+    case "war-slots-full":
+      return { select: m.home.id };
+    case "war-building":
+      // room under the support the structures give: a queue never runs past it
+      sim.debugForces(m.home.id, { ships: 1, troops: 3 });
+      sim.debugQueue(m.home.id, "warship", 3, 12);
+      sim.debugQueue(m.home.id, "ground_force", 2);
+      sim.step(1);
+      return { select: m.home.id };
+    case "war-compose-win":
+      return { select: m.target.id, composer: { origin: m.home.id, target: m.target.id, forces: { ships: 4, troops: 6 } } };
+    case "war-compose-lose":
+      sim.debugForces(m.theirs.id, { ships: 5, troops: 5 });
+      sim.debugSee(m.theirs.id);
+      sim.step(1);
+      return { select: m.theirs.id, composer: { origin: m.home.id, target: m.theirs.id, forces: { ships: 4, troops: 6 } } };
+    case "war-compose-stale": {
+      // a rival world out of sensor range, last seen a while ago
+      const far = m.st().bodies.find((b) => b.owner === "rival" && !view(b.id).in_sensor_range) ?? m.theirs;
+      far.intel = "surveyed";
+      sim.debugSeen(far.id, { ships: 1, troops: 1, lattice: 0, fixed: 26 }, 240);
+      sim.step(1);
+      return { select: far.id, composer: { origin: m.home.id, target: far.id, forces: { ships: 3, troops: 5 } } };
+    }
+    case "war-fleet":
+      sim.command({ type: "send_fleet", origin: m.home.id, target: m.target.id, ships: 3, troops: 5 });
+      sim.command({ type: "send_fleet", origin: m.home.id, target: m.colony.id, ships: 1, troops: 1 });
+      sim.step(40);
+      return { select: null };
+    case "war-incoming":
+      // one ship and one ground force moved out to the colony earlier
+      sim.debugForces(m.home.id, { ships: 3, troops: 5 });
+      sim.debugForces(m.colony.id, { ships: 1, troops: 1 });
+      sim.debugFleet(nearestRival(m.colony.id).id, m.colony.id, { ships: 3, troops: 4 }, 200, "rival", 168);
+      sim.step(1);
+      return { select: null, announce: true };
+    case "war-blockading":
+      sim.debugContest(m.target.id, "you", "blockade", { ships: 3, troops: 0 });
+      sim.debugForces(m.target.id, { ships: 0, troops: 2 });
+      sim.step(1);
+      return { select: m.target.id };
+    case "war-holding":
+      sim.debugContest(m.target.id, "you", "hold", { ships: 3, troops: 4 });
+      sim.debugForces(m.target.id, { ships: 0, troops: 0 });
+      sim.step(1);
+      return { select: m.target.id };
+    case "war-besieged":
+      sim.debugContest(m.colony.id, "rival", "hold", { ships: 2, troops: 3 });
+      sim.step(1);
+      return { select: m.colony.id };
+    case "war-relief":
+      sim.debugContest(m.colony.id, "rival", "blockade", { ships: 2, troops: 0 });
+      sim.debugFleet(m.home.id, m.colony.id, { ships: 3, troops: 2 }, 200, "you", 192);
+      sim.debugForces(m.home.id, { ships: 1, troops: 4 });
+      sim.step(1);
+      return { select: m.colony.id };
+    case "war-captured":
+      fall(m.target.id, "you");
+      sim.step(4);
+      return { select: m.target.id };
+    case "war-collapse":
+      sim.debugForces(m.home.id, { ships: 0, troops: 0 });
+      fall(m.home.id, "rival");
+      sim.step(12);
+      return { select: null };
+    case "war-rival-collapse":
+      fall(m.theirs.id, "you");
+      sim.step(8);
+      return { select: m.theirs.id };
+    case "war-relocating": {
+      sim.debugForces(m.home.id, { ships: 0, troops: 0 });
+      fall(m.home.id, "rival");
+      sim.step(6);
+      sim.command({ type: "relocate_capital", body: m.colony.id });
+      sim.step(30);
+      const total = sim.preview({ type: "relocate_capital", body: m.colony.id });
+      const ticks = total.ok ? total.preview.ticks ?? 88 : 88;
+      return { select: m.colony.id, relocation: { body: m.colony.id, ticks, done: 30 } };
+    }
+    case "war-won-conquest":
+      fall(m.theirs.id, "you");
+      sim.step(20);
+      sim.debugCollapse("rival", m.theirs.id, 1);
+      sim.step(2);
+      return { select: m.theirs.id, showEndCard: true };
+    case "war-lost-conquest":
+      sim.debugForces(m.home.id, { ships: 0, troops: 0 });
+      fall(m.home.id, "rival");
+      sim.step(20);
+      sim.debugCollapse("you", m.home.id, 1);
+      sim.step(2);
+      return { select: m.home.id, showEndCard: true };
     default:
       return { select: null };
   }

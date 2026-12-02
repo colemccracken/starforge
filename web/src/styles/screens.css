@@ -106,8 +106,11 @@
 }
 .continue__what {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--sp-3);
+  column-gap: var(--sp-3);
+  row-gap: 2px;
+  white-space: nowrap;
   color: var(--ivory-2);
   font-size: var(--fs-small);
 }

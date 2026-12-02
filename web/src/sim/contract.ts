@@ -43,7 +43,7 @@
 
 export type Request =
   /** Start a fresh match. Replaces any current session. `mode` defaults to "opening". */
-  | { op: "new_game"; seed: number; mode?: MatchMode }
+  | NewGame
   /** Restore a session from a snapshot string produced by `save`. */
   | { op: "load"; snapshot: string }
   /** Serialize the current session. */
@@ -53,7 +53,68 @@ export type Request =
   /** Read the player's current frame. `events_from` is the first event index wanted. */
   | { op: "frame"; events_from: number }
   /** Issue a player command; it applies immediately (before the next tick). */
-  | { op: "command"; command: Command };
+  | { op: "command"; command: Command }
+  | PreviewRequest;
+
+/** new_game gains the rival's personality. Defaults to "easy". */
+export type NewGame = { op: "new_game"; seed: number; mode?: "opening" | "skirmish" | "full"; rival?: Personality };
+
+export type Personality = "easy" | "standard" | "aggressor";
+
+/**
+ * A dry run. Returns what issuing `command` right now would cost, how long it
+ * would take and, for a fleet, how the sim expects it to go given only what
+ * the player knows. Changes nothing. Works for every command.
+ */
+export type PreviewRequest = { op: "preview"; command: Command };
+export type PreviewResponse = { ok: true; preview: CommandPreview } | { ok: false; code: string; message: string };
+
+export interface CommandPreview {
+  enabled: boolean;
+  /** Why it cannot be issued; null when enabled. */
+  reason: string | null;
+  cost: Resources;
+  /** Travel or build time in ticks, when the command has one. */
+  ticks: number | null;
+  /** send_fleet, raid and assault against a held world only. */
+  forecast: BattleForecast | null;
+  /**
+   * Engine addition (optional): plain text about a direct fleet order, such as
+   * a withdrawal from a blockade or a flyby of a neutral world.
+   */
+  detail?: string | null;
+  /** Engine addition (optional): a launch window for this order's origin. */
+  window?: LaunchWindow | null;
+}
+
+/** How the sim expects an attack to go, from the attacker's knowledge at this moment. Deterministic: no dice. */
+export interface BattleForecast {
+  /** The fight for orbit. Null when the target has no orbital defenders known. */
+  orbit: StageForecast | null;
+  /** The landing. Null when the fleet carries no ground forces or would not win orbit. */
+  surface: StageForecast | null;
+  /**
+   * Where it ends: "repelled_in_orbit", "blockade" (orbit won, no landing or
+   * landing not attempted), "repelled_on_surface", or "occupation" (landing
+   * won; the hold begins).
+   */
+  result: "repelled_in_orbit" | "blockade" | "repelled_on_surface" | "occupation";
+  /** Occupation only: ticks the attacker must hold before the world changes hands. */
+  hold_ticks: number | null;
+  /** One line in plain language, with the numbers. */
+  summary: string;
+  /** True when the defender's numbers are from an old survey and may be stale. */
+  stale: boolean;
+}
+
+export interface StageForecast {
+  attack: number;
+  defence: number;
+  attacker_wins: boolean;
+  /** Units each side is expected to lose in this stage. */
+  attacker_losses: Forces;
+  defender_losses: Forces;
+}
 
 export type Command =
   /** Send a survey probe to a body. The sim picks the fastest owned origin. */
@@ -81,7 +142,30 @@ export type Command =
   /** Abandon the active research project. Progress is lost; materials are not refunded. */
   | { type: "cancel_research" }
   /** Abandon the active training run. Progress is lost; materials are not refunded. */
-  | { type: "cancel_training" };
+  | { type: "cancel_training" }
+  /** Queue `count` units at a world with the right structure (shipyard ring for warships, military works for ground forces). */
+  | { type: "build_unit"; body: number; unit: UnitKind; count: number }
+  /** Cancel everything queued (not yet started) for that unit at that world. */
+  | { type: "cancel_units"; body: number; unit: UnitKind }
+  /**
+   * Send forces from one of the player's worlds to any surveyed or owned
+   * world: to reinforce it, or to attack it if a rival holds it. Ground
+   * forces need at least one warship along to carry and cover them.
+   */
+  | { type: "send_fleet"; origin: number; target: number; ships: number; troops: number }
+  /** Make another of the player's worlds the capital (the seat of the sovereign nexus). Takes time. */
+  | { type: "relocate_capital"; body: number };
+
+/**
+ * `assault { target }` remains as a shorthand: the sim assembles the strongest
+ * fleet it can from the fastest suitable origin and sends it (replaces
+ * behaviour: it is no longer an abstract strength comparison).
+ * `raid { target }` remains the cheap strike on a relay, but is now judged
+ * against the target's ORBITAL defence (defence lattice and stationed
+ * warships), not its ground garrison (replaces behaviour).
+ */
+
+export type UnitKind = "warship" | "ground_force";
 
 /**
  * "opening": one player, no rival, ends when the model reaches Analytical.
@@ -144,6 +228,34 @@ export interface Frame {
   agents: Agent[];
   /** Research state. Null where research does not exist (the opening). */
   research: Research | null;
+  /** The player holds no capital: the countdown to defeat. Null otherwise. */
+  collapse: Collapse | null;
+  /** Requirements for every model step still ahead, in order, ending at the winning tier. */
+  path: TierStep[];
+}
+
+export interface Collapse {
+  /** Ticks left to retake the capital or finish relocating it. */
+  remaining_ticks: number;
+}
+
+export interface TierStep {
+  tier: number;
+  name: string;
+  kind: "training" | "ascension";
+  required_throughput: number;
+  required_ticks: number;
+  required_worlds: number;
+  cost: Resources;
+  /** Any other requirement, one plain-language line each (e.g. "A level 5 datacenter on the homeworld"). */
+  requirements: string[];
+}
+
+export interface Forces {
+  /** Line warships: fight for orbit, carry and cover ground forces, blockade. */
+  ships: number;
+  /** Ground forces: take and hold the surface. */
+  troops: number;
 }
 
 export interface Match {
@@ -178,8 +290,18 @@ export interface Rival {
   home: number | null;
   /** The rival's announced training run, if one is in progress. */
   training: RivalTraining | null;
+  /** Public: the player chose it. */
+  personality: Personality;
+  /** Public: the rival holds no capital and is counting down to defeat. Null otherwise. */
+  collapse: Collapse | null;
 }
 
+/**
+ * `progress_ticks`, `required_ticks` and `stalled` are now always known for a
+ * run toward the match's winning tier and for an ascension (the winning run is
+ * public); for earlier runs they stay null until the rival's capital is
+ * surveyed (replaces behaviour).
+ */
 export interface RivalTraining {
   kind: "training" | "ascension";
   /** The site of a rival ascension is public. Null for ordinary runs. */
@@ -420,6 +542,7 @@ export interface Traits {
 
 export interface Body {
   id: number;
+  /** The bare name ("Frost"). The site is in Body.site and never appended to the name (replaces behaviour). */
   name: string;
   kind: BodyKind;
   orbit: Orbit;
@@ -461,9 +584,64 @@ export interface Body {
   /** Pacify action, when this body is surveyed and held by a remnant. */
   pacify: ExpeditionOption | null;
   /** Raid action, when this body is a surveyed rival colony (never the rival homeworld). */
-  raid: ExpeditionOption | null;
+  raid: RaidOption | null;
   /** Assault action, when this body is a surveyed rival world. */
   assault: AssaultOption | null;
+
+  // --- War ---
+
+  /** True for the world that currently seats the owner's sovereign nexus. Starts as the homeworld. */
+  is_capital: boolean;
+  /**
+   * Forces stationed here. The player's own are exact. A rival's are shown
+   * while the world is in sensor range, or as of the last survey; null when
+   * unknown or none.
+   */
+  forces: Forces | null;
+  /** Orbital slots: how many installations this world can hold in orbit and how many are used. Known once surveyed or owned. */
+  orbital_slots: { total: number; used: number } | null;
+  /** Owned worlds: the units that can be built here. Empty when the world has no shipyard or military works. */
+  units: UnitOption[] | null;
+  /** An unresolved blockade or invasion at this world, when the player can see it. */
+  contest: Contest | null;
+  /** Owned, non-capital worlds: move the capital here. Null where not possible in this ruleset. */
+  relocate: ProjectOption | null;
+  /** True while this world is in the pacification period after capture: underproductive and vulnerable. */
+  pacifying_ticks: number | null;
+}
+
+export interface UnitOption {
+  unit: UnitKind;
+  name: string;
+  /** Cost and build time per unit. */
+  cost: Resources;
+  ticks: number;
+  /** Combat strength per unit, after the owner's research and agents. */
+  strength: number;
+  enabled: boolean;
+  reason: string | null;
+  /** Units queued here, including the one in progress. */
+  queued: number;
+  /** Ticks until the unit in progress completes; null when nothing is building. */
+  remaining_ticks: number | null;
+  /** How many units of this kind the owner's structures can support, and how many exist (stationed, in flight and queued). */
+  supported: { used: number; total: number };
+}
+
+/**
+ * A fight in progress at a world.
+ *  - "blockade": the attacker holds orbit. The relay is cut for as long as they do.
+ *  - "hold": the attacker also holds the surface and is breaking the nexus. When
+ *    `remaining_ticks` reaches zero the world changes hands, damaged.
+ * The defender ends a blockade by winning back orbit, and a hold by winning
+ * back orbit and then the surface.
+ */
+export interface Contest {
+  attacker: Owner;
+  stage: "blockade" | "hold";
+  remaining_ticks: number | null;
+  /** The attacker's forces at the world, as far as the player can see. */
+  forces: Forces | null;
 }
 
 /**
@@ -502,7 +680,12 @@ export type InfraKind =
   | "shipyard_ring"
   | "military_works"
   | "ground_defense_site"
-  | "ascension_complex";
+  | "ascension_complex"
+  // Orbital installations. `shipyard_ring` and `relay_uplink` above are orbital too.
+  | "defense_lattice"
+  | "sensor_array"
+  | "compute_platform"
+  | "harvest_platform";
 
 export type Condition = "operational" | "degraded" | "offline";
 
@@ -521,6 +704,10 @@ export interface Infra {
   repair: ProjectOption | null;
   /** Work in progress on this family, if any. */
   project: Project | null;
+  /** Whether it is an orbital installation (takes an orbital slot). */
+  orbital: boolean;
+  /** Engine addition (optional): the installation's effect, in plain words. */
+  description?: string | null;
 }
 
 /** One line describing an infrastructure family's output, e.g. energy 40 -> 80. */
@@ -569,23 +756,44 @@ export interface LaunchWindow {
   wait_ticks: number;
 }
 
-/** An assault adds the numbers that decide it: it succeeds when strength exceeds defence. */
+/** Body.raid becomes a RaidOption: an ExpeditionOption plus what decides it. */
+export interface RaidOption extends ExpeditionOption {
+  /** Strength of the raid the player would send now. */
+  strength: number;
+  /** The target's orbital defence as last known. The raid lands when strength exceeds it. */
+  defence: number;
+  /** How long the relay would stay cut if it lands, in ticks. */
+  cut_ticks: number;
+}
+
+/**
+ * Body.assault (AssaultOption) keeps `strength` and `defence` (now the orbital
+ * attack of the fleet the shorthand would send, and the target's orbital
+ * defence as last known) and gains the fleet and its forecast. It stays
+ * enabled when the forecast is a defeat (the player may know something the
+ * survey does not), but the forecast says so plainly.
+ */
 export interface AssaultOption extends ExpeditionOption {
   /** Strength of the force the player would send now. */
   strength: number;
   /** The target's defence as last known to the player. */
   defence: number;
+  /** The forces the shorthand would send, from `origin`. */
+  forces: Forces;
+  forecast: BattleForecast;
 }
 
 export interface Transit {
   id: number;
-  kind: "survey" | "claim" | "pacify" | "raid" | "assault";
+  kind: "survey" | "claim" | "pacify" | "raid" | "assault" | "fleet";
   /** Whose expedition this is. Rival transits appear only while inside the player's sensor range. */
   owner: Owner;
   origin: number;
   destination: number;
   depart_tick: number;
   arrive_tick: number;
+  /** The forces aboard a fleet: the player's own exactly; a rival's while inside sensor range. */
+  forces: Forces | null;
 }
 
 export type EventTone = "info" | "good" | "warn" | "bad";
@@ -641,7 +849,26 @@ export type EventKind =
   | "ascension_resumed"
   | "rival_ascension_started"
   | "rival_ascension_interrupted"
-  | "rival_research_completed";
+  | "rival_research_completed"
+  // War
+  | "unit_built"
+  | "fleet_launched"
+  | "fleet_arrived"
+  | "orbit_won"
+  | "orbit_lost"
+  | "blockade_started"
+  | "blockade_lifted"
+  | "landing_won"
+  | "landing_lost"
+  | "occupation_started"
+  | "occupation_broken"
+  | "capital_lost"
+  | "capital_relocated"
+  | "collapse_started"
+  | "collapse_averted"
+  | "rival_collapse_started"
+  | "rival_collapse_averted"
+  | "rival_fleet_sighted";
 
 export interface GameEvent {
   index: number;
@@ -656,6 +883,8 @@ export interface GameEvent {
   actor: Owner | null;
   /** Plain-language fallback line. The UI may write its own copy per kind. */
   text: string;
+  /** The craft it is about, so the UI can group repeats. */
+  transit: number | null;
 }
 
 /** The opening's guided thread. Steps complete in order; `current` is the first incomplete one. */

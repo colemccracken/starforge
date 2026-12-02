@@ -44,7 +44,17 @@ export type GlyphName =
   | "relay_cut"
   | "inbound"
   | "agent"
-  | "research";
+  | "research"
+  | "warship"
+  | "ground_force"
+  | "fleet"
+  | "capital"
+  | "berth"
+  | "orbit"
+  | "blockade"
+  | "hold"
+  | "collapse"
+  | "relocate";
 
 const P: Record<GlyphName, JSX.Element> = {
   // compute
@@ -130,6 +140,38 @@ const P: Record<GlyphName, JSX.Element> = {
       <ellipse cx="8" cy="12.6" rx="5.8" ry="1.5" />
       <path d="M8 12.6 6.7 6.2 8 1.8l1.3 4.4z" />
       <ellipse cx="8" cy="6.4" rx="3.6" ry="1" stroke-opacity="0.6" />
+    </g>
+  ),
+  // orbital installations
+  /** A defence lattice: a triangulated net. */
+  defense_lattice: (
+    <g>
+      <path d="M2.4 12.6 8 3l5.6 9.6z" />
+      <path d="M5.2 7.8h5.6M5.2 7.8l2.8 4.8 2.8-4.8" />
+    </g>
+  ),
+  /** A sensor array: a dish on a short mast. */
+  sensor_array: (
+    <g>
+      <path d="M3.2 4.2a6 6 0 0 0 8.6 8.6z" />
+      <path d="m7.5 8.5 3.6-3.6M11.1 4.9h.01" />
+      <path d="M5.4 13.8h4" />
+    </g>
+  ),
+  /** A compute platform: racks on an orbital plate. */
+  compute_platform: (
+    <g>
+      <ellipse cx="8" cy="11.4" rx="6" ry="1.9" />
+      <rect x="5" y="3" width="6" height="2.6" rx="0.5" />
+      <rect x="5" y="6.6" width="6" height="2.6" rx="0.5" />
+    </g>
+  ),
+  /** A harvest platform: a scoop over the curve of the world. */
+  harvest_platform: (
+    <g>
+      <path d="M2 13.4c2.2-2 9.8-2 12 0" />
+      <path d="M4.6 3.2h6.8L9.4 8.2H6.6z" />
+      <path d="M8 8.2v2.6" stroke-dasharray="0.8 1.2" />
     </g>
   ),
   // bodies
@@ -321,6 +363,77 @@ const P: Record<GlyphName, JSX.Element> = {
   ),
   /** Research: levels climbed. */
   research: <path d="M2.6 13.2h3v-3.1h3V7h3V3.8h1.8" />,
+  // war
+  /** A warship: a dart with a keel line. */
+  warship: (
+    <g>
+      <path d="M14 8 3 3.6 5.4 8 3 12.4z" />
+      <path d="M5.4 8H10" stroke-opacity="0.6" />
+    </g>
+  ),
+  /** Ground forces: a pennant on a staff, planted. */
+  ground_force: (
+    <g>
+      <path d="M5 14V2.6" />
+      <path d="M5 3h7l-2 2.6 2 2.6H5" />
+      <path d="M3 14h4.4" />
+    </g>
+  ),
+  /** A fleet: three darts in a V. */
+  fleet: (
+    <g>
+      <path d="m14 8-4.4-2 1 2-1 2z" />
+      <path d="m8.6 4.4-4.4-2 1 2-1 2z" />
+      <path d="m8.6 11.6-4.4-2 1 2-1 2z" />
+    </g>
+  ),
+  /** The capital: the nexus with a crown of three points. */
+  capital: (
+    <g>
+      <circle cx="8" cy="9.4" r="3.8" />
+      <circle cx="8" cy="9.4" r="1" fill="currentColor" stroke="none" />
+      <path d="M4.6 3.8 6 5.2 8 2.6l2 2.6 1.4-1.4" />
+    </g>
+  ),
+  /** An empty orbital berth. */
+  berth: <circle cx="8" cy="8" r="4.4" stroke-dasharray="2 1.8" />,
+  /** Orbit: a world with a body on its ring. */
+  orbit: (
+    <g>
+      <circle cx="8" cy="8" r="2.6" />
+      <ellipse cx="8" cy="8" rx="6.6" ry="2.6" />
+      <circle cx="13.4" cy="6.6" r="0.9" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  /** A blockade: a world inside a ring of dashes. */
+  blockade: (
+    <g>
+      <circle cx="8" cy="8" r="2.8" />
+      <circle cx="8" cy="8" r="6" stroke-dasharray="1.6 1.6" />
+    </g>
+  ),
+  /** A hold: a world with a pennant on it. */
+  hold: (
+    <g>
+      <circle cx="7" cy="10" r="4.2" />
+      <path d="M10 8V1.8h4l-1 1.4 1 1.4h-4" />
+    </g>
+  ),
+  /** Collapse: the nexus ring broken, its core gone. */
+  collapse: (
+    <g>
+      <path d="M12.6 5.4A5.4 5.4 0 0 1 9.4 13.2M6.6 13.2A5.4 5.4 0 0 1 4 4.2M7 2.7a5.4 5.4 0 0 1 3.6.4" />
+      <path d="M8 6.4v2.4M8 10.8h.01" />
+    </g>
+  ),
+  /** Relocation: the nexus moving along an arrow. */
+  relocate: (
+    <g>
+      <circle cx="5" cy="8" r="3.2" />
+      <circle cx="5" cy="8" r="0.9" fill="currentColor" stroke="none" />
+      <path d="M9.6 8h4.6M12.4 6l1.8 2-1.8 2" />
+    </g>
+  ),
 };
 
 export interface GlyphProps {

@@ -61,12 +61,13 @@
 
 /* ---- top bar ---------------------------------------------------------------- */
 
-@media (max-width: 1520px) {
+/* the match bar carries the rival strip too: the wordmark goes first, then the labels */
+@media (max-width: 1760px) {
   .topbar--match .wordmark {
     display: none;
   }
 }
-@media (max-width: 1440px) {
+@media (max-width: 1600px) {
   .topbar--match .topbar__stock > .label,
   .topbar--match .topbar__tp > .label,
   .topbar--match .topbar__bound {
@@ -613,6 +614,9 @@
 /* ---- model panel: the path to win ---------------------------------------------------- */
 
 .stakes {
+  /* one unit: on a narrow card it moves to the next line whole, never split */
+  display: inline-block;
+  white-space: nowrap;
   margin-left: 8px;
   font: 500 9.5px / 1 var(--font-sans);
   letter-spacing: var(--tracking-label);

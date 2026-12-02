@@ -20,7 +20,11 @@ import { isMatch } from "./mode";
 import { ascensionOf, counters, type Counter } from "./ascension";
 
 export type Observation =
+  | { kind: "collapse"; key: string; remaining: number }
   | { kind: "inbound"; key: string; transit: Transit; target: Body }
+  | { kind: "besieged"; key: string; body: Body; stage: "blockade" | "hold"; remaining: number | null }
+  | { kind: "rival_collapse"; key: string; remaining: number }
+  | { kind: "siege"; key: string; body: Body; stage: "blockade" | "hold"; remaining: number | null }
   | { kind: "rival_ascension"; key: string; site: Body | null; stalled: boolean; counters: Counter[] }
   | { kind: "relay_cut"; key: string; body: Body; restore: number | null; stalled: boolean }
   | { kind: "rival_run"; key: string; target: number; targetName: string; remaining: number | null; wins: boolean; stalled: boolean; home: Body | null }
@@ -33,14 +37,18 @@ export type WindowAction = "survey" | "claim" | "pacify";
 
 /** Lower is more urgent. */
 const PRIORITY: Record<Observation["kind"], number> = {
-  inbound: 0,
-  rival_ascension: 1,
-  relay_cut: 2,
-  rival_run: 3,
-  stalled: 4,
-  window: 5,
-  scarce: 6,
-  limiter: 7,
+  collapse: 0,
+  inbound: 1,
+  besieged: 2,
+  rival_ascension: 3,
+  relay_cut: 4,
+  rival_collapse: 5,
+  rival_run: 6,
+  stalled: 7,
+  siege: 8,
+  window: 9,
+  scarce: 10,
+  limiter: 11,
 };
 
 /**
@@ -48,7 +56,7 @@ const PRIORITY: Record<Observation["kind"], number> = {
  * A rival run is urgent only when finishing it wins the match: an earlier
  * run is announced, said once, and then left to the rival strip.
  */
-const URGENT: ReadonlySet<Observation["kind"]> = new Set(["inbound", "rival_ascension", "relay_cut", "stalled"]);
+const URGENT: ReadonlySet<Observation["kind"]> = new Set(["collapse", "inbound", "besieged", "rival_ascension", "relay_cut", "rival_collapse", "stalled"]);
 
 /** Ticks advice is shown before it retires, and ticks it then stays quiet. */
 export const ADVICE_HOLD = 30;
@@ -77,15 +85,26 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
   const out: Observation[] = [];
   if (!isMatch(f.match.mode) || f.match.outcome) return out;
 
+  if (f.collapse) out.push({ kind: "collapse", key: "collapse", remaining: f.collapse.remaining_ticks });
+  if (f.rival?.collapse) out.push({ kind: "rival_collapse", key: "rival_collapse", remaining: f.rival.collapse.remaining_ticks });
+
   for (const t of f.transits) {
-    if (t.owner !== "rival" || (t.kind !== "raid" && t.kind !== "assault")) continue;
+    if (t.owner !== "rival" || (t.kind !== "raid" && t.kind !== "assault" && t.kind !== "fleet")) continue;
     const target = bodyById(f, t.destination);
     if (target?.owner === "you") out.push({ kind: "inbound", key: `inbound:${t.id}`, transit: t, target });
   }
 
+  for (const b of f.bodies) {
+    const c = b.contest;
+    if (!c) continue;
+    if (c.attacker !== "you" && b.owner === "you") out.push({ kind: "besieged", key: `besieged:${b.id}:${c.stage}`, body: b, stage: c.stage, remaining: c.remaining_ticks });
+    else if (c.attacker === "you") out.push({ kind: "siege", key: `siege:${b.id}:${c.stage}`, body: b, stage: c.stage, remaining: c.remaining_ticks });
+  }
+
   const stalled = !!f.training?.stalled;
   for (const b of f.bodies) {
-    if (b.owner === "you" && b.relay?.status === "cut") {
+    // a blockade cuts the relay too; the siege line says so
+    if (b.owner === "you" && b.relay?.status === "cut" && !b.contest) {
       out.push({ kind: "relay_cut", key: `cut:${b.id}`, body: b, restore: b.relay.restore_ticks, stalled });
     }
   }

@@ -11,28 +11,72 @@
  * The same goes for the mind (agents, research, the allocation of throughput
  * and the ascension fields): a build that predates them gets no agents, no
  * research, zero reservations, ordinary training runs and no stated costs.
+ *
+ * And for war: a build that predates it has no capitals, forces, orbital
+ * slots, units, contests, collapse or path. Two of its new fields have no
+ * honest neutral value, because they are numbers on options that already
+ * exist: a raid's strength, defence and cut, and an assault's forces. Those
+ * come through as NaN ("not stated"), and an assault without a forecast gets
+ * an empty one (no stages, no summary). The readers in lib/war.ts treat both
+ * as unknown and say nothing.
  */
 import type {
+  AssaultOption,
+  BattleForecast,
   Body,
+  CommandPreview,
   Compute,
+  Contest,
   ExpeditionOption,
+  Forces,
   Frame,
   GameEvent,
+  Infra,
   LaunchWindow,
   Match,
   Model,
+  RaidOption,
   Rival,
   RivalTraining,
+  StageForecast,
+  TierStep,
   Transit,
   TrainingOption,
   TrainingRun,
-  AssaultOption,
+  UnitOption,
 } from "./contract";
 
 type Maybe<T> = T | null | undefined;
 
 type RawOption = Omit<ExpeditionOption, "window"> & { window?: Maybe<LaunchWindow> };
-type RawAssault = Omit<AssaultOption, "window"> & { window?: Maybe<LaunchWindow> };
+type RawRaid = RawOption & {
+  strength?: Maybe<number>;
+  defence?: Maybe<number>;
+  cut_ticks?: Maybe<number>;
+  /** What engines before the war stage called the raid's strength. */
+  raid_strength?: Maybe<number>;
+};
+type RawAssault = Omit<AssaultOption, "window" | "forces" | "forecast"> & {
+  window?: Maybe<LaunchWindow>;
+  forces?: Maybe<Forces>;
+  forecast?: Maybe<RawForecast>;
+};
+type RawStage = Optional<StageForecast, "attacker_losses" | "defender_losses">;
+export type RawForecast = Omit<BattleForecast, "orbit" | "surface" | "hold_ticks" | "summary" | "stale"> & {
+  orbit?: Maybe<RawStage>;
+  surface?: Maybe<RawStage>;
+  hold_ticks?: Maybe<number>;
+  summary?: Maybe<string>;
+  stale?: Maybe<boolean>;
+};
+export type RawPreview = Omit<CommandPreview, "forecast" | "ticks" | "reason"> & {
+  forecast?: Maybe<RawForecast>;
+  ticks?: Maybe<number>;
+  reason?: Maybe<string>;
+};
+type RawUnit = Optional<UnitOption, "remaining_ticks" | "supported" | "queued" | "reason">;
+type RawContest = Optional<Contest, "remaining_ticks" | "forces">;
+type RawInfra = Optional<Infra, "orbital">;
 
 type SkirmishBodyKeys =
   | "owner"
@@ -45,7 +89,11 @@ type SkirmishBodyKeys =
   | "raid"
   | "assault"
   | "survey"
-  | "claim";
+  | "claim"
+  | "infrastructure"
+  | WarBodyKeys;
+
+type WarBodyKeys = "is_capital" | "forces" | "orbital_slots" | "units" | "contest" | "relocate" | "pacifying_ticks";
 
 export type RawBody = Omit<Body, SkirmishBodyKeys> & {
   owner?: Maybe<Body["owner"]>;
@@ -57,12 +105,20 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
   survey: Maybe<RawOption>;
   claim: Maybe<RawOption>;
   pacify?: Maybe<RawOption>;
-  raid?: Maybe<RawOption>;
+  raid?: Maybe<RawRaid>;
   assault?: Maybe<RawAssault>;
+  infrastructure: RawInfra[] | null;
+  is_capital?: Maybe<boolean>;
+  forces?: Maybe<Forces>;
+  orbital_slots?: Maybe<Body["orbital_slots"]>;
+  units?: Maybe<RawUnit[]>;
+  contest?: Maybe<RawContest>;
+  relocate?: Maybe<Body["relocate"]>;
+  pacifying_ticks?: Maybe<number>;
 };
 
-export type RawTransit = Omit<Transit, "owner"> & { owner?: Maybe<Transit["owner"]> };
-export type RawEvent = Omit<GameEvent, "actor"> & { actor?: Maybe<GameEvent["actor"]> };
+export type RawTransit = Optional<Transit, "owner" | "forces">;
+export type RawEvent = Optional<GameEvent, "actor" | "transit">;
 
 type Optional<T, K extends keyof T> = Omit<T, K> & { [P in K]?: Maybe<T[P]> };
 
@@ -71,7 +127,13 @@ export type RawCompute = Optional<Compute, "agents" | "research">;
 export type RawTrainingRun = Optional<TrainingRun, "kind" | "site">;
 export type RawTrainingOption = Optional<TrainingOption, "kind" | "site" | "cost">;
 export type RawRivalTraining = Optional<RivalTraining, "kind" | "site">;
-export type RawRival = Omit<Rival, "model" | "training"> & { model: RawModel; training: Maybe<RawRivalTraining> };
+export type RawRival = Omit<Rival, "model" | "training" | "personality" | "collapse"> & {
+  model: RawModel;
+  training: Maybe<RawRivalTraining>;
+  personality?: Maybe<Rival["personality"]>;
+  collapse?: Maybe<Rival["collapse"]>;
+};
+type RawStep = Optional<TierStep, "requirements" | "required_worlds">;
 
 export type RawFrame = Omit<
   Frame,
@@ -87,6 +149,8 @@ export type RawFrame = Omit<
   | "training_option"
   | "agents"
   | "research"
+  | "collapse"
+  | "path"
 > & {
   bodies: RawBody[];
   transits: RawTransit[];
@@ -100,6 +164,8 @@ export type RawFrame = Omit<
   training_option: Maybe<RawTrainingOption>;
   agents?: Maybe<Frame["agents"]>;
   research?: Maybe<Frame["research"]>;
+  collapse?: Maybe<Frame["collapse"]>;
+  path?: Maybe<RawStep[]>;
 };
 
 function option(o: Maybe<RawOption>): ExpeditionOption | null {
@@ -107,9 +173,81 @@ function option(o: Maybe<RawOption>): ExpeditionOption | null {
   return { ...o, window: o.window ?? null };
 }
 
+/** Not stated by the sim. Readers test with Number.isFinite and stay silent. */
+const UNSTATED = Number.NaN;
+
+const NO_LOSSES: Forces = { ships: 0, troops: 0 };
+
+function raid(o: Maybe<RawRaid>): RaidOption | null {
+  if (!o) return null;
+  const { raid_strength, ...rest } = o;
+  return {
+    ...rest,
+    window: o.window ?? null,
+    strength: o.strength ?? raid_strength ?? UNSTATED,
+    defence: o.defence ?? UNSTATED,
+    cut_ticks: o.cut_ticks ?? UNSTATED,
+  };
+}
+
+function stage(s: Maybe<RawStage>): StageForecast | null {
+  if (!s) return null;
+  return { ...s, attacker_losses: s.attacker_losses ?? NO_LOSSES, defender_losses: s.defender_losses ?? NO_LOSSES };
+}
+
+/** An assault from a build without forecasts: no stages and no summary, which lib/war.ts reads as "no forecast". */
+export const EMPTY_FORECAST: BattleForecast = {
+  orbit: null,
+  surface: null,
+  result: "blockade",
+  hold_ticks: null,
+  summary: "",
+  stale: false,
+};
+
+export function normalizeForecast(f: RawForecast): BattleForecast {
+  return {
+    ...f,
+    orbit: stage(f.orbit),
+    surface: stage(f.surface),
+    hold_ticks: f.hold_ticks ?? null,
+    summary: f.summary ?? "",
+    stale: f.stale ?? false,
+  };
+}
+
+export function normalizePreview(p: RawPreview): CommandPreview {
+  return {
+    ...p,
+    reason: p.reason ?? null,
+    ticks: p.ticks ?? null,
+    forecast: p.forecast ? normalizeForecast(p.forecast) : null,
+  };
+}
+
 function assault(o: Maybe<RawAssault>): AssaultOption | null {
   if (!o) return null;
-  return { ...o, window: o.window ?? null };
+  return {
+    ...o,
+    window: o.window ?? null,
+    forces: o.forces ?? { ships: UNSTATED, troops: UNSTATED },
+    forecast: o.forecast ? normalizeForecast(o.forecast) : EMPTY_FORECAST,
+  };
+}
+
+function unit(u: RawUnit): UnitOption {
+  return {
+    ...u,
+    reason: u.reason ?? null,
+    queued: u.queued ?? 0,
+    remaining_ticks: u.remaining_ticks ?? null,
+    supported: u.supported ?? { used: UNSTATED, total: UNSTATED },
+  };
+}
+
+function contest(c: Maybe<RawContest>): Contest | null {
+  if (!c) return null;
+  return { ...c, remaining_ticks: c.remaining_ticks ?? null, forces: c.forces ?? null };
 }
 
 export function normalizeBody(b: RawBody): Body {
@@ -125,8 +263,16 @@ export function normalizeBody(b: RawBody): Body {
     survey: option(b.survey),
     claim: option(b.claim),
     pacify: option(b.pacify),
-    raid: option(b.raid),
+    raid: raid(b.raid),
     assault: assault(b.assault),
+    infrastructure: b.infrastructure ? b.infrastructure.map((i) => ({ ...i, orbital: i.orbital ?? false })) : null,
+    is_capital: b.is_capital ?? false,
+    forces: b.forces ?? null,
+    orbital_slots: b.orbital_slots ?? null,
+    units: b.units ? b.units.map(unit) : null,
+    contest: contest(b.contest),
+    relocate: b.relocate ?? null,
+    pacifying_ticks: b.pacifying_ticks ?? null,
   };
 }
 
@@ -162,7 +308,13 @@ function rival(r: Maybe<RawRival>): Rival | null {
     ...r,
     model: model(r.model),
     training: t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null } : null,
+    personality: r.personality ?? "easy",
+    collapse: r.collapse ?? null,
   };
+}
+
+function step(s: RawStep): TierStep {
+  return { ...s, required_worlds: s.required_worlds ?? 0, requirements: s.requirements ?? [] };
 }
 
 /** Fill every field the contract promises; leave every value the sim sent alone. */
@@ -175,12 +327,14 @@ export function normalizeFrame(raw: RawFrame | Frame): Frame {
     training: training(f.training),
     training_option: trainingOption(f.training_option),
     bodies: f.bodies.map(normalizeBody),
-    transits: f.transits.map((t) => ({ ...t, owner: t.owner ?? "you" })),
-    events: f.events.map((e) => ({ ...e, actor: e.actor ?? null })),
+    transits: f.transits.map((t) => ({ ...t, owner: t.owner ?? "you", forces: t.forces ?? null })),
+    events: f.events.map((e) => ({ ...e, actor: e.actor ?? null, transit: e.transit ?? null })),
     opening: f.opening ?? null,
     match: match(f.match),
     rival: rival(f.rival),
     agents: f.agents ?? [],
     research: f.research ?? null,
+    collapse: f.collapse ?? null,
+    path: f.path ? f.path.map(step) : [],
   };
 }

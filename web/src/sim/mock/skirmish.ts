@@ -24,9 +24,10 @@ export const SK = {
   assaultCost: { common: 240, volatiles: 80, rare: 30 } as Resources,
   raidCutTicks: 60,
   upkeepByTier: { 1: 10, 2: 15, 3: 20 } as Record<number, number>,
+  /** The engine's war-stage pacing: a longer, public winning run. */
   training: {
-    2: { required_throughput: 60, required_ticks: 240, required_worlds: 2 },
-    3: { required_throughput: 600, required_ticks: 90, required_worlds: 4 },
+    2: { required_throughput: 90, required_ticks: 240, required_worlds: 3 },
+    3: { required_throughput: 510, required_ticks: 155, required_worlds: 5 },
   } as Record<number, { required_throughput: number; required_ticks: number; required_worlds: number }>,
   travel: { base: 14, claimExtra: 3, speed: 15, min: 15, max: 100 },
 };

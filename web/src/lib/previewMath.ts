@@ -18,7 +18,8 @@ import { MATERIALS, STAT_NAME, countWord, fmtDuration, fmtInt, type Material } f
 /** The expeditions a world can be the target of. Raid and assault are the hostile ones. */
 export type ExpeditionKind = "survey" | "claim" | "pacify" | "raid" | "assault";
 export const EXPEDITIONS: readonly ExpeditionKind[] = ["survey", "claim", "pacify", "raid", "assault"];
-export const HOSTILE: ReadonlySet<ExpeditionKind> = new Set(["raid", "assault"]);
+/** Kinds that are always hostile. A fleet is hostile by where it goes (lib/war.ts `isAttack`). */
+export const HOSTILE: ReadonlySet<string> = new Set<ExpeditionKind>(["raid", "assault"]);
 
 export function isExpedition(name: string): name is ExpeditionKind {
   return (EXPEDITIONS as readonly string[]).includes(name);

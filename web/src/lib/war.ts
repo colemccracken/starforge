@@ -1,0 +1,286 @@
+/**
+ * Reading the war from the frame: forces, forecasts, sieges, capitals and
+ * collapse. Pure. Every number comes from the frame or a preview; these
+ * functions only choose which of the sim's numbers to show and say what a
+ * forecast means for the order it belongs to.
+ *
+ * Unknown stays unknown: NaN (normalize's "not stated") and null read as
+ * nothing to say, never as zero.
+ */
+import type { BattleForecast, Body, Contest, Forces, Frame, Owner, StageForecast, Transit } from "../sim/contract";
+
+export const known = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
+
+export const NO_FORCES: Forces = { ships: 0, troops: 0 };
+
+export function hasForces(f: Forces | null | undefined): f is Forces {
+  return !!f && known(f.ships) && known(f.troops) && f.ships + f.troops > 0;
+}
+
+/** "4 warships and 6 ground forces"; "2 warships"; "6 ground forces". */
+export function manifest(f: Forces): string {
+  const ships = `${f.ships} ${f.ships === 1 ? "warship" : "warships"}`;
+  const troops = `${f.troops} ground ${f.troops === 1 ? "force" : "forces"}`;
+  if (f.troops === 0) return ships;
+  if (f.ships === 0) return troops;
+  return `${ships} and ${troops}`;
+}
+
+/** A forecast with something in it. An old engine's assault carries an empty placeholder (no stages, no summary): that is none. */
+export function forecastOf(f: BattleForecast | null | undefined): BattleForecast | null {
+  if (!f) return null;
+  if (!f.orbit && !f.surface && !f.summary) return null;
+  return f;
+}
+
+/**
+ * What a fleet order is for, from where it goes. The engine reuses its
+ * forecast results for raids ("blockade" when one lands) and for relief
+ * ("occupation" with no hold when it succeeds), so the verdict needs this.
+ */
+export type Purpose = "attack" | "relief" | "reinforce" | "withdraw" | "flyby";
+
+export function purposeOf(f: Pick<Frame, "bodies">, origin: number | null, target: number | null): Purpose | null {
+  if (target === null) return null;
+  const t = f.bodies.find((b) => b.id === target);
+  const o = origin === null ? null : f.bodies.find((b) => b.id === origin);
+  if (!t) return null;
+  const leaving = !!o && o.contest?.attacker === "you";
+  if (t.owner === "you") {
+    if (t.contest && t.contest.attacker !== "you") return "relief";
+    return leaving ? "withdraw" : "reinforce";
+  }
+  if (t.owner === "rival") return "attack";
+  return "flyby";
+}
+
+export type VerdictTone = "win" | "partial" | "loss";
+
+export interface Verdict {
+  tone: VerdictTone;
+  /** A few plain words. The numbers are shown beside it, and the sim's own sentence under it. */
+  title: string;
+}
+
+/** The plain verdict of a forecast, by what the order is for. */
+export function verdictOf(f: BattleForecast, purpose: Purpose | "raid"): Verdict {
+  if (purpose === "raid") {
+    return f.result === "repelled_in_orbit" ? { tone: "loss", title: "The raid is turned back" } : { tone: "win", title: "The raid lands" };
+  }
+  if (purpose === "relief") {
+    switch (f.result) {
+      case "occupation":
+        return { tone: "win", title: "Relieves the world" };
+      case "blockade":
+        return { tone: "win", title: "Wins back orbit" };
+      case "repelled_on_surface":
+        return { tone: "partial", title: "Wins back orbit; they keep the surface" };
+      case "repelled_in_orbit":
+        return { tone: "loss", title: "Lost in orbit" };
+    }
+  }
+  switch (f.result) {
+    case "occupation":
+      return { tone: "win", title: "Lands; the hold begins" };
+    case "blockade":
+      return { tone: "partial", title: "Takes orbit; a blockade, no landing" };
+    case "repelled_on_surface":
+      return { tone: "partial", title: "Takes orbit; the landing fails" };
+    case "repelled_in_orbit":
+      return { tone: "loss", title: "Lost in orbit" };
+  }
+}
+
+export interface StageRow {
+  key: "orbit" | "landing";
+  /** The sim's stage, or null when nothing defends it (orbit) or nothing lands (landing). */
+  stage: StageForecast | null;
+  /** True when the fleet passes this stage without a fight. */
+  unopposed: boolean;
+  /** False when the order never gets here (orbit lost, or no troops aboard). */
+  reached: boolean;
+}
+
+/** The forecast as a short timeline: orbit, then landing. The hold is the forecast's own `hold_ticks`. */
+export function stagesOf(f: BattleForecast, troops: number): StageRow[] {
+  const orbitLost = f.result === "repelled_in_orbit";
+  return [
+    { key: "orbit", stage: f.orbit, unopposed: !f.orbit && !orbitLost, reached: true },
+    { key: "landing", stage: f.surface, unopposed: false, reached: !orbitLost && troops > 0 && !!f.surface },
+  ];
+}
+
+/** "2 warships" lost, or null for none. */
+export function lossLine(f: Forces): string | null {
+  if (f.ships + f.troops === 0) return null;
+  return manifest(f);
+}
+
+// ------------------------------------------------------------------ fleets
+
+export function isFleet(t: Transit): boolean {
+  return t.kind === "fleet";
+}
+
+/** A craft is hostile when it is a raid or assault, or a fleet bound for a world its owner does not hold. */
+export function isAttack(t: Transit, f: Pick<Frame, "bodies">): boolean {
+  if (t.kind === "raid" || t.kind === "assault") return true;
+  if (t.kind !== "fleet") return false;
+  const dest = f.bodies.find((b) => b.id === t.destination);
+  return !!dest?.owner && dest.owner !== t.owner;
+}
+
+export interface Incoming {
+  transit: Transit;
+  body: Body;
+  /** What it carries, when the sensors can read it. */
+  theirs: Forces | null;
+  /** What you have there now. */
+  yours: Forces | null;
+}
+
+/** Rival attacks on your worlds that you can see, soonest first. */
+export function incoming(f: Pick<Frame, "bodies" | "transits">): Incoming[] {
+  const out: Incoming[] = [];
+  for (const t of f.transits) {
+    if (t.owner !== "rival" || (t.kind !== "fleet" && t.kind !== "assault")) continue;
+    const body = f.bodies.find((b) => b.id === t.destination);
+    if (!body || body.owner !== "you") continue;
+    out.push({ transit: t, body, theirs: t.forces, yours: body.forces });
+  }
+  return out.sort((a, b) => a.transit.arrive_tick - b.transit.arrive_tick);
+}
+
+/** Worlds the player can send a fleet from: its own worlds with forces, and worlds its fleet is besieging (a withdrawal). */
+export function origins(f: Pick<Frame, "bodies">): Array<{ body: Body; forces: Forces; besieging: boolean }> {
+  const out: Array<{ body: Body; forces: Forces; besieging: boolean }> = [];
+  for (const b of f.bodies) {
+    if (b.contest?.attacker === "you" && hasForces(b.contest.forces)) out.push({ body: b, forces: b.contest.forces, besieging: true });
+    else if (b.owner === "you" && hasForces(b.forces)) out.push({ body: b, forces: b.forces, besieging: false });
+  }
+  return out;
+}
+
+/** The forces available at an origin: stationed, or the besieging fleet's. */
+export function availableAt(f: Pick<Frame, "bodies">, origin: number | null): Forces {
+  if (origin === null) return NO_FORCES;
+  return origins(f).find((o) => o.body.id === origin)?.forces ?? NO_FORCES;
+}
+
+/** Keep a fleet inside what the origin has. */
+export function clampFleet(want: Forces, have: Forces): Forces {
+  const c = (n: number, max: number) => Math.max(0, Math.min(Math.floor(n), max));
+  return { ships: c(want.ships, have.ships), troops: c(want.troops, have.troops) };
+}
+
+/** The nearest origin with a warship to a target, for "attack this world": the shorthand's origin when the frame offers one. */
+export function defaultOrigin(f: Pick<Frame, "bodies">, target: Body): number | null {
+  const short = target.assault;
+  if (short && origins(f).some((o) => o.body.id === short.origin)) return short.origin;
+  const list = origins(f).filter((o) => o.forces.ships > 0 && o.body.id !== target.id);
+  const free = list.find((o) => !o.besieging);
+  // a fleet at a siege can only withdraw to a world you own (a relief, say), never strike elsewhere
+  if (target.owner !== "you") return free?.body.id ?? null;
+  return (free ?? list[0])?.body.id ?? null;
+}
+
+// ------------------------------------------------------------------ sieges
+
+export interface Siege {
+  body: Body;
+  contest: Contest;
+  /** "defending": the rival is at your world. "attacking": you are at theirs. */
+  side: "defending" | "attacking";
+}
+
+export function sieges(f: Pick<Frame, "bodies">): Siege[] {
+  const out: Siege[] = [];
+  for (const b of f.bodies) {
+    if (!b.contest) continue;
+    out.push({ body: b, contest: b.contest, side: b.contest.attacker === "you" ? "attacking" : "defending" });
+  }
+  return out;
+}
+
+/** The hold's fraction done, when its length is known. */
+export function holdProgress(c: Contest, holdTicks: number | null): number | null {
+  if (c.stage !== "hold" || c.remaining_ticks === null || !holdTicks) return null;
+  return Math.max(0, Math.min(1, 1 - c.remaining_ticks / holdTicks));
+}
+
+/** The hold's full length: longer at a capital. The sim gives the remaining ticks; the length is the largest remaining seen, so callers pass what they remember. */
+export function holdLength(c: Contest, seen: number | undefined): number | null {
+  if (c.stage !== "hold" || c.remaining_ticks === null) return null;
+  return Math.max(seen ?? 0, c.remaining_ticks);
+}
+
+// ------------------------------------------------------------------ capitals
+
+/**
+ * The world that seats an owner's sovereign nexus. An engine that predates
+ * the war sends no capitals at all: then the homeworlds are the seats.
+ */
+export function capitalOf(f: Pick<Frame, "bodies" | "rival">, owner: Owner): Body | null {
+  const any = f.bodies.some((b) => b.is_capital);
+  if (any) return f.bodies.find((b) => b.is_capital && b.owner === owner) ?? null;
+  if (owner === "you") return f.bodies.find((b) => b.is_home && b.owner !== "rival") ?? null;
+  const home = f.rival?.home;
+  return home == null ? null : f.bodies.find((b) => b.id === home && b.owner === "rival") ?? null;
+}
+
+/** Whether a world is a seat worth marking: only where there is a rival to take it (never in the opening). */
+export function isCapital(f: Pick<Frame, "bodies" | "rival">, b: Body): boolean {
+  if (!f.rival) return false;
+  const any = f.bodies.some((x) => x.is_capital);
+  if (any) return b.is_capital;
+  return (b.is_home && b.owner !== "rival") || (b.owner === "rival" && f.rival?.home === b.id);
+}
+
+/** Worlds the capital can move to now, cheapest wait first (all cost the same). */
+export function relocations(f: Pick<Frame, "bodies">): Body[] {
+  return f.bodies.filter((b) => b.owner === "you" && b.relocate).sort((a, b) => Number(b.relocate!.enabled) - Number(a.relocate!.enabled));
+}
+
+/** Where your fallen capital is (a world of yours the rival now holds that was your seat), from the log. */
+export function fallenCapital(f: Pick<Frame, "bodies">, events: ReadonlyArray<{ kind: string; body: number | null; actor: Owner | null }>, side: Owner): Body | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.kind === "capital_lost" && e.body !== null && (e.actor === side || e.actor === null)) {
+      const b = f.bodies.find((x) => x.id === e.body);
+      if (b && b.owner !== side) return b;
+      return null;
+    }
+    if ((e.kind === "capital_relocated" || (side === "you" ? e.kind === "collapse_averted" : e.kind === "rival_collapse_averted")) && (e.actor === side || e.actor === null)) return null;
+  }
+  return null;
+}
+
+// ------------------------------------------------------------------ units
+
+/** Total forces of yours: stationed, besieging and in flight. */
+export function totalForces(f: Pick<Frame, "bodies" | "transits">): Forces {
+  const t = { ships: 0, troops: 0 };
+  for (const b of f.bodies) {
+    if (b.owner === "you" && hasForces(b.forces)) {
+      t.ships += b.forces.ships;
+      t.troops += b.forces.troops;
+    }
+    if (b.contest?.attacker === "you" && hasForces(b.contest.forces)) {
+      t.ships += b.contest.forces.ships;
+      t.troops += b.contest.forces.troops;
+    }
+  }
+  for (const tr of f.transits) {
+    if (tr.owner === "you" && hasForces(tr.forces)) {
+      t.ships += tr.forces.ships;
+      t.troops += tr.forces.troops;
+    }
+  }
+  return t;
+}
+
+/** How many more units of one kind the sim's support numbers leave room for, or null when not stated. */
+export function supportRoom(u: { supported: { used: number; total: number } }): number | null {
+  if (!known(u.supported.used) || !known(u.supported.total)) return null;
+  return Math.max(0, u.supported.total - u.supported.used);
+}

@@ -26,10 +26,14 @@ export function TopBar({ game }: { game: Game }) {
   }.`;
   return (
     <header class={`topbar${match ? " topbar--match" : ""}`}>
-      <div class="topbar__brand">
-        <Glyph name="mark" size={18} class="t-empire" />
-        <span class="wordmark">Starforge</span>
-      </div>
+      {f.collapse && !outcome ? (
+        <CollapseClock game={game} left={Math.max(0, f.collapse.remaining_ticks - (game.clock.value - f.tick))} />
+      ) : (
+        <div class="topbar__brand">
+          <Glyph name="mark" size={18} class="t-empire" />
+          <span class="wordmark">Starforge</span>
+        </div>
+      )}
 
       <div class="topbar__model" data-tip={modelTip}>
         <Sigil
@@ -143,9 +147,31 @@ export function TopBar({ game }: { game: Game }) {
  * how many worlds it holds, and its run. The run slot keeps its width whether
  * or not a run is on, so nothing to its right moves when one starts.
  */
+/**
+ * Your collapse, where the wordmark was: the gravest state keeps its clock
+ * in the first place the eye lands, for as long as it runs. Pressing it
+ * brings the plate with the ways out back.
+ */
+function CollapseClock({ game, left }: { game: Game; left: number }) {
+  const rel = game.relocation.value;
+  const moving = rel ? Math.max(0, rel.ticks - (game.clock.value - rel.from)) : null;
+  const tip = `Your capital has fallen. ${fmtEta(left)} to retake it or finish moving it${moving !== null ? `; the move needs ${fmtEta(moving)}` : ""}.`;
+  return (
+    <button class="topbar__collapse" onClick={() => game.showCollapse("you")} data-tip={tip} aria-label={tip}>
+      <Glyph name="collapse" size={16} />
+      <span class="topbar__collapse-words">
+        <span class="label">Collapse</span>
+        {moving !== null ? <span class="topbar__collapse-rel">moving · <span class="num">{fmtEta(moving)}</span></span> : null}
+      </span>
+      <span class="num topbar__collapse-n">{fmtEta(left)}</span>
+    </button>
+  );
+}
+
 function RivalStrip({ game, f }: { game: Game; f: Frame }) {
   const r = f.rival;
   if (!r) return null;
+  const falling = r.collapse && !f.match.outcome ? Math.max(0, r.collapse.remaining_ticks - (game.clock.value - f.tick)) : null;
   const run = r.training;
   const lit = game.announcement.value;
   const known = !!run && run.progress_ticks !== null && run.required_ticks !== null;
@@ -155,14 +181,16 @@ function RivalStrip({ game, f }: { game: Game; f: Frame }) {
   const ascending = run?.kind === "ascension";
   const site = ascending && run.site !== null ? f.bodies.find((b) => b.id === run.site) : undefined;
   const doing = ascending ? `ascending${site ? ` on ${site.name}` : ""}` : `training for ${run?.target_name ?? ""}`;
-  const tip = run
+  const tip = falling !== null
+    ? `${r.name}'s capital has fallen: ${fmtEta(falling)} for it to retake it or move it, or it is defeated.`
+    : run
     ? `${r.name} is ${doing}${wins ? ", which wins the match" : ""}. ${
         known ? `${fmtEta(left!)} left${run.stalled ? ", stalled" : ""}.` : "Progress unknown until you survey its homeworld."
       }`
     : `${r.name}: ${r.model.tier_name}, ${r.worlds} ${r.worlds === 1 ? "world" : "worlds"}. Not training. ${tierName(f.match.winning_tier)} wins.`;
   return (
     <div
-      class={`rival${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}${ascending ? " rival--ascending" : ""}`}
+      class={`rival${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}${ascending ? " rival--ascending" : ""}${falling !== null ? " rival--collapse" : ""}`}
       data-tip={tip}
       aria-label={tip}
       role="group"
@@ -180,7 +208,15 @@ function RivalStrip({ game, f }: { game: Game; f: Frame }) {
         </span>
       </span>
       <span class="rival__run" aria-hidden="true">
-        {run ? (
+        {falling !== null ? (
+          <button class="rival__fall" onClick={() => game.showCollapse("rival")} tabIndex={-1}>
+            <span class="rival__target">
+              <Glyph name="collapse" size={11} />
+              Collapse
+            </span>
+            <span class="rival__left num">{fmtEta(falling)} left</span>
+          </button>
+        ) : run ? (
           <>
             <span class="rival__target">
               <Glyph name="arrow" size={11} />

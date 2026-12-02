@@ -4,7 +4,7 @@
  * helpers; the renderer decides when to call them. Everything drawn here is
  * read from the frame (sensor_radius, transit owner and kind, relay state).
  */
-import type { Body, Frame, Transit } from "../sim/contract";
+import type { Body, Forces, Frame, Transit } from "../sim/contract";
 import { absolutePosition, clamp, easeOutCubic, indexBodies, projectRadial, type Vec } from "../lib/orbit";
 import { fmtEta } from "../lib/format";
 import { RADIAL_K } from "./layout";
@@ -115,17 +115,25 @@ const WORD: Record<Transit["kind"], string> = {
   pacify: "PACIFY",
   raid: "RAID",
   assault: "ASSAULT",
+  fleet: "FLEET",
 };
+
+/** A fleet's manifest as a tag: warships · ground forces, or nothing when the sensors cannot read it. */
+export function forcesTag(f: Forces | null): string {
+  if (!f || !Number.isFinite(f.ships) || !Number.isFinite(f.troops)) return "";
+  return ` ${f.ships}\u00b7${f.troops}`;
+}
 
 export function transitLook(tr: Transit, frame: Frame, pal: Palette, owners: OwnerColours, t: number): TransitLook {
   const theirs = tr.owner === "rival";
   const dest = frame.bodies.find((b) => b.id === tr.destination);
-  const hostile = tr.kind === "raid" || tr.kind === "assault";
-  // a rival probe surveying your world is watched, not feared: only raids and assaults threaten
+  const fleetAttack = tr.kind === "fleet" && !!dest?.owner && dest.owner !== tr.owner;
+  const hostile = tr.kind === "raid" || tr.kind === "assault" || fleetAttack;
+  // a rival probe surveying your world is watched, not feared: only raids, assaults and attacking fleets threaten
   const threat = theirs && hostile && (dest?.owner === "you" || (!dest?.owner && dest?.intel === "owned"));
-  const col = theirs ? owners.rival : hostile ? pal.alert : tr.kind === "claim" ? owners.you : pal.ivory1;
+  const col = theirs ? owners.rival : hostile ? pal.alert : tr.kind === "claim" || tr.kind === "fleet" ? owners.you : pal.ivory1;
   const eta = fmtEta(Math.max(0, tr.arrive_tick - t));
-  const label = `${theirs ? "RIVAL " : ""}${WORD[tr.kind]}  ${eta}`;
+  const label = `${theirs ? "RIVAL " : ""}${WORD[tr.kind]}${tr.kind === "fleet" ? forcesTag(tr.forces) : ""}  ${eta}`;
   return { col, tag: threat ? pal.alert : col, label, threat, theirs };
 }
 
@@ -158,6 +166,20 @@ export function craftPath(ctx: Ctx, kind: Transit["kind"]): void {
       ctx.lineTo(-2.5, 5.5);
       ctx.closePath();
       ctx.rect(-6.5, -4.5, 2, 9);
+      return;
+    case "fleet":
+      // three darts in a V: a formation, not a single craft
+      for (const [x, y] of [
+        [8, 0],
+        [0, -5.5],
+        [0, 5.5],
+      ] as const) {
+        ctx.moveTo(x + 4.5, y);
+        ctx.lineTo(x - 3, y - 3);
+        ctx.lineTo(x - 1.2, y);
+        ctx.lineTo(x - 3, y + 3);
+        ctx.closePath();
+      }
       return;
     default:
       ctx.moveTo(6, 0);
@@ -376,4 +398,63 @@ export function complexMark(ctx: Ctx, x: number, y: number, s: number, fill: str
   ctx.ellipse(x, y + s * 0.7, s * 0.7, s * 0.25, 0, 0, TAU);
   ctx.stroke();
   ctx.restore();
+}
+
+/**
+ * A siege at a world: a cordon of short dashes in the attacker's colour,
+ * turning slowly, and during a hold a second ring that drains as the
+ * capture clock runs. Unmistakable at system zoom without filling the map.
+ */
+export function drawSiege(
+  ctx: Ctx,
+  at: Vec,
+  r: number,
+  colour: string,
+  stage: "blockade" | "hold",
+  left: number | null,
+  now: number,
+  reduced: boolean,
+): void {
+  ctx.save();
+  const rr = r + 10;
+  const n = 18;
+  const rot = reduced ? 0 : now / 9000;
+  ctx.strokeStyle = rgba(colour, 0.85);
+  ctx.lineWidth = 1.6;
+  for (let k = 0; k < n; k++) {
+    const a = rot + (k * TAU) / n;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, rr, a, a + (TAU / n) * 0.45);
+    ctx.stroke();
+  }
+  if (stage === "hold") {
+    const share = left === null ? 1 : clamp(left, 0, 1);
+    ctx.strokeStyle = rgba(colour, 0.22);
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, rr + 5, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(colour, 0.95);
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, rr + 5, -Math.PI / 2, -Math.PI / 2 + TAU * share);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** A tag in the instrument's mono caps, haloed so it reads over anything. Returns its box. */
+export function drawTag(ctx: Ctx, text: string, x: number, y: number, colour: string, ink: string, font: string, align: CanvasTextAlign = "left"): { x: number; y: number; w: number; h: number } {
+  ctx.save();
+  ctx.font = `500 10px ${font}`;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = align;
+  const w = ctx.measureText(text).width;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = rgba(ink, 0.9);
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = colour;
+  ctx.fillText(text, x, y);
+  ctx.restore();
+  const x0 = align === "left" ? x : align === "right" ? x - w : x - w / 2;
+  return { x: x0 - 2, y: y - 8, w: w + 4, h: 16 };
 }

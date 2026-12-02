@@ -4,11 +4,14 @@ import type {
   Frame,
   FrameResponse,
   MatchMode,
+  Personality,
+  PreviewResponse,
   Request,
   SaveResponse,
   StepResponse,
 } from "./contract";
-import { SimError, type CommandResult, type SimClient } from "./client";
+import { SimError, type CommandResult, type PreviewResult, type SimClient } from "./client";
+import { normalizePreview } from "./normalize";
 
 /** The exports documented in contract.ts. */
 export interface StarforgeExports {
@@ -91,8 +94,19 @@ export class WasmSim implements SimClient {
     return res;
   }
 
-  newGame(seed: number, mode?: MatchMode): void {
-    this.expect<object>(mode ? { op: "new_game", seed, mode } : { op: "new_game", seed });
+  newGame(seed: number, mode?: MatchMode, rival?: Personality): void {
+    const base = mode ? { op: "new_game" as const, seed, mode } : { op: "new_game" as const, seed };
+    if (!rival) {
+      this.expect<object>(base);
+      return;
+    }
+    // An engine that predates personalities may refuse the extra field; it
+    // then plays its own rival, and frame.rival.personality says which.
+    const res = this.call<object>({ ...base, rival });
+    if (!res.ok) {
+      if (res.code !== "invalid_request") throw new SimError(res.code, res.message);
+      this.expect<object>(base);
+    }
   }
 
   load(snapshot: string): void {
@@ -114,5 +128,10 @@ export class WasmSim implements SimClient {
   command(command: Command): CommandResult {
     const res = this.call<Extract<CommandResponse, { ok: true }>>({ op: "command", command });
     return res.ok ? { ok: true } : { ok: false, code: res.code, message: res.message };
+  }
+
+  preview(command: Command): PreviewResult {
+    const res = this.call<Extract<PreviewResponse, { ok: true }>>({ op: "preview", command });
+    return res.ok ? { ok: true, preview: normalizePreview(res.preview) } : { ok: false, code: res.code, message: res.message };
   }
 }

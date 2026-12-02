@@ -8,12 +8,18 @@
  * first sighting of the match), anything about one of your worlds, a raid
  * target the sim located (infra relay_uplink), and a sighting that names a
  * rival colony or homeworld, since each of those is news.
+ *
+ * The war repeats itself too: the same craft is reported again as it closes
+ * (events carry its transit id), and a queue finishes units one by one at the
+ * same world. Those fold by craft, and by world and unit.
  */
 import type { Agent, Body, GameEvent } from "../sim/contract";
 
 export interface LogEntry {
   /** The newest event of the entry; its line and marker are used. */
   event: GameEvent;
+  /** What it folds by: "sighted" for the rival's expeditions, else a craft or a world's unit; null when it never folds. */
+  key: string | null;
   /** How many events the entry stands for (1 when not folded). */
   count: number;
   /** Tick of the oldest event folded in. */
@@ -33,6 +39,15 @@ export function foldable(e: GameEvent, bodies: readonly Body[], first: number | 
   return true;
 }
 
+/** The fold an event joins, or null when it stands alone. */
+export function foldKey(e: GameEvent, bodies: readonly Body[], first: number | null): string | null {
+  if (e.kind === "rival_sighted") return foldable(e, bodies, first) ? "sighted" : null;
+  if (e.kind === "unit_built" && e.body !== null) return `unit:${e.body}:${e.text}`;
+  // the same craft, reported again: one entry per kind of report
+  if (e.transit !== null && e.transit !== undefined && (e.kind === "rival_incoming" || e.kind === "rival_fleet_sighted")) return `${e.kind}:${e.transit}`;
+  return null;
+}
+
 /**
  * Newest first, at most `limit` entries. `firstSighting` is the index of the
  * first rival_sighted event of the match, when known (it may have scrolled
@@ -40,28 +55,35 @@ export function foldable(e: GameEvent, bodies: readonly Body[], first: number | 
  */
 export function logEntries(events: readonly GameEvent[], bodies: readonly Body[], limit: number, firstSighting: number | null): LogEntry[] {
   const out: LogEntry[] = [];
-  let run: LogEntry | null = null;
+  const runs = new Map<string, LogEntry>();
   for (let i = events.length - 1; i >= 0 && out.length <= limit; i--) {
     const e = events[i]!;
-    if (foldable(e, bodies, firstSighting)) {
+    const key = foldKey(e, bodies, firstSighting);
+    if (key !== null) {
+      const run = runs.get(key);
       if (run && run.since - e.tick <= FOLD_WINDOW) {
         run.count++;
         run.since = e.tick;
         continue;
       }
-      run = { event: e, count: 1, since: e.tick };
-      out.push(run);
+      const fresh: LogEntry = { event: e, key, count: 1, since: e.tick };
+      runs.set(key, fresh);
+      out.push(fresh);
       continue;
     }
-    out.push({ event: e, count: 1, since: e.tick });
+    out.push({ event: e, key: null, count: 1, since: e.tick });
   }
   return out.slice(0, limit);
 }
 
-/** The line for a folded entry, or null when the entry is a single event. */
-export function foldedLine(entry: LogEntry): string | null {
+/**
+ * The line for a folded entry, or null when the entry is a single event.
+ * `line` is the newest event's own line, for folds that keep it.
+ */
+export function foldedLine(entry: LogEntry, line?: string): string | null {
   if (entry.count <= 1) return null;
-  return `Rival expeditions sighted ×${entry.count}.`;
+  if (entry.key === "sighted" || !line) return `Rival expeditions sighted ×${entry.count}.`;
+  return `${line.replace(/\.$/, "")} ×${entry.count}.`;
 }
 
 /**

@@ -46,8 +46,22 @@ export const GROUND_KINDS: readonly InfraKind[] = [
   "ground_defense_site",
 ];
 
-/** Families that always live in orbit. */
-export const ORBITAL_KINDS: readonly InfraKind[] = ["relay_uplink", "shipyard_ring"];
+/**
+ * Families that always live in orbit. New kinds go on the end: orbits are
+ * drawn from the seed in this order, so appending keeps every existing
+ * world's platforms where they were.
+ */
+export const ORBITAL_KINDS: readonly InfraKind[] = [
+  "relay_uplink",
+  "shipyard_ring",
+  "defense_lattice",
+  "sensor_array",
+  "compute_platform",
+  "harvest_platform",
+];
+
+/** Orbital kinds added with the war stage, drawn after the ground families on worlds without ground. */
+const LATER_ORBITAL: readonly InfraKind[] = ORBITAL_KINDS.slice(2);
 
 /** Index of each family in the shader. */
 export const KIND_INDEX: Readonly<Record<InfraKind, number>> = {
@@ -61,6 +75,11 @@ export const KIND_INDEX: Readonly<Record<InfraKind, number>> = {
   shipyard_ring: 7,
   /** Not drawn by the shader: the landmark is drawn on the overlay (WorldView). */
   ascension_complex: 8,
+  // orbital only: never reach the shader
+  defense_lattice: 9,
+  sensor_array: 10,
+  compute_platform: 11,
+  harvest_platform: 12,
 };
 
 export interface GroundSite {
@@ -145,12 +164,13 @@ function norm(a: Vec3): Vec3 {
 }
 
 /**
- * Orbits for families that fly: the relay satellite and shipyard always, and
- * every family on worlds without ground (gas giants, asteroid clusters).
+ * Orbits for families that fly: the orbital installations always (relay,
+ * shipyard, lattice, sensors, compute and harvest platforms), and every
+ * family on worlds without ground (gas giants, asteroid clusters).
  */
 export function orbitSlots(p: Pick<WorldParams, "seed" | "cls">): OrbitSlot[] {
   const rng = mulberry32(p.seed ^ 0x6a09e6);
-  const all: InfraKind[] = ["relay_uplink", "shipyard_ring", ...GROUND_KINDS];
+  const all: InfraKind[] = ["relay_uplink", "shipyard_ring", ...GROUND_KINDS, ...LATER_ORBITAL];
   const kinds = hasSurface(p.cls) ? ORBITAL_KINDS : all;
   const base = p.cls === "giant" ? 1.1 : p.cls === "rocks" ? 1.5 : 1.22;
   const out: OrbitSlot[] = [];

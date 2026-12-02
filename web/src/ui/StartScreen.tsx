@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Game } from "../game/game";
-import type { MatchMode } from "../sim/contract";
+import type { MatchMode, Personality } from "../sim/contract";
 import { randomSeed } from "../sim/client";
 import { countWord, fmtAgo, fmtClock, fmtSeed } from "../lib/format";
 import { tierName } from "../lib/text";
@@ -126,6 +126,8 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
           </>
         )}
 
+        {mode !== "opening" ? <RivalPicker game={game} mode={mode} /> : null}
+
         <div class="start__actions">
           <button class="btn btn--primary btn--large" onClick={start} autoFocus>
             {mode === "skirmish" ? "New skirmish" : mode === "full" ? "New full match" : "New game"}
@@ -163,7 +165,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
               </span>
               {save.mode !== "opening" && save.rivalTierName ? (
                 <span class="continue__rival num">
-                  rival {save.rivalTierName.toLowerCase()} · {save.rivalWorlds ?? 0}
+                  {save.rival ? `${RIVAL_COPY[save.rival].name.toLowerCase()} rival ·` : "rival"} {save.rivalTierName.toLowerCase()} · {save.rivalWorlds ?? 0}
                 </span>
               ) : null}
             </span>
@@ -201,6 +203,47 @@ const MODE_COPY: Record<MatchMode, { name: string; line: string }> = {
   skirmish: { name: "Skirmish", line: "One rival. First to Strategic, or to its home." },
   full: { name: "Full match", line: "The whole climb: agents, research, and the ascension." },
 };
+
+/** The rival's personalities, one honest line each: what it will do. */
+const RIVAL_COPY: Record<Personality, { name: string; line: string }> = {
+  easy: { name: "Easy", line: "Raids and builds a lattice. Never invades." },
+  standard: { name: "Standard", line: "Defends, relieves its sieges, takes weak colonies." },
+  aggressor: { name: "Aggressor", line: "Builds for war and comes for your capital." },
+};
+const PERSONALITIES: readonly Personality[] = ["easy", "standard", "aggressor"];
+
+/** The rival for this mode: a radio group like the modes, remembered per mode. */
+function RivalPicker({ game, mode }: { game: Game; mode: MatchMode }) {
+  const on: Personality = mode === "opening" ? "easy" : game.rivals.value[mode];
+  const onKey = (e: KeyboardEvent) => {
+    const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const at = PERSONALITIES.indexOf(on);
+    const next = PERSONALITIES[(at + step + PERSONALITIES.length) % PERSONALITIES.length]!;
+    game.chooseRival(next, mode);
+    (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-rival="${next}"]`)?.focus();
+  };
+  return (
+    <div class="rivals" role="radiogroup" aria-label="Rival" onKeyDown={onKey}>
+      <span class="rivals__label label">Rival</span>
+      {PERSONALITIES.map((p) => (
+        <button
+          key={p}
+          data-rival={p}
+          role="radio"
+          aria-checked={p === on}
+          tabIndex={p === on ? 0 : -1}
+          class={`rival-pick${p === on ? " is-on" : ""}`}
+          onClick={() => game.chooseRival(p, mode)}
+        >
+          <span class="rival-pick__name">{RIVAL_COPY[p].name}</span>
+          <span class="rival-pick__line">{RIVAL_COPY[p].line}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** A radio group: arrows move between the modes this build can play; the choice previews at once. */
 function ModePicker({ game, mode, ready }: { game: Game; mode: MatchMode; ready: readonly MatchMode[] }) {

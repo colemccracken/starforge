@@ -1,8 +1,11 @@
-import type { Command, Frame, MatchMode } from "./contract";
+import type { Command, CommandPreview, Frame, MatchMode, Personality } from "./contract";
 
 export type SimKind = "wasm" | "mock";
 
 export type CommandResult = { ok: true } | { ok: false; code: string; message: string };
+
+/** A dry run's answer, or why there is none (an engine that predates `preview` says so here). */
+export type PreviewResult = { ok: true; preview: CommandPreview } | { ok: false; code: string; message: string };
 
 /**
  * The UI's view of a simulation. Both the WebAssembly module and the
@@ -15,8 +18,10 @@ export interface SimClient {
    * Start a fresh match from a seed, replacing any current session. `mode`
    * defaults to the opening. A build that does not know a mode plays the
    * opening instead; read `frame.match.mode` to see which one you got.
+   * `rival` is the rival's personality (default "easy"); read
+   * `frame.rival.personality` to see which one you got.
    */
-  newGame(seed: number, mode?: MatchMode): void;
+  newGame(seed: number, mode?: MatchMode, rival?: Personality): void;
   /** Restore a snapshot produced by `save`. Throws SimError on a bad snapshot. */
   load(snapshot: string): void;
   save(): string;
@@ -26,6 +31,8 @@ export interface SimClient {
   frame(eventsFrom: number): Frame;
   /** Commands report failure rather than throwing: a refusal is normal play. */
   command(command: Command): CommandResult;
+  /** What `command` would cost, take and (for an attack) lead to, now. Changes nothing. */
+  preview(command: Command): PreviewResult;
 }
 
 export class SimError extends Error {

@@ -1,4 +1,4 @@
-import type { Frame } from "../sim/contract";
+import type { Frame, TierStep } from "../sim/contract";
 import type { Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, fmtPercent } from "../lib/format";
 import { isMatch } from "../lib/mode";
@@ -340,14 +340,17 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
   const stations = [];
   for (let i = 1; i <= goal; i++) {
     const cls = `path__station${i === goal ? " path__station--goal" : ""}${i <= f.model.tier ? " is-reached" : ""}`;
+    const step = f.path.find((p) => p.tier === i);
     stations.push(
-      <span key={i} class={cls} style={{ left: pct(i - 1) }} title={tierName(i)}>
+      <span key={i} class={cls} style={{ left: pct(i - 1) }} data-tip={step ? stepLine(step) : tierName(i)}>
         <i />
         {long ? <Sigil tier={i} size={13} side={i <= f.model.tier ? "you" : "plain"} class="path__sigil" /> : null}
         {!long || i === goal ? <span class="path__name">{full && i === goal ? "Ascension" : tierName(i)}</span> : null}
       </span>,
     );
   }
+  // the step after the next run: the panel already shows the next one in full
+  const later = f.path.filter((p) => p.tier > f.model.tier + 1);
   const tip = `To win: ${tierName(goal)}. You: ${f.model.tier_name}${run ? `, training for ${run.target_name}` : ""}. ${r?.name ?? "Rival"}: ${r?.model.tier_name ?? "unknown"}${rr ? `, training for ${rr.target_name}${known ? "" : " (progress unknown)"}` : ""}.`;
   return (
     <div class={`path${long ? " path--long" : ""}`} data-tip={tip} role="img" aria-label={tip}>
@@ -369,6 +372,27 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
         <i class="path__dot path__dot--you" style={{ left: pct(you) }} />
         <i class="path__dot path__dot--rival" style={{ left: pct(them) }} />
       </div>
+      {later[0] ? (
+        <p class="path__ahead">
+          Then <span class="path__ahead-name">{later[0].kind === "ascension" ? "the ascension" : later[0].name}</span>:{" "}
+          <span class="num">{fmtInt(later[0].required_throughput)}</span> for <span class="num">{fmtDuration(later[0].required_ticks)}</span>
+          {later[0].required_worlds > 0 ? (
+            <>
+              , <span class="num">{later[0].required_worlds}</span> worlds
+            </>
+          ) : null}
+          {later.length > 1 ? <span class="muted"> · {later.length - 1} more after</span> : null}
+        </p>
+      ) : null}
     </div>
   );
+}
+
+/** One step ahead, in full, for its station's tooltip. */
+function stepLine(p: TierStep): string {
+  const parts = [`${p.kind === "ascension" ? "Ascension" : p.name}: ${fmtInt(p.required_throughput)} throughput for ${fmtDuration(p.required_ticks)}`];
+  if (p.required_worlds > 0) parts.push(`${p.required_worlds} worlds`);
+  const cost = (["common", "volatiles", "rare"] as const).filter((m) => p.cost[m] > 0).map((m) => `${fmtInt(p.cost[m])} ${m}`);
+  if (cost.length) parts.push(`costs ${cost.join(", ")}`);
+  return `${parts.join("; ")}.${p.requirements.length ? ` ${p.requirements.join(" ")}` : ""}`;
 }

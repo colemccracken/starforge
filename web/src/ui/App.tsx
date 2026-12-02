@@ -28,6 +28,13 @@ export function App({ game, seed, note }: { game: Game; seed: number; note: stri
           game.openMind(null);
           return;
         }
+        const c = game.composer.peek();
+        if (c) {
+          // picking on the map backs out first; then the order closes
+          if (c.picking && c.origin !== null && c.target !== null) game.setComposer({ picking: null });
+          else game.closeComposer();
+          return;
+        }
         game.select(null);
       } else if (e.key === "a" || e.key === "A" || e.key === "r" || e.key === "R") {
         const f = game.frame.peek();

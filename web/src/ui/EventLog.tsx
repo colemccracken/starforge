@@ -1,12 +1,15 @@
 import type { Game } from "../game/game";
 import type { GameEvent } from "../sim/contract";
 import { fmtClock } from "../lib/format";
-import { eventLine } from "../lib/text";
+import { eventLine, eventTone } from "../lib/text";
 import { agentOf, foldedLine, logEntries } from "../lib/log";
 import { Glyph } from "./Glyph";
 import { Label } from "./bits";
 
 const SHOWN = 40;
+
+/** Kinds whose actor is the side it happened to, not the side that did it. */
+const ABOUT_RIVAL: ReadonlySet<string> = new Set(["capital_lost", "rival_collapse_started", "rival_collapse_averted"]);
 
 /** Agents' short names in the log: the role, without the title. */
 function shortName(name: string): string {
@@ -33,15 +36,17 @@ export function EventLog({ game }: { game: Game }) {
             const e: GameEvent = entry.event;
             const body = e.body;
             const theirs = e.actor === "rival";
-            const folded = foldedLine(entry);
+            const line = eventLine(e, f.bodies, f);
+            const folded = foldedLine(entry, line);
+            const tone = eventTone(e, f.bodies);
             const by = theirs ? null : agentOf(e, f.agents);
             const content = (
               <>
                 <span class="log__time num">{fmtClock(e.tick)}</span>
-                <i class={`log__dot log__dot--${e.tone}`} aria-hidden="true" />
+                <i class={`log__dot log__dot--${tone}`} aria-hidden="true" />
                 <span class="log__text">
                   {theirs ? (
-                    <span class="log__who" data-tip={`${f.rival?.name ?? "The rival"} did this.`}>
+                    <span class="log__who" data-tip={ABOUT_RIVAL.has(e.kind) ? `About ${f.rival?.name ?? "the rival"}.` : `${f.rival?.name ?? "The rival"} did this.`}>
                       <Glyph name="rival" size={11} />
                       <span class="sr-only">Rival: </span>
                     </span>
@@ -55,19 +60,19 @@ export function EventLog({ game }: { game: Game }) {
                       {by.act}
                     </>
                   ) : (
-                    folded ?? eventLine(e, f.bodies, f)
+                    folded ?? line
                   )}
                   {folded ? <span class="log__span num"> since {fmtClock(entry.since)}</span> : null}
                 </span>
-                {body !== null && !folded ? <Glyph name="eye" size={12} class="log__go" /> : null}
+                {body !== null && (!folded || entry.key !== "sighted") ? <Glyph name="eye" size={12} class="log__go" /> : null}
               </>
             );
             return (
               <li
                 key={e.index}
-                class={`log__item log__item--${e.tone}${theirs ? " log__item--rival" : ""}${by ? " log__item--agent" : ""}${folded ? " log__item--folded" : ""}`}
+                class={`log__item log__item--${tone}${theirs ? " log__item--rival" : ""}${by ? " log__item--agent" : ""}${folded ? " log__item--folded" : ""}`}
               >
-                {body !== null && !folded ? (
+                {body !== null && (!folded || entry.key !== "sighted") ? (
                   <button class="log__row" onClick={() => game.focus(body, { infra: e.infra })}>
                     {content}
                   </button>

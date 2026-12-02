@@ -111,6 +111,10 @@ export const INFRA_NAME: Record<InfraKind, string> = {
   military_works: "Military works",
   ground_defense_site: "Ground defences",
   ascension_complex: "Ascension complex",
+  defense_lattice: "Defence lattice",
+  sensor_array: "Sensor array",
+  compute_platform: "Compute platform",
+  harvest_platform: "Harvest platform",
 };
 
 export const INTEL_NAME: Record<Intel, string> = {

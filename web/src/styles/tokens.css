@@ -50,6 +50,7 @@
   --shed-fill: rgba(239, 103, 92, 0.09);
   --shed-edge: rgba(239, 103, 92, 0.72);
   --drawer-w: 372px; /* the mind drawer */
+  --composer-w: 352px; /* the fleet composer */
 
   /* ---- Ascension: the end of a full match ------------------------------- */
   --ascend: #d9ccff; /* the sequence's light: iris raised toward white */
