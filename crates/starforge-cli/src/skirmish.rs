@@ -46,7 +46,8 @@ impl Stretches {
 }
 
 fn useful_affordable(f: &Frame) -> bool {
-    if !f.incidents.is_empty()
+    if starforge_core::bot::shortage_exchange(f).is_some()
+        || !f.incidents.is_empty()
         || f.bodies.iter().any(|b| {
             b.arsenal.as_ref().is_some_and(|a| a.build.enabled)
                 || b.strike
@@ -217,6 +218,14 @@ fn measure(
     seed: u64,
     stretches: &mut [Stretches; 2],
 ) -> Result<(), DynError> {
+    if game.state().players.iter().any(|p| {
+        p.player_id == side && p.collapse == starforge_core::CommandCollapseState::Defeated
+    }) {
+        for span in stretches {
+            span.observe(false, seed, game.current_tick().0);
+        }
+        return Ok(());
+    }
     let work = game.state().transits.iter().any(|t| t.player_id == side)
         || game.state().locations.iter().any(|l| {
             l.military
@@ -279,11 +288,17 @@ fn measure(
 pub(super) fn bot_matches(
     first: u64,
     count: u32,
-    personalities: [Personality; 2],
+    personalities: &[Personality],
     side: PlayerId,
     trace: bool,
     full: bool,
 ) -> Result<(), DynError> {
+    let seats = personalities.len();
+    if !(2..=4).contains(&seats) || usize::from(side.0) > seats {
+        return Err("Choose two to four personalities and an occupied measurement seat.".into());
+    }
+    let mut defeats = vec![0; seats];
+    let mut seat_counts = vec![[0; 6]; seats];
     let last = first
         .checked_add(u64::from(count - 1))
         .ok_or("Seed range exceeds u64")?;
@@ -314,23 +329,21 @@ pub(super) fn bot_matches(
     let mut windows = [0u64; 2];
     let mut analytical = Vec::new();
     let mut finishes = Vec::new();
-    let mut wins = [0_u32; 2];
-    let mut conquests = [0_u32; 2];
-    let mut totals = [[0_u32; 4]; 2];
-    let mut isolated = [0_u64; 2];
-    let mut lost_income = [
-        starforge_core::ResourceStockpiles::default(),
-        starforge_core::ResourceStockpiles::default(),
-    ];
-    let mut mind = [[0u32; 5]; 2];
-    let mut stalled = [0_u64; 2];
-    let mut world_totals = [0_u64; 2];
-    let mut tier_totals = [0_u64; 2];
+    let mut wins = vec![0_u32; seats];
+    let mut conquests = vec![0_u32; seats];
+    let mut totals = vec![[0_u32; 4]; seats];
+    let mut isolated = vec![0_u64; seats];
+    let mut lost_income = vec![starforge_core::ResourceStockpiles::default(); seats];
+    let mut mind = vec![[0u32; 5]; seats];
+    let mut stalled = vec![0_u64; seats];
+    let mut world_totals = vec![0_u64; seats];
+    let mut tier_totals = vec![0_u64; seats];
     println!(
-        "seed winner tick  P1(worlds tier)  P2(worlds tier)  P1/P2 [raids launched, cuts, repelled, captures]"
+        "Seed, winner, tick, worlds and tier by seat, raids/cuts/repulses/captures by seat, defeat order"
     );
     for seed in first..=last {
-        let mut harness = starforge_scenarios::spatial_match_harness(seed, full)?;
+        let mut harness =
+            starforge_scenarios::spatial_match_with_rivals(seed, full, &personalities[1..])?;
         let config = harness
             .game_config
             .balance
@@ -342,10 +355,12 @@ pub(super) fn bot_matches(
             .bot_players
             .iter()
             .copied()
-            .zip(personalities)
+            .zip(personalities.iter().copied())
             .collect();
         let mut game = harness.instantiate_session(SessionId::new(1));
-        while game.current_tick().0 < 3600 && game.state().victory == VictoryState::Ongoing {
+        while game.current_tick().0 < if full { 4800 } else { 3600 }
+            && game.state().victory == VictoryState::Ongoing
+        {
             measure(&game, side, seed, &mut stretches)?;
             if game.current_tick().0.is_multiple_of(20) {
                 let frame = game.frame(side, usize::MAX)?;
@@ -435,10 +450,33 @@ pub(super) fn bot_matches(
         for span in &mut stretches {
             span.observe(false, seed, game.current_tick().0);
         }
-        let mut counts = [[0_u32; 4]; 2];
+        let mut counts = vec![[0_u32; 4]; seats];
+        let mut order = Vec::new();
         let mut warnings = std::collections::BTreeMap::new();
         for event in game.event_log() {
             use starforge_core::war::WarEvent::*;
+            if let Some(id) = event.player_id {
+                let n = usize::from(id.0 - 1);
+                if let EventKind::War { action, .. } = event.kind {
+                    for (i, k) in [
+                        AttackLaunched,
+                        CapitalLost,
+                        StrikeLaunched,
+                        StrikeIntercepted,
+                        StrikeLanded,
+                        IncidentOpened,
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        seat_counts[n][i] += u32::from(action == *k);
+                    }
+                }
+                if matches!(event.kind, EventKind::PlayerDefeated { .. }) {
+                    order.push(id.0);
+                    defeats[n] += 1;
+                }
+            }
             if let EventKind::War { action, .. } = event.kind {
                 for (i, k) in [
                     StrikeLaunched,
@@ -533,7 +571,7 @@ pub(super) fn bot_matches(
                 _ => None,
             };
             if let (Some(k), Some(actor)) = (metric, event.player_id) {
-                mind[usize::from(actor == PlayerId(2))][k] += 1;
+                mind[usize::from(actor.0 - 1)][k] += 1;
             }
             let metric = match event.kind {
                 EventKind::TransitDispatched {
@@ -546,7 +584,7 @@ pub(super) fn bot_matches(
                 _ => None,
             };
             if let (Some(metric), Some(actor)) = (metric, event.player_id) {
-                let i = usize::from(actor == PlayerId(2));
+                let i = usize::from(actor.0 - 1);
                 counts[i][metric] += 1;
                 totals[i][metric] += 1;
             }
@@ -652,15 +690,15 @@ pub(super) fn bot_matches(
             }
         }
         println!(
-            "{seed} {outcome} {tick}  {}  {}  {:?}/{:?}",
-            sides[0], sides[1], counts[0], counts[1]
+            "{seed} {outcome} {tick} seats {sides:?} conflicts {counts:?} defeat order {order:?}"
         );
     }
     println!(
-        "P1 wins {}  P2 wins {}  unfinished {}",
-        wins[0],
-        wins[1],
-        count - wins[0] - wins[1]
+        "Wins {wins:?} conquest {conquests:?} defeated {defeats:?} unfinished {}",
+        count - wins.iter().sum::<u32>()
+    );
+    println!(
+        "Per seat [attacks, capitals lost, launches, interceptions, hits, incidents] {seat_counts:?}"
     );
     println!(
         "Escalation [launched, stopped, landed, crippled, destroyed, incidents, answered, defaults, occupations, disarmed] {friction:?}"
@@ -742,7 +780,7 @@ pub(super) fn bot_matches(
     );
     stretches[0].report("No work or useful affordable action");
     stretches[1].report("Training only");
-    for side in 0..2 {
+    for side in 0..seats {
         println!(
             "P{} model {} conquest {}  raids launched {} landed {} repelled {}  captures {}",
             side + 1,

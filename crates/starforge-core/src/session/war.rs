@@ -119,7 +119,19 @@ impl GameSession {
             stationed_strength.ships = stationed_strength.ships.div_ceil(2);
             stationed_strength.troops = stationed_strength.troops.div_ceil(2);
         }
+        let orbital_holder = l
+            .military
+            .siege
+            .as_ref()
+            .filter(|s| self.state.players.len() > 2 && s.forces.ships > 0)
+            .map(|s| OrbitalHolder {
+                player: s.attacker,
+                ships: s.forces.ships,
+                strength: self.strengths(s.attacker).ships,
+            });
         Intel {
+            orbital_holder,
+            remnant: (self.state.players.len() > 2).then_some(l.hostile_remnant.is_some()),
             interception: Some(l.interception()),
             arsenal: l.working_level(InfrastructureKind::StrategicArsenal) > 0,
             destroyed: l.territory == TerritoryState::Destroyed,
@@ -351,9 +363,9 @@ impl GameSession {
             })
             .max_by_key(|(origin, f, eta)| {
                 (
-                    f.ships * strength.ships > intel.orbital_defence()
+                    f.ships * strength.ships > intel.orbital_defence_against(id)
                         && f.troops * strength.troops > intel.surface_defence(),
-                    f.ships * strength.ships > intel.orbital_defence(),
+                    f.ships * strength.ships > intel.orbital_defence_against(id),
                     f.ships > 0,
                     Reverse(*eta),
                     f.troops,
@@ -470,6 +482,35 @@ impl GameSession {
             .transits
             .sort_by_key(|t| (t.eta_tick, t.transit_id));
     }
+    pub(super) fn evacuate_blockades(&mut self, defeated: PlayerId) {
+        let fleets: Vec<_> = self
+            .state
+            .locations
+            .iter()
+            .filter(|l| l.controller == Some(defeated))
+            .filter_map(|l| Some((l.location_id, l.military.siege.as_ref()?.clone())))
+            .filter(|(_, s)| s.attacker != defeated && s.forces.ships > 0)
+            .collect();
+        for (origin, siege) in fleets {
+            let route = self
+                .state
+                .locations
+                .iter()
+                .filter(|l| l.controller == Some(siege.attacker))
+                .filter_map(|l| {
+                    Some((
+                        self.fleet_ticks(siege.attacker, origin, l.location_id)?,
+                        l.location_id,
+                    ))
+                })
+                .min();
+            if let Some((ticks, destination)) = route {
+                self.launch_flight(siege.attacker, origin, destination, siege.forces, ticks);
+                self.log_war(siege.attacker, notice(WarEvent::FleetLaunched, origin, Some(defeated),
+                    format!("The world became a remnant. The blockading fleet is returning to world {destination}.")));
+            }
+        }
+    }
     pub(crate) fn battle(
         &self,
         id: PlayerId,
@@ -496,6 +537,9 @@ impl GameSession {
                 }
             }
         }
+        // A third fleet must defeat the current orbital holder. Cut off from their
+        // escorts, its landing party surrenders. The legal owner's surface still defends.
+        intel.use_hostile_blockade(id);
         let continuing_hold = l
             .military
             .siege
@@ -685,13 +729,21 @@ impl GameSession {
         } else {
             target.military.forces
         };
-        let opponent = if relief {
+        let third = siege
+            .as_ref()
+            .filter(|s| s.attacker != id && !relief && s.forces.ships > 0);
+        if let Some(s) = third {
+            defender.ships = s.forces.ships;
+        }
+        let opponent = if let Some(s) = third {
+            Some(s.attacker)
+        } else if relief {
             siege.as_ref().map(|s| s.attacker)
         } else {
             owner
         };
         let orbital_attack = self.strengths(id).ships.saturating_mul(f.ships);
-        let mut report = |action, text| self.log_war(id, notice(action, body, opponent, text));
+        let mut report = |action, other, text| self.log_war(id, notice(action, body, other, text));
         let orbit_won = plan.result != ResultStage::RepelledInOrbit;
         report(
             if orbit_won {
@@ -699,6 +751,7 @@ impl GameSession {
             } else {
                 WarEvent::OrbitLost
             },
+            opponent,
             format!(
                 "{}. Orbital strength {} against {}. Warships lost on attack {}, on defence {}.",
                 if orbit_won {
@@ -719,6 +772,7 @@ impl GameSession {
         if orbit_won && friendly.is_none() && !relief {
             report(
                 WarEvent::BlockadeStarted,
+                owner,
                 "The blockade shuts down the relay and orbital installations.".into(),
             );
         }
@@ -731,6 +785,7 @@ impl GameSession {
                 } else {
                     WarEvent::LandingLost
                 },
+                if relief { opponent } else { owner },
                 format!(
                     "Landing strength {} against {}. Ground forces lost on attack {}, on defence {}.",
                     s.attack, s.defence, s.attacker_losses.troops, s.defender_losses.troops
@@ -766,7 +821,14 @@ impl GameSession {
                 self.log_war(id,notice(WarEvent::BlockadeLifted,body,opponent,"Relief forces reopened the relay. Isolated occupiers cannot complete a takeover.".into()));
             }
         } else {
-            l.military.forces = defender;
+            if third.is_some() {
+                if !orbit_won {
+                    l.military.siege.as_mut().unwrap().forces.ships = defender.ships;
+                }
+                l.military.forces.troops = defender.troops;
+            } else {
+                l.military.forces = defender;
+            }
             if orbit_won {
                 let prior = friendly.and_then(|s| s.capture_at);
                 let deadline = plan.hold_ticks.map(|n| TickId(now + u64::from(n)));

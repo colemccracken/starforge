@@ -71,11 +71,20 @@ pub fn spatial_match_harness(
     seed: u64,
     full: bool,
 ) -> Result<ScenarioHarness, ScenarioHarnessError> {
+    spatial_match_with_rivals(seed, full, &[Default::default()])
+}
+
+pub fn spatial_match_with_rivals(
+    seed: u64,
+    full: bool,
+    rivals: &[starforge_core::config::Personality],
+) -> Result<ScenarioHarness, ScenarioHarnessError> {
     let mode = if full { "full" } else { "skirmish" };
     let ruleset_path = workspace_root().join(format!("content/ruleset.{mode}.yaml"));
     let scenario_path = workspace_root().join(format!("scenarios/{mode}.yaml"));
-    let rules = starforge_content::load_ruleset_document(&ruleset_path)?;
+    let mut rules = starforge_content::load_ruleset_document(&ruleset_path)?;
     let mut scenario = starforge_content::load_scenario_document(&scenario_path)?;
+    starforge_content::configure_rivals(&mut rules, &mut scenario, rivals)?;
     scenario.seed = starforge_core::MatchSeed(seed);
     let compiled = starforge_content::compile_scenario_bundle(&rules, &scenario)?;
     Ok(ScenarioHarness {

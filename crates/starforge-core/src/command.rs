@@ -16,6 +16,11 @@ pub struct CommandEnvelope {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CommandKind {
+    Exchange {
+        give: crate::session::exchange::Material,
+        get: crate::session::exchange::Material,
+        amount: u32,
+    },
     BuildWarhead {
         body: u32,
     },
@@ -145,6 +150,7 @@ pub enum CommandKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum CommandDiscriminant {
+    Exchange,
     BuildWarhead,
     CancelWarhead,
     LaunchStrike,
@@ -189,6 +195,7 @@ impl CommandDiscriminant {
 impl From<&CommandKind> for CommandDiscriminant {
     fn from(value: &CommandKind) -> Self {
         match value {
+            CommandKind::Exchange { .. } => Self::Exchange,
             CommandKind::BuildWarhead { .. } => Self::BuildWarhead,
             CommandKind::CancelWarhead { .. } => Self::CancelWarhead,
             CommandKind::LaunchStrike { .. } => Self::LaunchStrike,

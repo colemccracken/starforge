@@ -450,7 +450,7 @@ fn contract_round_trip_and_golden_keys() {
     let f = wire(&frame(&s));
     keys(
         &f,
-        "incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "you players exchange incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     keys(&f["model"], "tier tier_name benefits next_benefits");
     keys(&f["stockpiles"], "common volatiles rare");
@@ -467,7 +467,7 @@ fn contract_round_trip_and_golden_keys() {
     let b = &f["bodies"][0];
     keys(
         b,
-        "known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
+        "owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
     );
     keys(&b["orbit"], "parent radius phase_mdeg period_ticks");
     keys(
@@ -488,11 +488,11 @@ fn contract_round_trip_and_golden_keys() {
     );
     keys(
         &f["transits"][0],
-        "strike forces id kind origin destination depart_tick arrive_tick owner",
+        "owner_id strike forces id kind origin destination depart_tick arrive_tick owner",
     );
     keys(
         &f["events"][0],
-        "agent transit index tick kind tone body infra text actor",
+        "actor_id target_id agent transit index tick kind tone body infra text actor",
     );
     let mut s = ready();
     issue(&mut s, Command::StartTraining);
@@ -641,7 +641,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     assert_eq!(tutorial, read(&mut sim));
     assert_eq!(
         tutorial["match"],
-        json!({"mode":"opening","winning_tier":2,"outcome":null})
+        json!({"mode":"opening","players":1,"winning_tier":2,"outcome":null})
     );
     assert_eq!(tutorial["rival"], Value::Null);
     for b in tutorial["bodies"].as_array().unwrap() {
@@ -691,17 +691,17 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     let initial = read(&mut sim);
     keys(
         &initial,
-        "incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "you players exchange incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     assert!(initial["opening"].is_null());
-    keys(&initial["match"], "mode winning_tier outcome");
+    keys(&initial["match"], "players mode winning_tier outcome");
     keys(
         &initial["rival"],
-        "collapse personality name model worlds home training",
+        "id collapse personality name model worlds home training",
     );
     keys(
         &initial["bodies"][0],
-        "known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
+        "owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
     );
     keys(&initial["bodies"][0]["relay"], "status restore_ticks");
     let array = sim
@@ -737,7 +737,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
         .unwrap();
     keys(
         t,
-        "strike forces id kind owner origin destination depart_tick arrive_tick",
+        "owner_id strike forces id kind owner origin destination depart_tick arrive_tick",
     );
     assert_eq!(t["owner"], "you");
     assert!(
@@ -819,10 +819,10 @@ fn skirmish_dispatch_save_load_and_terminal_step_match_uninterrupted_run() {
         );
     }
     let f = wire(&frame(live.session.as_ref().unwrap()));
-    keys(&f["match"]["outcome"], "winner path tick");
+    keys(&f["match"]["outcome"], "winner_id winner path tick");
     assert_eq!(
         f["match"]["outcome"],
-        json!({"winner":"rival","path":"model","tick":f["tick"]})
+        json!({"winner":"rival","winner_id":2,"path":"model","tick":f["tick"]})
     );
     assert!(
         f["events"]
@@ -922,7 +922,7 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
             .unwrap();
         keys(
             craft,
-            "strike forces id kind owner origin destination depart_tick arrive_tick",
+            "owner_id strike forces id kind owner origin destination depart_tick arrive_tick",
         );
     }
     let s = ok(&mut sim, json!({"op":"save"}))["snapshot"].clone();

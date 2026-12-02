@@ -105,6 +105,16 @@ pub(crate) enum Command {
         #[arg(long)]
         r#yield: starforge_core::escalation::StrikeYield,
     },
+    Exchange {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        give: starforge_core::session::exchange::Material,
+        #[arg(long)]
+        get: starforge_core::session::exchange::Material,
+        #[arg(long)]
+        amount: u32,
+    },
     SetOverdrive {
         #[command(flatten)]
         args: SessionPlayerArgs,
@@ -183,8 +193,10 @@ pub(crate) enum Command {
     Save(SaveArgs),
     Load(LoadArgs),
     ScenarioRun(ScenarioRunArgs),
-    /// Start a file-backed skirmish against the easy bot (player 2).
+    /// Start a file-backed match against one to three opponents.
     Skirmish {
+        #[arg(long, value_delimiter=',',value_parser=parse_personality, conflicts_with="rival")]
+        rivals: Option<Vec<starforge_core::config::Personality>>,
         #[arg(long,default_value="easy",value_parser=parse_personality)]
         rival: starforge_core::config::Personality,
         #[arg(long, default_value="skirmish",value_parser=["skirmish","full"])]
@@ -194,8 +206,10 @@ pub(crate) enum Command {
         #[arg(long, default_value_t = 42)]
         seed: u64,
     },
-    /// Run two scripted players and measure match pacing over consecutive seeds.
+    /// Run two to four scripted players and measure match pacing over consecutive seeds.
     BotMatch {
+        #[arg(long,value_delimiter=',',value_parser=parse_personality,conflicts_with_all=["p1","p2"])]
+        players: Option<Vec<starforge_core::config::Personality>>,
         #[arg(long, default_value="skirmish",value_parser=["skirmish","full"])]
         mode: String,
         #[arg(long, default_value_t = 0)]
@@ -206,7 +220,7 @@ pub(crate) enum Command {
         p1: starforge_core::config::Personality,
         #[arg(long, default_value="easy", value_parser=parse_personality)]
         p2: starforge_core::config::Personality,
-        #[arg(long, default_value_t=1, value_parser=clap::value_parser!(u8).range(1..=2))]
+        #[arg(long, default_value_t=1, value_parser=clap::value_parser!(u8).range(1..=4))]
         idle_side: u8,
         /// Print the chosen side's event timeline.
         #[arg(long)]

@@ -105,6 +105,16 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
                 r#yield,
             },
         ),
+        CliCommand::Exchange {
+            args,
+            give,
+            get,
+            amount,
+        } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::Exchange { give, get, amount },
+        ),
         CliCommand::SetOverdrive { args, body, on } => opening::command(
             None,
             args,
@@ -203,12 +213,13 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             seed,
             mode,
             rival,
+            rivals,
         } => {
-            let mut h = starforge_scenarios::spatial_match_harness(seed, mode == "full")?;
-            let s = h.game_config.balance.skirmish.as_mut().unwrap();
-            for id in &s.bot_players {
-                s.personalities.insert(*id, rival);
-            }
+            let h = starforge_scenarios::spatial_match_with_rivals(
+                seed,
+                mode == "full",
+                rivals.as_deref().unwrap_or(&[rival]),
+            )?;
             create_scenario_session(h, session.session, 0)
         }
         CliCommand::BotMatch {
@@ -217,12 +228,13 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             seeds,
             p1,
             p2,
+            players,
             idle_side,
             trace,
         } => skirmish::bot_matches(
             seed,
             seeds.get(),
-            [p1, p2],
+            players.as_deref().unwrap_or(&[p1, p2]),
             PlayerId(idle_side),
             trace,
             mode == "full",
@@ -334,6 +346,16 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
                 warheads,
                 r#yield,
             },
+        ),
+        CliCommand::Exchange {
+            args,
+            give,
+            get,
+            amount,
+        } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::Exchange { give, get, amount },
         ),
         CliCommand::SetOverdrive { args, body, on } => opening::command(
             Some(api_base),

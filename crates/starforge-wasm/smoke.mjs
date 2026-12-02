@@ -68,9 +68,9 @@ for (const e of frame().events) console.log(`t=${e.tick}  ${e.text}`);
 console.log('ABI, save/load continuation and opening complete at tick 210.');
 
 // Script a human seat through the public ABI. Choose only orders offered in its frame.
-function modelMatch(mode, mind, counterAscension = false) {
+function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     let crippled=false, launched=false;
-    call({op:'new_game', seed:42, mode});
+    call({op:'new_game', seed, mode, rivals});
     let deployed = false, researched = false, ascended = false;
     let eventIndex = 0;
     let result;
@@ -103,7 +103,17 @@ function modelMatch(mode, mind, counterAscension = false) {
             Number(scarce(b)) - Number(scarce(a)) || a[kind].ticks - b[kind].ticks)[0];
         const claim = choose('claim'), pacify = choose('pacify'), survey = choose('survey');
         const weapon = counterAscension && escalationOrder(f, owned, launched);
-        if (weapon) {
+        const home=owned.find(b=>b.is_capital);
+        const fort=rivals && home?.infrastructure.find(i=>i.kind==='ground_defense_site' && i.level<3 && i.upgrade?.enabled);
+        const homeMine=home?.infrastructure.find(i=>i.kind==="mining_site");
+        const homeDC=home?.infrastructure.find(i=>i.kind==="datacenter");
+        const purchase=f.model.tier>=2 && homeDC?.level<4 ? homeDC.upgrade : f.training_option;
+        const missing=(purchase?.cost.common ?? 0)-f.stockpiles.common;
+        const trade=f.exchange?.filter(o=>o.get==='common' && o.enabled && o.max>=missing && f.stockpiles[o.give]-o.rate*missing>500).sort((a,b)=>b.max-a.max)[0];
+        if (rivals && f.model.tier>=2 && missing>0 && trade) command({type:'exchange',give:trade.give,get:trade.get,amount:missing});
+        else if (rivals && homeMine?.level<3 && homeMine.upgrade?.enabled && (owned.length>=3 || f.training)) command({type:'upgrade',body:home.id,infra:'mining_site'});
+        else if (fort && f.model.tier>=2 && f.transits.some(t=>t.kind==="fleet" && t.destination===home.id)) command({type:'upgrade',body:home.id,infra:fort.kind});
+        else if (weapon) {
             if (weapon.type === 'launch_strike') {
                 exerciseSalvos(f, weapon);
                 launched=true;
@@ -111,13 +121,14 @@ function modelMatch(mode, mind, counterAscension = false) {
             command(weapon);
         }
         else if (repair) command({type:'repair', body:repair.b.id, infra:repair.i.kind});
+        else if (rivals && f.training_option?.enabled) command({type:"start_training"});
         else if (mind && !deployed && f.agents.find(a => a.kind === 'economic_optimizer')?.deploy.enabled) {
             command({type:'deploy_agent',agent:'economic_optimizer'}); deployed = true;
         }
         else if (mind && !researched && f.research?.tracks.find(t => t.kind === 'datacenter_systems')?.next?.enabled)
             command({type:'start_research',track:'datacenter_systems'});
         else if (f.training_option?.enabled && (!counterAscension || f.model.tier < 4 || crippled)) command({type:'start_training'});
-        else if (f.model.tier >= 2 && owned.find(b => b.is_home).infrastructure.some(i => i.kind === 'datacenter' && i.upgrade?.enabled))
+        else if (f.model.tier >= 2 && owned.find(b => b.is_home)?.infrastructure.some(i => i.kind === 'datacenter' && (!rivals || i.level<4) && i.upgrade?.enabled))
             command({type:'upgrade',body:owned.find(b => b.is_home).id, infra:'datacenter'});
         else if (f.model.tier === 4 && !f.training && !f.training_option.site && infrastructure.some(({i}) => i.kind === 'ascension_complex' && i.upgrade?.enabled))
             command({type:'upgrade', body:infrastructure.find(({i}) => i.kind === 'ascension_complex' && i.upgrade?.enabled).b.id, infra:'ascension_complex'});
@@ -128,6 +139,10 @@ function modelMatch(mode, mind, counterAscension = false) {
             command({type:'upgrade',body:owned.find(b => b.is_home).id,infra:'mining_site'});
         else if (upgrade && (!f.training || owned.length >= 4) && (f.training || f.compute.free < f.training_option.required_throughput))
             command({type:'upgrade', body:upgrade.b.id, infra:limiter});
+        else if (rivals && f.model.tier>=2 && owned.length>=4 && f.training_option && f.training_option.blockers.some(b=>b.startsWith('Not enough'))) {
+            const mine=infrastructure.find(({i,b})=>i.kind==='mining_site' && i.upgrade?.enabled && b.is_home && i.level<4);
+            if (mine) command({type:'upgrade',body:mine.b.id,infra:mine.i.kind});
+        }
         else if (claim) command({type:'claim',target:claim.id});
         else if (pacify) command({type:'pacify',target:pacify.id});
         else if (survey) command({type:'survey',target:survey.id});
@@ -140,11 +155,22 @@ function modelMatch(mode, mind, counterAscension = false) {
     if (counterAscension) {
         assert.ok(launched && crippled && frame().events.some(e=>e.kind==='rival_ascension_interrupted'), 'cripple the announced ascension site');
         const impact = frame().events.find(e=>e.kind==='world_crippled');
+        assert.equal(impact.tick, 2914);
         console.log(`ABI crippled the rival ascension site at tick ${impact.tick}.`);
+    }
+    if (rivals) {
+        const history = JSON.parse(call({op: 'save'}).snapshot).event_log;
+        const battle = history.find(e => ['OrbitWon', 'OrbitLost'].includes(e.kind.War?.action)
+            && e.player_id > 1 && e.kind.War.other > 1 && e.player_id !== e.kind.War.other);
+        assert.ok(battle, 'two other seats fought for orbit');
+        console.log(`P${battle.player_id} fought P${battle.kind.War.other} in orbit at tick ${battle.tick_id}.`);
     }
     assert.equal(result.winner, 'you');
     assert.equal(result.path, 'model');
-    assert.ok(result.tick >= 690, 'Strategic rush finished too early');
+    if (rivals) assert.equal(result.tick, 1544);
+    else if (counterAscension) assert.equal(result.tick, 3733);
+    else if (mode === 'full') assert.equal(result.tick, 2281);
+    else assert.equal(result.tick, mind ? 1193 : 1365);
     assert.equal(step(100), result.tick);
     if (mind) assert.ok(deployed && researched, 'the human must deploy and complete research');
     if (mode === 'full') assert.ok(ascended && frame().model.tier === 5);
@@ -181,7 +207,7 @@ const finishRun = () => {
 const disrupted = finishRun();
 call({op:'load',snapshot:control});
 const uninterrupted = finishRun();
-assert.ok(disrupted - uninterrupted >= 20 && disrupted - uninterrupted <= 60);
+assert.deepEqual([cutTick, disrupted, uninterrupted], [280, 474, 420]);
 console.log(`ABI raid cut ${raidTarget.name} at tick ${cutTick}. Easy reached Analytical at ${disrupted}, compared with ${uninterrupted} without the raid.`);
 
 // Both campaigns pay for their forces from a fresh human seat. The invasion
@@ -300,6 +326,7 @@ function militaryCampaign(relief, seed = 42) {
         cursor = f.next_event_index;
         const rescued = f.events.find(e => e.kind === 'occupation_broken');
         if (relief && rescued) {
+            assert.equal(rescued.tick, 1469);
             console.log(`ABI relief broke the occupation at tick ${rescued.tick}.`);
             return;
         }
@@ -310,7 +337,7 @@ function militaryCampaign(relief, seed = 42) {
             const stages = ['unit_built', 'fleet_launched', 'fleet_arrived', 'orbit_won', 'landing_won',
                 'occupation_started', 'world_captured', 'capital_lost', 'rival_collapse_started'];
             for (const stage of stages) assert.ok(events.includes(stage), stage);
-            assert.ok(f.tick >= 750);
+            assert.equal(f.tick, 1148);
             console.log(`ABI staged conquest at tick ${f.tick}, throughput ${f.compute.throughput}.`);
             if (process.env.STARFORGE_TRACE_CAMPAIGN) console.log(JSON.stringify(orders));
             return {tick:f.tick, throughput:f.compute.throughput};
@@ -329,6 +356,7 @@ const {tick:conquestTick,throughput:warThroughput}=militaryCampaign(false);
 call({op:'new_game',seed:42,mode:'skirmish',rival:'aggressor'});
 step(3600);
 assert.deepEqual([frame().match.outcome?.winner,frame().match.outcome?.path],['rival','conquest']);
+assert.equal(frame().tick, 922);
 console.log(`ABI passive human lost to Aggressor at tick ${frame().tick}.`);
 
 modelMatch('skirmish', false);
@@ -360,6 +388,7 @@ const rescue=frame();
 assert.ok(relocationStart!==undefined && rescue.bodies.find(b=>b.id===3).is_capital && !rescue.collapse);
 assert.ok(rescue.events.some(e=>e.kind==='collapse_started'));
 assert.ok(rescue.events.some(e=>e.kind==='collapse_averted'));
+assert.deepEqual([relocationStart, rescue.tick], [740, 828]);
 console.log(`ABI relocation ordered at tick ${relocationStart}, averted collapse at ${rescue.tick}.`);
 
 // Leave the first colony undefended. Standard can exploit a visible weakness.
@@ -371,6 +400,7 @@ step(3600);
 const undefended = frame();
 const lostColony = undefended.events.find(e => e.kind === 'world_lost' && e.body === 3);
 assert.ok(lostColony, 'Standard should capture the undefended colony');
+assert.equal(lostColony.tick, 751);
 console.log(`ABI Standard captured the undefended colony at tick ${lostColony.tick}.`);
 
 modelMatch("full", true, true);
@@ -389,6 +419,7 @@ function exerciseSalvos(f, order) {
     step(transit.arrive_tick-f.tick);
     const events=frame(f.next_event_index).events;
     assert.ok(events.some(e=>e.kind==='strike_intercepted'), 'defender must intercept a previously penetrating salvo');
+    assert.equal(transit.arrive_tick, 2914);
     console.log(`ABI announced salvo against ${target.name}: ${defence} intercepts at launch, all ${defence+1} stopped at tick ${transit.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
     const soft=f.bodies.filter(b=>b.owner==='rival' && b.strike?.destroy.enabled)
@@ -399,6 +430,7 @@ function exerciseSalvos(f, order) {
     step(flight.arrive_tick-f.tick);
     const dead=frame().bodies.find(b=>b.id===soft.id);
     assert.ok(dead.destroyed && !dead.claim && !dead.infrastructure);
+    assert.equal(flight.arrive_tick, 2914);
     console.log(`ABI destroyed ${soft.name} at tick ${flight.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
 }
@@ -446,6 +478,7 @@ function localProduction() {
     const delivered=joined.events.filter(e=>e.kind==='local_stock_delivered' && e.body===b.id);
     assert.equal(delivered.length,1);
     assert.equal(joined.stockpiles.common,cut.stockpiles.common+cut.income.common+cut.bodies[0].local_stock.common+cut.bodies[0].output.income.common);
+    assert.equal(35 + u.ticks, 54);
     console.log(`ABI isolated garrison built at tick ${35+u.ticks}. ${delivered[0].text}`);
 }
 
@@ -479,7 +512,42 @@ function overdriveRecovery() {
     }
     assert.ok(answered);
     command({type:'set_overdrive',body:1,on:false});
+    assert.deepEqual([at, frame().tick], [33, 241]);
     console.log(`ABI overdrive resumed stalled training. Answered the incident at tick ${at}; reached Analytical at tick ${frame().tick}.`);
 }
 localProduction();
 overdriveRecovery();
+
+// A passive defender develops only the home garrison. Stop on the first public defeat or victory.
+function watchRivals(mode, rivals, expectedTick) {
+    call({op: 'new_game', mode, rivals, seed: 42});
+    let cursor = 0;
+    for (;;) {
+        const f = frame(cursor);
+        cursor = f.next_event_index;
+        assert.ok(!f.players.find(p => p.you).defeated, 'the human defender survived');
+        const defeated = f.events.find(e => e.kind === 'player_defeated' && e.actor_id !== f.you);
+        if (defeated) {
+            const capture = frame().events.find(e => e.kind === 'foreign_capital_fell' && e.target_id === defeated.actor_id);
+            assert.ok(capture && capture.actor_id !== f.you);
+            assert.equal(defeated.tick, expectedTick);
+            console.log(`ABI ${f.players.length}-seat ${mode}: P${capture.actor_id} took P${defeated.actor_id}'s capital. Human witnessed the defeat at tick ${defeated.tick}.`);
+            return;
+        }
+        if (f.match.outcome) {
+            assert.equal(f.match.outcome.winner, 'rival');
+            assert.equal(f.match.outcome.tick, expectedTick);
+            console.log(`ABI ${f.players.length}-seat ${mode}: human survived to victory by P${f.match.outcome.winner_id} at tick ${f.match.outcome.tick}.`);
+            return;
+        }
+        assert.ok(f.tick < (mode === 'full' ? 4800 : 3600));
+        const home = f.bodies.find(b => b.is_capital && b.owner === 'you');
+        const fort = home?.infrastructure.find(i => ['defense_lattice', 'ground_defense_site'].includes(i.kind)
+            && i.level < 3 && i.upgrade?.enabled);
+        if (fort) command(upgrade(home, fort.kind));
+        step(12);
+    }
+}
+watchRivals('skirmish', ['easy', 'standard'], 1179);
+watchRivals('full', ['easy', 'aggressor', 'easy'], 1127);
+modelMatch('skirmish', true, false, ['aggressor', 'aggressor', 'aggressor'], 0);

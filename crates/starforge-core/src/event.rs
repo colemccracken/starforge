@@ -28,6 +28,8 @@ pub enum EventKind {
         text: String,
     },
     CraftSighted {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<PlayerId>,
         contact: u32,
         kind: TransitKind,
         destination: u32,

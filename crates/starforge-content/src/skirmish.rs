@@ -9,6 +9,9 @@ pub(super) fn generate(
 ) -> Result<Vec<StartingLocation>, ContentError> {
     use LocationKind::*;
     let world = &ruleset.world;
+    if (3..=4).contains(&scenario.players.len()) {
+        return districts(ruleset, scenario, skirmish);
+    }
     let [first, second] = scenario.players.as_slice() else {
         return Err(ContentError::Validation(
             "A skirmish needs two players".into(),
@@ -171,5 +174,143 @@ pub(super) fn generate(
         .collect();
     let furnace = roll_from_slice(&mut rng, &volcanoes);
     bodies[furnace].site = Some(SingularSite::TidalFurnace);
+    Ok(bodies)
+}
+
+/// Rotational copies of each expansion ring, with three unique prizes close to the star.
+fn districts(
+    rules: &RulesetDocument,
+    scenario: &ScenarioDocument,
+    config: &starforge_core::config::SkirmishConfig,
+) -> Result<Vec<StartingLocation>, ContentError> {
+    use LocationKind::*;
+    let seats = &scenario.players;
+    let ids: std::collections::BTreeSet<_> = seats.iter().map(|p| p.id).collect();
+    if ids.len() != seats.len()
+        || !rules.balance.spatial
+        || config.bot_players.iter().any(|p| !ids.contains(p))
+        || config
+            .bot_players
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != config.bot_players.len()
+    {
+        return Err(ContentError::Validation(
+            "Each seat needs a distinct player in a spatial match.".into(),
+        ));
+    }
+    let mut rng = SeededRng::new(scenario.seed.0);
+    let phase = (rng.next_u64() % 360_000) as u32;
+    let orbit = |radius, angle| Orbit {
+        radius,
+        parent: None,
+        phase_mdeg: (phase + angle) % 360_000,
+        period_ticks: 480 + radius * radius / 56,
+    };
+    // Body IDs describe sectors. Seat order must not break scouting and attack ties.
+    let mut occupants: Vec<_> = seats.iter().collect();
+    rng.shuffle(&mut occupants);
+    let angle = |sector: usize| sector as u32 * (360_000 / seats.len() as u32);
+    let mut bodies = Vec::new();
+    for (sector, seat) in occupants.iter().enumerate() {
+        bodies.push(solar::spatial_body(
+            &rules.world,
+            &mut rng,
+            sector as u32 + 1,
+            HabitablePlanet,
+            "Prime",
+            orbit(760, angle(sector)),
+            Some(seat),
+        ));
+    }
+    for (kind, name, radius, offset) in [
+        (Moon, "Spark", 48, 0),
+        (BarrenWorld, "Flint", 680, 5000),
+        (GasGiant, "Cirrus", 525, 22000),
+        (AsteroidCluster, "Amber Belt", 420, 33000),
+        (IceWorld, "Frost", 350, 49000),
+        (VolcanicWorld, "Cinder", 260, 61000),
+        (HabitablePlanet, "Dawn", 200, 70000),
+    ] {
+        if kind == HabitablePlanet && !rules.balance.is_full_match() {
+            continue;
+        }
+        let mut prototype = solar::spatial_body(
+            &rules.world,
+            &mut rng,
+            0,
+            kind,
+            name,
+            orbit(radius, offset),
+            None,
+        );
+        match prototype.kind {
+            Moon => {
+                prototype.energy_potential = EnergyPotential::High;
+                prototype.resource_richness = ResourceRichness::Sparse;
+                prototype.orbital_slots = 3;
+            }
+            BarrenWorld => {
+                prototype.energy_potential = EnergyPotential::Low;
+                prototype.resource_richness = ResourceRichness::Rich;
+                prototype.build_capacity = BuildCapacity::Standard;
+            }
+            GasGiant => prototype.energy_potential = EnergyPotential::High,
+            AsteroidCluster => prototype.resource_richness = ResourceRichness::Rich,
+            _ => {}
+        }
+        for sector in 0..seats.len() {
+            let mut b = prototype.clone();
+            b.location_id = bodies.len() as u32 + 1;
+            b.name = format!("{name} {}", sector + 1);
+            b.orbit = Some(if b.kind == Moon {
+                Orbit {
+                    parent: Some(sector as u32 + 1),
+                    period_ticks: 540,
+                    ..orbit(radius, angle(sector))
+                }
+            } else {
+                orbit(radius, angle(sector) + offset)
+            });
+            bodies.push(b);
+        }
+    }
+    for (kind, name, site, radius, angle) in [
+        (IceWorld, "Orison", SingularSite::DormantArray, 60, 0),
+        (
+            AsteroidCluster,
+            "Silver Belt",
+            SingularSite::DeepVein,
+            85,
+            120000,
+        ),
+        (
+            VolcanicWorld,
+            "Ember",
+            SingularSite::TidalFurnace,
+            110,
+            240000,
+        ),
+    ] {
+        let mut b = solar::spatial_body(
+            &rules.world,
+            &mut rng,
+            bodies.len() as u32 + 1,
+            kind,
+            name,
+            orbit(radius, angle),
+            None,
+        );
+        b.site = Some(site);
+        if site == SingularSite::DormantArray {
+            b.hostile_remnant = Some(roll_hostile_remnant(&mut rng, &b.kind));
+            b.starting_infrastructure.push(InfrastructureSeed {
+                tier: 3,
+                ..infrastructure_seed(InfrastructureKind::Datacenter)
+            });
+        }
+        bodies.push(b);
+    }
     Ok(bodies)
 }

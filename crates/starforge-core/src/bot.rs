@@ -19,6 +19,72 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     {
         return None;
     }
+    choose_order(frame, tuning).or_else(|| shortage_exchange(frame))
+}
+
+// Buy only the missing component of a productive order, when extraction cannot supply it.
+// Preserve the materials needed for that same order after paying the exchange.
+pub fn shortage_exchange(f: &Frame) -> Option<Command> {
+    let offers = f.exchange.as_ref()?;
+    if f.training.as_ref().is_some_and(|r| !r.stalled)
+        || f.bodies.iter().any(|b| {
+            b.infrastructure
+                .iter()
+                .flatten()
+                .any(|i| i.project.is_some())
+        })
+    {
+        return None;
+    }
+    let limiter = if f.compute.capacity <= f.compute.energy {
+        "datacenter"
+    } else {
+        "energy_producer"
+    };
+    let costs = f
+        .training_option
+        .iter()
+        .filter(|o| o.blockers.iter().all(|s| s.starts_with("Not enough")))
+        .map(|o| &o.cost)
+        .chain(
+            f.bodies
+                .iter()
+                .filter(|b| b.connected == Some(true))
+                .flat_map(|b| b.infrastructure.iter().flatten())
+                .filter(|i| i.kind == limiter || i.kind == "mining_site")
+                .filter_map(|i| i.upgrade.as_ref())
+                .filter(|o| {
+                    o.reason
+                        .as_ref()
+                        .is_some_and(|s| s.starts_with("Not enough"))
+                })
+                .map(|o| &o.cost),
+        );
+    for cost in costs {
+        if let Some((o, amount)) = offers
+            .iter()
+            .filter(|o| o.enabled && o.get.units(&f.income) == 0)
+            .filter_map(|o| {
+                let amount = o.get.units(cost).saturating_sub(o.get.units(&f.stockpiles));
+                let spare = o
+                    .give
+                    .units(&f.stockpiles)
+                    .saturating_sub(o.give.units(cost));
+                (amount > 0 && spare / o.rate >= amount && amount <= o.max).then_some((o, amount))
+            })
+            .max_by_key(|(o, _)| o.give.units(&f.stockpiles))
+        {
+            return Some(Command::Exchange {
+                give: o.give,
+                get: o.get,
+                amount,
+            });
+        }
+    }
+    None
+}
+
+fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     if let Some(i) = frame.incidents.iter().find(|i| i.agent_note.is_none()) {
         let r = i.responses.iter().find(|r| r.enabled)?;
         return Some(Command::RespondIncident {
@@ -26,7 +92,7 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             response: r.id.clone(),
         });
     }
-    if tuning.defend_contacts
+    if (tuning.defend_contacts || frame.players.len() > 2 && frame.model.tier >= 2)
         && let Some(capital) = frame.bodies.iter().find(|b| {
             b.is_capital && b.intel == "owned" && b.contest.is_some()
                 || frame.collapse.is_some()
@@ -41,6 +107,12 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         })
     {
         return recover_capital(frame, capital);
+    }
+    if frame.players.len() > 2
+        && tuning.defend_contacts
+        && let Some(order) = campaign_target(frame, tuning.aggressive)
+    {
+        return Some(order);
     }
     if tuning.defend_contacts
         && frame.model.tier >= 2
@@ -620,6 +692,75 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     })
 }
 
+fn campaign_target(f: &Frame, aggressive: bool) -> Option<Command> {
+    let leader = f.rival.as_ref()?;
+    if let Some(run) = leader
+        .training
+        .as_ref()
+        .filter(|r| r.target_tier == f.r#match.winning_tier && r.stalled == Some(false))
+        && !f
+            .transits
+            .iter()
+            .any(|t| t.owner_id == f.you && t.kind == "raid")
+        && let Some(announcement) = f.events.iter().rev().find(|e| {
+            e.actor_id == Some(leader.id)
+                && matches!(
+                    e.kind.as_str(),
+                    "rival_training_started" | "rival_ascension_started"
+                )
+        })
+        && !f
+            .events
+            .iter()
+            .rev()
+            .take_while(|e| e.index > announcement.index)
+            .any(|e| e.actor_id == Some(f.you) && e.kind == "raid_launched")
+        && let Some((target, _)) = f
+            .bodies
+            .iter()
+            .filter(|b| {
+                b.owner_id == Some(leader.id)
+                    && b.feeds_rival_compute == Some(true)
+                    && b.relay.as_ref().is_some_and(|r| r.status == "online")
+            })
+            .filter_map(|b| Some((b, b.raid.as_ref()?)))
+            .filter(|(_, o)| o.enabled && o.strength > o.defence)
+            .min_by_key(|(b, o)| (Some(b.id) != run.site, o.ticks))
+    {
+        return Some(Command::Raid { target: target.id });
+    }
+    // One committed fleet need not delay a viable campaign from a second base.
+    if !aggressive {
+        return None;
+    }
+    f.bodies
+        .iter()
+        .filter(|b| {
+            b.is_capital
+                && b.contest.is_none()
+                && !f
+                    .transits
+                    .iter()
+                    .any(|t| t.owner_id == f.you && t.kind == "fleet" && t.destination == b.id)
+        })
+        .filter_map(|b| Some((b, b.assault.as_ref()?)))
+        .filter(|(_, a)| {
+            a.expedition.enabled
+                && a.forecast
+                    .as_ref()
+                    .is_some_and(|q| q.result == crate::war::ResultStage::Occupation)
+        })
+        .min_by_key(|(b, a)| {
+            (
+                b.owner_id != Some(leader.id) && leader.training.is_some(),
+                a.expedition.ticks,
+                a.defence,
+                b.id,
+            )
+        })
+        .map(|(b, _)| Command::Assault { target: b.id })
+}
+
 fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
     use crate::{
         config::Allocation,
@@ -1092,6 +1233,7 @@ fn raid_order(
         if let Some(target) = contact.and_then(|e| e.body)
             && frame.bodies.iter().any(|b| {
                 b.id == target
+                    && b.owner_id == Some(rival.id)
                     && b.garrison == Some(0)
                     && b.raid.as_ref().is_some_and(|o| o.enabled)
             })
@@ -1288,6 +1430,41 @@ fn recover_capital(f: &Frame, target: &Body) -> Option<Command> {
         .and_then(|s| s.forces)
         .or(target.forces)
         .unwrap_or_default();
+    if f.players.len() > 2 {
+        // The escort screening the occupation fights at half strength after capture.
+        // Queue both factories during the hold so the reserve can sail as soon as it falls.
+        for unit in [UnitKind::Warship, UnitKind::GroundForce] {
+            let need = enemy.count(unit).div_ceil(2) + 1;
+            if stationed.count(unit) >= need {
+                continue;
+            }
+            if let Some(o) = b
+                .units
+                .iter()
+                .flatten()
+                .find(|o| o.unit == unit && o.enabled && o.queued == 0)
+            {
+                let count = (need - stationed.count(unit))
+                    .min(o.supported.total.saturating_sub(o.supported.used));
+                let affordable = [
+                    (o.cost.common, f.stockpiles.common),
+                    (o.cost.volatiles, f.stockpiles.volatiles),
+                    (o.cost.rare, f.stockpiles.rare),
+                ]
+                .into_iter()
+                .filter_map(|(cost, stock)| stock.checked_div(cost))
+                .min()
+                .unwrap_or(count);
+                if count.min(affordable) > 0 {
+                    return Some(Command::BuildUnit {
+                        body: b.id,
+                        unit,
+                        count: count.min(affordable),
+                    });
+                }
+            }
+        }
+    }
     let order = if stationed.ships <= enemy.ships && stationed.troops > 0 {
         [UnitKind::Warship, UnitKind::GroundForce]
     } else {
@@ -1426,9 +1603,10 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                 .bodies
                 .iter()
                 .filter(|b| {
-                    b.raid
-                        .as_ref()
-                        .is_some_and(|o| o.enabled && o.strength > o.defence)
+                    b.owner_id == f.rival.as_ref().map(|r| r.id)
+                        && b.raid
+                            .as_ref()
+                            .is_some_and(|o| o.enabled && o.strength > o.defence)
                         && b.relay.as_ref().is_some_and(|r| r.status == "online")
                 })
                 .min_by_key(|b| {
@@ -1621,7 +1799,17 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                     && plan.result == ResultStage::Blockade;
                 (a.expedition.enabled && (invades || blockade)).then_some((b, a))
             })
-            .min_by_key(|(b, a)| (!b.is_capital, a.expedition.ticks, b.id));
+            .min_by_key(|(b, a)| {
+                let attacking = f.players.len() > 2
+                    && f.transits.iter().any(|t| {
+                        Some(t.owner_id) == b.owner_id
+                            && t.kind == "fleet"
+                            && f.bodies
+                                .iter()
+                                .any(|x| x.id == t.destination && x.owner == Some(Owner::You))
+                    });
+                (!attacking, !b.is_capital, a.expedition.ticks, b.id)
+            });
         if let Some((b, a)) = target {
             if a.forecast.as_ref().is_some_and(|p| p.stale)
                 && !f.events.iter().rev().any(|e| {

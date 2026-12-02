@@ -119,6 +119,11 @@ pub struct Siege {
 }
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intel {
+    /// The blockading fleet as last observed, independent of the surface owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orbital_holder: Option<OrbitalHolder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remnant: Option<bool>,
     #[serde(default)]
     pub interception: Option<u32>,
     #[serde(default)]
@@ -272,6 +277,7 @@ impl InfrastructureKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum WarEvent {
+    ExchangeMade,
     WarheadBuilt,
     StrikeLaunched,
     StrikeIntercepted,
@@ -376,6 +382,7 @@ pub struct Slots {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contest {
+    pub attacker_id: PlayerId,
     pub attacker: crate::frame::Owner,
     pub stage: String,
     pub remaining_ticks: Option<u64>,
@@ -426,7 +433,30 @@ pub fn batch_cost(r: &ResourceStockpiles, n: u32) -> ResourceStockpiles {
         rare_materials: r.rare_materials.saturating_mul(n),
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrbitalHolder {
+    pub player: PlayerId,
+    pub ships: u32,
+    pub strength: u32,
+}
 impl Intel {
+    fn hostile_blockade(&self, attacker: PlayerId) -> Option<OrbitalHolder> {
+        self.orbital_holder
+            .filter(|holder| holder.player != attacker && self.owner != Some(attacker))
+    }
+    pub fn orbital_defence_against(&self, attacker: PlayerId) -> u32 {
+        self.hostile_blockade(attacker).map_or_else(
+            || self.orbital_defence(),
+            |holder| holder.ships.saturating_mul(holder.strength),
+        )
+    }
+    pub(crate) fn use_hostile_blockade(&mut self, attacker: PlayerId) {
+        if let Some(holder) = self.hostile_blockade(attacker) {
+            self.forces.ships = holder.ships;
+            self.strength.ships = holder.strength;
+            self.fixed.ships = 0;
+        }
+    }
     pub fn orbital_defence(&self) -> u32 {
         self.forces
             .ships

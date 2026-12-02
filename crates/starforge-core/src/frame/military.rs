@@ -117,7 +117,7 @@ impl GameSession {
         };
         Some(AssaultOption {
             strength: self.strengths(id).ships * f.ships,
-            defence: intel.orbital_defence(),
+            defence: intel.orbital_defence_against(id),
             forces: Some(f),
             forecast: Some(forecast),
             expedition: ExpeditionOption {
@@ -177,6 +177,9 @@ impl GameSession {
             p.ticks = Some(ticks);
         };
         match &command {
+            Command::Exchange { give, amount, .. } => {
+                p.cost = (&give.stock(amount.saturating_mul(crate::session::exchange::RATE))).into()
+            }
             Command::LaunchStrike {
                 origin,
                 target,

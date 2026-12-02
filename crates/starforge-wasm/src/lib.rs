@@ -17,6 +17,7 @@ enum Request {
         seed: u64,
         #[serde(default)]
         rival: starforge_core::config::Personality,
+        rivals: Option<Vec<starforge_core::config::Personality>>,
         #[serde(default)]
         mode: MatchMode,
     },
@@ -42,13 +43,25 @@ enum Request {
 fn new_game(seed: u64, mode: MatchMode) -> Result<GameSession, ValidationError> {
     new_game_with_rival(seed, mode, Default::default())
 }
+#[cfg(test)]
 fn new_game_with_rival(
     seed: u64,
     mode: MatchMode,
     rival: starforge_core::config::Personality,
 ) -> Result<GameSession, ValidationError> {
+    new_game_with_rivals(seed, mode, &[rival])
+}
+fn new_game_with_rivals(
+    seed: u64,
+    mode: MatchMode,
+    rivals: &[starforge_core::config::Personality],
+) -> Result<GameSession, ValidationError> {
     use starforge_core::config::Personality::*;
-    if !matches!(rival, Easy | Standard | Aggressor) {
+    if !(1..=3).contains(&rivals.len())
+        || rivals
+            .iter()
+            .any(|r| !matches!(r, Easy | Standard | Aggressor))
+    {
         return Err(ValidationError::new(
             "invalid_rival",
             "Choose easy, standard or aggressor.",
@@ -67,13 +80,12 @@ fn new_game_with_rival(
     };
     let mut rules = parse_ruleset_document(rules)
         .map_err(|e| ValidationError::new("invalid_content", e.to_string()))?;
-    if let Some(s) = &mut rules.balance.skirmish {
-        for id in &s.bot_players {
-            s.personalities.insert(*id, rival);
-        }
-    }
     let mut scenario = parse_scenario_document(scenario)
         .map_err(|e| ValidationError::new("invalid_content", e.to_string()))?;
+    if mode != MatchMode::Opening {
+        starforge_content::configure_rivals(&mut rules, &mut scenario, rivals)
+            .map_err(|e| ValidationError::new("invalid_rival", e.to_string()))?;
+    }
     scenario.seed = MatchSeed(seed);
     let compiled = compile_scenario_bundle(&rules, &scenario)
         .map_err(|e| ValidationError::new("invalid_content", e.to_string()))?;
@@ -91,9 +103,14 @@ pub struct Simulator {
 }
 impl Simulator {
     pub fn dispatch(&mut self, input: &[u8]) -> Value {
+        self.dispatch_for(PLAYER, input)
+    }
+
+    /// The host supplies the viewing seat. Offline browser games use seat one.
+    pub fn dispatch_for(&mut self, seat: PlayerId, input: &[u8]) -> Value {
         let result = serde_json::from_slice(input)
             .map_err(|e| ValidationError::new("invalid_request", e.to_string()))
-            .and_then(|request| self.handle(request));
+            .and_then(|request| self.handle(seat, request));
         result.unwrap_or_else(|e| json!({"ok":false,"code":e.code,"message":e.message}))
     }
     fn game(&mut self) -> Result<&mut GameSession, ValidationError> {
@@ -102,36 +119,51 @@ impl Simulator {
             .ok_or_else(|| ValidationError::new("no_game", "Start or load a game first"))
     }
 
-    fn handle(&mut self, request: Request) -> Result<Value, ValidationError> {
+    fn handle(&mut self, seat: PlayerId, request: Request) -> Result<Value, ValidationError> {
         match request {
             Request::Preview { command } => {
-                Ok(json!({"ok":true,"preview":self.game()?.preview(PLAYER,command)?}))
+                Ok(json!({"ok":true,"preview":self.game()?.preview(seat,command)?}))
             }
-            Request::NewGame { seed, mode, rival } => {
-                self.session = Some(new_game_with_rival(seed, mode, rival)?);
+            Request::NewGame {
+                seed,
+                mode,
+                rival,
+                rivals,
+            } => {
+                if mode == MatchMode::Opening && rivals.is_some() {
+                    return Err(ValidationError::new(
+                        "invalid_rival",
+                        "The opening has no opponents.",
+                    ));
+                }
+                self.session = Some(new_game_with_rivals(
+                    seed,
+                    mode,
+                    rivals.as_deref().unwrap_or(&[rival]),
+                )?);
                 Ok(json!({"ok":true}))
             }
             Request::Load { snapshot } => {
                 let saved = starforge_core::Snapshot::from_json(&snapshot)
                     .map_err(|e| ValidationError::new("invalid_snapshot", e.to_string()))?;
-                let seats: &[PlayerId] = if let Some(config) = &saved.config.balance.skirmish {
-                    if config.bot_players != [PlayerId(2)] {
-                        return Err(ValidationError::new(
-                            "invalid_snapshot",
-                            "Expected the rival in seat two",
-                        ));
-                    }
-                    &[PLAYER, PlayerId(2)]
-                } else {
-                    &[PLAYER]
-                };
-                if !saved.config.balance.spatial
-                    || saved.scenario.player_ids != seats
+                let seats = &saved.scenario.player_ids;
+                let expected: Vec<_> = (1..=seats.len() as u8).map(PlayerId).collect();
+                let valid = saved
+                    .config
+                    .balance
+                    .skirmish
+                    .as_ref()
+                    .map_or(seats.len() == 1, |config| {
+                        (2..=4).contains(&seats.len()) && config.bot_players == seats[1..]
+                    });
+                if !valid
+                    || !saved.config.balance.spatial
+                    || seats != &expected
                     || !saved.state.players.iter().map(|p| &p.player_id).eq(seats)
                 {
                     return Err(ValidationError::new(
                         "invalid_snapshot",
-                        "Expected a solo opening or a two-seat competitive match snapshot",
+                        "Expected a solo opening or two to four consecutive competitive seats.",
                     ));
                 }
                 let bodies = &saved.state.locations;
@@ -164,11 +196,17 @@ impl Simulator {
                 Ok(json!({"ok":true,"snapshot":snapshot}))
             }
             Request::Frame { events_from } => {
-                let frame = self.game()?.frame(PLAYER, events_from)?;
+                let frame = self.game()?.frame(seat, events_from)?;
                 Ok(json!({"ok":true,"frame":frame}))
             }
             Request::Step { ticks } => {
                 let session = self.game()?;
+                if !session.scenario().player_ids.contains(&seat) {
+                    return Err(ValidationError::new(
+                        "unknown_player",
+                        "Choose an occupied seat.",
+                    ));
+                }
                 if ticks == 0
                     || session
                         .current_tick()
@@ -181,11 +219,21 @@ impl Simulator {
                         "Step requires a positive, representable tick interval",
                     ));
                 }
-                session.advance_ticks(ticks);
+                for _ in 0..ticks {
+                    if session.state().victory != starforge_core::VictoryState::Ongoing
+                        || session.state().players.iter().any(|p| {
+                            p.player_id == seat
+                                && p.collapse == starforge_core::CommandCollapseState::Defeated
+                        })
+                    {
+                        break;
+                    }
+                    session.advance_tick();
+                }
                 Ok(json!({"ok":true,"tick":session.current_tick().0}))
             }
             Request::Command { command } => {
-                self.game()?.issue_frame_command(PLAYER, command)?;
+                self.game()?.issue_frame_command(seat, command)?;
                 Ok(json!({"ok":true}))
             }
         }
@@ -258,3 +306,6 @@ mod war_tests;
 
 #[cfg(test)]
 mod escalation_tests;
+
+#[cfg(test)]
+mod ffa_tests;

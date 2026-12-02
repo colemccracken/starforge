@@ -109,7 +109,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         let f = &wire(&mut sim, json!({"op":"frame","events_from":0}))["frame"];
         keys(
             f,
-            "incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+            "you players exchange incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
         );
         keys(&f["model"], "tier tier_name benefits next_benefits");
         keys(

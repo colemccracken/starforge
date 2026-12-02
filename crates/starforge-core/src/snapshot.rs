@@ -11,6 +11,8 @@ pub const SNAPSHOT_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat_events: Option<crate::frame::SeatEvents>,
     pub version: u32,
     pub session_id: SessionId,
     pub config: GameConfig,
@@ -60,6 +62,7 @@ impl Snapshot {
         pending_commands: Vec<CommandEnvelope>,
     ) -> Self {
         Self {
+            seat_events: None,
             version: SNAPSHOT_VERSION,
             session_id,
             config,

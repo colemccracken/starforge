@@ -90,6 +90,37 @@ pub struct PlayerSlotDocument {
     pub homeworld_name: Option<String>,
 }
 
+/// Seat one is command-driven. The remaining seats are driven by their configured bots.
+pub fn configure_rivals(
+    rules: &mut RulesetDocument,
+    scenario: &mut ScenarioDocument,
+    rivals: &[starforge_core::config::Personality],
+) -> Result<(), ContentError> {
+    if !(1..=3).contains(&rivals.len()) {
+        return Err(ContentError::Validation(
+            "Choose one to three rivals.".into(),
+        ));
+    }
+    let config = rules
+        .balance
+        .skirmish
+        .as_mut()
+        .ok_or_else(|| ContentError::Validation("The opening has no opponents.".into()))?;
+    scenario.players.truncate(1);
+    config.bot_players.clear();
+    config.personalities.clear();
+    for (i, &personality) in rivals.iter().enumerate() {
+        let id = PlayerId(i as u8 + 2);
+        scenario.players.push(PlayerSlotDocument {
+            id,
+            homeworld_name: Some(["Antares", "Vega", "Altair"][i].into()),
+        });
+        config.bot_players.push(id);
+        config.personalities.insert(id, personality);
+    }
+    Ok(())
+}
+
 pub fn parse_ruleset_document(input: &str) -> Result<RulesetDocument, serde_yaml::Error> {
     serde_yaml::from_str(input)
 }

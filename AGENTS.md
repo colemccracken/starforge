@@ -115,7 +115,7 @@ command collapse. Retake it or finish `relocate-capital --body ID` before time e
 Start a game with `skirmish --rival aggressor` or the ABI's `rival` field. For a complete
 seed-42 conquest replay, build the release CLI and run `bash crates/starforge-cli/conquest.sh`. Pass a fresh save path and `full` to replay it in full mode.
 Use `--p1 aggressor --p2 standard` to exercise military play. The
-harness reports games still in progress at tick 3600 as unfinished. It logs intervals over 40 ticks and the three longest for the chosen side. Use `new_game` with `"mode":"skirmish"` in the browser ABI. An omitted mode starts the opening.
+harness reports games still in progress at tick 3,600 in skirmish or 4,800 in full as unfinished. It logs intervals over 40 ticks and the three longest for the chosen side. Use `new_game` with `"mode":"skirmish"` in the browser ABI. An omitted mode starts the opening.
 
 ## Compute, agents and ascension
 
@@ -162,3 +162,23 @@ In full mode, reach Strategic, research `strategic_ordnance` and build a
 Build warheads individually and wait for completion. Each launch is public.
 Interception is checked on arrival. Use `make wasm-smoke` for the five
 escalation playthroughs alongside the ten opening, model and military checks.
+
+## Three- and four-seat matches
+
+Pass one to three opponents to either competitive mode. Body IDs and player IDs
+are independent. Read the viewing seat from `frame.you` and ownership from
+`owner_id`. A defeated seat closes while surviving sovereigns keep playing.
+The exchange amount is the quantity received. Each unit costs five of the
+material offered and requires a connected Analytical capital.
+
+```bash
+cli=target/release/starforge-cli
+"$cli" skirmish --mode full --seed 42 --rivals easy,standard,aggressor -s four.json
+"$cli" frame -s four.json -p 1
+"$cli" exchange -s four.json -p 1 --give common --get volatiles --amount 20
+"$cli" bot-match --mode full --players standard,easy,standard,aggressor --seeds 60
+```
+
+The browser accepts `rivals: ["easy", "standard", "aggressor"]`. The harness
+stops at 3,600 ticks in skirmish and 4,800 in full. Use `make wasm-smoke` for
+the 18 packaged playthroughs.

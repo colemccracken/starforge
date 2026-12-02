@@ -177,3 +177,11 @@ entries:
     status: implemented
     implementation_keys:
       - command_kind.dispatch_raid_transit
+  - id: commands.exchange
+    title: Capital material exchange
+    kind: command
+    parent_id: commands
+    summary: Exchanges connected materials at the sovereign capital.
+    status: implemented
+    implementation_keys:
+      - command_kind.exchange

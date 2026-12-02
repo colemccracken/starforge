@@ -73,6 +73,12 @@ impl GameSession {
                 "This match does not offer that agent.",
             ));
         };
+        if p.collapse == crate::CommandCollapseState::Defeated {
+            return Some(ValidationError::new(
+                "player_defeated",
+                "This sovereign was defeated.",
+            ));
+        }
         if self.skirmish_finished() {
             return Some(ValidationError::new(
                 "game_already_over",
@@ -179,6 +185,12 @@ impl GameSession {
             Ok((rule, _)) => rule,
             Err(e) => return Some(e),
         };
+        if p.collapse == crate::CommandCollapseState::Defeated {
+            return Some(ValidationError::new(
+                "player_defeated",
+                "This sovereign was defeated.",
+            ));
+        }
         if self.skirmish_finished() {
             return Some(ValidationError::new(
                 "game_already_over",

@@ -1,6 +1,6 @@
 name: full
 version: 1
-players: { max_players: 2 }
+players: { max_players: 4 }
 world:
   body_count_min: 18
   body_count_max: 22

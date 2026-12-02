@@ -125,6 +125,22 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             c.remaining_ticks
         );
     }
+    for seat in &f.players {
+        println!(
+            "P{} {} · {} · {} known worlds{}",
+            seat.id.0,
+            seat.name,
+            seat.model.name,
+            seat.worlds,
+            if seat.defeated {
+                " · defeated"
+            } else if seat.you {
+                " · you"
+            } else {
+                ""
+            }
+        );
+    }
     let skirmish = f.rival.is_some();
     if let Some(rival) = &f.rival {
         println!(

@@ -74,11 +74,14 @@ impl GameSession {
     pub(super) fn surveyed_training_relay(&self, viewer: PlayerId) -> Option<u32> {
         let rules = self.config.balance.conflict()?;
         let intel = &self.player_state(viewer).ok()?.visibility;
-        let rival = self
+        if !self
             .state
             .players
             .iter()
-            .find(|p| p.player_id != viewer && p.training.is_some())?;
+            .any(|p| p.player_id != viewer && p.training.is_some())
+        {
+            return None;
+        }
         if self.config.balance.war().is_some() {
             let sensors = self.sensors(viewer)?;
             return self
@@ -89,14 +92,33 @@ impl GameSession {
                 .filter_map(|l| {
                     let i =
                         self.known_defenders(viewer, l, self.sees_body(&sensors, l.location_id))?;
-                    (i.owner == Some(rival.player_id)
+                    let owner = self.player_state(i.owner?).ok()?;
+                    let run = owner.training.as_ref()?;
+                    let public_progress = run.target_tier == self.config.balance.final_tier
+                        || self.knows_capital(viewer, Some(owner.player_id));
+                    (owner.player_id != viewer
                         && i.connected
-                        && i.orbital_defence() < rules.raid_strength)
-                        .then_some((i.contribution, Reverse(l.location_id)))
+                        && i.orbital_defence_against(viewer) < rules.raid_strength)
+                        .then_some((
+                            run.target_tier,
+                            if public_progress {
+                                run.progress_ticks
+                            } else {
+                                0
+                            },
+                            Reverse(owner.player_id),
+                            i.contribution,
+                            Reverse(l.location_id),
+                        ))
                 })
                 .max()
-                .map(|(_, Reverse(id))| id);
+                .map(|(.., Reverse(id))| id);
         }
+        let rival = self
+            .state
+            .players
+            .iter()
+            .find(|p| p.player_id != viewer && p.training.is_some())?;
         self.state
             .locations
             .iter()
@@ -206,7 +228,8 @@ impl GameSession {
         let result = if flight.kind == TransitKind::Raid {
             if force
                 <= if self.config.balance.war().is_some() {
-                    self.military_intel(target).orbital_defence()
+                    self.military_intel(target)
+                        .orbital_defence_against(attacker_id)
                 } else {
                     self.garrison(rules, target)
                 }

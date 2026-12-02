@@ -238,7 +238,7 @@ impl GameSession {
         Ok(vec![notice(
             WarEvent::StrikeLaunched,
             target,
-            None,
+            self.location_state(target)?.controller,
             format!(
                 "{} warheads launched with {} yield. Arrival at tick {}.",
                 s.warheads,

@@ -595,7 +595,7 @@ fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() 
     let f = serde_json::to_value(g.frame(ENEMY, 0).unwrap()).unwrap();
     keys(
         &f["bodies"][1]["contest"],
-        "attacker stage remaining_ticks forces",
+        "attacker_id attacker stage remaining_ticks forces",
     );
     keys(&f["bodies"][1]["orbital_slots"], "used total");
     keys(
