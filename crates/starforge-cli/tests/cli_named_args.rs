@@ -415,3 +415,55 @@ fn api_mode_metrics_save_and_load_work() {
         .success()
         .stdout(predicate::str::contains("Tick: 3"));
 }
+
+#[test]
+fn skirmish_snapshot_steps_the_opponent_and_bot_match_reports_both_seats() {
+    let (_temp, path) = temp_session_path();
+    cli_command()
+        .args(["skirmish", "--seed", "42", "-s"])
+        .arg(&path)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Antares").not())
+        .stdout(predicate::str::contains("starforge-cli frame"));
+    cli_command()
+        .args(["survey", "-p", "1", "--target", "3", "-s"])
+        .arg(&path)
+        .assert()
+        .success();
+    cli_command()
+        .args(["step", "--ticks", "18", "-s"])
+        .arg(&path)
+        .assert()
+        .success();
+    let output = cli_command()
+        .args(["frame", "-p", "1", "--json", "-s"])
+        .arg(&path)
+        .assert()
+        .success();
+    let human: starforge_core::frame::Frame =
+        serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(human.tick, 18);
+    assert_eq!(
+        human.bodies.iter().find(|b| b.id == 3).unwrap().intel,
+        "surveyed"
+    );
+    assert!(human.transits.is_empty());
+    let game = starforge_core::GameSession::from_snapshot_json(&fs::read_to_string(&path).unwrap())
+        .unwrap();
+    assert_eq!(
+        game.frame(starforge_core::PlayerId(2), 0)
+            .unwrap()
+            .transits
+            .len(),
+        1
+    );
+    cli_command()
+        .args(["bot-match", "--seed", "42", "--seeds", "2"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("42 P"))
+        .stdout(predicate::str::contains("43 P"))
+        .stdout(predicate::str::contains("unfinished 0"))
+        .stdout(predicate::str::contains("Finish tick median"));
+}

@@ -1,0 +1,150 @@
+import type { BodyKind, Condition, InfraKind, Intel, Level3, Resources } from "../sim/contract";
+
+export type Material = keyof Resources;
+export const MATERIALS: readonly Material[] = ["common", "volatiles", "rare"];
+
+/** Integer with thin grouping, e.g. 12 480. Negative zero shows as 0. */
+export function fmtInt(n: number): string {
+  const v = Math.round(n);
+  const s = Math.abs(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return v < 0 ? `−${s}` : s;
+}
+
+/** Signed per-tick rate, e.g. +4, −2, ±0. */
+export function fmtRate(n: number): string {
+  const v = Math.round(n);
+  if (v === 0) return "±0";
+  return v > 0 ? `+${fmtInt(v)}` : fmtInt(v);
+}
+
+/** Game clock from ticks (1 tick = 1 second): 4:07, 1:02:09. */
+export function fmtClock(ticks: number): string {
+  const total = Math.max(0, Math.floor(ticks));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = s.toString().padStart(2, "0");
+  if (h > 0) return `${h}:${m.toString().padStart(2, "0")}:${ss}`;
+  return `${m}:${ss}`;
+}
+
+/** A duration in ticks as spoken in the interface: "18 s", "2 min 05 s". */
+export function fmtDuration(ticks: number): string {
+  const t = Math.max(0, Math.ceil(ticks));
+  if (t < 60) return `${t} s`;
+  const m = Math.floor(t / 60);
+  const s = t % 60;
+  return s === 0 ? `${m} min` : `${m} min ${s.toString().padStart(2, "0")} s`;
+}
+
+/** Compact duration for tight spaces: 18s, 2:05. */
+export function fmtEta(ticks: number): string {
+  const t = Math.max(0, Math.ceil(ticks));
+  if (t < 60) return `${t}s`;
+  return fmtClock(t);
+}
+
+export function fmtPercent(fraction: number): string {
+  return `${Math.floor(Math.max(0, Math.min(1, fraction)) * 100)}%`;
+}
+
+export function costEntries(cost: Resources): Array<[Material, number]> {
+  return MATERIALS.filter((m) => cost[m] > 0).map((m) => [m, cost[m]]);
+}
+
+export function isFree(cost: Resources): boolean {
+  return cost.common <= 0 && cost.volatiles <= 0 && cost.rare <= 0;
+}
+
+export const MATERIAL_NAME: Record<Material, string> = {
+  common: "Common",
+  volatiles: "Volatiles",
+  rare: "Rare",
+};
+
+export const MATERIAL_LONG: Record<Material, string> = {
+  common: "Common materials",
+  volatiles: "Volatiles",
+  rare: "Rare materials",
+};
+
+export const KIND_NAME: Record<BodyKind, string> = {
+  habitable_planet: "Habitable planet",
+  barren_world: "Barren world",
+  volcanic_world: "Volcanic world",
+  ice_world: "Ice world",
+  moon: "Moon",
+  asteroid_cluster: "Asteroid cluster",
+  gas_giant: "Gas giant",
+};
+
+export const INFRA_NAME: Record<InfraKind, string> = {
+  command_nexus: "Command nexus",
+  mining_site: "Mining site",
+  energy_producer: "Energy producer",
+  datacenter: "Datacenter",
+  relay_uplink: "Relay uplink",
+  shipyard_ring: "Shipyard ring",
+  military_works: "Military works",
+  ground_defense_site: "Ground defences",
+};
+
+export const INTEL_NAME: Record<Intel, string> = {
+  obscured: "Obscured",
+  surveyed: "Surveyed",
+  owned: "Owned",
+};
+
+export const CONDITION_NAME: Record<Condition, string> = {
+  operational: "Operational",
+  degraded: "Degraded",
+  offline: "Offline",
+};
+
+export const LEVEL3_NAME: Record<Level3, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+};
+
+export function level3Value(l: Level3): number {
+  return l === "low" ? 1 : l === "medium" ? 2 : 3;
+}
+
+export const STAT_NAME: Record<"energy" | "capacity" | Material, string> = {
+  energy: "Energy",
+  capacity: "Capacity",
+  common: "Common",
+  volatiles: "Volatiles",
+  rare: "Rare",
+};
+
+/** Seeds are shown in groups of three for legibility: 482 913. */
+export function fmtSeed(seed: number): string {
+  return fmtInt(seed).replace(/ /g, " ");
+}
+
+/** "3 min ago" style relative time for saves. */
+export function fmtAgo(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 45) return "just now";
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} h ago`;
+  return `${Math.round(h / 24)} days ago`;
+}
+
+export function plural(n: number, one: string, many: string): string {
+  return n === 1 ? one : many;
+}
+
+const WORDS = [
+  "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
+];
+
+/** Small counts read better as words in prose: "thirteen worlds". */
+export function countWord(n: number): string {
+  return WORDS[n] ?? fmtInt(n);
+}

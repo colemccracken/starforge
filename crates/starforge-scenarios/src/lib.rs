@@ -63,6 +63,22 @@ pub fn load_harness(
     })
 }
 
+pub fn spatial_skirmish_harness(seed: u64) -> Result<ScenarioHarness, ScenarioHarnessError> {
+    let ruleset_path = workspace_root().join("content/ruleset.skirmish.yaml");
+    let scenario_path = workspace_root().join("scenarios/skirmish.yaml");
+    let rules = starforge_content::load_ruleset_document(&ruleset_path)?;
+    let mut scenario = starforge_content::load_scenario_document(&scenario_path)?;
+    scenario.seed = starforge_core::MatchSeed(seed);
+    let compiled = starforge_content::compile_scenario_bundle(&rules, &scenario)?;
+    Ok(ScenarioHarness {
+        name: scenario.name,
+        ruleset_path,
+        scenario_path,
+        game_config: compiled.game_config,
+        scenario_config: compiled.scenario_config,
+    })
+}
+
 pub fn starter_skirmish_harness() -> Result<ScenarioHarness, ScenarioHarnessError> {
     load_harness(default_ruleset_path(), default_scenario_path())
 }

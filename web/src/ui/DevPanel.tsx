@@ -1,0 +1,81 @@
+/** Dev-only tools for the mock sim: presets, stepping, materials. */
+import { useEffect, useState } from "preact/hooks";
+import type { Game } from "../game/game";
+import { MockSim } from "../sim/mock/mock";
+import { PRESETS, applyPreset } from "../sim/mock/presets";
+
+export function DevPanel({ game, note }: { game: Game; note: string | null }) {
+  const [open, setOpen] = useState(false);
+  const mock = game.sim instanceof MockSim ? game.sim : null;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "`") setOpen((o) => !o);
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, []);
+
+  const run = (name: string) => {
+    if (!mock) return;
+    const res = applyPreset(mock, name);
+    game.adoptCurrent(res.select, { showEndCard: res.showEndCard });
+    const url = new URL(location.href);
+    url.searchParams.set("state", name);
+    history.replaceState(null, "", url);
+  };
+
+  return (
+    <>
+      {mock ? (
+        <button class="dev-marker" onClick={() => setOpen(!open)} data-tip={note ?? "Mock simulation. Press ` for dev tools."}>
+          mock sim
+        </button>
+      ) : null}
+      {open ? (
+        <div class="dev" role="dialog" aria-label="Developer tools">
+          <div class="dev__head">
+            <span class="label">Dev · {mock ? "mock" : "wasm"}</span>
+            <button class="icon-btn" onClick={() => setOpen(false)} aria-label="Close dev tools">
+              ×
+            </button>
+          </div>
+          {note ? <p class="dev__note">{note}</p> : null}
+          {mock ? (
+            <div class="dev__grid">
+              {PRESETS.map((p) => (
+                <button key={p.name} class="dev__btn" onClick={() => run(p.name)} title={p.note}>
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div class="dev__row">
+            <button
+              class="dev__btn"
+              onClick={() => game.stepNow(10)}
+            >
+              +10 ticks
+            </button>
+            <button
+              class="dev__btn"
+              onClick={() => game.stepNow(60)}
+            >
+              +60 ticks
+            </button>
+            {mock ? (
+              <button
+                class="dev__btn"
+                onClick={() => {
+                  mock.grant({ common: 500, volatiles: 200, rare: 50 });
+                  game.refreshNow();
+                }}
+              >
+                +materials
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}

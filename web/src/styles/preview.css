@@ -1,0 +1,119 @@
+:root {
+  --preview-strength: .68;
+  --preview-dash: 4px 3px;
+  --preview-band-width: 12px;
+  --preview-stock-width: 13ch;
+  --preview-price-width: 4ch;
+  --preview-verdict-lines: 2;
+  --flow-radius: 2px;
+  --flow-carrier-radius: 1px;
+  --flow-lane-offset: 2px;
+  --flow-spacing: 40px;
+  --flow-traverse: 3200ms;
+  --flow-halo-offset: 14px;
+  --flow-halo-excursion: 2px;
+  --flow-halo-period: 8000ms;
+  --flow-training-reach: 12px;
+}
+
+@keyframes preview-in {
+  from { opacity: 0; }
+}
+
+/* ARIA-disabled world actions remain in the tab order. */
+.world .btn[aria-disabled="true"],
+.world .btn[aria-disabled="true"]:is(:hover, :active) {
+  cursor: not-allowed;
+  color: var(--ivory-4);
+  border: var(--hair) dashed var(--line-2);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+}
+
+.action-wait {
+  color: var(--ivory-2);
+  font-size: var(--fs-num-s);
+  white-space: nowrap;
+}
+
+.gauge-ghost,
+.readout--preview,
+.gauge-preview-verdict > span,
+.req-ghost,
+.stock__price,
+.stock__after {
+  animation: preview-in var(--dur-1) var(--ease-out);
+}
+
+.gauge-ghost {
+  opacity: var(--preview-strength);
+  fill: none;
+  stroke-dasharray: var(--preview-dash);
+}
+
+.gauge .gauge-ghost .rail {
+  stroke-linecap: butt;
+}
+
+.gauge-ghost__band {
+  stroke: var(--throughput);
+  stroke-width: var(--preview-band-width);
+}
+
+.gauge .readout--preview {
+  font-size: var(--fs-num-l);
+}
+
+.gauge-preview-verdict {
+  margin-block-start: var(--sp-1);
+  min-block-size: calc(var(--preview-verdict-lines) * 1lh);
+  font: 400 var(--fs-small) / var(--lh-body) var(--font-sans);
+  color: var(--ivory-2);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.req-ghost {
+  white-space: nowrap;
+  border-bottom: var(--hair) dashed currentColor;
+}
+.req-ghost--throughput { color: var(--throughput); }
+.req-ghost--worlds { color: var(--empire); }
+
+.topbar__stock .stock {
+  position: relative;
+  min-inline-size: var(--preview-stock-width);
+  font: 400 var(--fs-num-s) / var(--lh-tight) var(--font-mono);
+}
+
+.stock__aside {
+  position: relative;
+  align-self: center;
+  min-block-size: 1lh;
+  min-inline-size: var(--preview-price-width);
+}
+
+.stock--paying .stock__rate {
+  visibility: hidden;
+}
+
+.stock__price,
+.stock__after {
+  position: absolute;
+  inset-inline-start: 0;
+  font-size: var(--fs-num-s);
+  color: var(--ivory-2);
+}
+
+.stock__price {
+  inset-block-end: 0;
+}
+
+.stock__after {
+  inset-block-start: calc(100% + var(--hair));
+}
+
+.stock--short :is(.stock__price, .stock__after, .stock__n) {
+  color: var(--alert);
+}

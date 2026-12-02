@@ -1,3 +1,5 @@
+mod skirmish;
+mod solar;
 use std::{fmt, fs, path::Path};
 
 use schemars::JsonSchema;
@@ -48,6 +50,8 @@ pub struct CompiledScenario {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RulesetDocument {
+    #[serde(default)]
+    pub balance: starforge_core::BalanceConfig,
     pub name: String,
     pub version: u32,
     pub players: PlayerRulesetDocument,
@@ -115,6 +119,7 @@ pub fn load_compiled_scenario(
 
 pub fn compile_game_config(ruleset: &RulesetDocument) -> GameConfig {
     GameConfig {
+        balance: ruleset.balance.clone(),
         max_players: ruleset.players.max_players,
         ..GameConfig::default()
     }
@@ -126,10 +131,21 @@ pub fn compile_scenario_bundle(
 ) -> Result<CompiledScenario, ContentError> {
     validate_documents(ruleset, scenario)?;
 
-    let starting_locations =
-        generate_starting_locations(&ruleset.world, &scenario.players, scenario.seed)?;
-    let connections = generate_location_connections(&starting_locations, scenario.seed)?;
+    let (mut starting_locations, connections) = if let Some(config) = &ruleset.balance.skirmish {
+        (skirmish::generate(ruleset, scenario, config)?, Vec::new())
+    } else if ruleset.balance.spatial {
+        (solar::generate(&ruleset.world, scenario)?, Vec::new())
+    } else {
+        let bodies = generate_starting_locations(&ruleset.world, &scenario.players, scenario.seed)?;
+        let connections = generate_location_connections(&bodies, scenario.seed)?;
+        (bodies, connections)
+    };
 
+    for body in &mut starting_locations {
+        if let Some(role) = ruleset.balance.world_roles.get(&body.kind) {
+            body.has_environmental_hazard |= role.forced_hazard;
+        }
+    }
     Ok(CompiledScenario {
         game_config: compile_game_config(ruleset),
         scenario_config: ScenarioConfig {
@@ -174,6 +190,21 @@ fn validate_documents(
         )));
     }
 
+    let balance = &ruleset.balance;
+    if balance.spatial
+        && (balance.travel.speed == 0
+            || balance.travel.min == 0
+            || balance.travel.max < balance.travel.min)
+    {
+        return Err(ContentError::Validation(
+            "Orbital travel requires positive speed and ordered, positive tick limits".into(),
+        ));
+    }
+    if balance.wear.degraded == 0 || balance.wear.offline <= balance.wear.degraded {
+        return Err(ContentError::Validation(
+            "Wear thresholds must increase from operational to degraded to offline".into(),
+        ));
+    }
     validate_world_generation(&ruleset.world, scenario.players.len())
 }
 
@@ -238,6 +269,8 @@ fn generate_starting_locations(
     for (index, player) in players.iter().enumerate() {
         let attributes = homeworld_attributes();
         locations.push(StartingLocation {
+            site: None,
+            orbit: None,
             location_id: u32::try_from(index + 1).expect("player homeworld ids fit in u32"),
             name: player
                 .homeworld_name
@@ -263,6 +296,8 @@ fn generate_starting_locations(
         let kind = roll_location_kind(&mut rng);
         let attributes = roll_world_attributes(&mut rng, &kind);
         locations.push(StartingLocation {
+            site: None,
+            orbit: None,
             location_id: u32::try_from(index + 1).expect("generated location ids fit in u32"),
             name: neutral_world_name(kind.clone(), index + 1),
             kind,

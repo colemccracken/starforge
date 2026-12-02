@@ -1,0 +1,489 @@
+/* Base: reset, type, and the primitives every screen uses. Tokens only. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--ink-0);
+  color: var(--ivory-1);
+}
+
+body {
+  font: 400 var(--fs-body) / var(--lh-body) var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+strong {
+  font-weight: 600;
+  color: var(--ivory-1);
+}
+
+::selection {
+  background: var(--throughput-soft);
+}
+
+:focus-visible {
+  outline: 1px solid var(--ivory-1);
+  outline-offset: 2px;
+}
+
+/* ---- type roles ---------------------------------------------------------- */
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+  letter-spacing: 0;
+}
+
+.label {
+  font: 500 var(--fs-label) / 1.3 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--ivory-3);
+}
+
+.muted {
+  color: var(--ivory-3);
+}
+
+.small {
+  font-size: var(--fs-small);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* meaning colours as text */
+.t-energy {
+  color: var(--energy);
+}
+.t-capacity {
+  color: var(--capacity);
+}
+.t-throughput {
+  color: var(--throughput);
+}
+.t-common {
+  color: var(--common);
+}
+.t-volatiles {
+  color: var(--volatiles);
+}
+.t-rare {
+  color: var(--rare);
+}
+.t-empire {
+  color: var(--empire);
+}
+.t-ivory {
+  color: var(--ivory-1);
+}
+.t-alert {
+  color: var(--alert);
+}
+.t-success {
+  color: var(--success);
+}
+
+.glyph {
+  flex: none;
+  display: inline-block;
+  vertical-align: -0.18em;
+}
+
+/* ---- glossary terms ---------------------------------------------------------- */
+
+.term {
+  border-bottom: 1px dotted var(--line-3);
+  cursor: help;
+  transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.term:hover,
+.term:focus-visible {
+  border-bottom-color: var(--ivory-2);
+  color: var(--ivory-1);
+}
+.label .term {
+  border-bottom-color: var(--line-2);
+}
+
+/* ---- buttons ------------------------------------------------------------------ */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  height: 32px;
+  padding: 0 14px;
+  border: var(--hair) solid var(--line-3);
+  border-radius: var(--radius);
+  background: var(--ink-2);
+  color: var(--ivory-1);
+  font: 500 12.5px / 1 var(--font-sans);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition:
+    background var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+.btn:hover:not(:disabled) {
+  background: var(--ink-3);
+  border-color: var(--ivory-3);
+}
+.btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.btn--primary {
+  background: var(--ivory-1);
+  border-color: var(--ivory-1);
+  color: var(--ink-0);
+}
+.btn--primary:hover:not(:disabled) {
+  background: var(--ivory-0);
+  border-color: var(--ivory-0);
+}
+
+.btn--commit {
+  background: var(--throughput);
+  border-color: var(--throughput);
+  color: var(--ink-0);
+  font-weight: 600;
+}
+.btn--commit:hover:not(:disabled) {
+  background: var(--throughput-hi);
+  border-color: var(--throughput-hi);
+  box-shadow: 0 0 24px var(--throughput-glow);
+}
+
+.btn--empire {
+  background: var(--empire);
+  border-color: var(--empire);
+  color: var(--ink-0);
+}
+.btn--empire:hover:not(:disabled) {
+  background: var(--empire-hi);
+  border-color: var(--empire-hi);
+}
+
+.btn--alert {
+  background: var(--alert-soft);
+  border-color: var(--alert);
+  color: var(--alert);
+}
+.btn--alert:hover:not(:disabled) {
+  background: var(--alert-strong);
+  border-color: var(--alert);
+}
+
+.btn--quiet {
+  background: transparent;
+  border-color: var(--line-2);
+  color: var(--ivory-2);
+}
+.btn--quiet:hover:not(:disabled) {
+  color: var(--ivory-1);
+}
+
+.btn:disabled {
+  background: transparent;
+  border: var(--hair) dashed var(--line-2);
+  color: var(--ivory-4);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.btn--small {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.btn--large {
+  height: 42px;
+  padding: 0 24px;
+  font-size: 14px;
+}
+.btn--block {
+  width: 100%;
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: var(--hair) solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ivory-3);
+  transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), background var(--dur-1);
+}
+.icon-btn:hover {
+  color: var(--ivory-1);
+  border-color: var(--line-2);
+  background: var(--ink-2);
+}
+
+/* ---- chips ---------------------------------------------------------------------- */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 19px;
+  padding: 0 7px;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  font: 500 9.5px / 1 var(--font-sans);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ivory-2);
+  white-space: nowrap;
+}
+.chip .term {
+  border-bottom: none;
+}
+.chip--empire {
+  color: var(--empire);
+  border-color: var(--empire-line);
+  background: var(--empire-soft);
+}
+.chip--surveyed {
+  color: var(--ivory-1);
+}
+.chip--obscured {
+  color: var(--ivory-3);
+  border-style: dashed;
+}
+.chip--degraded {
+  color: var(--energy);
+  border-color: var(--energy-line);
+  background: var(--energy-soft);
+}
+.chip--offline {
+  color: var(--alert);
+  border-color: var(--alert-line);
+  background: var(--alert-soft);
+}
+.chip--limit {
+  color: var(--ink-0);
+  border-color: transparent;
+}
+
+/* ---- pips: levels as filled marks --------------------------------------------- */
+
+.pips {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.pips i {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  border: var(--hair) solid var(--ivory-4);
+}
+.pips i.on {
+  background: var(--ivory-1);
+  border-color: var(--ivory-1);
+}
+.pips--level i {
+  width: 9px;
+  height: 3px;
+  border-radius: 0;
+  border: none;
+  background: var(--ink-4);
+}
+.pips--level i.on {
+  background: var(--ivory-1);
+}
+
+/* ---- bars and rings ---------------------------------------------------------- */
+
+.bar {
+  position: relative;
+  height: 3px;
+  background: var(--ink-4);
+  overflow: hidden;
+}
+.bar__fill {
+  position: absolute;
+  inset: 0;
+  background: var(--ivory-1);
+  transform-origin: left center;
+}
+.bar--alert .bar__fill {
+  background: var(--alert);
+}
+.bar--empire .bar__fill {
+  background: var(--empire);
+}
+.bar--throughput .bar__fill {
+  background: var(--throughput);
+}
+
+.ring {
+  position: relative;
+  flex: none;
+}
+.ring svg {
+  display: block;
+}
+.ring__track {
+  fill: none;
+  stroke: var(--ink-4);
+}
+.ring__ticks {
+  fill: none;
+  stroke: var(--line-3);
+}
+.ring__fill {
+  fill: none;
+  stroke: var(--throughput);
+  stroke-linecap: butt;
+}
+.ring--alert .ring__fill {
+  stroke: var(--alert);
+}
+.ring--empire .ring__fill {
+  stroke: var(--empire);
+}
+.ring--success .ring__fill {
+  stroke: var(--success);
+}
+.ring__inner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+/* ---- materials --------------------------------------------------------------- */
+
+.amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ivory-1);
+}
+.amount .glyph {
+  color: var(--ivory-3);
+}
+.amount--common .glyph {
+  color: var(--common);
+}
+.amount--volatiles .glyph {
+  color: var(--volatiles);
+}
+.amount--rare .glyph {
+  color: var(--rare);
+}
+.amount--short .num {
+  color: var(--alert);
+}
+.amount__name {
+  color: var(--ivory-3);
+  font-size: var(--fs-small);
+}
+
+.cost {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--fs-num);
+}
+.cost--free {
+  color: var(--ivory-3);
+}
+
+/* ---- tooltip -------------------------------------------------------------------- */
+
+.tooltip {
+  position: fixed;
+  z-index: 100;
+  max-width: 280px;
+  padding: 8px 10px;
+  transform: translate(-50%, -100%);
+  background: var(--ink-1);
+  border: var(--hair) solid var(--line-3);
+  border-radius: var(--radius);
+  color: var(--ivory-2);
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  pointer-events: none;
+  box-shadow: 0 8px 24px var(--shadow);
+  animation: tip-in var(--dur-1) var(--ease-out);
+}
+.tooltip--below {
+  transform: translate(-50%, 0);
+}
+.tooltip__title {
+  font: 500 var(--fs-label) / 1.3 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--ivory-1);
+  margin-bottom: 3px;
+}
+@keyframes tip-in {
+  from {
+    opacity: 0;
+  }
+}
+
+kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 5px;
+  border: var(--hair) solid var(--line-3);
+  border-bottom-width: 2px;
+  border-radius: var(--radius);
+  font: 500 10.5px / 1.3 var(--font-mono);
+  color: var(--ivory-2);
+  text-align: center;
+}

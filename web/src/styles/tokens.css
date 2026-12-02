@@ -1,0 +1,149 @@
+/*
+ * Starforge design tokens. The single source of colour, type, space, shape
+ * and motion. Components use these and nothing else; see web/DESIGN.md.
+ * The map canvas reads the same custom properties at startup (map/palette.ts).
+ */
+
+:root {
+  /* ---- Ink: surfaces, darkest to lightest ------------------------------ */
+  --ink-0: #07090d; /* deep space, page background */
+  --ink-1: #0c0f15; /* panel base */
+  --ink-2: #12161f; /* raised: cards, rows, inputs */
+  --ink-3: #1a1f2b; /* hover, tracks */
+  --ink-4: #252b39; /* pressed, strong tracks */
+  --veil: rgba(9, 11, 16, 0.84); /* panel glass over the map */
+  --veil-deep: rgba(5, 6, 9, 0.9); /* overlays */
+  --veil-solid: rgba(5, 6, 9, 0.96); /* the tier beat */
+  --shadow: rgba(0, 0, 0, 0.5); /* the only shadow colour */
+
+  /* ---- Ivory: text and line, brightest to faintest ----------------------- */
+  --ivory-0: #fffaf0; /* hover on ivory fills */
+  --ivory-1: #eee7d6; /* primary text, names, values */
+  --ivory-2: #bdb6a6; /* secondary text */
+  --ivory-3: #8a8477; /* labels, muted text */
+  --ivory-4: #5c584f; /* faint: disabled, obscured */
+  --line-1: rgba(238, 231, 214, 0.07); /* faintest: orbits, dividers */
+  --line-2: rgba(238, 231, 214, 0.14); /* hairline: panel borders */
+  --line-3: rgba(238, 231, 214, 0.3); /* strong hairline: active, ticks */
+
+  /* ---- Compute: the meaning colours ------------------------------------- */
+  --energy: #edb25a; /* solar amber */
+  --energy-soft: rgba(237, 178, 90, 0.16);
+  --capacity: #62a8e8; /* lapis */
+  --capacity-soft: rgba(98, 168, 232, 0.16);
+  --throughput: #b9a4ff; /* iris: only where energy and capacity meet */
+  --throughput-deep: #6e57c9; /* upkeep share of throughput */
+  --throughput-soft: rgba(185, 164, 255, 0.16);
+  --throughput-glow: rgba(185, 164, 255, 0.45);
+  --throughput-free: rgba(185, 164, 255, 0.3); /* unreserved share of throughput */
+  --throughput-hi: #cbbbff; /* hover on throughput fills */
+  --energy-line: rgba(237, 178, 90, 0.45);
+
+  /* ---- Materials: quiet hues, always paired with a glyph ---------------- */
+  --common: #afa797; /* stone */
+  --volatiles: #86bdb6; /* sea glass */
+  --rare: #d39cc0; /* rose quartz */
+
+  /* ---- Signals: one success, one alert ---------------------------------- */
+  --success: #7acb9b; /* verdigris */
+  --success-soft: rgba(122, 203, 155, 0.14);
+  --alert: #ef675c; /* signal red */
+  --alert-soft: rgba(239, 103, 92, 0.14);
+  --alert-line: rgba(239, 103, 92, 0.5);
+  --alert-strong: rgba(239, 103, 92, 0.24);
+
+  /* ---- Empire: your mark ------------------------------------------------- */
+  --empire: #e8d7a8; /* brass ivory */
+  --empire-soft: rgba(232, 215, 168, 0.18);
+  --empire-line: rgba(232, 215, 168, 0.36);
+  --empire-hi: #f3e6c2;
+
+  /* ---- Map pigments (canvas only) ---------------------------------------- */
+  --star-core: #fff4d6;
+  --star-glow: #ffcf7a;
+  --star-warm: #ffe4be; /* a few warm background stars */
+  --star-cool: #bed2ff; /* a few cool background stars */
+  --pigment-night: #040509; /* the unlit side of every body */
+  --pigment-atmosphere: #aadceb;
+  --pigment-frost: #ffffff;
+  --pigment-ice-band: #7896aa;
+  --pigment-habitable: #5f9c94;
+  --pigment-habitable-land: #9fb27e;
+  --pigment-barren: #a08f7b;
+  --pigment-volcanic: #5e3f39;
+  --pigment-ember: #f07a45;
+  --pigment-ice: #c4dbe6;
+  --pigment-moon: #9b978e;
+  --pigment-asteroid: #8e8678;
+  --pigment-giant-warm: #c9a57a;
+  --pigment-giant-cool: #8fa8c8;
+
+  /* ---- Type ---------------------------------------------------------------- */
+  --font-serif: "Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-sans: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --fs-hero: 88px; /* start screen wordmark */
+  --fs-display: 72px; /* the tier moment */
+  --fs-title: 34px; /* end card heading */
+  --fs-h1: 28px; /* world name */
+  --fs-h2: 21px; /* panel headings, tier name */
+  --fs-body: 13.5px; /* interface text */
+  --fs-small: 12px; /* secondary lines, reasons */
+  --fs-label: 10.5px; /* small-caps labels */
+  --fs-num-xl: 34px; /* the throughput readout */
+  --fs-num-l: 18px;
+  --fs-num: 13px;
+  --fs-num-s: 11px;
+
+  --lh-tight: 1.1;
+  --lh-body: 1.45;
+  --tracking-label: 0.14em;
+  --tracking-wide: 0.32em;
+
+  /* ---- Space (4px grid) ---------------------------------------------------- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+  --sp-8: 64px;
+
+  /* ---- Layout -------------------------------------------------------------- */
+  --bar-h: 52px;
+  --col-left: clamp(300px, 24vw, 356px);
+  --col-right: clamp(316px, 26vw, 380px);
+  --gutter: 16px;
+
+  /* ---- Shape ----------------------------------------------------------------- */
+  --hair: 1px;
+  --radius: 2px; /* everything rectangular */
+  --radius-round: 999px; /* only things that are circles */
+  --tick: 7px; /* corner registration marks */
+
+  /* ---- Motion ---------------------------------------------------------------- */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-1: 120ms; /* hover, focus */
+  --dur-2: 260ms; /* panel state changes */
+  --dur-3: 640ms; /* values settling, reveals */
+  --dur-4: 1400ms; /* develop, arrival beats */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 1ms;
+    --dur-2: 1ms;
+    --dur-3: 1ms;
+    --dur-4: 1ms;
+  }
+}
+
+@media (max-height: 780px) {
+  :root {
+    --fs-num-xl: 30px;
+    --bar-h: 48px;
+  }
+}

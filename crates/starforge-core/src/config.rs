@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::MatchSeed;
@@ -8,6 +10,8 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
+    #[serde(default)]
+    pub balance: BalanceConfig,
     pub tick_duration_secs: u32,
     pub max_players: u8,
 }
@@ -15,6 +19,7 @@ pub struct GameConfig {
 impl Default for GameConfig {
     fn default() -> Self {
         Self {
+            balance: Default::default(),
             tick_duration_secs: 1,
             max_players: 2,
         }
@@ -32,6 +37,10 @@ pub struct ScenarioConfig {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartingLocation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<SingularSite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orbit: Option<crate::orbit::Orbit>,
     pub location_id: u32,
     pub name: String,
     pub kind: LocationKind,
@@ -71,5 +80,262 @@ impl ScenarioConfig {
 impl Default for ScenarioConfig {
     fn default() -> Self {
         Self::test_fixture()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct BalanceConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skirmish: Option<SkirmishConfig>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub world_roles: BTreeMap<LocationKind, WorldRole>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub build_costs: BTreeMap<crate::InfrastructureKind, crate::ResourceStockpiles>,
+    pub spatial: bool,
+    pub pooled_compute: bool,
+    pub automatic_priority: bool,
+    pub allow_pacification: bool,
+    pub upkeep_by_tier: Vec<u32>,
+    pub training_tiers: std::collections::BTreeMap<u8, crate::TrainingPreview>,
+    pub final_tier: u8,
+    pub travel: TravelConfig,
+    pub home_stockpiles: Option<crate::ResourceStockpiles>,
+    pub survey_cost: crate::ResourceStockpiles,
+    pub claim_cost: crate::ResourceStockpiles,
+    pub buildable: Option<Vec<crate::InfrastructureKind>>,
+    pub level_scaling: bool,
+    pub build_cost_multiplier: u32,
+    pub build_duration_multiplier: u32,
+    pub wear: WearConfig,
+}
+
+impl Default for BalanceConfig {
+    fn default() -> Self {
+        Self {
+            skirmish: None,
+            world_roles: BTreeMap::new(),
+            build_costs: BTreeMap::new(),
+            spatial: false,
+            pooled_compute: false,
+            automatic_priority: false,
+            allow_pacification: true,
+            upkeep_by_tier: vec![],
+            training_tiers: Default::default(),
+            final_tier: 5,
+            travel: Default::default(),
+            home_stockpiles: None,
+            survey_cost: Default::default(),
+            claim_cost: Default::default(),
+            buildable: None,
+            level_scaling: false,
+            build_cost_multiplier: 1,
+            build_duration_multiplier: 1,
+            wear: Default::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct TravelConfig {
+    pub base: u32,
+    pub claim_extra: u32,
+    pub speed: u32,
+    pub min: u32,
+    pub max: u32,
+}
+
+impl TravelConfig {
+    pub fn ticks(&self, distance: u32, kind: &crate::TransitKind) -> u32 {
+        let extra = if *kind == crate::TransitKind::Claim {
+            self.claim_extra
+        } else {
+            0
+        };
+        self.base
+            .saturating_add(extra)
+            .saturating_add(distance / self.speed.max(1))
+            .max(self.min)
+            .min(self.max)
+    }
+}
+
+impl Default for TravelConfig {
+    fn default() -> Self {
+        Self {
+            base: 12,
+            claim_extra: 3,
+            speed: 15,
+            min: 15,
+            max: 100,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct WearConfig {
+    pub degraded: u32,
+    pub offline: u32,
+    pub light_rate: u32,
+    pub industrial_rate: u32,
+    pub datacenter_rate: u32,
+    pub hazard_extra: u32,
+    /// Total uplink wear per tick, including hazardous worlds. None uses the ordinary light rate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_rate: Option<u32>,
+}
+
+impl Default for WearConfig {
+    fn default() -> Self {
+        Self {
+            degraded: 300,
+            offline: 600,
+            light_rate: 1,
+            industrial_rate: 2,
+            datacenter_rate: 2,
+            hazard_extra: 1,
+            relay_rate: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum SingularSite {
+    DeepVein,
+    DormantArray,
+    TidalFurnace,
+}
+
+impl SingularSite {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::DeepVein => "Deep vein",
+            Self::TidalFurnace => "Tidal furnace",
+            Self::DormantArray => "Dormant array",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct SkirmishConfig {
+    pub sensor_radius: u32,
+    pub window_horizon: u32,
+    pub window_sample: std::num::NonZeroU32,
+    pub pacify_cost: crate::ResourceStockpiles,
+    pub build_cost_by_level: Vec<u32>,
+    pub standard: BotTuning,
+    pub personalities: BTreeMap<PlayerId, Personality>,
+    pub reaction_ticks: std::num::NonZeroU32,
+    pub bot_players: Vec<PlayerId>,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Personality {
+    #[default]
+    Easy,
+    Standard,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct BotTuning {
+    pub reaction_ticks: std::num::NonZeroU32,
+    pub save_ticks: u32,
+    #[serde(default)]
+    pub training_buffer: u32,
+    pub window_patience: u32,
+    pub scarce_bonus: u32,
+    #[serde(default)]
+    pub survey_bonus: u32,
+    #[serde(default)]
+    pub trait_bonus: u32,
+    pub array_bonus: u32,
+}
+
+impl Default for SkirmishConfig {
+    fn default() -> Self {
+        Self {
+            sensor_radius: 260,
+            window_horizon: 180,
+            window_sample: 6.try_into().unwrap(),
+            reaction_ticks: 18.try_into().unwrap(),
+            bot_players: vec![],
+            personalities: BTreeMap::new(),
+            pacify_cost: Default::default(),
+            build_cost_by_level: Vec::new(),
+            standard: BotTuning {
+                reaction_ticks: 15.try_into().unwrap(),
+                save_ticks: 20,
+                training_buffer: 60,
+                window_patience: 120,
+                scarce_bonus: 60,
+                survey_bonus: 60,
+                trait_bonus: 0,
+                array_bonus: 75,
+            },
+        }
+    }
+}
+
+impl SkirmishConfig {
+    pub fn tuning(&self, player: PlayerId) -> BotTuning {
+        match self.personalities.get(&player).copied().unwrap_or_default() {
+            Personality::Standard => self.standard,
+            Personality::Easy => BotTuning::easy(self.reaction_ticks),
+        }
+    }
+}
+
+impl BotTuning {
+    pub fn easy(reaction_ticks: std::num::NonZeroU32) -> Self {
+        Self {
+            reaction_ticks,
+            save_ticks: 0,
+            training_buffer: 0,
+            window_patience: 0,
+            scarce_bonus: 512,
+            survey_bonus: 0,
+            trait_bonus: 101,
+            array_bonus: 0,
+        }
+    }
+}
+
+/// Percentages apply after traits. Caps apply to each family unless overridden.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default)]
+pub struct WorldRole {
+    pub energy_percent: u32,
+    pub capacity_percent: u32,
+    pub common_percent: u32,
+    pub volatiles_percent: u32,
+    pub rare_percent: u32,
+    pub claim_percent: u32,
+    pub level_cap: u8,
+    pub family_caps: BTreeMap<crate::InfrastructureKind, u8>,
+    pub forbidden: Vec<crate::InfrastructureKind>,
+    pub forced_hazard: bool,
+}
+
+impl Default for WorldRole {
+    fn default() -> Self {
+        Self {
+            energy_percent: 100,
+            capacity_percent: 100,
+            common_percent: 100,
+            volatiles_percent: 100,
+            rare_percent: 100,
+            claim_percent: 100,
+            level_cap: crate::MAX_INFRASTRUCTURE_LEVEL,
+            family_caps: BTreeMap::new(),
+            forbidden: Vec::new(),
+            forced_hazard: false,
+        }
     }
 }

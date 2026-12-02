@@ -12,7 +12,9 @@ pub struct ResearchPreview {
     pub required_ticks: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 pub struct TrainingPreview {
     pub required_throughput: u32,
     pub required_ticks: u32,
@@ -222,9 +224,7 @@ fn repair_cost(
             volatiles: base_cost.volatiles.saturating_mul(multiplier),
             rare_materials: base_cost.rare_materials.saturating_mul(multiplier),
         },
-        100u32
-            .saturating_sub(u32::from(industry_level).saturating_mul(10))
-            .max(70),
+        industry_cost_percent(industry_level),
     )
 }
 
@@ -293,12 +293,7 @@ fn construction_cost(
         InfrastructureKind::CommandNexus => ResourceStockpiles::default(),
     };
 
-    scale_cost_by_percent(
-        base_cost,
-        100u32
-            .saturating_sub(u32::from(industry_level).saturating_mul(10))
-            .max(70),
-    )
+    scale_cost_by_percent(base_cost, industry_cost_percent(industry_level))
 }
 
 fn construction_duration(
@@ -328,17 +323,130 @@ fn construction_duration(
     (base_duration + build_adjustment + hazard_adjustment + industry_adjustment).max(1) as u32
 }
 
-fn scale_cost_by_percent(cost: ResourceStockpiles, percent: u32) -> ResourceStockpiles {
+fn industry_cost_percent(industry_level: u8) -> u32 {
+    100u32
+        .saturating_sub(u32::from(industry_level) * 10)
+        .max(70)
+}
+
+pub(crate) fn percent(value: u32, factor: u32) -> u32 {
+    (u64::from(value) * u64::from(factor) / 100).min(u64::from(u32::MAX)) as u32
+}
+
+fn scale_cost_by_percent(cost: ResourceStockpiles, factor: u32) -> ResourceStockpiles {
     ResourceStockpiles {
-        common_materials: cost
-            .common_materials
-            .saturating_mul(percent)
-            .saturating_div(100),
-        volatiles: cost.volatiles.saturating_mul(percent).saturating_div(100),
-        rare_materials: cost
-            .rare_materials
-            .saturating_mul(percent)
-            .saturating_div(100),
+        common_materials: percent(cost.common_materials, factor),
+        volatiles: percent(cost.volatiles, factor),
+        rare_materials: percent(cost.rare_materials, factor),
+    }
+}
+
+impl crate::BalanceConfig {
+    pub fn construction(
+        &self,
+        kind: &InfrastructureKind,
+        capacity: BuildCapacity,
+        hazard: bool,
+        industry: u8,
+        target_level: u8,
+    ) -> ProjectPreview {
+        let mut preview = construction_preview(kind, capacity, hazard, industry);
+        if let Some(cost) = self.build_costs.get(kind) {
+            preview.cost = scale_cost_by_percent(cost.clone(), industry_cost_percent(industry));
+        }
+        let level = if self.level_scaling {
+            u32::from(target_level)
+        } else {
+            1
+        };
+        let cost_factor = self
+            .skirmish
+            .as_ref()
+            .and_then(|s| {
+                s.build_cost_by_level
+                    .get(usize::from(target_level.saturating_sub(1)))
+            })
+            .copied()
+            .unwrap_or(level);
+        let multiplier = cost_factor.saturating_mul(self.build_cost_multiplier);
+        preview.cost.common_materials = preview.cost.common_materials.saturating_mul(multiplier);
+        preview.cost.volatiles = preview.cost.volatiles.saturating_mul(multiplier);
+        preview.cost.rare_materials = preview.cost.rare_materials.saturating_mul(multiplier);
+        preview.duration_ticks = preview
+            .duration_ticks
+            .saturating_mul(level)
+            .saturating_mul(self.build_duration_multiplier)
+            .max(1);
+        preview
+    }
+    pub fn repair(
+        &self,
+        kind: &InfrastructureKind,
+        condition: &InfrastructureCondition,
+        capacity: BuildCapacity,
+        hazard: bool,
+        industry: u8,
+    ) -> ProjectPreview {
+        let mut preview = repair_preview(kind, condition, capacity, hazard, industry);
+        if let Some(cost) = self.build_costs.get(kind) {
+            let share = match condition {
+                InfrastructureCondition::Operational => 0,
+                InfrastructureCondition::Degraded => 25,
+                InfrastructureCondition::Offline => 50,
+            };
+            preview.cost = scale_cost_by_percent(
+                scale_cost_by_percent(cost.clone(), industry_cost_percent(industry)),
+                share,
+            );
+        }
+        preview
+    }
+
+    pub fn training(&self, target: u8, models: u8) -> TrainingPreview {
+        self.training_tiers
+            .get(&target)
+            .cloned()
+            .unwrap_or_else(|| training_preview(target, models))
+    }
+    pub fn level_cap(&self, world: &crate::LocationKind, family: &InfrastructureKind) -> u8 {
+        let Some(role) = self.world_roles.get(world) else {
+            return crate::MAX_INFRASTRUCTURE_LEVEL;
+        };
+        if role.forbidden.contains(family) {
+            return 0;
+        }
+        role.family_caps
+            .get(family)
+            .copied()
+            .unwrap_or(role.level_cap)
+            .min(crate::MAX_INFRASTRUCTURE_LEVEL)
+    }
+
+    pub fn expedition_cost_at(
+        &self,
+        kind: &crate::TransitKind,
+        world: &crate::LocationKind,
+    ) -> ResourceStockpiles {
+        let cost = self.expedition_cost(kind);
+        match (kind, self.world_roles.get(world)) {
+            (crate::TransitKind::Claim, Some(role)) => {
+                scale_cost_by_percent(cost, role.claim_percent)
+            }
+            _ => cost,
+        }
+    }
+
+    pub fn expedition_cost(&self, kind: &crate::TransitKind) -> ResourceStockpiles {
+        match kind {
+            crate::TransitKind::Survey => self.survey_cost.clone(),
+            crate::TransitKind::Pacification => self
+                .skirmish
+                .as_ref()
+                .map(|s| s.pacify_cost.clone())
+                .unwrap_or_default(),
+            crate::TransitKind::Claim => self.claim_cost.clone(),
+            _ => ResourceStockpiles::default(),
+        }
     }
 }
 

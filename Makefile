@@ -25,3 +25,18 @@ worktree-new:
 
 worktree-remove:
 	bash scripts/remove-worktree.sh $(ARGS)
+
+.PHONY: wasm wasm-module wasm-smoke
+WASM_DIR = ${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm
+CARGO_TARGET_DIR ?= target
+
+wasm-module:
+	cargo build --offline --profile wasm --target wasm32-unknown-unknown -p starforge-wasm
+	node crates/starforge-wasm/package.mjs "$(WASM_DIR)/starforge_wasm.wasm" "$(WASM_DIR)/starforge.wasm"
+
+wasm: wasm-module
+	mkdir -p web/public
+	cp "$(WASM_DIR)/starforge.wasm" web/public/starforge.wasm
+
+wasm-smoke: wasm-module
+	node crates/starforge-wasm/smoke.mjs "$(WASM_DIR)/starforge.wasm"

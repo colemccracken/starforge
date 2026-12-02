@@ -1,0 +1,118 @@
+import type {
+  Command,
+  CommandResponse,
+  Frame,
+  FrameResponse,
+  MatchMode,
+  Request,
+  SaveResponse,
+  StepResponse,
+} from "./contract";
+import { SimError, type CommandResult, type SimClient } from "./client";
+
+/** The exports documented in contract.ts. */
+export interface StarforgeExports {
+  memory: { readonly buffer: ArrayBuffer };
+  sf_alloc(len: number): number;
+  sf_free(ptr: number, len: number): void;
+  sf_call(ptr: number, len: number): number;
+  sf_last_len(): number;
+}
+
+const REQUIRED_EXPORTS = ["memory", "sf_alloc", "sf_free", "sf_call", "sf_last_len"] as const;
+
+export function asStarforgeExports(exports: WebAssembly.Exports): StarforgeExports {
+  for (const name of REQUIRED_EXPORTS) {
+    if (!(name in exports)) throw new SimError("abi", `wasm module is missing export ${name}`);
+  }
+  return exports as unknown as StarforgeExports;
+}
+
+const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d];
+
+export function looksLikeWasm(bytes: ArrayBuffer): boolean {
+  if (bytes.byteLength < 8) return false;
+  const head = new Uint8Array(bytes, 0, 4);
+  return WASM_MAGIC.every((b, i) => head[i] === b);
+}
+
+/**
+ * Speaks the contract's JSON-over-linear-memory ABI:
+ * write the request into an sf_alloc buffer, sf_call, read sf_last_len bytes
+ * at the returned pointer, then free both buffers.
+ */
+export class WasmSim implements SimClient {
+  readonly kind = "wasm" as const;
+  private readonly ex: StarforgeExports;
+  private readonly enc = new TextEncoder();
+  private readonly dec = new TextDecoder();
+
+  constructor(exports: StarforgeExports) {
+    this.ex = exports;
+  }
+
+  static async fromUrl(url: string): Promise<WasmSim> {
+    const res = await fetch(url, { cache: "no-cache" });
+    if (!res.ok) throw new SimError("fetch", `${url} returned ${res.status}`);
+    const bytes = await res.arrayBuffer();
+    if (!looksLikeWasm(bytes)) throw new SimError("fetch", `${url} is not a WebAssembly module`);
+    const { instance } = await WebAssembly.instantiate(bytes, {});
+    return new WasmSim(asStarforgeExports(instance.exports));
+  }
+
+  /** One raw request/response round trip. Public for tests and diagnostics. */
+  call<T extends object>(request: Request): ({ ok: true } & T) | { ok: false; code: string; message: string } {
+    const input = this.enc.encode(JSON.stringify(request));
+    const inLen = input.byteLength;
+    const inPtr = this.ex.sf_alloc(inLen);
+    // Memory can grow during sf_alloc; always take a fresh view.
+    new Uint8Array(this.ex.memory.buffer, inPtr, inLen).set(input);
+    let outPtr = 0;
+    let outLen = 0;
+    try {
+      outPtr = this.ex.sf_call(inPtr, inLen);
+      outLen = this.ex.sf_last_len();
+      // Re-read memory.buffer after the call: it may have grown.
+      const view = new Uint8Array(this.ex.memory.buffer, outPtr, outLen);
+      const text = this.dec.decode(view.slice());
+      return JSON.parse(text) as ({ ok: true } & T) | { ok: false; code: string; message: string };
+    } catch (err) {
+      if (err instanceof SyntaxError) throw new SimError("abi", `response was not JSON: ${err.message}`);
+      throw err;
+    } finally {
+      this.ex.sf_free(inPtr, inLen);
+      if (outLen > 0 || outPtr !== 0) this.ex.sf_free(outPtr, outLen);
+    }
+  }
+
+  private expect<T extends object>(request: Request): { ok: true } & T {
+    const res = this.call<T>(request);
+    if (!res.ok) throw new SimError(res.code, res.message);
+    return res;
+  }
+
+  newGame(seed: number, mode?: MatchMode): void {
+    this.expect<object>(mode ? { op: "new_game", seed, mode } : { op: "new_game", seed });
+  }
+
+  load(snapshot: string): void {
+    this.expect<object>({ op: "load", snapshot });
+  }
+
+  save(): string {
+    return this.expect<Extract<SaveResponse, { ok: true }>>({ op: "save" }).snapshot;
+  }
+
+  step(ticks: number): number {
+    return this.expect<Extract<StepResponse, { ok: true }>>({ op: "step", ticks: Math.max(1, Math.floor(ticks)) }).tick;
+  }
+
+  frame(eventsFrom: number): Frame {
+    return this.expect<Extract<FrameResponse, { ok: true }>>({ op: "frame", events_from: eventsFrom }).frame;
+  }
+
+  command(command: Command): CommandResult {
+    const res = this.call<Extract<CommandResponse, { ok: true }>>({ op: "command", command });
+    return res.ok ? { ok: true } : { ok: false, code: res.code, message: res.message };
+  }
+}

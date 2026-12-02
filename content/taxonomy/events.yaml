@@ -292,3 +292,43 @@ entries:
     status: implemented
     implementation_keys:
       - event_kind.victory_declared
+  - id: events.training_stalled
+    title: TrainingStalled
+    kind: event
+    parent_id: events
+    summary: An active training run lost required throughput or connected worlds.
+    status: implemented
+    implementation_keys:
+      - event_kind.training_stalled
+  - id: events.training_resumed
+    title: TrainingResumed
+    kind: event
+    parent_id: events
+    summary: The stalled training run can make progress again.
+    status: implemented
+    implementation_keys:
+      - event_kind.training_resumed
+  - id: events.claim_failed
+    title: ClaimFailed
+    kind: event
+    parent_id: events
+    summary: A colony package arrived at a world it could no longer claim.
+    status: implemented
+    implementation_keys:
+      - event_kind.claim_failed
+  - id: events.rival_sighted
+    title: RivalSighted
+    kind: event
+    parent_id: events
+    summary: First contact with a rival world or expedition.
+    status: implemented
+    implementation_keys:
+      - event_kind.rival_sighted
+  - id: events.rival_claimed
+    title: RivalClaimed
+    kind: event
+    parent_id: events
+    summary: A rival claimed a world visible to the observer at arrival.
+    status: implemented
+    implementation_keys:
+      - event_kind.rival_claimed

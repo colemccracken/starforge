@@ -1,0 +1,6 @@
+name: opening
+ruleset: opening
+seed: 42
+players:
+  - id: 1
+    homeworld_name: Helios

@@ -1,17 +1,15 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use starforge_api::SessionMode;
-use starforge_core::{InfrastructureKind, PlayerId, RelayStatus, ResearchBranch, SessionId};
+use starforge_core::{InfrastructureKind, PlayerId, RelayStatus, ResearchBranch};
 
-pub(crate) const DEFAULT_API_URL: &str = "http://127.0.0.1:8080";
 pub(crate) const DEFAULT_BIND_ADDRESS: &str = "127.0.0.1:8080";
 
 const AFTER_HELP: &str = r#"Command Quick Reference:
   starforge-cli daemon [--bind-address <ADDR>]
-  starforge-cli play create --player <PLAYER> [--mode <MODE>] [--api-url <URL>]
-  starforge-cli play join --session <SESSION> --player <PLAYER> [--api-url <URL>]
   starforge-cli new [--session <PATH>]
+  starforge-cli frame --session <PATH> --player <PLAYER> [--json] [--events-from <INDEX>]
+  starforge-cli start-training --session <PATH> --player <PLAYER>
   starforge-cli status --session <PATH> --player <PLAYER>
   starforge-cli map --session <PATH> --player <PLAYER>
   starforge-cli events --session <PATH> --player <PLAYER> [--from-tick <TICK>]
@@ -22,9 +20,9 @@ const AFTER_HELP: &str = r#"Command Quick Reference:
   starforge-cli run --session <PATH>
   starforge-cli pause --session <PATH>
   starforge-cli step --session <PATH> --ticks <TICKS>
-  starforge-cli survey --session <PATH> --player <PLAYER> --origin <LOCATION> --destination <LOCATION>
+  starforge-cli survey --session <PATH> --player <PLAYER> [--origin <LOCATION>] --destination <LOCATION>
   starforge-cli pacify --session <PATH> --player <PLAYER> --origin <LOCATION> --destination <LOCATION>
-  starforge-cli claim --session <PATH> --player <PLAYER> --origin <LOCATION> --destination <LOCATION>
+  starforge-cli claim --session <PATH> --player <PLAYER> [--origin <LOCATION>] --destination <LOCATION>
   starforge-cli assault --session <PATH> --player <PLAYER> --origin <LOCATION> --destination <LOCATION>
   starforge-cli strike --session <PATH> --player <PLAYER> --origin <LOCATION> --destination <LOCATION>
   starforge-cli develop --session <PATH> --player <PLAYER> --location <LOCATION> --kind <KIND>
@@ -72,24 +70,49 @@ pub(crate) struct Cli {
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub(crate) enum Command {
     Daemon(DaemonArgs),
-    Play(PlayArgs),
     New(NewArgs),
     Status(SessionPlayerArgs),
+    Frame(FrameArgs),
+    #[command(alias = "start_training")]
+    StartTraining(SessionPlayerArgs),
     Map(SessionPlayerArgs),
     Events(EventsArgs),
     Metrics(SessionArg),
     Save(SaveArgs),
     Load(LoadArgs),
     ScenarioRun(ScenarioRunArgs),
+    /// Start a file-backed skirmish against the easy bot (player 2).
+    Skirmish {
+        #[command(flatten)]
+        session: SessionArg,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+    },
+    /// Run two scripted players and measure match pacing over consecutive seeds.
+    BotMatch {
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+        #[arg(long, default_value = "1")]
+        seeds: std::num::NonZeroU32,
+        #[arg(long, default_value="easy", value_parser=parse_personality)]
+        p1: starforge_core::config::Personality,
+        #[arg(long, default_value="easy", value_parser=parse_personality)]
+        p2: starforge_core::config::Personality,
+        #[arg(long, default_value_t=1, value_parser=clap::value_parser!(u8).range(1..=2))]
+        idle_side: u8,
+        /// Print the chosen side's event timeline.
+        #[arg(long)]
+        trace: bool,
+    },
     Run(SessionArg),
     Pause(SessionArg),
     Step(StepArgs),
-    Survey(TransitArgs),
+    Survey(ExpeditionArgs),
     Pacify(TransitArgs),
-    Claim(TransitArgs),
+    Claim(ExpeditionArgs),
     Assault(TransitArgs),
     Strike(TransitArgs),
-    #[command(name = "develop", alias = "build")]
+    #[command(name = "develop", aliases = ["build","upgrade"])]
     Build(InfrastructureArgs),
     Repair(InfrastructureArgs),
     Relay(RelayArgs),
@@ -104,60 +127,15 @@ pub(crate) struct DaemonArgs {
     pub(crate) bind_address: String,
 }
 
-#[derive(Debug, Args, PartialEq, Eq, Clone)]
-pub(crate) struct PlayArgs {
-    #[command(subcommand)]
-    pub(crate) command: PlayCommand,
-}
-
-#[derive(Debug, Subcommand, PartialEq, Eq, Clone)]
-pub(crate) enum PlayCommand {
-    Create(PlayCreateArgs),
-    Join(PlayJoinArgs),
-}
-
-#[derive(Debug, Args, PartialEq, Eq, Clone)]
-pub(crate) struct PlayCreateArgs {
-    #[arg(long, short = 'p', value_name = "PLAYER", value_parser = parse_player_id)]
-    pub(crate) player: PlayerId,
-    #[arg(long, default_value = "competitive", value_name = "MODE", value_parser = parse_session_mode)]
-    pub(crate) mode: SessionMode,
-    #[arg(long, default_value = DEFAULT_API_URL, value_name = "URL")]
-    pub(crate) api_url: String,
-}
-
-#[derive(Debug, Args, PartialEq, Eq, Clone)]
-pub(crate) struct PlayJoinArgs {
-    #[arg(long, short = 's', value_name = "SESSION", value_parser = parse_session_id)]
-    pub(crate) session: SessionId,
-    #[arg(long, short = 'p', value_name = "PLAYER", value_parser = parse_player_id)]
-    pub(crate) player: PlayerId,
-    #[arg(long, default_value = DEFAULT_API_URL, value_name = "URL")]
-    pub(crate) api_url: String,
-}
-
-#[derive(Debug, Parser, PartialEq, Eq)]
-#[command(
-    name = "player-scoped",
-    subcommand_required = true,
-    arg_required_else_help = true
-)]
-pub(crate) struct PlayerScopedCli {
-    #[command(subcommand)]
-    pub(crate) command: PlayerScopedCommand,
-}
-
 #[derive(Debug, Subcommand, PartialEq, Eq, Clone)]
 pub(crate) enum PlayerScopedCommand {
     Status,
     Map,
     Events(PlayerEventsArgs),
-    Survey(TransitSpec),
     Pacify(TransitSpec),
-    Claim(TransitSpec),
     Assault(TransitSpec),
     Strike(TransitSpec),
-    #[command(name = "develop", alias = "build")]
+    #[command(name = "develop", aliases = ["build","upgrade"])]
     Build(ScopedInfrastructureArgs),
     Repair(ScopedInfrastructureArgs),
     Relay(ScopedRelayArgs),
@@ -253,10 +231,30 @@ pub(crate) struct TransitArgs {
 }
 
 #[derive(Debug, Args, PartialEq, Eq, Clone)]
-pub(crate) struct ScopedInfrastructureArgs {
+pub(crate) struct ExpeditionArgs {
+    #[command(flatten)]
+    pub common: SessionPlayerArgs,
     #[arg(long, value_name = "LOCATION")]
+    pub origin: Option<u32>,
+    #[arg(long, visible_alias = "target", value_name = "LOCATION")]
+    pub destination: u32,
+}
+
+#[derive(Debug, Args, PartialEq, Eq, Clone)]
+pub(crate) struct FrameArgs {
+    #[command(flatten)]
+    pub common: SessionPlayerArgs,
+    #[arg(long)]
+    pub json: bool,
+    #[arg(long, default_value_t = 0)]
+    pub events_from: usize,
+}
+
+#[derive(Debug, Args, PartialEq, Eq, Clone)]
+pub(crate) struct ScopedInfrastructureArgs {
+    #[arg(long, visible_alias = "body", value_name = "LOCATION")]
     pub(crate) location: u32,
-    #[arg(long, value_name = "KIND", value_parser = parse_infrastructure_kind)]
+    #[arg(long, visible_alias="infra",value_name = "KIND", value_parser = parse_infrastructure_kind)]
     pub(crate) kind: InfrastructureKind,
 }
 
@@ -334,25 +332,11 @@ pub(crate) struct TrainArgs {
     pub(crate) train: ScopedTrainArgs,
 }
 
-pub(crate) fn parse_player_scoped_command(input: &str) -> Result<PlayerScopedCommand, clap::Error> {
-    let mut argv = vec!["player-scoped".to_owned()];
-    argv.extend(input.split_whitespace().map(ToOwned::to_owned));
-    PlayerScopedCli::try_parse_from(argv).map(|cli| cli.command)
-}
-
 impl PlayerScopedCommand {
     pub(crate) fn to_command_kind(&self) -> Option<starforge_core::CommandKind> {
         match self {
             Self::Status | Self::Map | Self::Events(_) => None,
-            Self::Survey(args) => Some(starforge_core::CommandKind::DispatchSurveyTransit {
-                origin_location_id: args.origin,
-                destination_location_id: args.destination,
-            }),
             Self::Pacify(args) => Some(starforge_core::CommandKind::DispatchPacificationTransit {
-                origin_location_id: args.origin,
-                destination_location_id: args.destination,
-            }),
-            Self::Claim(args) => Some(starforge_core::CommandKind::DispatchClaimTransit {
                 origin_location_id: args.origin,
                 destination_location_id: args.destination,
             }),
@@ -397,9 +381,7 @@ impl PlayerScopedCommand {
     pub(crate) fn success_message(&self) -> Option<&'static str> {
         match self {
             Self::Status | Self::Map | Self::Events(_) => None,
-            Self::Survey(_) => Some("survey expedition queued"),
             Self::Pacify(_) => Some("pacification expedition queued"),
-            Self::Claim(_) => Some("claim expedition queued"),
             Self::Assault(_) => Some("assault expedition queued"),
             Self::Strike(_) => Some("strategic strike queued"),
             Self::Build(_) => Some("development queued"),
@@ -412,26 +394,20 @@ impl PlayerScopedCommand {
     }
 }
 
+fn parse_personality(value: &str) -> Result<starforge_core::config::Personality, String> {
+    use starforge_core::config::Personality;
+    match value {
+        "easy" => Ok(Personality::Easy),
+        "standard" => Ok(Personality::Standard),
+        _ => Err("Expected easy or standard".into()),
+    }
+}
+
 fn parse_player_id(value: &str) -> Result<PlayerId, String> {
     value
         .parse::<u8>()
         .map(PlayerId::new)
         .map_err(|_| format!("invalid player: '{value}'"))
-}
-
-fn parse_session_id(value: &str) -> Result<SessionId, String> {
-    value
-        .parse::<u64>()
-        .map(SessionId::new)
-        .map_err(|_| format!("invalid session id: '{value}'"))
-}
-
-fn parse_session_mode(value: &str) -> Result<SessionMode, String> {
-    match normalize_token(value).as_str() {
-        "competitive" => Ok(SessionMode::Competitive),
-        "sandbox" => Ok(SessionMode::Sandbox),
-        _ => Err(format!("unknown session mode '{value}'")),
-    }
 }
 
 fn parse_infrastructure_kind(value: &str) -> Result<InfrastructureKind, String> {
@@ -479,15 +455,12 @@ mod tests {
     use std::path::PathBuf;
 
     use clap::Parser;
-    use starforge_api::SessionMode;
-    use starforge_core::{InfrastructureKind, PlayerId, RelayStatus, ResearchBranch, SessionId};
+    use starforge_core::{InfrastructureKind, PlayerId, RelayStatus, ResearchBranch};
 
     use super::{
-        BudgetArgs, Cli, Command, DaemonArgs, NewArgs, PlayArgs, PlayCommand, PlayCreateArgs,
-        PlayJoinArgs, PlayerEventsArgs, PlayerScopedCommand, ResearchArgs, SaveArgs,
-        ScenarioRunArgs, ScopedBudgetArgs, ScopedResearchArgs, SessionArg, SessionPlayerArgs,
-        TransitArgs, TransitSpec, parse_infrastructure_kind, parse_player_scoped_command,
-        parse_relay_status, parse_research_branch,
+        BudgetArgs, Cli, Command, DaemonArgs, NewArgs, ResearchArgs, SaveArgs, ScenarioRunArgs,
+        ScopedBudgetArgs, ScopedResearchArgs, SessionArg, SessionPlayerArgs, TransitArgs,
+        TransitSpec, parse_infrastructure_kind, parse_relay_status, parse_research_branch,
     };
 
     fn parse_ok(args: &[&str]) -> Cli {
@@ -507,58 +480,6 @@ mod tests {
                 api_base: None,
                 command: Command::Daemon(DaemonArgs {
                     bind_address: "127.0.0.1:9000".to_owned(),
-                }),
-            }
-        );
-    }
-
-    #[test]
-    fn play_create_parses_player_mode_and_api_url() {
-        assert_eq!(
-            parse_ok(&[
-                "starforge-cli",
-                "play",
-                "create",
-                "--player",
-                "1",
-                "--mode",
-                "sandbox",
-                "--api-url",
-                "http://127.0.0.1:9999",
-            ]),
-            Cli {
-                api_base: None,
-                command: Command::Play(PlayArgs {
-                    command: PlayCommand::Create(PlayCreateArgs {
-                        player: PlayerId::new(1),
-                        mode: SessionMode::Sandbox,
-                        api_url: "http://127.0.0.1:9999".to_owned(),
-                    }),
-                }),
-            }
-        );
-    }
-
-    #[test]
-    fn play_join_parses_session_and_player() {
-        assert_eq!(
-            parse_ok(&[
-                "starforge-cli",
-                "play",
-                "join",
-                "--session",
-                "7",
-                "--player",
-                "2",
-            ]),
-            Cli {
-                api_base: None,
-                command: Command::Play(PlayArgs {
-                    command: PlayCommand::Join(PlayJoinArgs {
-                        session: SessionId::new(7),
-                        player: PlayerId::new(2),
-                        api_url: super::DEFAULT_API_URL.to_owned(),
-                    }),
                 }),
             }
         );
@@ -721,23 +642,6 @@ mod tests {
                     },
                 }),
             }
-        );
-    }
-
-    #[test]
-    fn player_scoped_parser_supports_research_and_events() {
-        assert_eq!(
-            parse_player_scoped_command("research --branch industry --target-level 1")
-                .expect("player scoped command should parse"),
-            PlayerScopedCommand::Research(ScopedResearchArgs {
-                branch: ResearchBranch::Industry,
-                target_level: 1,
-            })
-        );
-        assert_eq!(
-            parse_player_scoped_command("events --from-tick 12")
-                .expect("player scoped command should parse"),
-            PlayerScopedCommand::Events(PlayerEventsArgs { from_tick: 12 })
         );
     }
 

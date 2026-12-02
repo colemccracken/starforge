@@ -397,13 +397,28 @@ fn validate_registry(
         }
 
         for binding in &definition.content_bindings {
-            if !context.content_paths.contains(binding) {
-                errors.push(format!(
-                    "taxonomy entry '{}' references unknown content binding '{}'",
-                    definition.id, binding
-                ));
+            // An enum-keyed rules table can be displayed as one object. Count
+            // each concrete schema leaf so overlapping bindings still fail.
+            if let Some(prefix) = binding.strip_suffix('*').filter(|p| p.ends_with('.')) {
+                let mut leaves = context
+                    .content_paths
+                    .iter()
+                    .filter(|path| path.starts_with(prefix))
+                    .peekable();
+                if leaves.peek().is_some() {
+                    for leaf in leaves {
+                        *content_binding_counts.entry(leaf.clone()).or_default() += 1;
+                    }
+                    continue;
+                }
+            } else if context.content_paths.contains(binding) {
+                *content_binding_counts.entry(binding.clone()).or_default() += 1;
+                continue;
             }
-            *content_binding_counts.entry(binding.clone()).or_default() += 1;
+            errors.push(format!(
+                "taxonomy entry '{}' references unknown content binding '{}'",
+                definition.id, binding
+            ));
         }
 
         for behavior_id in &definition.behavior_ids {
@@ -788,7 +803,7 @@ fn runtime_value_for_binding(
     ruleset_json: &Value,
     scenario_json: &Value,
 ) -> Option<Value> {
-    let mut segments = binding.split('.');
+    let mut segments = binding.trim_end_matches(".*").split('.');
     let root = segments.next()?;
     let path = segments.collect::<Vec<_>>();
     match root {
@@ -1132,6 +1147,8 @@ mod tests {
 
     fn compute_homeworld(player_id: PlayerId, location_id: u32, name: &str) -> StartingLocation {
         StartingLocation {
+            site: None,
+            orbit: None,
             location_id,
             name: name.to_owned(),
             kind: LocationKind::HabitablePlanet,
@@ -1194,6 +1211,8 @@ mod tests {
             starting_locations: vec![
                 compute_homeworld(PlayerId::new(1), 1, "Helios"),
                 StartingLocation {
+                    site: None,
+                    orbit: None,
                     location_id: 2,
                     name: "Survey Target".to_owned(),
                     kind: LocationKind::Moon,
@@ -1227,6 +1246,8 @@ mod tests {
             starting_locations: vec![
                 compute_homeworld(PlayerId::new(1), 1, "Helios"),
                 StartingLocation {
+                    site: None,
+                    orbit: None,
                     location_id: 2,
                     name: "Frontier".to_owned(),
                     kind: LocationKind::BarrenWorld,

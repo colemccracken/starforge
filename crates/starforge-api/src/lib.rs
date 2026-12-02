@@ -108,6 +108,23 @@ pub struct IssueCommandRequest {
     pub command: CommandKind,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LocalCommandRequest {
+    Core(IssueCommandRequest),
+    Opening {
+        player_id: u8,
+        command: starforge_core::frame::Command,
+    },
+}
+
+#[derive(Deserialize)]
+struct FrameQuery {
+    player_id: u8,
+    #[serde(default)]
+    events_from: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoadSessionRequest {
     pub snapshot_json: String,
@@ -387,6 +404,7 @@ pub fn planned_routes() -> &'static [&'static str] {
         "POST /sessions/{id}/step",
         "POST /sessions/{id}/commands",
         "GET /sessions/{id}/state",
+        "GET /sessions/{id}/frame",
         "GET /sessions/{id}/events",
         "POST /sessions/{id}/save",
         "GET /sessions/{id}/metrics",
@@ -420,6 +438,7 @@ pub async fn app_router(config: ApiServerConfig) -> Result<Router, ApiBootstrapE
         .route("/sessions/{id}/pause", post(pause_local_session))
         .route("/sessions/{id}/step", post(step_local_session))
         .route("/sessions/{id}/commands", post(issue_local_command))
+        .route("/sessions/{id}/frame", get(get_local_frame))
         .route("/sessions/{id}/state", get(get_local_player_state))
         .route("/sessions/{id}/events", get(get_local_player_events))
         .route("/sessions/{id}/save", post(save_local_session))
@@ -642,7 +661,7 @@ async fn step_local_session(
 async fn issue_local_command(
     AxumPath(id): AxumPath<u64>,
     State(state): State<Arc<ApiState>>,
-    Json(request): Json<IssueCommandRequest>,
+    Json(request): Json<LocalCommandRequest>,
 ) -> Result<Json<ApiSessionSummary>, ApiRouteError> {
     let mut sessions = lock_sessions(&state)?;
     let session_id = SessionId::new(id);
@@ -650,10 +669,36 @@ async fn issue_local_command(
         .sessions
         .get_mut(&session_id)
         .ok_or(ApiRouteError::SessionNotFound(session_id))?;
-    session
-        .session
-        .issue_command_now(player_id(request.player_id), request.command)?;
+    match request {
+        LocalCommandRequest::Core(req) => session
+            .session
+            .issue_command_now(player_id(req.player_id), req.command)?,
+        LocalCommandRequest::Opening {
+            player_id: id,
+            command,
+        } => session
+            .session
+            .issue_frame_command(player_id(id), command)?,
+    }
     Ok(Json(api_session_summary(session)))
+}
+
+async fn get_local_frame(
+    AxumPath(id): AxumPath<u64>,
+    State(state): State<Arc<ApiState>>,
+    Query(query): Query<FrameQuery>,
+) -> Result<Json<starforge_core::frame::Frame>, ApiRouteError> {
+    let sessions = lock_sessions(&state)?;
+    let id = SessionId(id);
+    let session = sessions
+        .sessions
+        .get(&id)
+        .ok_or(ApiRouteError::SessionNotFound(id))?;
+    Ok(Json(
+        session
+            .session
+            .frame(player_id(query.player_id), query.events_from)?,
+    ))
 }
 
 async fn get_local_player_state(
@@ -1175,6 +1220,50 @@ mod tests {
             &event.kind,
             EventKind::TrainingRunCompleted { achieved_tier: 2 }
         )));
+    }
+
+    #[tokio::test]
+    async fn opening_api_dispatches_from_current_state_and_returns_filtered_frame() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let app = app_router(ApiServerConfig {
+            ruleset_path: root.join("content/ruleset.opening.yaml"),
+            scenario_path: root.join("scenarios/opening.yaml"),
+            ..test_config(temp.path())
+        })
+        .await
+        .unwrap();
+        let _: ApiSessionSummary = response_json(
+            app.clone(),
+            request(Method::POST, "/sessions", Body::empty()),
+            StatusCode::CREATED,
+        )
+        .await;
+        let _: ApiSessionSummary = response_json(
+            app.clone(),
+            request(
+                Method::POST,
+                "/sessions/1/commands",
+                json_body(
+                    &serde_json::json!({"player_id":1,"command":{"type":"survey","target":4}}),
+                ),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+        let frame: starforge_core::frame::Frame = response_json(
+            app,
+            request(
+                Method::GET,
+                "/sessions/1/frame?player_id=1&events_from=1",
+                Body::empty(),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(frame.bodies[3].intel, "obscured");
+        assert_eq!(frame.events[0].kind, "survey_launched");
+        assert_eq!(frame.transits[0].arrive_tick, 17);
     }
 
     #[tokio::test]

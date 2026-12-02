@@ -67,3 +67,74 @@ entries:
     content_bindings:
       - scenario.players[].id
       - scenario.players[].homeworld_name
+  - id: content.balance.compute
+    title: Compute Balance
+    kind: content_field
+    parent_id: content
+    summary: Automatic model upkeep, training requirements and relay-connected compute pooling.
+    status: implemented
+    implementation_keys:
+      - content.ruleset_document
+    content_bindings:
+      - ruleset.balance.pooled_compute
+      - ruleset.balance.automatic_priority
+      - ruleset.balance.upkeep_by_tier[]
+      - ruleset.balance.training_tiers
+      - ruleset.balance.final_tier
+  - id: content.balance.expeditions
+    title: Expeditions Balance
+    kind: content_field
+    parent_id: content
+    summary: Spatial generation, dispatch-time travel and expedition costs.
+    status: implemented
+    implementation_keys:
+      - content.ruleset_document
+    content_bindings:
+      - ruleset.balance.spatial
+      - ruleset.balance.allow_pacification
+      - ruleset.balance.travel.base
+      - ruleset.balance.travel.claim_extra
+      - ruleset.balance.travel.speed
+      - ruleset.balance.travel.min
+      - ruleset.balance.travel.max
+      - ruleset.balance.survey_cost.common_materials
+      - ruleset.balance.survey_cost.volatiles
+      - ruleset.balance.survey_cost.rare_materials
+      - ruleset.balance.claim_cost.common_materials
+      - ruleset.balance.claim_cost.volatiles
+      - ruleset.balance.claim_cost.rare_materials
+  - id: content.balance.infrastructure
+    title: Infrastructure Balance
+    kind: content_field
+    parent_id: content
+    summary: Available families, scaling of construction projects and infrastructure wear.
+    status: implemented
+    implementation_keys:
+      - content.ruleset_document
+    content_bindings:
+      - ruleset.balance.home_stockpiles.common_materials
+      - ruleset.balance.home_stockpiles.volatiles
+      - ruleset.balance.home_stockpiles.rare_materials
+      - ruleset.balance.buildable[]
+      - ruleset.balance.level_scaling
+      - ruleset.balance.build_cost_multiplier
+      - ruleset.balance.build_duration_multiplier
+      - ruleset.balance.wear.degraded
+      - ruleset.balance.wear.offline
+      - ruleset.balance.wear.industrial_rate
+      - ruleset.balance.wear.datacenter_rate
+      - ruleset.balance.wear.light_rate
+      - ruleset.balance.wear.relay_rate
+      - ruleset.balance.wear.hazard_extra
+  - id: content.balance.skirmish
+    title: Skirmish Balance
+    kind: content_field
+    parent_id: content
+    summary: World roles set output, claim prices and local building limits. The ruleset sets construction costs, bot seats and reaction time.
+    status: implemented
+    implementation_keys:
+      - content.ruleset_document
+    content_bindings:
+      - ruleset.balance.world_roles.*
+      - ruleset.balance.build_costs.*
+      - ruleset.balance.skirmish.*

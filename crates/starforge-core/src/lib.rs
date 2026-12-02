@@ -1,9 +1,13 @@
 pub mod balance;
+pub mod bot;
 pub mod command;
 pub mod config;
 pub mod event;
+pub mod frame;
 pub mod ids;
+pub mod orbit;
 pub mod replay;
+mod sensors;
 pub mod session;
 pub mod snapshot;
 pub mod state;
@@ -14,7 +18,9 @@ pub use balance::{
     strategic_strike_cost, training_preview,
 };
 pub use command::{CommandDiscriminant, CommandEnvelope, CommandKind, ValidationError};
-pub use config::{GameConfig, LocationConnection, ScenarioConfig, StartingLocation};
+pub use config::{
+    BalanceConfig, GameConfig, LocationConnection, ScenarioConfig, StartingLocation, WearConfig,
+};
 pub use event::{EventDiscriminant, EventKind, EventRecord, IndexedEventRecord};
 pub use ids::{MatchSeed, PlayerId, SessionId, TickId};
 pub use replay::ReplayLog;
@@ -70,6 +76,8 @@ mod tests {
         build_capacity: BuildCapacity,
     ) -> StartingLocation {
         StartingLocation {
+            site: None,
+            orbit: None,
             location_id,
             name: name.to_owned(),
             kind: LocationKind::HabitablePlanet,
@@ -210,6 +218,8 @@ mod tests {
             BuildCapacity::Expansive,
         );
         let remote = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 2,
             name: "Outpost".to_owned(),
             kind: LocationKind::BarrenWorld,
@@ -251,6 +261,8 @@ mod tests {
             BuildCapacity::Expansive,
         );
         let remote = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 2,
             name: "Outpost".to_owned(),
             kind: LocationKind::BarrenWorld,
@@ -291,6 +303,8 @@ mod tests {
             BuildCapacity::Expansive,
         );
         let neutral = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 2,
             name: "Survey Target".to_owned(),
             kind: LocationKind::Moon,
@@ -328,6 +342,8 @@ mod tests {
             BuildCapacity::Expansive,
         );
         let midpoint = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 2,
             name: "Waypoint".to_owned(),
             kind: LocationKind::Moon,
@@ -345,6 +361,8 @@ mod tests {
             hostile_remnant: None,
         };
         let remote = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 3,
             name: "Far Horizon".to_owned(),
             kind: LocationKind::BarrenWorld,
@@ -409,6 +427,8 @@ mod tests {
 
     fn assault_with_defender_colony_scenario() -> ScenarioConfig {
         let defender_colony = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 3,
             name: "Bastion".to_owned(),
             kind: LocationKind::BarrenWorld,
@@ -587,6 +607,8 @@ mod tests {
             BuildCapacity::Expansive,
         );
         let second_world = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 2,
             name: "Argent".to_owned(),
             kind: LocationKind::HabitablePlanet,
@@ -609,6 +631,8 @@ mod tests {
             hostile_remnant: None,
         };
         let third_world = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 3,
             name: "Cinder".to_owned(),
             kind: LocationKind::BarrenWorld,
@@ -631,6 +655,8 @@ mod tests {
             hostile_remnant: None,
         };
         let fourth_world = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 4,
             name: "Nadir".to_owned(),
             kind: LocationKind::Moon,
@@ -701,6 +727,8 @@ mod tests {
         }
 
         let remote_colony = StartingLocation {
+            site: None,
+            orbit: None,
             location_id: 3,
             name: "Outland".to_owned(),
             kind: LocationKind::BarrenWorld,
@@ -1172,6 +1200,35 @@ mod tests {
         );
         assert_eq!(replayed.state().locations, session.state().locations);
         assert_eq!(replayed.event_log(), session.event_log());
+    }
+
+    #[test]
+    fn pre_balance_snapshot_recovers_config_and_departure_time() {
+        let mut session = GameSession::new(
+            SessionId(1),
+            GameConfig::default(),
+            survey_fixture_scenario(),
+        );
+        session.advance_ticks(3);
+        session
+            .issue_command_now(
+                PlayerId(1),
+                crate::CommandKind::DispatchSurveyTransit {
+                    origin_location_id: 1,
+                    destination_location_id: 2,
+                },
+            )
+            .unwrap();
+        let mut json = serde_json::to_value(session.snapshot()).unwrap();
+        json["config"].as_object_mut().unwrap().remove("balance");
+        json["state"]["transits"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("depart_tick");
+        let restored = GameSession::from_snapshot_json(&json.to_string()).unwrap();
+        assert_eq!(session.config(), restored.config());
+        assert_eq!(restored.state().transits[0].depart_tick, TickId(3));
+        assert_eq!(session.state_hash(), restored.state_hash());
     }
 
     #[test]
@@ -3270,6 +3327,8 @@ mod tests {
             GameConfig::default(),
             ScenarioConfig {
                 starting_locations: vec![StartingLocation {
+                    site: None,
+                    orbit: None,
                     location_id: 9,
                     name: "Ruin World".to_owned(),
                     kind: LocationKind::BarrenWorld,

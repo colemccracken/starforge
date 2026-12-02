@@ -11,15 +11,15 @@ use crate::{
     MAX_INFRASTRUCTURE_LEVEL, PlayerId, PlayerStateView, RelayStatus, ReplayLog, ResearchBranch,
     ResourceRichness, ResourceStockpiles, ScenarioConfig, SessionId, Snapshot, StrategicPosition,
     TerritoryState, TickId, TransitKind, TransitState, TransitView, ValidationError,
-    command::format_reserved_throughput_shortfall, construction_preview,
-    grouped_infrastructure_families, has_max_infrastructure_level,
+    command::format_reserved_throughput_shortfall, grouped_infrastructure_families,
     has_queued_infrastructure_family_project, infrastructure_family_kinds,
-    infrastructure_family_level, repair_preview, research_preview,
-    select_infrastructure_repair_target, strategic_strike_cost, training_preview,
+    infrastructure_family_level, research_preview, select_infrastructure_repair_target,
+    strategic_strike_cost,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameSession {
+    pub(crate) seat_events: crate::frame::SeatEvents,
     session_id: SessionId,
     config: GameConfig,
     scenario: ScenarioConfig,
@@ -45,23 +45,42 @@ impl GameSession {
         }];
 
         let mut session = Self {
+            seat_events: Default::default(),
             session_id,
+            state: GameState::new(
+                player_ids,
+                seed,
+                starting_locations,
+                connections,
+                &config.balance,
+            ),
             config,
             scenario,
-            state: GameState::new(player_ids, seed, starting_locations, connections),
             event_log,
             replay_log: ReplayLog::default(),
             pending_commands: Vec::new(),
         };
         session.refresh_visibility();
+        session.refresh_contacts();
+        session.refresh_frame_events();
         session
     }
 
     pub fn from_snapshot(snapshot: Snapshot) -> Self {
         let mut state = snapshot.state;
-        state.normalize_infrastructure_families();
+        for transit in state
+            .transits
+            .iter_mut()
+            .filter(|t| t.depart_tick.0 == 0 && t.eta_tick.0 > 0)
+        {
+            if let Some(event)=snapshot.event_log.iter().rev().find(|e|e.player_id==Some(transit.player_id) && matches!(&e.kind,EventKind::TransitDispatched {transit_id,eta_tick,..} if *transit_id==transit.transit_id && *eta_tick==transit.eta_tick)) {
+                transit.depart_tick=event.tick_id;
+            }
+        }
+        state.normalize_infrastructure_families(&snapshot.config.balance);
 
-        Self {
+        let mut session = Self {
+            seat_events: Default::default(),
             session_id: snapshot.session_id,
             config: snapshot.config,
             scenario: snapshot.scenario,
@@ -69,7 +88,10 @@ impl GameSession {
             event_log: snapshot.event_log,
             replay_log: snapshot.replay_log,
             pending_commands: snapshot.pending_commands,
-        }
+        };
+        session.refresh_contacts();
+        session.refresh_frame_events();
+        session
     }
 
     pub fn from_snapshot_json(json: &str) -> Result<Self, crate::SnapshotError> {
@@ -84,26 +106,30 @@ impl GameSession {
     ) -> Result<Self, ValidationError> {
         let mut session = Self::new(session_id, config, scenario);
         let mut commands = replay_log.accepted_commands.clone();
-        commands.sort_by_key(|command| {
-            (
-                command.issued_at_tick,
-                command.apply_at_tick,
-                command.player_id,
-                command.command.clone(),
-            )
-        });
+        if session.config.balance.spatial {
+            commands.sort_by_key(|command| command.issued_at_tick);
+        } else {
+            commands.sort_by_key(|command| {
+                (
+                    command.issued_at_tick,
+                    command.apply_at_tick,
+                    command.player_id,
+                    command.command.clone(),
+                )
+            });
+        }
 
         for command in commands {
-            while session.state.tick_id < command.issued_at_tick {
-                session.advance_tick();
+            while session.state.tick_id < command.issued_at_tick && !session.skirmish_finished() {
+                session.simulate_tick();
             }
 
             session.accept_command(command)?;
         }
 
         let target_tick = replay_log.max_apply_tick();
-        while session.state.tick_id < target_tick {
-            session.advance_tick();
+        while session.state.tick_id < target_tick && !session.skirmish_finished() {
+            session.simulate_tick();
         }
 
         Ok(session)
@@ -142,6 +168,43 @@ impl GameSession {
     }
 
     pub fn advance_tick(&mut self) {
+        if self.skirmish_finished() {
+            return;
+        }
+        self.simulate_tick();
+        let Some(skirmish) = &self.config.balance.skirmish else {
+            return;
+        };
+        if self.skirmish_finished() {
+            return;
+        }
+        let reactions: Vec<_> = skirmish
+            .bot_players
+            .iter()
+            .filter_map(|&player| {
+                let tuning = skirmish.tuning(player);
+                self.current_tick()
+                    .0
+                    .is_multiple_of(u64::from(tuning.reaction_ticks.get()))
+                    .then_some((player, tuning))
+            })
+            .collect();
+        for (player, tuning) in reactions {
+            if let Ok(frame) = self.frame(player, self.event_log.len())
+                && let Some(command) = crate::bot::decide_with(&frame, tuning)
+            {
+                // All orders, including rejections, enter the ordinary event log.
+                let _ = self.issue_frame_command(player, command);
+            }
+        }
+    }
+
+    pub(crate) fn skirmish_finished(&self) -> bool {
+        self.config.balance.skirmish.is_some() && self.state.victory != crate::VictoryState::Ongoing
+    }
+
+    // Replays already contain the bot orders issued on each decision tick.
+    fn simulate_tick(&mut self) {
         self.state.tick_id = self.state.tick_id.next();
         self.event_log.push(EventRecord {
             tick_id: self.state.tick_id,
@@ -153,7 +216,9 @@ impl GameSession {
 
         self.apply_due_commands();
 
-        let completions = self.state.advance_infrastructure_projects();
+        let completions = self
+            .state
+            .advance_infrastructure_projects(&self.config.balance);
         if !completions.is_empty() {
             for completion in completions {
                 let kind = match &completion.project_kind {
@@ -181,7 +246,12 @@ impl GameSession {
                 };
                 self.event_log.push(EventRecord {
                     tick_id: self.state.tick_id,
-                    player_id: None,
+                    player_id: self
+                        .config
+                        .balance
+                        .skirmish
+                        .as_ref()
+                        .and_then(|_| self.location_state(completion.location_id).ok()?.controller),
                     kind,
                 });
             }
@@ -195,14 +265,19 @@ impl GameSession {
             }
         }
 
-        self.state.advance_resource_extraction();
+        self.state.advance_resource_extraction(&self.config.balance);
 
-        let condition_changes = self.state.advance_infrastructure_wear();
+        let condition_changes = self.state.advance_infrastructure_wear(&self.config.balance);
         if !condition_changes.is_empty() {
             for change in condition_changes {
                 self.event_log.push(EventRecord {
                     tick_id: self.state.tick_id,
-                    player_id: None,
+                    player_id: self
+                        .config
+                        .balance
+                        .skirmish
+                        .as_ref()
+                        .and_then(|_| self.location_state(change.location_id).ok()?.controller),
                     kind: EventKind::InfrastructureConditionChanged {
                         location_id: change.location_id,
                         kind: change.kind,
@@ -220,6 +295,7 @@ impl GameSession {
             }
         }
 
+        self.update_training_priority();
         for event in self.advance_training_runs() {
             self.event_log.push(event);
         }
@@ -243,9 +319,14 @@ impl GameSession {
             self.handle_arrived_transit(transit);
         }
 
-        for event in self.advance_command_collapse() {
-            self.event_log.push(event);
+        if self.config.balance.skirmish.is_none() {
+            for event in self.advance_command_collapse() {
+                self.event_log.push(event);
+            }
         }
+        self.update_training_priority();
+        self.refresh_contacts();
+        self.refresh_frame_events();
     }
 
     pub fn accept_command(&mut self, command: CommandEnvelope) -> Result<(), ValidationError> {
@@ -614,6 +695,9 @@ impl GameSession {
                 });
             }
         }
+        self.update_training_priority();
+        self.refresh_contacts();
+        self.refresh_frame_events();
     }
 
     fn apply_set_throughput_budget(
@@ -624,6 +708,12 @@ impl GameSession {
         reserved_for_research: u32,
         reserved_for_agents: u32,
     ) -> Result<Vec<EventKind>, ValidationError> {
+        if self.config.balance.automatic_priority {
+            return Err(ValidationError::new(
+                "automatic_priority",
+                "Model upkeep and training are reserved automatically",
+            ));
+        }
         let player = self.player_state_mut(player_id)?;
         let total_reserved = reserved_for_model_upkeep
             + reserved_for_training
@@ -706,6 +796,8 @@ impl GameSession {
         }
 
         self.state.locations.push(LocationState {
+            site: None,
+            orbit: None,
             location_id,
             name: name.clone(),
             kind: LocationKind::BarrenWorld,
@@ -732,7 +824,7 @@ impl GameSession {
         self.state
             .locations
             .sort_by_key(|location| location.location_id);
-        self.state.recompute_economy();
+        self.state.recompute_economy(&self.config.balance);
 
         Ok(vec![EventKind::LocationRegistered { location_id, name }])
     }
@@ -745,7 +837,7 @@ impl GameSession {
     ) -> Result<Vec<EventKind>, ValidationError> {
         let location = self.controlled_location_state_mut(player_id, location_id)?;
         location.relay_status = relay_status.clone();
-        self.state.recompute_economy();
+        self.state.recompute_economy(&self.config.balance);
 
         let mut events = vec![EventKind::RelayStatusChanged {
             location_id,
@@ -832,7 +924,7 @@ impl GameSession {
         };
         let industry_level = self.player_state(player_id)?.research.industry_level;
 
-        let preview = repair_preview(
+        let preview = self.config.balance.repair(
             &infrastructure_kind,
             &condition,
             build_capacity,
@@ -842,40 +934,7 @@ impl GameSession {
         let cost = preview.cost.clone();
         let duration_ticks = preview.duration_ticks;
 
-        if connected_to_empire {
-            let available = self
-                .state
-                .players
-                .iter()
-                .find(|player| player.player_id == player_id)
-                .ok_or(ValidationError {
-                    code: "unknown_player".to_owned(),
-                    message: "command references a player that does not exist in the session"
-                        .to_owned(),
-                })?
-                .economy
-                .connected_stockpiles
-                .clone();
-            if !available.can_cover(&cost) {
-                return Err(ValidationError {
-                    code: "insufficient_materials".to_owned(),
-                    message: "connected stockpiles cannot cover the requested repair".to_owned(),
-                });
-            }
-
-            self.spend_connected_stockpiles(player_id, location_id, &cost)?;
-        } else {
-            let location = self.controlled_location_state_mut(player_id, location_id)?;
-            if !location.stockpiles.can_cover(&cost) {
-                return Err(ValidationError {
-                    code: "insufficient_materials".to_owned(),
-                    message: "local stockpiles cannot cover the requested repair".to_owned(),
-                });
-            }
-
-            let mut remaining_cost = cost.clone();
-            location.stockpiles.spend_partial(&mut remaining_cost);
-        }
+        self.pay_project_cost(player_id, location_id, connected_to_empire, &cost, "repair")?;
 
         let location = self.controlled_location_state_mut(player_id, location_id)?;
         location
@@ -888,7 +947,7 @@ impl GameSession {
                 remaining_ticks: duration_ticks,
                 total_ticks: duration_ticks,
             });
-        self.state.recompute_economy();
+        self.state.recompute_economy(&self.config.balance);
 
         Ok(vec![EventKind::InfrastructureRepairQueued {
             location_id,
@@ -904,6 +963,18 @@ impl GameSession {
         location_id: u32,
         infrastructure_kind: InfrastructureKind,
     ) -> Result<Vec<EventKind>, ValidationError> {
+        if self
+            .config
+            .balance
+            .buildable
+            .as_ref()
+            .is_some_and(|kinds| !kinds.contains(&infrastructure_kind))
+        {
+            return Err(ValidationError::new(
+                "unavailable_family",
+                "This ruleset does not offer that upgrade",
+            ));
+        }
         let (connected_to_empire, build_capacity, has_environmental_hazard, target_level) = {
             let location = self.controlled_location_state(player_id, location_id)?;
             if has_queued_infrastructure_family_project(
@@ -927,11 +998,25 @@ impl GameSession {
                             .to_owned(),
                 });
             }
-            if has_max_infrastructure_level(&location.infrastructure, infrastructure_kind.clone()) {
+            let max_level = self
+                .config
+                .balance
+                .level_cap(&location.kind, &infrastructure_kind);
+            if max_level == 0 {
+                return Err(ValidationError::new(
+                    "unavailable_family",
+                    format!(
+                        "A {} cannot host a {}",
+                        <&str>::from(&location.kind).replace('_', " "),
+                        <&str>::from(&infrastructure_kind).replace('_', " ")
+                    ),
+                ));
+            }
+            if current_level >= max_level {
                 return Err(ValidationError {
                     code: "max_infrastructure_level".to_owned(),
                     message: format!(
-                        "{infrastructure_kind:?} is already at the maximum level of {MAX_INFRASTRUCTURE_LEVEL}"
+                        "{infrastructure_kind:?} is already at the maximum level of {max_level}"
                     ),
                 });
             }
@@ -945,50 +1030,23 @@ impl GameSession {
         };
         let industry_level = self.player_state(player_id)?.research.industry_level;
 
-        let preview = construction_preview(
+        let preview = self.config.balance.construction(
             &infrastructure_kind,
             build_capacity,
             has_environmental_hazard,
             industry_level,
+            target_level,
         );
         let cost = preview.cost.clone();
         let duration_ticks = preview.duration_ticks;
 
-        if connected_to_empire {
-            let available = self
-                .state
-                .players
-                .iter()
-                .find(|player| player.player_id == player_id)
-                .ok_or(ValidationError {
-                    code: "unknown_player".to_owned(),
-                    message: "command references a player that does not exist in the session"
-                        .to_owned(),
-                })?
-                .economy
-                .connected_stockpiles
-                .clone();
-            if !available.can_cover(&cost) {
-                return Err(ValidationError {
-                    code: "insufficient_materials".to_owned(),
-                    message: "connected stockpiles cannot cover the requested development"
-                        .to_owned(),
-                });
-            }
-
-            self.spend_connected_stockpiles(player_id, location_id, &cost)?;
-        } else {
-            let location = self.controlled_location_state_mut(player_id, location_id)?;
-            if !location.stockpiles.can_cover(&cost) {
-                return Err(ValidationError {
-                    code: "insufficient_materials".to_owned(),
-                    message: "local stockpiles cannot cover the requested development".to_owned(),
-                });
-            }
-
-            let mut remaining_cost = cost.clone();
-            location.stockpiles.spend_partial(&mut remaining_cost);
-        }
+        self.pay_project_cost(
+            player_id,
+            location_id,
+            connected_to_empire,
+            &cost,
+            "development",
+        )?;
 
         let location = self.controlled_location_state_mut(player_id, location_id)?;
         location
@@ -1000,7 +1058,7 @@ impl GameSession {
                 remaining_ticks: duration_ticks,
                 total_ticks: duration_ticks,
             });
-        self.state.recompute_economy();
+        self.state.recompute_economy(&self.config.balance);
 
         Ok(vec![EventKind::InfrastructureDevelopmentQueued {
             location_id,
@@ -1031,10 +1089,26 @@ impl GameSession {
         self.validate_transit_destination(player_id, destination_location_id, &kind)?;
         if kind == TransitKind::StrategicStrike {
             self.pay_strategic_strike_cost(player_id, origin_location_id)?;
-            self.state.recompute_economy();
+            self.state.recompute_economy(&self.config.balance);
         }
         let travel_time_ticks =
             self.travel_time_for_transit(origin_location_id, destination_location_id, &kind)?;
+        let cost = self
+            .config
+            .balance
+            .expedition_cost_at(&kind, &self.location_state(destination_location_id)?.kind);
+        if !cost.is_zero() {
+            if let Some(error) = self
+                .player_state(player_id)?
+                .economy
+                .connected_stockpiles
+                .shortfall(&cost)
+            {
+                return Err(error);
+            }
+            self.spend_connected_stockpiles(player_id, origin_location_id, &cost)?;
+            self.state.recompute_economy(&self.config.balance);
+        }
         let transit_id = self.state.next_transit_id();
         let eta_tick = TickId::new(
             self.state
@@ -1044,7 +1118,9 @@ impl GameSession {
         );
 
         self.state.transits.push(TransitState {
+            contact_ids: Default::default(),
             transit_id,
+            depart_tick: self.state.tick_id,
             player_id,
             origin_id: origin_location_id,
             destination_id: destination_location_id,
@@ -1072,6 +1148,14 @@ impl GameSession {
     ) -> Result<(), ValidationError> {
         let origin = self.controlled_location_state(player_id, origin_location_id)?;
 
+        if (origin.orbit.is_some() || !self.config.balance.expedition_cost(kind).is_zero())
+            && !origin.economy.connected_to_empire
+        {
+            return Err(ValidationError::new(
+                "disconnected_origin",
+                "Launch requires a relay-connected world",
+            ));
+        }
         match kind {
             TransitKind::Assault => {
                 if self.assault_strength(player_id, origin) == 0 {
@@ -1131,10 +1215,14 @@ impl GameSession {
         player_id: PlayerId,
         target_tier: u8,
     ) -> Result<Vec<EventKind>, ValidationError> {
-        if !(2..=5).contains(&target_tier) {
+        if !(2..=self.config.balance.final_tier.min(5)).contains(&target_tier) {
             return Err(ValidationError {
                 code: "invalid_target_tier".to_owned(),
-                message: "training targets must be between tiers 2 and 5".to_owned(),
+                message: if self.config.balance.final_tier == 5 {
+                    "training targets must be between tiers 2 and 5".into()
+                } else {
+                    format!("Training ends at tier {}", self.config.balance.final_tier)
+                },
             });
         }
 
@@ -1153,9 +1241,26 @@ impl GameSession {
             });
         }
 
-        let preview = training_preview(target_tier, player.research.models_level);
+        let preview = self
+            .config
+            .balance
+            .training(target_tier, player.research.models_level);
         let required_training_throughput = preview.required_throughput;
-        if player.throughput.reserved_for_training < required_training_throughput {
+        if self.config.balance.automatic_priority {
+            let available = player
+                .economy
+                .usable_throughput
+                .saturating_sub(player.throughput.reserved_for_model_upkeep);
+            if available < required_training_throughput {
+                return Err(ValidationError::new(
+                    "insufficient_training_budget",
+                    format!(
+                        "Needs {} more throughput",
+                        required_training_throughput - available
+                    ),
+                ));
+            }
+        } else if player.throughput.reserved_for_training < required_training_throughput {
             return Err(ValidationError {
                 code: "insufficient_training_budget".to_owned(),
                 message: format_reserved_throughput_shortfall(
@@ -1166,22 +1271,18 @@ impl GameSession {
             });
         }
 
-        let owned_worlds = self
-            .state
-            .locations
-            .iter()
-            .filter(|location| {
-                location.controller == Some(player_id)
-                    && location.territory == TerritoryState::Owned
-            })
-            .count();
+        let owned_worlds = self.training_worlds(player_id);
         let minimum_worlds = preview.minimum_worlds;
         if owned_worlds < minimum_worlds {
             return Err(ValidationError {
                 code: "insufficient_owned_worlds".to_owned(),
-                message: format!(
-                    "training tier {target_tier} requires control of at least {minimum_worlds} worlds"
-                ),
+                message: if self.config.balance.automatic_priority {
+                    format!("Needs {minimum_worlds} relay-connected worlds (have {owned_worlds})")
+                } else {
+                    format!(
+                        "training tier {target_tier} requires control of at least {minimum_worlds} worlds"
+                    )
+                },
             });
         }
 
@@ -1205,6 +1306,7 @@ impl GameSession {
         let required_ticks = preview.required_ticks;
         let player = self.player_state_mut(player_id)?;
         player.training = Some(crate::TrainingRunState {
+            stalled: false,
             target_tier,
             progress_ticks: 0,
             required_ticks,
@@ -1335,16 +1437,42 @@ impl GameSession {
                 }
             }
             TransitKind::Claim => {
-                if let Ok(events) =
-                    self.resolve_claim_arrival(transit.player_id, transit.destination_id)
-                {
-                    for kind in events {
-                        self.event_log.push(EventRecord {
-                            tick_id: self.state.tick_id,
-                            player_id: Some(transit.player_id),
-                            kind,
-                        });
+                let result = self.resolve_claim_arrival(transit.player_id, transit.destination_id);
+                let events = match result {
+                    Ok(events) => events,
+                    Err(error) if self.config.balance.spatial => vec![EventKind::ClaimFailed {
+                        location_id: transit.destination_id,
+                        reason: error.message,
+                    }],
+                    Err(_) => Vec::new(),
+                };
+                for kind in events {
+                    if let EventKind::LocationClaimed { location_id, .. } = kind
+                        && self.config.balance.skirmish.is_some()
+                    {
+                        for observer in &self.state.players {
+                            if observer.player_id != transit.player_id
+                                && (observer
+                                    .visibility
+                                    .surveyed_location_ids
+                                    .contains(&location_id)
+                                    || self
+                                        .sensors(observer.player_id)
+                                        .is_some_and(|s| self.sees_body(&s, location_id)))
+                            {
+                                self.event_log.push(EventRecord {
+                                    tick_id: self.state.tick_id,
+                                    player_id: Some(observer.player_id),
+                                    kind: EventKind::RivalClaimed { location_id },
+                                });
+                            }
+                        }
                     }
+                    self.event_log.push(EventRecord {
+                        tick_id: self.state.tick_id,
+                        player_id: Some(transit.player_id),
+                        kind,
+                    });
                 }
             }
             TransitKind::Assault => {
@@ -1380,15 +1508,58 @@ impl GameSession {
         }
     }
 
-    fn validate_transit_destination(
+    pub(crate) fn validate_transit_destination(
         &self,
         player_id: PlayerId,
         destination_location_id: u32,
         kind: &TransitKind,
     ) -> Result<(), ValidationError> {
+        if self.config.balance.skirmish.is_some()
+            && matches!(kind, TransitKind::Claim | TransitKind::Pacification)
+            && !self
+                .player_state(player_id)?
+                .visibility
+                .surveyed_location_ids
+                .contains(&destination_location_id)
+        {
+            return Err(ValidationError::new(
+                "location_not_surveyed",
+                "Survey this world before sending an expedition",
+            ));
+        }
+        if self.config.balance.spatial {
+            if self.state.transits.iter().any(|t| {
+                t.player_id == player_id
+                    && t.destination_id == destination_location_id
+                    && &t.kind == kind
+            }) {
+                return Err(ValidationError::new(
+                    "already_in_flight",
+                    "An expedition is already on its way",
+                ));
+            }
+            if *kind == TransitKind::Survey
+                && self
+                    .player_state(player_id)?
+                    .visibility
+                    .surveyed_location_ids
+                    .contains(&destination_location_id)
+            {
+                return Err(ValidationError::new(
+                    "already_surveyed",
+                    "This world has already been surveyed",
+                ));
+            }
+        }
         match kind {
             TransitKind::Survey => Ok(()),
             TransitKind::Pacification => {
+                if !self.config.balance.allow_pacification {
+                    return Err(ValidationError::new(
+                        "pacification_unavailable",
+                        "Hostile remnants cannot be cleared in this scenario",
+                    ));
+                }
                 let location = self.location_state(destination_location_id)?;
                 if location.territory != TerritoryState::Neutral {
                     return Err(ValidationError {
@@ -1444,8 +1615,16 @@ impl GameSession {
                 if location.hostile_remnant.is_some() {
                     return Err(ValidationError {
                         code: "hostile_remnant_present".to_owned(),
-                        message: "claiming requires hostile remnants to be cleared first"
-                            .to_owned(),
+                        message: if self.config.balance.allow_pacification {
+                            if self.config.balance.skirmish.is_some() {
+                                "Send a pacification expedition before claiming this world"
+                            } else {
+                                "claiming requires hostile remnants to be cleared first"
+                            }
+                        } else {
+                            "A hostile remnant prevents colonization"
+                        }
+                        .to_owned(),
                     });
                 }
 
@@ -1573,6 +1752,11 @@ impl GameSession {
             player.visibility.mark_surveyed(destination_location_id);
         }
 
+        if self.config.balance.skirmish.is_some() {
+            return Ok(vec![EventKind::HostileRemnantCleared {
+                location_id: destination_location_id,
+            }]);
+        }
         Ok(vec![
             EventKind::HostileRemnantCleared {
                 location_id: destination_location_id,
@@ -1588,6 +1772,7 @@ impl GameSession {
         player_id: PlayerId,
         destination_location_id: u32,
     ) -> Result<Vec<EventKind>, ValidationError> {
+        let wear = self.config.balance.wear.clone();
         {
             let location = self.location_state_mut(destination_location_id)?;
             if location.territory != TerritoryState::Neutral || location.controller.is_some() {
@@ -1609,10 +1794,10 @@ impl GameSession {
             location.territory = TerritoryState::Owned;
             location.controller = Some(player_id);
             location.relay_status = RelayStatus::Connected;
-            ensure_colony_infrastructure(location);
+            ensure_colony_infrastructure(location, &wear);
         }
 
-        self.state.recompute_economy();
+        self.state.recompute_economy(&self.config.balance);
         if let Ok(player) = self.player_state_mut(player_id) {
             player.visibility.mark_surveyed(destination_location_id);
         }
@@ -1695,7 +1880,7 @@ impl GameSession {
             defender.visibility.mark_contested(destination_location_id);
         }
 
-        self.state.recompute_economy();
+        self.state.recompute_economy(&self.config.balance);
 
         let mut events = vec![EventKind::LocationContested {
             location_id: destination_location_id,
@@ -1770,7 +1955,7 @@ impl GameSession {
             location.pacification_ticks_remaining = 0;
         }
 
-        self.state.recompute_economy();
+        self.state.recompute_economy(&self.config.balance);
 
         let mut events = vec![EventKind::LocationDestroyed {
             location_id: destination_location_id,
@@ -1790,7 +1975,10 @@ impl GameSession {
         Ok(events)
     }
 
-    fn player_state(&self, player_id: PlayerId) -> Result<&crate::PlayerState, ValidationError> {
+    pub(crate) fn player_state(
+        &self,
+        player_id: PlayerId,
+    ) -> Result<&crate::PlayerState, ValidationError> {
         self.state
             .players
             .iter()
@@ -1817,7 +2005,10 @@ impl GameSession {
             })
     }
 
-    fn location_state(&self, location_id: u32) -> Result<&LocationState, ValidationError> {
+    pub(crate) fn location_state(
+        &self,
+        location_id: u32,
+    ) -> Result<&LocationState, ValidationError> {
         self.state
             .locations
             .iter()
@@ -1827,6 +2018,78 @@ impl GameSession {
                 message: "command references a location that does not exist in the session"
                     .to_owned(),
             })
+    }
+
+    fn refresh_contacts(&mut self) {
+        if self.config.balance.skirmish.is_none() {
+            return;
+        }
+        for index in 0..self.state.players.len() {
+            let viewer = &self.state.players[index];
+            let id = viewer.player_id;
+            let sensors = self.sensors(id).expect("skirmish has sensors");
+            let mut sightings = Vec::new();
+            for location in &self.state.locations {
+                if location.controller.is_none()
+                    || location.controller == Some(id)
+                    || viewer
+                        .visibility
+                        .sighted_rival_worlds
+                        .contains(&location.location_id)
+                {
+                    continue;
+                }
+                if viewer
+                    .visibility
+                    .surveyed_location_ids
+                    .contains(&location.location_id)
+                    || self.sees_body(&sensors, location.location_id)
+                {
+                    sightings.push((
+                        location.location_id,
+                        location.homeworld_of == location.controller,
+                    ));
+                }
+            }
+            let craft: Vec<_> = self
+                .state
+                .transits
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| {
+                    !t.contact_ids.contains_key(&id)
+                        && (t.player_id == id || self.sees_craft(&sensors, t))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let known = &mut self.state.players[index].visibility;
+            for (world, home) in sightings {
+                known.sighted_rival_worlds.push(world);
+                if home {
+                    known.rival_home = Some(world);
+                }
+                self.event_log.push(EventRecord {
+                    tick_id: self.state.tick_id,
+                    player_id: Some(id),
+                    kind: EventKind::RivalSighted {
+                        location_id: Some(world),
+                    },
+                });
+            }
+            for i in craft {
+                known.last_contact_id = known.last_contact_id.saturating_add(1);
+                let transit = &mut self.state.transits[i];
+                transit.contact_ids.insert(id, known.last_contact_id);
+                if transit.player_id == id {
+                    continue;
+                }
+                self.event_log.push(EventRecord {
+                    tick_id: self.state.tick_id,
+                    player_id: Some(id),
+                    kind: EventKind::RivalSighted { location_id: None },
+                });
+            }
+        }
     }
 
     fn refresh_visibility(&mut self) {
@@ -1884,32 +2147,89 @@ impl GameSession {
         })
     }
 
+    pub(crate) fn training_worlds(&self, player_id: PlayerId) -> usize {
+        self.state
+            .locations
+            .iter()
+            .filter(|l| {
+                l.controller == Some(player_id)
+                    && l.territory == TerritoryState::Owned
+                    && (!self.config.balance.automatic_priority || l.economy.connected_to_empire)
+            })
+            .count()
+    }
+
+    fn update_training_priority(&mut self) {
+        if !self.config.balance.automatic_priority {
+            return;
+        }
+        for i in 0..self.state.players.len() {
+            let worlds = self.training_worlds(self.state.players[i].player_id);
+            let player = &mut self.state.players[i];
+            player.update_priority(&self.config.balance);
+            let required = self
+                .config
+                .balance
+                .training(2, player.research.models_level);
+            let qualified = player
+                .economy
+                .usable_throughput
+                .saturating_sub(player.throughput.reserved_for_model_upkeep)
+                >= required.required_throughput;
+            let step = if player.model_tier >= 2 {
+                5
+            } else if player.training.is_some() {
+                4
+            } else if worlds >= 2 && qualified {
+                3
+            } else if worlds >= 2 {
+                2
+            } else if player.visibility.surveyed_location_ids.len() > 1 {
+                1
+            } else {
+                0
+            };
+            player.opening_steps = player.opening_steps.max(step);
+            if let Some(run) = &mut player.training {
+                let stalled = player.throughput.reserved_for_training
+                    < run.required_training_throughput
+                    || worlds
+                        < self
+                            .config
+                            .balance
+                            .training(run.target_tier, player.research.models_level)
+                            .minimum_worlds;
+                if run.stalled != stalled {
+                    run.stalled = stalled;
+                    self.event_log.push(EventRecord {
+                        tick_id: self.state.tick_id,
+                        player_id: Some(player.player_id),
+                        kind: if stalled {
+                            EventKind::TrainingStalled
+                        } else {
+                            EventKind::TrainingResumed
+                        },
+                    });
+                }
+            }
+        }
+    }
+
     fn advance_training_runs(&mut self) -> Vec<EventRecord> {
         if self.state.victory != crate::VictoryState::Ongoing {
             return Vec::new();
         }
 
-        let owned_counts: Vec<(PlayerId, usize)> = self
-            .state
-            .players
-            .iter()
-            .map(|player| {
-                (
-                    player.player_id,
-                    self.state
-                        .locations
-                        .iter()
-                        .filter(|location| {
-                            location.controller == Some(player.player_id)
-                                && location.territory == TerritoryState::Owned
-                        })
-                        .count(),
-                )
-            })
-            .collect();
-
         let mut events = Vec::new();
-        for index in 0..self.state.players.len() {
+        // Simultaneous finishes in a skirmish use seeded initiative.
+        let count = self.state.players.len();
+        let initiative = if self.config.balance.skirmish.is_some() && count > 0 {
+            (self.scenario.seed.0 % count as u64) as usize
+        } else {
+            0
+        };
+        for offset in 0..count {
+            let index = (initiative + offset) % count;
             if self.state.victory != crate::VictoryState::Ongoing {
                 break;
             }
@@ -1919,11 +2239,10 @@ impl GameSession {
                 continue;
             };
 
-            let owned_count = owned_counts
-                .iter()
-                .find(|(candidate_id, _)| *candidate_id == player_id)
-                .map(|(_, count)| *count)
-                .unwrap_or(0);
+            if training_snapshot.stalled {
+                continue;
+            }
+            let owned_count = self.training_worlds(player_id);
 
             let insufficient_training_budget =
                 self.state.players[index].throughput.reserved_for_training
@@ -1931,11 +2250,14 @@ impl GameSession {
             let insufficient_available_throughput = self.state.players[index].throughput.available
                 < training_snapshot.required_training_throughput;
             let insufficient_worlds = owned_count
-                < training_preview(
-                    training_snapshot.target_tier,
-                    self.state.players[index].research.models_level,
-                )
-                .minimum_worlds;
+                < self
+                    .config
+                    .balance
+                    .training(
+                        training_snapshot.target_tier,
+                        self.state.players[index].research.models_level,
+                    )
+                    .minimum_worlds;
 
             if training_snapshot.target_tier >= 5 {
                 let Some(location_id) = training_snapshot.ascension_site_location_id else {
@@ -2002,14 +2324,22 @@ impl GameSession {
                 kind: EventKind::TrainingRunCompleted { achieved_tier },
             });
 
-            if achieved_tier >= 5 {
+            if achieved_tier >= 5
+                || (self.config.balance.skirmish.is_some()
+                    && achieved_tier == self.config.balance.final_tier)
+            {
                 self.state.victory = crate::VictoryState::Won { winner: player_id };
                 events.push(EventRecord {
                     tick_id: self.state.tick_id,
                     player_id: Some(player_id),
                     kind: EventKind::VictoryDeclared {
                         winner: player_id,
-                        reason: "superintelligence_ascension".to_owned(),
+                        reason: if achieved_tier >= 5 {
+                            "superintelligence_ascension"
+                        } else {
+                            "model_tier_reached"
+                        }
+                        .to_owned(),
                     },
                 });
             }
@@ -2163,7 +2493,7 @@ impl GameSession {
                 self.neutralize_defeated_player_assets(player_id);
             }
 
-            self.state.recompute_economy();
+            self.state.recompute_economy(&self.config.balance);
             for kind in self.economy_updated_events() {
                 events.push(EventRecord {
                     tick_id: self.state.tick_id,
@@ -2247,9 +2577,7 @@ impl GameSession {
                 for infrastructure in &mut location.infrastructure {
                     if infrastructure.condition != InfrastructureCondition::Offline {
                         infrastructure.condition = InfrastructureCondition::Degraded;
-                        infrastructure.wear = crate::state::initial_wear_for_condition(
-                            &InfrastructureCondition::Degraded,
-                        );
+                        infrastructure.wear = self.config.balance.wear.degraded;
                     }
                 }
             }
@@ -2324,9 +2652,7 @@ impl GameSession {
             for infrastructure in &mut location.infrastructure {
                 if infrastructure.condition != InfrastructureCondition::Offline {
                     infrastructure.condition = InfrastructureCondition::Degraded;
-                    infrastructure.wear = crate::state::initial_wear_for_condition(
-                        &InfrastructureCondition::Degraded,
-                    );
+                    infrastructure.wear = self.config.balance.wear.degraded;
                 }
             }
 
@@ -2337,7 +2663,7 @@ impl GameSession {
             return Vec::new();
         }
 
-        self.state.recompute_economy();
+        self.state.recompute_economy(&self.config.balance);
 
         let mut events = Vec::new();
         for (location_id, attacker_id, defender_id) in captures {
@@ -2395,7 +2721,7 @@ impl GameSession {
             return Vec::new();
         }
 
-        self.state.recompute_economy();
+        self.state.recompute_economy(&self.config.balance);
 
         let mut events = Vec::new();
         for (location_id, player_id) in completed {
@@ -2440,7 +2766,7 @@ impl GameSession {
         }
     }
 
-    fn player_has_research_site(&self, player_id: PlayerId) -> bool {
+    pub(crate) fn player_has_research_site(&self, player_id: PlayerId) -> bool {
         self.state.locations.iter().any(|location| {
             location.controller == Some(player_id)
                 && location.territory == TerritoryState::Owned
@@ -2546,11 +2872,10 @@ impl GameSession {
                 .connected_stockpiles
                 .clone();
             if !available.can_cover(&cost) {
-                return Err(ValidationError {
-                    code: "insufficient_materials".to_owned(),
-                    message: "connected stockpiles cannot cover the requested strategic strike"
-                        .to_owned(),
-                });
+                return Err(ValidationError::new(
+                    "insufficient_materials",
+                    "connected stockpiles cannot cover the requested strategic strike",
+                ));
             }
 
             self.spend_connected_stockpiles(player_id, origin_location_id, &cost)
@@ -2571,7 +2896,15 @@ impl GameSession {
     }
 
     fn event_visible_to_player(&self, player_id: PlayerId, event: &EventRecord) -> bool {
+        if self.config.balance.skirmish.is_some()
+            && matches!(event.kind, EventKind::LocationClaimed { .. })
+        {
+            return event.player_id == Some(player_id);
+        }
         match &event.kind {
+            EventKind::RivalSighted { .. } | EventKind::RivalClaimed { .. } => {
+                event.player_id == Some(player_id)
+            }
             EventKind::SessionCreated { .. } | EventKind::TickAdvanced { .. } => true,
             EventKind::CommandAccepted { .. }
             | EventKind::CommandApplied { .. }
@@ -2584,6 +2917,9 @@ impl GameSession {
             | EventKind::TransitDispatched { .. }
             | EventKind::TransitArrived { .. }
             | EventKind::LocationSurveyed { .. }
+            | EventKind::TrainingStalled
+            | EventKind::TrainingResumed
+            | EventKind::ClaimFailed { .. }
             | EventKind::TrainingRunStarted { .. }
             | EventKind::TrainingRunCompleted { .. }
             | EventKind::ResearchProjectStarted { .. }
@@ -2796,12 +3132,29 @@ impl GameSession {
         })
     }
 
-    fn travel_time_for_transit(
+    pub(crate) fn travel_time_for_transit(
         &self,
         origin_location_id: u32,
         destination_location_id: u32,
         kind: &TransitKind,
     ) -> Result<u32, ValidationError> {
+        if self.location_state(origin_location_id)?.orbit.is_some()
+            && self
+                .location_state(destination_location_id)?
+                .orbit
+                .is_some()
+        {
+            let position = |id| {
+                self.position_at(id, self.current_tick().0).ok_or_else(|| {
+                    ValidationError::new("invalid_orbit", "Cannot calculate this orbit")
+                })
+            };
+            let distance = crate::orbit::distance(
+                position(origin_location_id)?,
+                position(destination_location_id)?,
+            );
+            return Ok(self.config.balance.travel.ticks(distance, kind));
+        }
         match kind {
             TransitKind::Survey => {
                 self.network_travel_time_between(origin_location_id, destination_location_id)
@@ -2830,6 +3183,39 @@ impl GameSession {
         }
 
         Ok(location)
+    }
+
+    fn pay_project_cost(
+        &mut self,
+        player_id: PlayerId,
+        location_id: u32,
+        connected: bool,
+        cost: &ResourceStockpiles,
+        activity: &str,
+    ) -> Result<(), ValidationError> {
+        let available = if connected {
+            &self.player_state(player_id)?.economy.connected_stockpiles
+        } else {
+            &self.location_state(location_id)?.stockpiles
+        };
+        if let Some(error) = available.shortfall(cost) {
+            if self.config.balance.spatial {
+                return Err(error);
+            }
+            let source = if connected { "connected" } else { "local" };
+            return Err(ValidationError::new(
+                "insufficient_materials",
+                format!("{source} stockpiles cannot cover the requested {activity}"),
+            ));
+        }
+        if connected {
+            self.spend_connected_stockpiles(player_id, location_id, cost)
+        } else {
+            self.location_state_mut(location_id)?
+                .stockpiles
+                .spend_partial(&mut cost.clone());
+            Ok(())
+        }
     }
 
     fn spend_connected_stockpiles(
@@ -3136,7 +3522,7 @@ const fn is_major_visibility_infrastructure(kind: &InfrastructureKind) -> bool {
     )
 }
 
-fn ensure_colony_infrastructure(location: &mut LocationState) {
+fn ensure_colony_infrastructure(location: &mut LocationState, wear: &crate::WearConfig) {
     for kind in [
         InfrastructureKind::CommandNexus,
         InfrastructureKind::MiningSite,
@@ -3156,7 +3542,7 @@ fn ensure_colony_infrastructure(location: &mut LocationState) {
         }
     }
 
-    crate::state::normalize_location_infrastructure(location);
+    crate::state::normalize_location_infrastructure(location, wear);
 }
 
 fn takeover_duration_ticks(

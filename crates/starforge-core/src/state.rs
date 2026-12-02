@@ -22,6 +22,7 @@ impl GameState {
         seed: MatchSeed,
         starting_locations: Vec<StartingLocation>,
         connections: Vec<LocationConnection>,
+        balance: &crate::BalanceConfig,
     ) -> Self {
         let mut state = Self {
             tick_id: TickId::default(),
@@ -29,13 +30,13 @@ impl GameState {
             players: player_ids.into_iter().map(PlayerState::new).collect(),
             locations: starting_locations
                 .into_iter()
-                .map(LocationState::from)
+                .map(|loc| LocationState::from_seed(loc, balance))
                 .collect(),
             connections,
             transits: Vec::new(),
             victory: VictoryState::Ongoing,
         };
-        state.recompute_economy();
+        state.recompute_economy(balance);
         state
     }
 
@@ -49,9 +50,9 @@ impl GameState {
         z ^ (z >> 31)
     }
 
-    pub fn recompute_economy(&mut self) {
+    pub fn recompute_economy(&mut self, balance: &crate::BalanceConfig) {
         for location in &mut self.locations {
-            location.economy = compute_location_economy(location);
+            location.economy = compute_location_economy(location, balance, self.tick_id.0);
         }
 
         for player in &mut self.players {
@@ -97,11 +98,18 @@ impl GameState {
                 ),
                 disconnected_owned_location_ids,
             };
+            if balance.pooled_compute {
+                player.economy.usable_throughput = player
+                    .economy
+                    .total_connected_energy
+                    .min(player.economy.total_connected_datacenter_capacity);
+            }
+            player.update_priority(balance);
             player.throughput.available = player.economy.usable_throughput;
         }
     }
 
-    pub fn advance_resource_extraction(&mut self) {
+    pub fn advance_resource_extraction(&mut self, balance: &crate::BalanceConfig) {
         for location in &mut self.locations {
             if location.territory != TerritoryState::Owned || location.controller.is_none() {
                 continue;
@@ -112,15 +120,15 @@ impl GameState {
                 .add_assign(&location.economy.extraction_output);
         }
 
-        self.recompute_economy();
+        self.recompute_economy(balance);
     }
 
-    pub(crate) fn normalize_infrastructure_families(&mut self) {
+    pub(crate) fn normalize_infrastructure_families(&mut self, balance: &crate::BalanceConfig) {
         for location in &mut self.locations {
-            normalize_location_infrastructure(location);
+            normalize_location_infrastructure(location, &balance.wear);
         }
 
-        self.recompute_economy();
+        self.recompute_economy(balance);
     }
 
     pub(crate) fn next_transit_id(&self) -> u32 {
@@ -150,6 +158,7 @@ impl GameState {
 
     pub(crate) fn advance_infrastructure_projects(
         &mut self,
+        balance: &crate::BalanceConfig,
     ) -> Vec<InfrastructureProjectCompletion> {
         let mut completions = Vec::new();
 
@@ -164,6 +173,7 @@ impl GameState {
                 }
             }
 
+            let mut added_family = false;
             let mut remaining_projects = Vec::with_capacity(location.infrastructure_projects.len());
             for project in std::mem::take(&mut location.infrastructure_projects) {
                 if project.remaining_ticks == 0 {
@@ -208,6 +218,7 @@ impl GameState {
                                     condition: InfrastructureCondition::Operational,
                                     wear: 0,
                                 });
+                                added_family = true;
                             }
                             completions.push(InfrastructureProjectCompletion {
                                 location_id: location.location_id,
@@ -224,16 +235,23 @@ impl GameState {
             }
 
             location.infrastructure_projects = remaining_projects;
+            if added_family && balance.spatial {
+                // Reindex pending repairs after all of this tick's completions.
+                normalize_location_infrastructure(location, &balance.wear);
+            }
         }
 
         if !completions.is_empty() {
-            self.recompute_economy();
+            self.recompute_economy(balance);
         }
 
         completions
     }
 
-    pub(crate) fn advance_infrastructure_wear(&mut self) -> Vec<InfrastructureConditionChange> {
+    pub(crate) fn advance_infrastructure_wear(
+        &mut self,
+        balance: &crate::BalanceConfig,
+    ) -> Vec<InfrastructureConditionChange> {
         let mut changes = Vec::new();
 
         for location in &mut self.locations {
@@ -247,8 +265,9 @@ impl GameState {
                 infrastructure.wear = infrastructure.wear.saturating_add(infrastructure_wear_rate(
                     has_environmental_hazard,
                     &infrastructure.kind,
+                    &balance.wear,
                 ));
-                infrastructure.condition = condition_for_wear(infrastructure.wear);
+                infrastructure.condition = condition_for_wear(infrastructure.wear, &balance.wear);
 
                 if infrastructure.condition != previous_condition {
                     changes.push(InfrastructureConditionChange {
@@ -261,7 +280,7 @@ impl GameState {
         }
 
         if !changes.is_empty() {
-            self.recompute_economy();
+            self.recompute_economy(balance);
         }
 
         changes
@@ -270,6 +289,8 @@ impl GameState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerState {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub opening_steps: u8,
     pub player_id: PlayerId,
     pub model_tier: u8,
     pub economy: PlayerEconomyState,
@@ -282,9 +303,26 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
+    pub(crate) fn update_priority(&mut self, balance: &crate::BalanceConfig) {
+        if balance.automatic_priority {
+            let throughput = self.economy.usable_throughput;
+            let upkeep = balance
+                .upkeep_by_tier
+                .get(usize::from(self.model_tier.saturating_sub(1)))
+                .copied()
+                .unwrap_or(0)
+                .min(throughput);
+            self.throughput.reserved_for_model_upkeep = upkeep;
+            self.throughput.reserved_for_training = self.training.as_ref().map_or(0, |run| {
+                run.required_training_throughput.min(throughput - upkeep)
+            });
+        }
+    }
+
     pub fn new(player_id: PlayerId) -> Self {
         Self {
             player_id,
+            opening_steps: 0,
             model_tier: 1,
             economy: PlayerEconomyState::default(),
             throughput: ThroughputBudget::default(),
@@ -299,6 +337,10 @@ impl PlayerState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocationState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<crate::config::SingularSite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orbit: Option<crate::orbit::Orbit>,
     pub location_id: u32,
     pub name: String,
     pub kind: LocationKind,
@@ -327,18 +369,37 @@ pub struct LocationState {
     pub pacification_ticks_remaining: u32,
 }
 
-impl From<StartingLocation> for LocationState {
-    fn from(location: StartingLocation) -> Self {
-        let stockpiles = initial_stockpiles(&location);
+impl LocationState {
+    pub fn furnace_output_pct(&self, tick: u64) -> Option<u32> {
+        if self.site != Some(crate::config::SingularSite::TidalFurnace) {
+            return None;
+        }
+        let angle = self.orbit?.angle(tick);
+        Some(50 + angle.min(360_000 - angle) / 1800)
+    }
+
+    fn from_seed(location: StartingLocation, balance: &crate::BalanceConfig) -> Self {
+        let wear = &balance.wear;
+        let stockpiles = if location.homeworld_of.is_some() {
+            balance
+                .home_stockpiles
+                .clone()
+                .unwrap_or_else(|| initial_stockpiles(&location))
+        } else {
+            initial_stockpiles(&location)
+        };
         let infrastructure = normalize_infrastructure_family_states(
             location
                 .starting_infrastructure
                 .into_iter()
-                .map(InfrastructureState::from)
+                .map(|seed| InfrastructureState::from_seed(seed, wear))
                 .collect(),
+            wear,
         );
 
         Self {
+            site: location.site,
+            orbit: location.orbit,
             location_id: location.location_id,
             name: location.name,
             kind: location.kind,
@@ -365,9 +426,12 @@ impl From<StartingLocation> for LocationState {
     }
 }
 
-pub(crate) fn normalize_location_infrastructure(location: &mut LocationState) {
+pub(crate) fn normalize_location_infrastructure(
+    location: &mut LocationState,
+    wear: &crate::WearConfig,
+) {
     location.infrastructure =
-        normalize_infrastructure_family_states(std::mem::take(&mut location.infrastructure));
+        normalize_infrastructure_family_states(std::mem::take(&mut location.infrastructure), wear);
 
     for project in &mut location.infrastructure_projects {
         if let InfrastructureProjectKind::Repair {
@@ -386,6 +450,7 @@ pub(crate) fn normalize_location_infrastructure(location: &mut LocationState) {
 
 fn normalize_infrastructure_family_states(
     infrastructure: Vec<InfrastructureState>,
+    wear: &crate::WearConfig,
 ) -> Vec<InfrastructureState> {
     let mut merged = BTreeMap::<InfrastructureKind, InfrastructureState>::new();
 
@@ -403,7 +468,7 @@ fn normalize_infrastructure_family_states(
             .saturating_add(segment.tier)
             .min(MAX_INFRASTRUCTURE_LEVEL);
         entry.wear = entry.wear.max(segment.wear);
-        entry.condition = condition_for_wear(entry.wear);
+        entry.condition = condition_for_wear(entry.wear, wear);
     }
 
     let mut normalized = Vec::with_capacity(merged.len());
@@ -418,6 +483,11 @@ fn normalize_infrastructure_family_states(
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransitState {
+    /// Stable contact number for each seat that has seen this flight.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub contact_ids: BTreeMap<PlayerId, u32>,
+    #[serde(default)]
+    pub depart_tick: TickId,
     pub transit_id: u32,
     pub player_id: PlayerId,
     pub origin_id: u32,
@@ -428,6 +498,12 @@ pub struct TransitState {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VisibilityState {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub last_contact_id: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sighted_rival_worlds: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rival_home: Option<u32>,
     pub surveyed_location_ids: Vec<u32>,
     pub observed_location_ids: Vec<u32>,
     pub stale_location_ids: Vec<u32>,
@@ -554,6 +630,8 @@ pub struct ThroughputBudget {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainingRunState {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stalled: bool,
     pub target_tier: u8,
     pub progress_ticks: u32,
     pub required_ticks: u32,
@@ -723,8 +801,8 @@ pub enum InfrastructureProjectViewKind {
     Development,
 }
 
-impl From<InfrastructureSeed> for InfrastructureState {
-    fn from(seed: InfrastructureSeed) -> Self {
+impl InfrastructureState {
+    fn from_seed(seed: InfrastructureSeed, wear: &crate::WearConfig) -> Self {
         let condition = if !seed.starts_online {
             InfrastructureCondition::Offline
         } else if seed.starts_damaged {
@@ -736,7 +814,7 @@ impl From<InfrastructureSeed> for InfrastructureState {
         Self {
             kind: seed.kind,
             tier: seed.tier,
-            wear: initial_wear_for_condition(&condition),
+            wear: initial_wear_for_condition(&condition, wear),
             condition,
         }
     }
@@ -901,7 +979,7 @@ pub struct LocationEconomyState {
     pub connected_to_empire: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceStockpiles {
     pub common_materials: u32,
     pub volatiles: u32,
@@ -915,6 +993,25 @@ impl ResourceStockpiles {
         self.rare_materials = self.rare_materials.saturating_add(other.rare_materials);
     }
 
+    pub(crate) fn shortfall(&self, cost: &Self) -> Option<crate::ValidationError> {
+        for (name, have, need) in [
+            (
+                "common materials",
+                self.common_materials,
+                cost.common_materials,
+            ),
+            ("volatiles", self.volatiles, cost.volatiles),
+            ("rare materials", self.rare_materials, cost.rare_materials),
+        ] {
+            if have < need {
+                return Some(crate::ValidationError::new(
+                    "insufficient_materials",
+                    format!("Not enough {name} (have {have}, need {need})"),
+                ));
+            }
+        }
+        None
+    }
     pub const fn can_cover(&self, other: &Self) -> bool {
         self.common_materials >= other.common_materials
             && self.volatiles >= other.volatiles
@@ -941,7 +1038,17 @@ impl ResourceStockpiles {
 }
 
 #[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, EnumIter, IntoStaticStr,
+    schemars::JsonSchema,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    EnumIter,
+    IntoStaticStr,
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum LocationKind {
@@ -955,7 +1062,17 @@ pub enum LocationKind {
 }
 
 #[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, EnumIter, IntoStaticStr,
+    schemars::JsonSchema,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    EnumIter,
+    IntoStaticStr,
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum InfrastructureKind {
@@ -1090,7 +1207,11 @@ pub enum VictoryState {
     },
 }
 
-fn compute_location_economy(location: &LocationState) -> LocationEconomyState {
+pub(crate) fn compute_location_economy(
+    location: &LocationState,
+    balance: &crate::BalanceConfig,
+    tick: u64,
+) -> LocationEconomyState {
     if location.territory != TerritoryState::Owned || location.controller.is_none() {
         return LocationEconomyState::default();
     }
@@ -1114,8 +1235,32 @@ fn compute_location_economy(location: &LocationState) -> LocationEconomyState {
         .sum::<u32>()
         .saturating_mul(pacification_modifier_percent)
         .saturating_div(100);
+    let mut extraction_output = resource_extraction_output(location);
+    let (generated_energy, datacenter_capacity) = if let Some(role) =
+        balance.world_roles.get(&location.kind)
+    {
+        use crate::balance::percent;
+        extraction_output.common_materials =
+            percent(extraction_output.common_materials, role.common_percent);
+        extraction_output.volatiles = percent(extraction_output.volatiles, role.volatiles_percent);
+        extraction_output.rare_materials =
+            percent(extraction_output.rare_materials, role.rare_percent);
+        (
+            percent(generated_energy, role.energy_percent),
+            percent(datacenter_capacity, role.capacity_percent),
+        )
+    } else {
+        (generated_energy, datacenter_capacity)
+    };
+    if location.site == Some(crate::config::SingularSite::DeepVein) {
+        extraction_output.rare_materials = extraction_output.rare_materials.saturating_mul(3);
+    }
+    let generated_energy = location
+        .furnace_output_pct(tick)
+        .map_or(generated_energy, |pct| {
+            crate::balance::percent(generated_energy, pct)
+        });
     let local_usable_throughput = generated_energy.min(datacenter_capacity);
-    let extraction_output = resource_extraction_output(location);
     let connected_to_empire = location.relay_status == RelayStatus::Connected
         && location.infrastructure.iter().any(|infrastructure| {
             infrastructure.kind == InfrastructureKind::RelayUplink
@@ -1259,41 +1404,50 @@ const fn pacification_modifier_percent(location: &LocationState) -> u32 {
     }
 }
 
-const fn condition_for_wear(wear: u32) -> InfrastructureCondition {
-    if wear >= OFFLINE_WEAR_THRESHOLD {
+const fn condition_for_wear(wear: u32, config: &crate::WearConfig) -> InfrastructureCondition {
+    if wear >= config.offline {
         InfrastructureCondition::Offline
-    } else if wear >= DEGRADED_WEAR_THRESHOLD {
+    } else if wear >= config.degraded {
         InfrastructureCondition::Degraded
     } else {
         InfrastructureCondition::Operational
     }
 }
 
-pub(crate) const fn initial_wear_for_condition(condition: &InfrastructureCondition) -> u32 {
+pub(crate) const fn initial_wear_for_condition(
+    condition: &InfrastructureCondition,
+    config: &crate::WearConfig,
+) -> u32 {
     match condition {
         InfrastructureCondition::Operational => 0,
-        InfrastructureCondition::Degraded => DEGRADED_WEAR_THRESHOLD,
-        InfrastructureCondition::Offline => OFFLINE_WEAR_THRESHOLD,
+        InfrastructureCondition::Degraded => config.degraded,
+        InfrastructureCondition::Offline => config.offline,
     }
 }
 
 fn infrastructure_wear_rate(
     has_environmental_hazard: bool,
     infrastructure_kind: &InfrastructureKind,
+    config: &crate::WearConfig,
 ) -> u32 {
+    if *infrastructure_kind == InfrastructureKind::RelayUplink
+        && let Some(rate) = config.relay_rate
+    {
+        return rate;
+    }
     let base_rate = match infrastructure_kind {
-        InfrastructureKind::CommandNexus => 1,
-        InfrastructureKind::MiningSite => 2,
-        InfrastructureKind::EnergyProducer => 2,
-        InfrastructureKind::Datacenter => 2,
-        InfrastructureKind::RelayUplink => 1,
-        InfrastructureKind::ShipyardRing => 2,
-        InfrastructureKind::MilitaryWorks => 2,
-        InfrastructureKind::GroundDefenseSite => 1,
+        InfrastructureKind::CommandNexus => config.light_rate,
+        InfrastructureKind::MiningSite => config.industrial_rate,
+        InfrastructureKind::EnergyProducer => config.industrial_rate,
+        InfrastructureKind::Datacenter => config.datacenter_rate,
+        InfrastructureKind::RelayUplink => config.light_rate,
+        InfrastructureKind::ShipyardRing => config.industrial_rate,
+        InfrastructureKind::MilitaryWorks => config.industrial_rate,
+        InfrastructureKind::GroundDefenseSite => config.light_rate,
     };
 
     if has_environmental_hazard {
-        base_rate + 1
+        base_rate.saturating_add(config.hazard_extra)
     } else {
         base_rate
     }
@@ -1337,9 +1491,6 @@ pub(crate) fn push_unique_sorted_player_id(values: &mut Vec<PlayerId>, value: Pl
     }
 }
 
-const DEGRADED_WEAR_THRESHOLD: u32 = 300;
-const OFFLINE_WEAR_THRESHOLD: u32 = 600;
-
 fn initial_stockpiles(location: &StartingLocation) -> ResourceStockpiles {
     if location.homeworld_of.is_some() {
         return ResourceStockpiles {
@@ -1366,4 +1517,8 @@ fn initial_stockpiles(location: &StartingLocation) -> ResourceStockpiles {
             rare_materials: 20,
         },
     }
+}
+
+fn is_zero<T: Default + PartialEq>(v: &T) -> bool {
+    v == &T::default()
 }

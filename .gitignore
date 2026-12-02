@@ -1,2 +1,4 @@
 /target
 **/.DS_Store
+/web/public/starforge.wasm
+/web/.stable/

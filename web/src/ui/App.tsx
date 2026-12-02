@@ -1,0 +1,52 @@
+import { useEffect } from "preact/hooks";
+import type { Game } from "../game/game";
+import { MapView } from "../map/MapView";
+import { Celebration } from "./Celebration";
+import { DevPanel } from "./DevPanel";
+import { Hud } from "./Hud";
+import { StartScreen } from "./StartScreen";
+import { TooltipLayer } from "./bits";
+
+export function App({ game, seed, note }: { game: Game; seed: number; note: string | null }) {
+  const phase = game.phase.value;
+  const error = game.error.value;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (game.phase.peek() !== "playing") return;
+      if (e.key === " ") {
+        e.preventDefault();
+        game.togglePause();
+      } else if (e.key === "1" || e.key === "2" || e.key === "4") {
+        game.setSpeed(Number(e.key) as 1 | 2 | 4);
+      } else if (e.key === "Escape") {
+        if (game.celebration.peek()) return;
+        game.select(null);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [game]);
+
+  return (
+    <div class={`app app--${phase}`}>
+      <MapView game={game} />
+      {phase === "playing" ? <Hud game={game} /> : <StartScreen game={game} initialSeed={seed} />}
+      <Celebration game={game} />
+      {error ? (
+        <div class="fault" role="alert">
+          <span class="label">Simulation fault</span>
+          <p>{error}</p>
+          <button class="btn btn--quiet btn--small" onClick={() => location.reload()}>
+            Reload
+          </button>
+        </div>
+      ) : null}
+      <DevPanel game={game} note={note} />
+      <TooltipLayer />
+    </div>
+  );
+}

@@ -1,0 +1,264 @@
+/**
+ * Glyphs: one line style throughout. 16-unit grid, 1.25 stroke, round caps
+ * and joins, no fills except the throughput lens and the empire mark.
+ * Colour comes from `currentColor`, so meaning is set by the parent.
+ */
+import type { JSX } from "preact";
+import type { BodyKind, InfraKind } from "../sim/contract";
+
+export type GlyphName =
+  | InfraKind
+  | BodyKind
+  | "energy"
+  | "capacity"
+  | "throughput"
+  | "upkeep"
+  | "common"
+  | "volatiles"
+  | "rare"
+  | "probe"
+  | "colony"
+  | "clock"
+  | "pause"
+  | "play"
+  | "recentre"
+  | "plus"
+  | "minus"
+  | "check"
+  | "close"
+  | "alert"
+  | "hazard"
+  | "remnant"
+  | "relay"
+  | "mark"
+  | "reroll"
+  | "arrow"
+  | "menu"
+  | "eye";
+
+const P: Record<GlyphName, JSX.Element> = {
+  // compute
+  energy: <path d="M9.2 1.8 4.4 9.1h3.7l-1.3 5.1 4.8-7.3H7.9z" />,
+  capacity: (
+    <g>
+      <rect x="2.5" y="2.8" width="11" height="3" rx="0.6" />
+      <rect x="2.5" y="6.5" width="11" height="3" rx="0.6" />
+      <rect x="2.5" y="10.2" width="11" height="3" rx="0.6" />
+      <path d="M11 4.3h.01M11 8h.01M11 11.7h.01" />
+    </g>
+  ),
+  throughput: (
+    <g>
+      <circle cx="6" cy="8" r="4.2" />
+      <circle cx="10" cy="8" r="4.2" />
+      <path d="M8 4.55a4.2 4.2 0 0 1 0 6.9 4.2 4.2 0 0 1 0-6.9z" fill="currentColor" fill-opacity="0.55" stroke="none" />
+    </g>
+  ),
+  upkeep: (
+    <g>
+      <path d="M12.6 6.2A5 5 0 1 0 13 9.4" />
+      <path d="M13.2 3.4v3h-3" />
+    </g>
+  ),
+  // materials
+  common: (
+    <g>
+      <path d="M8 1.9 13.3 5v6L8 14.1 2.7 11V5z" />
+      <path d="M2.7 5 8 8l5.3-3M8 8v6.1" />
+    </g>
+  ),
+  volatiles: <path d="M8 2.1s-4.3 5-4.3 7.9a4.3 4.3 0 0 0 8.6 0C12.3 7.1 8 2.1 8 2.1z" />,
+  rare: (
+    <g>
+      <path d="M5.2 2.6h5.6l2.6 3.5L8 13.9 2.6 6.1z" />
+      <path d="M2.6 6.1h10.8M6.3 6.1 8 13.9l1.7-7.8" />
+    </g>
+  ),
+  // infrastructure families
+  command_nexus: (
+    <g>
+      <circle cx="8" cy="8" r="4.6" />
+      <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
+      <path d="M8 1.4v1.8M8 12.8v1.8M1.4 8h1.8M12.8 8h1.8" />
+    </g>
+  ),
+  mining_site: (
+    <g>
+      <path d="M2.6 6.4C4.8 3.6 11.2 3.6 13.4 6.4" />
+      <path d="M8 4.3v9.9" />
+      <path d="M5.6 14.2h4.8" />
+    </g>
+  ),
+  energy_producer: <path d="M9.2 1.8 4.4 9.1h3.7l-1.3 5.1 4.8-7.3H7.9z" />,
+  datacenter: (
+    <g>
+      <rect x="2.5" y="2.8" width="11" height="3" rx="0.6" />
+      <rect x="2.5" y="6.5" width="11" height="3" rx="0.6" />
+      <rect x="2.5" y="10.2" width="11" height="3" rx="0.6" />
+      <path d="M11 4.3h.01M11 8h.01M11 11.7h.01" />
+    </g>
+  ),
+  relay_uplink: (
+    <g>
+      <circle cx="8" cy="6.6" r="1" fill="currentColor" stroke="none" />
+      <path d="M8 7.6v6.6M5.9 14.2h4.2" />
+      <path d="M5.9 4.5a3 3 0 0 0 0 4.2M10.1 4.5a3 3 0 0 1 0 4.2" />
+      <path d="M4.1 2.7a5.6 5.6 0 0 0 0 7.8M11.9 2.7a5.6 5.6 0 0 1 0 7.8" />
+    </g>
+  ),
+  shipyard_ring: (
+    <g>
+      <ellipse cx="8" cy="8.6" rx="6.2" ry="2.4" />
+      <path d="M6.4 8.6 8 3.6l1.6 5z" />
+    </g>
+  ),
+  military_works: <path d="M3.5 9.6 8 5.4l4.5 4.2M3.5 13.4 8 9.2l4.5 4.2M8 1.8v2" />,
+  ground_defense_site: <path d="M8 1.9 13 3.9v4.2c0 3-2.4 5.1-5 6-2.6-.9-5-3-5-6V3.9z" />,
+  // bodies
+  habitable_planet: (
+    <g>
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M3.2 9.6c1.6-1.6 3.2-.4 4.6-1.6 1.2-1 2.4-1.8 4.9-.7" />
+    </g>
+  ),
+  barren_world: (
+    <g>
+      <circle cx="8" cy="8" r="5.6" />
+      <circle cx="6.3" cy="9.2" r="1.3" />
+      <circle cx="10" cy="5.9" r="0.8" />
+    </g>
+  ),
+  volcanic_world: (
+    <g>
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M5 11 7.9 6.4l2.9 4.6" />
+      <path d="M7.9 4.3v.6" />
+    </g>
+  ),
+  ice_world: (
+    <g>
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M3.4 5.6h9.2M5.4 11.4h5.2" />
+    </g>
+  ),
+  moon: <path d="M10.4 2.6a5.6 5.6 0 1 0 3 9.6 4.6 4.6 0 0 1-3-9.6z" />,
+  asteroid_cluster: (
+    <g>
+      <path d="M3 6.2 4.6 4.4l2.1.6.3 2.2-1.8 1.2-2-.6z" />
+      <path d="m9.4 3.4 1.8-.6 1.3 1.4-.7 1.6-1.9-.1z" />
+      <path d="m8.2 10.1 2.4-1.2 2 1.4-.2 2.4-2.6.8-1.8-1.5z" />
+    </g>
+  ),
+  gas_giant: (
+    <g>
+      <circle cx="8" cy="8" r="4.4" />
+      <path d="M4 6.9h8M4.1 9.3h7.8" stroke-opacity="0.6" />
+      <ellipse cx="8" cy="8" rx="7.3" ry="2.1" transform="rotate(-18 8 8)" />
+    </g>
+  ),
+  // interface
+  probe: <path d="M13.5 8 3.5 3.4 5.8 8l-2.3 4.6z" />,
+  colony: (
+    <g>
+      <path d="M8 2.4 13.6 8 8 13.6 2.4 8z" />
+      <circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none" />
+    </g>
+  ),
+  clock: (
+    <g>
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="M8 4.6V8l2.3 1.5" />
+    </g>
+  ),
+  pause: <path d="M6 3.5v9M10 3.5v9" />,
+  play: <path d="M5 3.2v9.6L12.6 8z" />,
+  recentre: (
+    <g>
+      <circle cx="8" cy="8" r="4.4" />
+      <circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none" />
+      <path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2" />
+    </g>
+  ),
+  plus: <path d="M8 3.5v9M3.5 8h9" />,
+  minus: <path d="M3.5 8h9" />,
+  check: <path d="m3.4 8.4 3 3 6.2-6.6" />,
+  close: <path d="m4 4 8 8M12 4l-8 8" />,
+  alert: (
+    <g>
+      <path d="M8 2.2 14.2 13H1.8z" />
+      <path d="M8 6.3v3.3M8 11.3h.01" />
+    </g>
+  ),
+  hazard: (
+    <g>
+      <path d="M8 2.2 14.2 13H1.8z" />
+      <path d="M8 6.3v3.3M8 11.3h.01" />
+    </g>
+  ),
+  remnant: (
+    <g>
+      <circle cx="8" cy="8" r="5.6" stroke-dasharray="2.2 1.6" />
+      <path d="m5.6 5.6 4.8 4.8M10.4 5.6l-4.8 4.8" />
+    </g>
+  ),
+  relay: (
+    <g>
+      <circle cx="3.6" cy="11.4" r="1.6" />
+      <circle cx="12.4" cy="4.6" r="1.6" />
+      <path d="m5 10.3 6-4.6" stroke-dasharray="1.4 1.6" />
+    </g>
+  ),
+  mark: (
+    <g>
+      <circle cx="8" cy="8" r="6.6" />
+      <path
+        d="M8 2.9C8.3 6.6 9.4 7.7 13.1 8 9.4 8.3 8.3 9.4 8 13.1 7.7 9.4 6.6 8.3 2.9 8 6.6 7.7 7.7 6.6 8 2.9z"
+        fill="currentColor"
+        stroke="none"
+      />
+    </g>
+  ),
+  reroll: (
+    <g>
+      <path d="M12.8 6.4A5 5 0 0 0 3.6 5.2" />
+      <path d="M3.2 9.6a5 5 0 0 0 9.2 1.2" />
+      <path d="M3.4 2.6v2.8h2.8M12.6 13.4v-2.8H9.8" />
+    </g>
+  ),
+  arrow: <path d="M3 8h9.5M9 4.5 12.5 8 9 11.5" />,
+  menu: <path d="M3 4.5h10M3 8h10M3 11.5h10" />,
+  eye: (
+    <g>
+      <path d="M1.8 8S4.2 3.8 8 3.8 14.2 8 14.2 8 11.8 12.2 8 12.2 1.8 8 1.8 8z" />
+      <circle cx="8" cy="8" r="1.8" />
+    </g>
+  ),
+};
+
+export interface GlyphProps {
+  name: GlyphName;
+  size?: number;
+  class?: string;
+  title?: string;
+}
+
+export function Glyph({ name, size = 16, class: cls, title }: GlyphProps) {
+  return (
+    <svg
+      class={`glyph${cls ? ` ${cls}` : ""}`}
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.25"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden={title ? undefined : "true"}
+      role={title ? "img" : undefined}
+    >
+      {title ? <title>{title}</title> : null}
+      {P[name]}
+    </svg>
+  );
+}

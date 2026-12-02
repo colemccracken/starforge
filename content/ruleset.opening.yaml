@@ -1,0 +1,31 @@
+name: opening
+version: 1
+players: { max_players: 1 }
+world:
+  body_count_min: 12
+  body_count_max: 14
+  homeworld_orbital_slots: 3
+  neutral_orbital_slots_min: 1
+  neutral_orbital_slots_max: 4
+  hazardous_worlds_min: 1
+  hazardous_worlds_max: 3
+  hostile_remnant_worlds_min: 1
+  hostile_remnant_worlds_max: 2
+balance:
+  spatial: true
+  allow_pacification: false
+  pooled_compute: true
+  automatic_priority: true
+  upkeep_by_tier: [10, 15]
+  final_tier: 2
+  training_tiers:
+    2: { required_throughput: 60, required_ticks: 120, minimum_worlds: 2 }
+  travel: { base: 14, claim_extra: 3, speed: 15, min: 15, max: 100 }
+  home_stockpiles: { common_materials: 600, volatiles: 180, rare_materials: 50 }
+  survey_cost: { common_materials: 30, volatiles: 10, rare_materials: 0 }
+  claim_cost: { common_materials: 300, volatiles: 100, rare_materials: 20 }
+  buildable: [MiningSite, EnergyProducer, Datacenter]
+  level_scaling: true
+  build_cost_multiplier: 3
+  build_duration_multiplier: 4
+  wear: { degraded: 1000, offline: 2000, light_rate: 1, industrial_rate: 1, datacenter_rate: 2, hazard_extra: 1 }

@@ -21,6 +21,12 @@ pub struct EventRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventKind {
+    RivalSighted {
+        location_id: Option<u32>,
+    },
+    RivalClaimed {
+        location_id: u32,
+    },
     SessionCreated {
         player_ids: Vec<PlayerId>,
         seed: MatchSeed,
@@ -155,6 +161,12 @@ pub enum EventKind {
         location_id: u32,
         reason: String,
     },
+    TrainingStalled,
+    TrainingResumed,
+    ClaimFailed {
+        location_id: u32,
+        reason: String,
+    },
     TrainingRunStarted {
         target_tier: u8,
         required_training_throughput: u32,
@@ -206,6 +218,8 @@ pub enum EventKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum EventDiscriminant {
+    RivalSighted,
+    RivalClaimed,
     SessionCreated,
     TickAdvanced,
     CommandAccepted,
@@ -234,6 +248,9 @@ pub enum EventDiscriminant {
     PacificationCompleted,
     AscensionStarted,
     AscensionInterrupted,
+    TrainingStalled,
+    TrainingResumed,
+    ClaimFailed,
     TrainingRunStarted,
     ResearchProjectStarted,
     TrainingRunCompleted,
@@ -254,6 +271,8 @@ impl EventDiscriminant {
 impl From<&EventKind> for EventDiscriminant {
     fn from(value: &EventKind) -> Self {
         match value {
+            EventKind::RivalSighted { .. } => Self::RivalSighted,
+            EventKind::RivalClaimed { .. } => Self::RivalClaimed,
             EventKind::SessionCreated { .. } => Self::SessionCreated,
             EventKind::TickAdvanced { .. } => Self::TickAdvanced,
             EventKind::CommandAccepted { .. } => Self::CommandAccepted,
@@ -288,6 +307,9 @@ impl From<&EventKind> for EventDiscriminant {
             EventKind::PacificationCompleted { .. } => Self::PacificationCompleted,
             EventKind::AscensionStarted { .. } => Self::AscensionStarted,
             EventKind::AscensionInterrupted { .. } => Self::AscensionInterrupted,
+            EventKind::TrainingStalled => Self::TrainingStalled,
+            EventKind::TrainingResumed => Self::TrainingResumed,
+            EventKind::ClaimFailed { .. } => Self::ClaimFailed,
             EventKind::TrainingRunStarted { .. } => Self::TrainingRunStarted,
             EventKind::ResearchProjectStarted { .. } => Self::ResearchProjectStarted,
             EventKind::TrainingRunCompleted { .. } => Self::TrainingRunCompleted,

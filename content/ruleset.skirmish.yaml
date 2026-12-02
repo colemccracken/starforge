@@ -1,0 +1,53 @@
+name: skirmish
+version: 1
+players: { max_players: 2 }
+world:
+  body_count_min: 16
+  body_count_max: 20
+  homeworld_orbital_slots: 3
+  neutral_orbital_slots_min: 1
+  neutral_orbital_slots_max: 4
+  hazardous_worlds_min: 2
+  hazardous_worlds_max: 2
+  hostile_remnant_worlds_min: 1
+  hostile_remnant_worlds_max: 1
+balance:
+  skirmish:
+    reaction_ticks: 18
+    bot_players: [2]
+    build_cost_by_level: [1, 5, 7, 9, 11]
+    sensor_radius: 260
+    window_horizon: 180
+    window_sample: 6
+    pacify_cost: { common_materials: 100, volatiles: 20, rare_materials: 0 }
+    standard: { reaction_ticks: 15, save_ticks: 20, training_buffer: 60, window_patience: 120, scarce_bonus: 60, survey_bonus: 60, array_bonus: 75 }
+  spatial: true
+  allow_pacification: true
+  pooled_compute: true
+  automatic_priority: true
+  upkeep_by_tier: [10, 15, 20]
+  final_tier: 3
+  training_tiers:
+    2: { required_throughput: 60, required_ticks: 240, minimum_worlds: 2 }
+    3: { required_throughput: 600, required_ticks: 90, minimum_worlds: 4 }
+  travel: { base: 14, claim_extra: 3, speed: 15, min: 15, max: 100 }
+  home_stockpiles: { common_materials: 600, volatiles: 180, rare_materials: 75 }
+  survey_cost: { common_materials: 30, volatiles: 5, rare_materials: 0 }
+  claim_cost: { common_materials: 280, volatiles: 70, rare_materials: 20 }
+  buildable: [MiningSite, EnergyProducer, Datacenter]
+  build_costs:
+    MiningSite: { common_materials: 140, volatiles: 20, rare_materials: 5 }
+    EnergyProducer: { common_materials: 180, volatiles: 125, rare_materials: 5 }
+    Datacenter: { common_materials: 160, volatiles: 10, rare_materials: 85 }
+  level_scaling: true
+  build_duration_multiplier: 4
+  wear: { relay_rate: 0, degraded: 1600, offline: 2600, light_rate: 1, industrial_rate: 1, datacenter_rate: 2, hazard_extra: 2 }
+  # Percentages multiply trait-adjusted output. Unspecified percentages are 100.
+  world_roles:
+    HabitablePlanet: { level_cap: 5, volatiles_percent: 50 }
+    GasGiant: { level_cap: 3, volatiles_percent: 600, rare_percent: 0, forbidden: [Datacenter] }
+    AsteroidCluster: { level_cap: 2, rare_percent: 600, volatiles_percent: 0, claim_percent: 50 }
+    VolcanicWorld: { level_cap: 3, family_caps: { EnergyProducer: 5 }, energy_percent: 180, forced_hazard: true, rare_percent: 0 }
+    IceWorld: { level_cap: 3, family_caps: { Datacenter: 5 }, capacity_percent: 160, energy_percent: 50, rare_percent: 0 }
+    BarrenWorld: { level_cap: 3, family_caps: { Datacenter: 1 }, common_percent: 200, claim_percent: 75, rare_percent: 0 }
+    Moon: { level_cap: 2, claim_percent: 50, rare_percent: 0, volatiles_percent: 50 }

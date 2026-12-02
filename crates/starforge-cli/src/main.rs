@@ -20,19 +20,16 @@ use starforge_scenarios::{
 };
 
 use crate::{
-    cli::{
-        Cli, Command as CliCommand, DaemonArgs, NewArgs, PlayArgs, PlayCommand,
-        PlayerScopedCommand, StepArgs,
-    },
+    cli::{Cli, Command as CliCommand, DaemonArgs, NewArgs, PlayerScopedCommand, StepArgs},
     render::{
         render_event, render_known_routes, render_map_lines, render_status_lines, render_victory,
     },
 };
 
 mod cli;
-mod live;
+mod opening;
 mod render;
-mod tui_actions;
+mod skirmish;
 
 type DynError = Box<dyn Error>;
 
@@ -49,7 +46,6 @@ fn run(cli: Cli) -> Result<(), DynError> {
     let Cli { api_base, command } = cli;
     match command {
         CliCommand::Daemon(args) => tokio::runtime::Runtime::new()?.block_on(cmd_daemon(args)),
-        CliCommand::Play(args) => tokio::runtime::Runtime::new()?.block_on(cmd_play(args)),
         command => match api_base.as_deref() {
             Some(api_base) => run_api(api_base, command),
             None => run_file(command),
@@ -67,22 +63,15 @@ async fn cmd_daemon(args: DaemonArgs) -> Result<(), DynError> {
     Ok(())
 }
 
-async fn cmd_play(args: PlayArgs) -> Result<(), DynError> {
-    match args.command {
-        PlayCommand::Create(args) => {
-            live::create_and_play(args.api_url, args.player, args.mode).await
-        }
-        PlayCommand::Join(args) => {
-            live::join_and_play(args.api_url, args.session, args.player).await
-        }
-    }
-}
-
 fn run_file(command: CliCommand) -> Result<(), DynError> {
     match command {
         CliCommand::New(args) => {
             println!("{}", cmd_new(args)?);
             Ok(())
+        }
+        CliCommand::Frame(args) => opening::frame(None, args),
+        CliCommand::StartTraining(args) => {
+            opening::command(None, args, starforge_core::frame::Command::StartTraining)
         }
         CliCommand::Status(args) => run_snapshot_player_command_and_print(
             &args.session.session,
@@ -102,6 +91,19 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
         CliCommand::Metrics(args) => cmd_metrics(&args.session),
         CliCommand::Save(args) => cmd_save(&args.session.session, args.output.as_deref()),
         CliCommand::Load(args) => cmd_load(&args.input, args.session.as_deref()),
+        CliCommand::Skirmish { session, seed } => create_scenario_session(
+            starforge_scenarios::spatial_skirmish_harness(seed)?,
+            session.session,
+            0,
+        ),
+        CliCommand::BotMatch {
+            seed,
+            seeds,
+            p1,
+            p2,
+            idle_side,
+            trace,
+        } => skirmish::bot_matches(seed, seeds.get(), [p1, p2], PlayerId(idle_side), trace),
         CliCommand::ScenarioRun(args) => cmd_scenario_run(
             args.ruleset.as_deref(),
             args.scenario.as_deref(),
@@ -114,21 +116,13 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             println!("{}", cmd_step(args)?);
             Ok(())
         }
-        CliCommand::Survey(args) => run_snapshot_player_command_and_print(
-            &args.common.session.session,
-            args.common.player,
-            PlayerScopedCommand::Survey(args.transit),
-        ),
+        CliCommand::Survey(args) => opening::expedition(None, args, true),
         CliCommand::Pacify(args) => run_snapshot_player_command_and_print(
             &args.common.session.session,
             args.common.player,
             PlayerScopedCommand::Pacify(args.transit),
         ),
-        CliCommand::Claim(args) => run_snapshot_player_command_and_print(
-            &args.common.session.session,
-            args.common.player,
-            PlayerScopedCommand::Claim(args.transit),
-        ),
+        CliCommand::Claim(args) => opening::expedition(None, args, false),
         CliCommand::Assault(args) => run_snapshot_player_command_and_print(
             &args.common.session.session,
             args.common.player,
@@ -169,13 +163,19 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             args.common.player,
             PlayerScopedCommand::Train(args.train),
         ),
-        CliCommand::Daemon(_) | CliCommand::Play(_) => unreachable!("handled before file mode"),
+        CliCommand::Daemon(_) => unreachable!("handled before file mode"),
     }
 }
 
 fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
     match command {
         CliCommand::New(args) => cmd_new_api(api_base, args.session),
+        CliCommand::Frame(args) => opening::frame(Some(api_base), args),
+        CliCommand::StartTraining(args) => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::StartTraining,
+        ),
         CliCommand::Status(args) => run_api_player_command(
             api_base,
             &args.session.session,
@@ -199,6 +199,9 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
             cmd_save_api(api_base, &args.session.session, args.output.as_deref())
         }
         CliCommand::Load(args) => cmd_load_api(api_base, &args.input, args.session.as_deref()),
+        CliCommand::Skirmish { .. } | CliCommand::BotMatch { .. } => {
+            Err("Run this local command without --api-base".into())
+        }
         CliCommand::ScenarioRun(args) => cmd_scenario_run_api(
             api_base,
             args.ruleset.as_deref(),
@@ -209,24 +212,14 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
         CliCommand::Run(args) => cmd_run_api(api_base, &args.session),
         CliCommand::Pause(args) => cmd_pause_api(api_base, &args.session),
         CliCommand::Step(args) => cmd_step_api(api_base, &args.session.session, args.ticks),
-        CliCommand::Survey(args) => run_api_player_command(
-            api_base,
-            &args.common.session.session,
-            args.common.player,
-            PlayerScopedCommand::Survey(args.transit),
-        ),
+        CliCommand::Survey(args) => opening::expedition(Some(api_base), args, true),
         CliCommand::Pacify(args) => run_api_player_command(
             api_base,
             &args.common.session.session,
             args.common.player,
             PlayerScopedCommand::Pacify(args.transit),
         ),
-        CliCommand::Claim(args) => run_api_player_command(
-            api_base,
-            &args.common.session.session,
-            args.common.player,
-            PlayerScopedCommand::Claim(args.transit),
-        ),
+        CliCommand::Claim(args) => opening::expedition(Some(api_base), args, false),
         CliCommand::Assault(args) => run_api_player_command(
             api_base,
             &args.common.session.session,
@@ -275,7 +268,7 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
             args.common.player,
             PlayerScopedCommand::Train(args.train),
         ),
-        CliCommand::Daemon(_) | CliCommand::Play(_) => unreachable!("handled before api mode"),
+        CliCommand::Daemon(_) => unreachable!("handled before api mode"),
     }
 }
 
@@ -464,6 +457,14 @@ fn cmd_scenario_run(
 ) -> Result<(), DynError> {
     let harness = load_cli_harness(ruleset_path, scenario_path)?;
     let session_path = session_path.unwrap_or_else(default_session_path);
+    create_scenario_session(harness, session_path, ticks)
+}
+
+fn create_scenario_session(
+    harness: ScenarioHarness,
+    session_path: PathBuf,
+    ticks: u32,
+) -> Result<(), DynError> {
     if session_path.exists() {
         return Err(format!("session file '{}' already exists", session_path.display()).into());
     }
@@ -997,6 +998,18 @@ fn created_session_lines(
     scenario_name: &str,
     session: &GameSession,
 ) -> Vec<String> {
+    if session.config().balance.skirmish.is_some() {
+        let seat = session.scenario().player_ids[0];
+        return vec![
+            format!("{headline} {}", session_path.display()),
+            format!("Scenario: {scenario_name}"),
+            format!(
+                "  starforge-cli frame --session {} --player {}",
+                session_path.display(),
+                seat.0
+            ),
+        ];
+    }
     let mut lines = vec![
         format!("{headline} {}", session_path.display()),
         format!("Scenario: {}", scenario_name),
@@ -1088,154 +1101,4 @@ fn first_recommended_route(session: &GameSession, player_id: PlayerId) -> Option
     }
 
     fallback
-}
-
-#[cfg(test)]
-fn live_test_frame() -> starforge_api::PlayerFrameResponse {
-    use starforge_api::{
-        CreateSessionRequest, JoinSessionRequest, LiveSessionSummary, PlayerAlert, PlayerAlertKind,
-        PlayerFrameResponse, PlayerSeat, ReadySessionRequest, RunnerSpeedRequest, RunnerStatus,
-        SessionInfoResponse, SessionMode, SessionPhase,
-    };
-    use starforge_core::{
-        BuildCapacity, CommandCollapseState, EnergyPotential, EventKind, IndexedEventRecord,
-        LocationEconomyState, LocationKind, LocationView, LocationVisibility, PlayerEconomyState,
-        PlayerResearchState, PlayerStateView, RelayStatus, ResourceRichness, ResourceStockpiles,
-        TerritoryState, ThroughputBudget, VictoryState, VisibilityState,
-    };
-
-    let _ = (
-        std::any::TypeId::of::<CreateSessionRequest>(),
-        std::any::TypeId::of::<JoinSessionRequest>(),
-        std::any::TypeId::of::<ReadySessionRequest>(),
-        std::any::TypeId::of::<RunnerSpeedRequest>(),
-        std::any::TypeId::of::<SessionInfoResponse>(),
-    );
-
-    PlayerFrameResponse {
-        session_id: SessionId::new(1),
-        summary: LiveSessionSummary {
-            scenario_name: "two_player_skirmish".to_owned(),
-            current_tick: TickId::new(10),
-            victory: VictoryState::Ongoing,
-        },
-        seats: vec![
-            PlayerSeat {
-                player_id: PlayerId::new(1),
-                claimed: true,
-                ready: false,
-            },
-            PlayerSeat {
-                player_id: PlayerId::new(2),
-                claimed: false,
-                ready: false,
-            },
-        ],
-        runner: RunnerStatus {
-            mode: SessionMode::Competitive,
-            phase: SessionPhase::Lobby,
-            tick_interval_ms: 250,
-            pause_allowed: false,
-            speed_change_allowed: false,
-            paused: true,
-        },
-        state_hash: 42,
-        next_event_index: 3,
-        view: PlayerStateView {
-            tick_id: TickId::new(10),
-            player_id: PlayerId::new(1),
-            model_tier: 1,
-            economy: PlayerEconomyState {
-                total_connected_energy: 60,
-                total_connected_datacenter_capacity: 50,
-                usable_throughput: 50,
-                connected_stockpiles: ResourceStockpiles {
-                    common_materials: 500,
-                    volatiles: 120,
-                    rare_materials: 60,
-                },
-                disconnected_owned_location_ids: Vec::new(),
-            },
-            throughput: ThroughputBudget {
-                reserved_for_model_upkeep: 0,
-                reserved_for_research: 0,
-                reserved_for_training: 0,
-                reserved_for_agents: 0,
-                available: 50,
-            },
-            research: PlayerResearchState::default(),
-            training: None,
-            collapse: CommandCollapseState::Stable,
-            visibility: VisibilityState::default(),
-            locations: vec![
-                LocationView {
-                    location_id: 1,
-                    name: "Helios".to_owned(),
-                    visibility: LocationVisibility::Owned,
-                    territory: TerritoryState::Owned,
-                    controller: Some(PlayerId::new(1)),
-                    contesting_players: None,
-                    pacification_ticks_remaining: Some(0),
-                    kind: Some(LocationKind::HabitablePlanet),
-                    resource_richness: Some(ResourceRichness::Rich),
-                    energy_potential: Some(EnergyPotential::High),
-                    build_capacity: Some(BuildCapacity::Expansive),
-                    relay_status: Some(RelayStatus::Connected),
-                    orbital_slots: Some(3),
-                    has_environmental_hazard: Some(false),
-                    infrastructure: Some(Vec::new()),
-                    infrastructure_projects: Some(Vec::new()),
-                    economy: Some(LocationEconomyState::default()),
-                    stockpiles: Some(ResourceStockpiles::default()),
-                    hostile_remnant_present: Some(false),
-                },
-                LocationView {
-                    location_id: 2,
-                    name: "Verdant 2".to_owned(),
-                    visibility: LocationVisibility::Observed,
-                    territory: TerritoryState::Neutral,
-                    controller: None,
-                    contesting_players: None,
-                    pacification_ticks_remaining: Some(0),
-                    kind: Some(LocationKind::HabitablePlanet),
-                    resource_richness: Some(ResourceRichness::Moderate),
-                    energy_potential: Some(EnergyPotential::Moderate),
-                    build_capacity: Some(BuildCapacity::Standard),
-                    relay_status: Some(RelayStatus::Disconnected),
-                    orbital_slots: Some(2),
-                    has_environmental_hazard: Some(false),
-                    infrastructure: Some(Vec::new()),
-                    infrastructure_projects: Some(Vec::new()),
-                    economy: Some(LocationEconomyState::default()),
-                    stockpiles: Some(ResourceStockpiles::default()),
-                    hostile_remnant_present: Some(false),
-                },
-            ],
-            routes: vec![starforge_core::LocationConnection {
-                from_location_id: 1,
-                to_location_id: 2,
-                travel_time_ticks: 50,
-            }],
-            transits: Vec::new(),
-        },
-        events: vec![IndexedEventRecord {
-            event_index: 2,
-            record: starforge_core::EventRecord {
-                tick_id: TickId::new(10),
-                player_id: Some(PlayerId::new(1)),
-                kind: EventKind::LocationSurveyed { location_id: 2 },
-            },
-        }],
-        alerts: vec![PlayerAlert {
-            kind: PlayerAlertKind::Survey,
-            title: "location #2 surveyed".to_owned(),
-            tick_id: TickId::new(10),
-            location_id: Some(2),
-        }],
-        known_routes: vec![KnownRouteView {
-            from_location_id: 1,
-            to_location_id: 2,
-            travel_time_ticks: 50,
-        }],
-    }
 }

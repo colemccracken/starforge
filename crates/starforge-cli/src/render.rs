@@ -230,100 +230,6 @@ pub(crate) fn render_location(location: &LocationView) -> String {
     summary
 }
 
-pub(crate) fn render_location_details(location: &LocationView) -> String {
-    let mut lines = vec![
-        format!("#{} {}", location.location_id, location.name),
-        format!(
-            "visibility={:?} territory={:?}",
-            location.visibility, location.territory
-        ),
-    ];
-
-    if let Some(controller) = location.controller {
-        lines.push(format!("controller=P{}", controller.0));
-    }
-
-    let mut attributes = Vec::new();
-    if let Some(kind) = &location.kind {
-        attributes.push(format!("kind={kind:?}"));
-    }
-    if let Some(resource_richness) = &location.resource_richness {
-        attributes.push(format!("resources={resource_richness:?}"));
-    }
-    if let Some(energy_potential) = &location.energy_potential {
-        attributes.push(format!("energy={energy_potential:?}"));
-    }
-    if let Some(build_capacity) = &location.build_capacity {
-        attributes.push(format!("build={build_capacity:?}"));
-    }
-    if let Some(orbital_slots) = location.orbital_slots {
-        attributes.push(format!("orbital_slots={orbital_slots}"));
-    }
-    if !attributes.is_empty() {
-        lines.push(attributes.join(" "));
-    }
-
-    let mut status = Vec::new();
-    if let Some(relay_status) = &location.relay_status {
-        status.push(format!("relay={relay_status:?}"));
-    }
-    if let Some(has_environmental_hazard) = location.has_environmental_hazard {
-        status.push(format!("hazard={has_environmental_hazard}"));
-    }
-    if let Some(hostile_remnant_present) = location.hostile_remnant_present {
-        status.push(format!("remnant={hostile_remnant_present}"));
-    }
-    if let Some(pacification_ticks_remaining) = location.pacification_ticks_remaining
-        && pacification_ticks_remaining > 0
-    {
-        status.push(format!("pacification={pacification_ticks_remaining}"));
-    }
-    if !status.is_empty() {
-        lines.push(status.join(" "));
-    }
-
-    match &location.infrastructure {
-        Some(infrastructure) if !infrastructure.is_empty() => {
-            lines.push("Infrastructure:".to_owned());
-            lines.extend(
-                infrastructure
-                    .iter()
-                    .map(|family| format!("  {}", render_infrastructure_family(family))),
-            );
-        }
-        Some(_) => lines.push("Infrastructure: none".to_owned()),
-        None => lines.push("Infrastructure: unavailable".to_owned()),
-    }
-
-    match &location.infrastructure_projects {
-        Some(projects) if !projects.is_empty() => {
-            lines.push("Projects:".to_owned());
-            lines.extend(
-                projects
-                    .iter()
-                    .map(|project| format!("  {}", render_infrastructure_project(project))),
-            );
-        }
-        Some(_) => {}
-        None => {}
-    }
-
-    if let Some(economy) = &location.economy {
-        lines.push(format!(
-            "Economy: energy={} dc={} throughput={} connected={}",
-            economy.generated_energy,
-            economy.datacenter_capacity,
-            economy.empire_usable_throughput,
-            economy.connected_to_empire
-        ));
-    }
-    if let Some(stockpiles) = &location.stockpiles {
-        lines.push(format!("Stockpiles: {}", format_stockpiles(stockpiles)));
-    }
-
-    lines.join("\n")
-}
-
 pub(crate) fn render_event(event: &EventKind) -> String {
     match event {
         EventKind::SessionCreated { player_ids, seed } => {
@@ -521,6 +427,12 @@ pub(crate) fn render_event(event: &EventKind) -> String {
             "location #{} destroyed by P{} against P{}",
             location_id, attacker_id.0, defender_id.0
         ),
+        EventKind::TrainingStalled => "Training stalled".to_owned(),
+        EventKind::TrainingResumed => "Training resumed".to_owned(),
+        EventKind::ClaimFailed {
+            location_id,
+            reason,
+        } => format!("Claim failed at #{location_id}: {reason}"),
         EventKind::TrainingRunStarted {
             target_tier,
             required_training_throughput,
@@ -582,6 +494,11 @@ pub(crate) fn render_event(event: &EventKind) -> String {
         EventKind::PlayerDefeated { player_id, reason } => {
             format!("player P{} defeated ({})", player_id.0, reason)
         }
+        EventKind::RivalSighted { location_id } => location_id.map_or_else(
+            || "Rival expedition sighted".into(),
+            |id| format!("Rival sighted on world {id}"),
+        ),
+        EventKind::RivalClaimed { location_id } => format!("Rival claimed world {location_id}"),
         EventKind::VictoryDeclared { winner, reason } => {
             format!("victory declared for P{} ({})", winner.0, reason)
         }
@@ -684,8 +601,10 @@ mod tests {
 
     #[test]
     fn status_lines_include_research_budget_and_project() {
-        let mut frame = crate::live_test_frame();
-        let view = &mut frame.view;
+        let session = starforge_scenarios::starter_skirmish_harness()
+            .unwrap()
+            .instantiate_session(starforge_core::SessionId(1));
+        let view = &mut session.player_view(PlayerId(1)).unwrap();
         view.tick_id = TickId::new(7);
         view.player_id = PlayerId::new(1);
         view.throughput = ThroughputBudget {
