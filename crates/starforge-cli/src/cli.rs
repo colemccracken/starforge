@@ -72,7 +72,7 @@ pub(crate) enum Command {
     Daemon(DaemonArgs),
     /// Host one browser match on this machine.
     Host {
-        #[arg(long, default_value="skirmish", value_parser=["skirmish","full"])]
+        #[arg(long, default_value="full", value_parser=["skirmish","full"])]
         mode: String,
         #[arg(long, default_value_t = 42)]
         seed: u64,

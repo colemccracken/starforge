@@ -190,7 +190,7 @@ the 19 packaged playthroughs, including relocation while the capital is blockade
 From the repository root, start a local lobby or share a LAN lobby with other browsers.
 
 ```bash
-make host ARGS="--mode skirmish --seed 42 --humans 2 --port 7777"
+make host ARGS="--seed 42 --humans 2 --port 7777"
 make host ARGS="--mode full --seed 42 --humans 2 --bots standard,aggressor --port 7777 --lan --web web/dist"
 make host-smoke
 ```
