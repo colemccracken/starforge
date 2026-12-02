@@ -126,7 +126,10 @@ fn every_mode_serializes_the_additions_and_dispatches_the_new_orders() {
         if mode == "opening" {
             assert!(b["overdrive"].is_null())
         } else {
-            keys(&b["overdrive"], "on enabled reason effect")
+            keys(
+                &b["overdrive"],
+                "on enabled reason effect delta would_unstall",
+            )
         }
         for c in &orders {
             let quote = request(&mut sim, json!({"op":"preview","command":c}));
@@ -728,4 +731,524 @@ fn a_stockpiled_standard_or_aggressor_uses_the_right_yield_against_a_fortified_t
         assert_eq!(f(&game, PLAYER).bodies[1].destroyed, y == Yield::Destroy);
         assert!(f(&game, RIVAL).training.is_none());
     }
+}
+
+#[test]
+fn stopped_salvo_updates_interception_for_all_seats_without_revealing_other_defences() {
+    let observer = PlayerId(3);
+    let mut snap = armed().snapshot();
+    snap.state
+        .players
+        .push(starforge_core::PlayerState::new(observer));
+    snap.config.balance.skirmish.as_mut().unwrap().sensor_radius = 1;
+    let mut game = GameSession::from_snapshot(snap);
+    let before = f(&game, PLAYER);
+    assert!(!before.bodies[1].in_sensor_range);
+    assert_eq!(
+        before.bodies[1]
+            .strike
+            .as_ref()
+            .unwrap()
+            .destroy
+            .warheads_needed,
+        2
+    );
+
+    order(&mut game, PLAYER, shoot(4, Yield::Destroy));
+    let eta = f(&game, PLAYER).transits[0].arrive_tick;
+    let mut snap = game.snapshot();
+    snap.state.locations[1].military.forces.ships = 12;
+    let mut game = GameSession::from_snapshot(snap);
+    for viewer in [PLAYER, RIVAL, observer] {
+        let frame = f(&game, viewer);
+        assert!(frame.bodies[1].last_salvo.is_none());
+        let launch = frame
+            .events
+            .iter()
+            .find(|e| e.kind.ends_with("strike_launched"))
+            .unwrap();
+        assert_eq!(launch.transit, Some(frame.transits[0].id));
+        assert_eq!(
+            serde_json::to_value(launch.strike).unwrap(),
+            json!({
+                "yield":"destroy","launched":4,"intercepted":null,"landed":null
+            })
+        );
+    }
+    game.advance_ticks(eta as u32);
+    for viewer in [PLAYER, RIVAL, observer] {
+        let frame = f(&game, viewer);
+        let b = &frame.bodies[1];
+        assert_eq!(b.interception, Some(6));
+        assert_eq!(b.intel_tick, Some(eta));
+        assert_eq!(
+            serde_json::to_value(b.last_salvo).unwrap(),
+            json!({
+                "tick":eta, "by_id":1, "yield":"destroy", "launched":4, "intercepted":4, "landed":0, "result":"stopped"
+            })
+        );
+        let launch = frame
+            .events
+            .iter()
+            .find(|e| e.kind.ends_with("strike_launched"))
+            .unwrap();
+        let outcome = frame
+            .events
+            .iter()
+            .find(|e| e.kind == "strike_intercepted")
+            .unwrap();
+        assert_eq!(launch.transit, outcome.transit);
+        assert_eq!(
+            serde_json::to_value(outcome.strike).unwrap(),
+            json!({
+                "yield":"destroy","launched":4,"intercepted":4,"landed":0
+            })
+        );
+        if viewer == PLAYER {
+            assert_eq!(b.forces, before.bodies[1].forces);
+            let options = b.strike.as_ref().unwrap();
+            assert_eq!(
+                (
+                    options.cripple.warheads_needed,
+                    options.destroy.warheads_needed
+                ),
+                (7, 8)
+            );
+            assert!(!options.cripple.stale && !options.cripple.enabled);
+        } else if viewer == observer {
+            assert!(b.forces.is_none() && b.defence.is_none() && b.infrastructure.is_none());
+        }
+    }
+    let forecast =
+        serde_json::to_value(game.preview(PLAYER, shoot(1, Yield::Cripple)).unwrap()).unwrap();
+    assert_eq!(
+        forecast["forecast"]["effect"],
+        "All warheads will be intercepted."
+    );
+    assert_eq!(forecast["forecast"]["stale"], false);
+    game.advance_tick();
+    assert!(
+        f(&game, PLAYER).bodies[1]
+            .strike
+            .as_ref()
+            .unwrap()
+            .cripple
+            .stale
+    );
+    assert_eq!(f(&game, observer).bodies[1].intel_tick, Some(eta));
+    same(&game, 1);
+}
+
+#[test]
+fn cripple_damage_persists_until_the_last_affected_family_is_repaired() {
+    let mut snap = armed().snapshot();
+    let offline = snap.config.balance.wear.offline;
+    let b = &mut snap.state.locations[1];
+    b.infrastructure.retain(|i| {
+        matches!(
+            i.kind,
+            K::EnergyProducer | K::MiningSite | K::RelayUplink | K::Datacenter
+        )
+    });
+    let mine = b
+        .infrastructure
+        .iter_mut()
+        .find(|i| i.kind == K::MiningSite)
+        .unwrap();
+    mine.wear = offline;
+    mine.condition = Condition::Offline;
+    let mut game = GameSession::from_snapshot(snap);
+    let eta = game
+        .preview(PLAYER, shoot(2, Yield::Cripple))
+        .unwrap()
+        .ticks
+        .unwrap();
+    order(&mut game, PLAYER, shoot(2, Yield::Cripple));
+    game.advance_ticks(eta);
+    let fr = f(&game, RIVAL);
+    assert!(fr.bodies[1].crippled);
+    let contact = fr
+        .events
+        .iter()
+        .find(|e| e.kind == "rival_strike_launched")
+        .unwrap()
+        .transit
+        .unwrap();
+    for event in ["strike_landed", "world_crippled"] {
+        let e = fr.events.iter().find(|e| e.kind == event).unwrap();
+        assert_eq!(e.transit, Some(contact));
+        assert_eq!(e.strike.unwrap().landed, Some(2));
+    }
+    // Remove sensor coverage after the attacker sees the impact.
+    let mut snap = game.snapshot();
+    snap.config.balance.skirmish.as_mut().unwrap().sensor_radius = 1;
+    let mut game = GameSession::from_snapshot(snap);
+    for (infra, still_crippled) in [(K::Datacenter, true), (K::EnergyProducer, false)] {
+        let repair = Command::Repair { body: 2, infra };
+        let ticks = game.preview(RIVAL, repair.clone()).unwrap().ticks.unwrap();
+        order(&mut game, RIVAL, repair);
+        assert!(f(&game, RIVAL).bodies[1].crippled);
+        game.advance_ticks(ticks);
+        assert_eq!(f(&game, RIVAL).bodies[1].crippled, still_crippled);
+    }
+    assert!(f(&game, PLAYER).bodies[1].crippled);
+    assert_eq!(game.state().locations[1].working_level(K::MiningSite), 0);
+    assert_eq!(
+        f(&game, RIVAL).bodies[1].last_salvo,
+        fr.bodies[1].last_salvo
+    );
+}
+
+#[test]
+fn a_disarmed_salvo_has_no_hits_or_interceptions() {
+    let mut game = armed();
+    order(&mut game, PLAYER, shoot(3, Yield::Cripple));
+    let mut snap = game.snapshot();
+    snap.state.locations[1].controller = Some(PLAYER);
+    snap.state.transits[0].eta_tick = TickId(1);
+    let mut game = GameSession::from_snapshot(snap);
+    game.advance_tick();
+    for viewer in [PLAYER, RIVAL] {
+        let fr = f(&game, viewer);
+        let b = &fr.bodies[1];
+        assert!(!b.crippled);
+        let salvo = b.last_salvo.unwrap();
+        assert_eq!((salvo.launched, salvo.intercepted, salvo.landed), (3, 0, 0));
+        assert_eq!(
+            salvo.result,
+            starforge_core::escalation::SalvoOutcome::Disarmed
+        );
+        let event = fr
+            .events
+            .iter()
+            .find(|e| e.kind == "strike_disarmed")
+            .unwrap();
+        assert!(event.transit.is_some());
+        assert_eq!(event.strike.unwrap().intercepted, Some(0));
+        assert_eq!(event.strike.unwrap().landed, Some(0));
+    }
+}
+
+#[test]
+fn overdrive_delta_matches_the_compute_gauges_in_both_directions() {
+    for connected in [true, false] {
+        let mut snap = scene().snapshot();
+        if !connected {
+            snap.state.locations[0].relay_status = RelayStatus::Disconnected;
+        }
+        let mut game = GameSession::from_snapshot(snap);
+        for on in [true, false] {
+            let before = f(&game, PLAYER);
+            let offer = before.bodies[0].overdrive.as_ref().unwrap();
+            let delta = offer.delta.as_ref().unwrap();
+            assert!(!offer.would_unstall);
+            order(&mut game, PLAYER, Command::SetOverdrive { body: 1, on });
+            let after = f(&game, PLAYER).compute;
+            for (quoted, old, new) in [
+                (delta.energy, before.compute.energy, after.energy),
+                (delta.capacity, before.compute.capacity, after.capacity),
+                (
+                    delta.throughput,
+                    before.compute.throughput,
+                    after.throughput,
+                ),
+            ] {
+                assert_eq!(quoted, i64::from(new) - i64::from(old));
+                if !connected {
+                    assert_eq!(quoted, 0);
+                }
+            }
+        }
+    }
+    let mut snap = scene().snapshot();
+    snap.state.locations[0]
+        .infrastructure
+        .retain(|i| !matches!(i.kind, K::Datacenter | K::EnergyProducer));
+    let offer = f(&GameSession::from_snapshot(snap), PLAYER).bodies[0]
+        .overdrive
+        .clone()
+        .unwrap();
+    assert!(!offer.enabled && !offer.would_unstall && offer.delta.is_none());
+}
+
+#[test]
+fn overdrive_predicts_when_training_ascension_and_research_resume() {
+    use starforge_core::{AgentAssignment, ResearchProjectState, TrainingRunState};
+    let mut snap = scene().snapshot();
+    let third = &mut snap.state.locations[3];
+    third.territory = TerritoryState::Owned;
+    third.controller = Some(PLAYER);
+    third.relay_status = RelayStatus::Connected;
+    third.infrastructure = vec![installation(K::RelayUplink, 1)];
+    let baseline = GameSession::from_snapshot(snap);
+    let normal = f(&baseline, PLAYER).compute;
+    let mut boosted = baseline.clone();
+    order(
+        &mut boosted,
+        PLAYER,
+        Command::SetOverdrive { body: 1, on: true },
+    );
+    let boosted = f(&boosted, PLAYER).compute;
+    assert!(boosted.free > normal.free);
+    for kind in ["training", "ascension", "research"] {
+        for enough in [true, false] {
+            let mut snap = baseline.snapshot();
+            let p = &mut snap.state.players[0];
+            let required = boosted.free + u32::from(!enough);
+            if kind == "research" {
+                p.agents.push(AgentAssignment {
+                    role: "maintenance_overseer".into(),
+                    scope: "empire".into(),
+                    reserved_throughput: 8,
+                    suspended: false,
+                });
+                p.research.active_project = Some(ResearchProjectState {
+                    branch: ResearchBranch::Technology(Track::DatacenterSystems),
+                    target_level: 1,
+                    progress_ticks: 0,
+                    required_ticks: 200,
+                    required_research_throughput: required - 8,
+                    paused: false,
+                });
+            } else {
+                if kind == "ascension" {
+                    snap.state.locations[0]
+                        .infrastructure
+                        .push(installation(K::AscensionComplex, 1));
+                }
+                p.training = Some(TrainingRunState {
+                    exposure_used: false,
+                    target_tier: if kind == "ascension" { 5 } else { 2 },
+                    ascension_site_location_id: (kind == "ascension").then_some(1),
+                    progress_ticks: 0,
+                    required_ticks: 200,
+                    required_training_throughput: required,
+                    stalled: false,
+                });
+            }
+            let mut g = GameSession::from_snapshot(snap);
+            let stalled = |g: &GameSession| {
+                let p = &g.state().players[0];
+                p.training.as_ref().is_some_and(|r| r.stalled)
+                    || p.research.active_project.as_ref().is_some_and(|r| r.paused)
+            };
+            assert!(stalled(&g));
+            let before = f(&g, PLAYER);
+            assert_eq!(
+                before.bodies[0].overdrive.as_ref().unwrap().would_unstall,
+                enough,
+                "{kind}"
+            );
+            order(&mut g, PLAYER, Command::SetOverdrive { body: 1, on: true });
+            assert_eq!(stalled(&g), !enough, "{kind}");
+            assert!(
+                !f(&g, PLAYER).bodies[0]
+                    .overdrive
+                    .as_ref()
+                    .unwrap()
+                    .would_unstall
+            );
+        }
+    }
+
+    let mut snap = baseline.snapshot();
+    snap.state.locations[2].relay_status = RelayStatus::Disconnected;
+    snap.state.locations[2]
+        .infrastructure
+        .push(installation(K::AscensionComplex, 1));
+    snap.state.players[0].training = Some(TrainingRunState {
+        exposure_used: false,
+        target_tier: 5,
+        ascension_site_location_id: Some(3),
+        progress_ticks: 0,
+        required_ticks: 200,
+        required_training_throughput: 1,
+        stalled: false,
+    });
+    let mut g = GameSession::from_snapshot(snap);
+    assert!(
+        !f(&g, PLAYER).bodies[0]
+            .overdrive
+            .as_ref()
+            .unwrap()
+            .would_unstall
+    );
+    order(&mut g, PLAYER, Command::SetOverdrive { body: 1, on: true });
+    assert!(f(&g, PLAYER).training.unwrap().stalled);
+}
+
+#[test]
+fn blockade_defaults_an_open_incident_on_arrival_without_payment_or_cascade() {
+    let mut snap = scene().snapshot();
+    snap.state.locations[1].military.forces.ships = 20;
+    let mut g = GameSession::from_snapshot(snap);
+    let fleet = Command::SendFleet {
+        origin: 2,
+        target: 1,
+        ships: 20,
+        troops: 0,
+    };
+    order(&mut g, RIVAL, fleet);
+    let mut snap = g.snapshot();
+    snap.state.transits[0].eta_tick = TickId(1);
+    snap.state.locations[0].friction.incident = Some(IncidentState {
+        id: 1,
+        family: K::Datacenter,
+        cause: "Recent fighting damaged the installation.".into(),
+        opened: 0,
+        deadline: 24,
+        cascade: true,
+    });
+    snap.state.last_incident = 1;
+    let mut control = snap.clone();
+    control.state.locations[0].friction.incident = None;
+    let mut control = GameSession::from_snapshot(control);
+    let mut g = GameSession::from_snapshot(snap);
+    assert_eq!(f(&g, PLAYER).incidents.len(), 1);
+    g.advance_tick();
+    control.advance_tick();
+    let fr = f(&g, PLAYER);
+    assert!(fr.incidents.is_empty());
+    assert!(fr.bodies[0].contest.is_some() && fr.bodies[0].disconnected);
+    assert!(g.state().locations[0].friction.outage.is_none());
+    assert_eq!(g.state().rng_state, control.state().rng_state);
+    assert_eq!(
+        g.state().players[0].treasury,
+        control.state().players[0].treasury
+    );
+    assert_eq!(
+        fr.bodies[0].local_stock,
+        f(&control, PLAYER).bodies[0].local_stock
+    );
+    let event = fr
+        .events
+        .iter()
+        .find(|e| e.kind == "incident_defaulted")
+        .unwrap();
+    assert_eq!(event.tick, 1);
+    assert!(
+        event
+            .text
+            .contains("continue operation. No cascade occurred.")
+    );
+}
+
+#[test]
+fn incidents_cannot_open_under_blockade_or_occupation_without_ships() {
+    for ships in [0, 1] {
+        let mut snap = scene().snapshot();
+        let b = &mut snap.state.locations[0];
+        b.friction.damaged_until = 5000;
+        b.friction.overdrive = true;
+        b.military.siege = Some(Siege {
+            hold_ticks: None,
+            attacker: RIVAL,
+            forces: Forces { ships, troops: 1 },
+            capture_at: (ships == 0).then_some(TickId(5000)),
+        });
+        let mut g = GameSession::from_snapshot(snap);
+        g.advance_ticks(1200);
+        assert!(g.state().locations[0].military.siege.is_some());
+        assert!(
+            f(&g, PLAYER)
+                .events
+                .iter()
+                .all(|e| e.kind != "incident_opened" || e.body != Some(1))
+        );
+    }
+}
+
+#[test]
+fn simultaneous_salvos_keep_distinct_contacts_and_the_latest_public_result() {
+    let mut snap = armed().snapshot();
+    snap.state.locations[4]
+        .infrastructure
+        .push(installation(K::DefenseLattice, 1));
+    let mut g = GameSession::from_snapshot(snap);
+    for n in [1, 3] {
+        order(
+            &mut g,
+            PLAYER,
+            Command::LaunchStrike {
+                origin: 1,
+                target: 5,
+                warheads: n,
+                r#yield: Yield::Destroy,
+            },
+        );
+    }
+    let flights = f(&g, RIVAL).transits;
+    assert_eq!(flights[0].arrive_tick, flights[1].arrive_tick);
+    assert_ne!(flights[0].id, flights[1].id);
+    g.advance_ticks(flights[0].arrive_tick as u32);
+    let fr = f(&g, RIVAL);
+    let events: Vec<_> = fr.events.iter().filter(|e| e.strike.is_some()).collect();
+    assert_eq!(events.len(), 5);
+    for (event, flight, kind, intercepted, landed) in [
+        (&events[0], &flights[0], "rival_strike_launched", None, None),
+        (&events[1], &flights[1], "rival_strike_launched", None, None),
+        (
+            &events[2],
+            &flights[0],
+            "strike_intercepted",
+            Some(1),
+            Some(0),
+        ),
+        (&events[3], &flights[1], "strike_landed", Some(1), Some(2)),
+        (&events[4], &flights[1], "world_destroyed", Some(1), Some(2)),
+    ] {
+        assert_eq!(event.kind, kind);
+        assert_eq!(event.transit, Some(flight.id));
+        let data = event.strike.unwrap();
+        assert_eq!(data.r#yield, Yield::Destroy);
+        assert_eq!(data.launched, flight.strike.unwrap().warheads);
+        assert_eq!((data.intercepted, data.landed), (intercepted, landed));
+    }
+    assert_eq!(events[2].text, "Ember. Defences stopped the warhead.");
+    assert_eq!(
+        events[4].text,
+        "Ember. The world and all forces there were destroyed."
+    );
+    assert!(fr.collapse.is_none());
+    assert!(!fr.bodies[4].crippled);
+    assert_eq!(
+        serde_json::to_value(fr.bodies[4].last_salvo).unwrap(),
+        json!({
+            "tick": fr.tick, "by_id":1, "yield":"destroy", "launched":3, "intercepted":1, "landed":2, "result":"destroyed"
+        })
+    );
+}
+
+#[test]
+fn aggressor_stops_ordering_a_salvo_its_public_result_shows_cannot_penetrate() {
+    use starforge_core::config::Personality;
+    let mut snap = armed().snapshot();
+    let bots = snap.config.balance.skirmish.as_mut().unwrap();
+    bots.personalities.insert(PLAYER, Personality::Aggressor);
+    let policy = bots.tuning(PLAYER);
+    snap.state.locations[1]
+        .infrastructure
+        .push(installation(K::DefenseLattice, 2));
+    let mut snap = GameSession::from_snapshot(snap).snapshot();
+    snap.config.balance.skirmish.as_mut().unwrap().sensor_radius = 1;
+    snap.state.locations[1].military.forces.ships = 20;
+    let mut g = GameSession::from_snapshot(snap);
+    assert_eq!(
+        starforge_core::bot::decide_with(&f(&g, PLAYER), policy),
+        Some(shoot(8, Yield::Destroy))
+    );
+    order(&mut g, PLAYER, shoot(1, Yield::Cripple));
+    let mut snap = g.snapshot();
+    snap.state.transits[0].eta_tick = TickId(1);
+    let mut g = GameSession::from_snapshot(snap);
+    g.advance_tick();
+    let frame = f(&g, PLAYER);
+    let target = &frame.bodies[1];
+    assert!(!target.in_sensor_range);
+    assert_eq!(target.interception, Some(12));
+    assert!(!target.strike.as_ref().unwrap().cripple.enabled);
+    assert!(!matches!(
+        starforge_core::bot::decide_with(&frame, policy),
+        Some(Command::LaunchStrike { target: 2, .. })
+    ));
 }

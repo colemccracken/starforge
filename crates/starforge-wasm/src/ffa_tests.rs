@@ -66,6 +66,8 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
                 let f = serde_json::to_value(frame(&g, viewer as u8)).unwrap();
                 assert_eq!(f["you"], viewer);
                 assert_eq!(f["match"]["players"], n);
+                keys(&f["match"], "players mode winning_tier outcome strikes");
+                assert_eq!(f["match"]["strikes"], mode == MatchMode::Full);
                 let mut colour = 0;
                 for (i, p) in f["players"].as_array().unwrap().iter().enumerate() {
                     keys(
@@ -87,7 +89,28 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
                     assert_eq!(p["you"], i + 1 == viewer);
                 }
                 for b in f["bodies"].as_array().unwrap() {
+                    keys(b, super::tests::BODY_KEYS);
                     assert_eq!(b["owner"].is_null(), b["owner_id"].is_null());
+                    assert!(b["last_salvo"].is_null());
+                    assert_eq!(b["crippled"], false);
+                    if mode != MatchMode::Full {
+                        for field in ["interception", "strike", "arsenal"] {
+                            assert!(b[field].is_null(), "{mode:?} {n} {viewer} {field}");
+                        }
+                    }
+                    if b["overdrive"].is_object() {
+                        keys(
+                            &b["overdrive"],
+                            "on effect enabled reason delta would_unstall",
+                        );
+                        if b["overdrive"]["enabled"] == true {
+                            keys(&b["overdrive"]["delta"], "energy capacity throughput");
+                        }
+                        assert_eq!(b["overdrive"]["would_unstall"], false);
+                    }
+                }
+                for event in f["events"].as_array().unwrap() {
+                    assert_eq!(event.get("strike"), Some(&serde_json::Value::Null));
                 }
                 if n == 1 {
                     assert!(f["exchange"].is_null() && f["rival"].is_null());

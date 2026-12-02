@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
+    PlayerState,
     escalation::*,
     frame::ProjectOption,
     mind::{AgentKind, Track},
-    war::{Intel, WarEvent},
+    war::WarEvent,
 };
 use InfrastructureKind as K;
 
@@ -21,6 +22,7 @@ fn notice(
     text: impl Into<String>,
 ) -> EventKind {
     EventKind::War {
+        strike: None,
         action,
         body,
         other,
@@ -141,14 +143,11 @@ impl GameSession {
         &self,
         id: PlayerId,
         l: &LocationState,
-        i: &Intel,
+        interception: u32,
         stale: bool,
     ) -> Option<StrikeOptions> {
-        if i.destroyed || i.owner.is_none_or(|p| p == id) {
-            return None;
-        }
         let option = |y: StrikeYield| {
-            let needed = i.interception?.saturating_add(y.threshold());
+            let needed = interception.saturating_add(y.threshold());
             self.state
                 .locations
                 .iter()
@@ -223,8 +222,9 @@ impl GameSession {
         self.location_state_mut(origin)?.friction.warheads -= s.warheads;
         let depart = self.current_tick();
         let eta = TickId(depart.0 + u64::from(ticks));
+        let transit_id = self.state.next_transit_id();
         self.state.transits.push(TransitState {
-            transit_id: self.state.next_transit_id(),
+            transit_id,
             player_id: id,
             origin_id: origin,
             destination_id: target,
@@ -240,28 +240,79 @@ impl GameSession {
         self.state
             .transits
             .sort_by_key(|t| (t.eta_tick, t.transit_id));
-        Ok(vec![notice(
-            WarEvent::StrikeLaunched,
-            target,
-            intended_owner,
-            format!(
+        Ok(vec![EventKind::War {
+            action: WarEvent::StrikeLaunched,
+            body: target,
+            other: intended_owner,
+            text: format!(
                 "{} warheads launched with {} yield.",
                 s.warheads,
                 <&str>::from(s.r#yield)
             ),
-        )])
+            strike: Some(StrikeNotice {
+                transit_id,
+                data: StrikeEvent {
+                    r#yield: s.r#yield,
+                    launched: s.warheads,
+                    intercepted: None,
+                    landed: None,
+                },
+            }),
+        }])
     }
     pub(super) fn arrive_salvo(&mut self, t: &TransitState) {
         let body = t.destination_id;
         let l = self.location_state(body).unwrap();
         let owner = l.controller;
         let s = t.salvo.unwrap();
-        let f = s.forecast(l.interception(), false);
-        let capital = owner.is_some_and(|p| self.player_state(p).unwrap().capital == Some(body));
-        let log = |game: &mut Self, action, msg: String| {
-            game.log_war(t.player_id, notice(action, body, owner, msg))
+        let interception = l.interception();
+        let f = s.forecast(interception, false);
+        let disarmed = owner.is_none() || owner == Some(t.player_id);
+        let result = if disarmed {
+            SalvoOutcome::Disarmed
+        } else if f.landing == 0 {
+            SalvoOutcome::Stopped
+        } else if s.r#yield == StrikeYield::Destroy && f.landing >= s.r#yield.threshold() {
+            SalvoOutcome::Destroyed
+        } else {
+            SalvoOutcome::Crippled
         };
-        if owner.is_none() || owner == Some(t.player_id) {
+        let capital = owner.is_some_and(|p| self.player_state(p).unwrap().capital == Some(body));
+        let now = self.current_tick().0;
+        let salvo = SalvoResult {
+            tick: now,
+            by_id: t.player_id,
+            r#yield: s.r#yield,
+            launched: s.warheads,
+            intercepted: if disarmed { 0 } else { f.intercepted },
+            landed: if disarmed { 0 } else { f.landing },
+            result,
+        };
+        self.location_state_mut(body).unwrap().last_impact = Some(Impact {
+            salvo,
+            interception,
+        });
+        let log = |game: &mut Self, action, text: String| {
+            game.log_war(
+                t.player_id,
+                EventKind::War {
+                    action,
+                    body,
+                    other: owner,
+                    text,
+                    strike: Some(StrikeNotice {
+                        transit_id: t.transit_id,
+                        data: StrikeEvent {
+                            r#yield: salvo.r#yield,
+                            launched: salvo.launched,
+                            intercepted: Some(salvo.intercepted),
+                            landed: Some(salvo.landed),
+                        },
+                    }),
+                },
+            )
+        };
+        if disarmed {
             log(
                 self,
                 WarEvent::StrikeDisarmed,
@@ -269,25 +320,32 @@ impl GameSession {
             );
             return;
         }
-        if f.landing == 0 {
-            log(
-                self,
-                WarEvent::StrikeIntercepted,
-                format!("Defences stopped all {} warheads.", f.launched),
-            );
+        if result == SalvoOutcome::Stopped {
+            let text = if s.warheads == 1 {
+                "Defences stopped the warhead.".into()
+            } else {
+                format!("Defences stopped all {} warheads.", s.warheads)
+            };
+            log(self, WarEvent::StrikeIntercepted, text);
             return;
         }
         log(
             self,
             WarEvent::StrikeLanded,
-            format!("{} intercepted, {} penetrated.", f.intercepted, f.landing),
+            format!(
+                "{} intercepted, {} penetrated.",
+                salvo.intercepted, salvo.landed
+            ),
         );
         let offline = self.config.balance.wear.offline;
-        let now = self.current_tick().0;
         let l = self.location_state_mut(body).unwrap();
-        if s.r#yield == StrikeYield::Destroy && f.landing >= 2 {
+        if result == SalvoOutcome::Destroyed {
             l.destroy();
-            log(self, WarEvent::WorldDestroyed, f.effect);
+            log(
+                self,
+                WarEvent::WorldDestroyed,
+                "The world and all forces there were destroyed.".into(),
+            );
             if capital {
                 self.log_war(
                     owner.unwrap(),
@@ -297,24 +355,8 @@ impl GameSession {
                         Some(t.player_id),
                         "The capital was destroyed.",
                     ),
-                )
+                );
             }
-        } else {
-            for i in &mut l.infrastructure {
-                if i.kind == K::RelayUplink {
-                    continue;
-                }
-                i.condition = InfrastructureCondition::Offline;
-                i.wear = offline
-            }
-            l.military.forces.ships /= 2;
-            l.military.forces.troops /= 2;
-            l.infrastructure_projects.clear();
-            l.friction.overdrive = false;
-            l.friction.damaged_until = now + 120;
-            log(self, WarEvent::WorldCrippled, f.effect);
-        }
-        if self.location_state(body).unwrap().territory == TerritoryState::Destroyed {
             for seat in [t.player_id, owner.unwrap()] {
                 self.player_state_mut(seat)
                     .unwrap()
@@ -322,6 +364,25 @@ impl GameSession {
                     .mark_surveyed(body);
                 self.record_survey(seat, body);
             }
+        } else {
+            for i in &mut l.infrastructure {
+                if i.kind == K::RelayUplink {
+                    continue;
+                }
+                if i.condition != InfrastructureCondition::Offline
+                    && !l.crippled_families.contains(&i.kind)
+                {
+                    l.crippled_families.push(i.kind.clone());
+                }
+                i.condition = InfrastructureCondition::Offline;
+                i.wear = offline;
+            }
+            l.military.forces.ships /= 2;
+            l.military.forces.troops /= 2;
+            l.infrastructure_projects.clear();
+            l.friction.overdrive = false;
+            l.friction.damaged_until = now + 120;
+            log(self, WarEvent::WorldCrippled, "Every installation except the relay went offline. Half the stationed forces survived.".into());
         }
         self.state.recompute_economy(&self.config.balance);
     }
@@ -336,7 +397,16 @@ impl GameSession {
         } else {
             None
         };
+        let p = self.player_state(l.controller?).ok()?;
+        let delta = reason.is_none().then(|| self.overdrive_delta(p, l));
+        let would_unstall = !l.friction.overdrive
+            && delta.as_ref().is_some_and(|d| {
+                d.throughput > 0
+                    && self.would_unstall(p, i64::from(p.economy.usable_throughput) + d.throughput)
+            });
         Some(Overdrive {
+            delta,
+            would_unstall,
             on: l.friction.overdrive,
             enabled: reason.is_none(),
             reason,
@@ -344,6 +414,83 @@ impl GameSession {
                 "Overdrive raises local producer energy and datacenter capacity by {}%. Their wear rises to {} times normal. Each overdriven family adds 12 incident risk points per check.",
                 r.boost_percent, r.wear_multiplier
             ),
+        })
+    }
+    fn overdrive_delta(&self, p: &PlayerState, l: &LocationState) -> OverdriveDelta {
+        let mut delta = OverdriveDelta {
+            energy: 0,
+            capacity: 0,
+            throughput: 0,
+        };
+        if !l.economy.connected_to_empire {
+            return delta;
+        }
+        let mut switched = l.clone();
+        switched.friction.overdrive = !l.friction.overdrive;
+        let after = crate::state::compute_location_economy(
+            &switched,
+            &self.config.balance,
+            self.current_tick().0,
+            Some(p),
+        );
+        delta.energy = i64::from(after.generated_energy) - i64::from(l.economy.generated_energy);
+        delta.capacity =
+            i64::from(after.datacenter_capacity) - i64::from(l.economy.datacenter_capacity);
+        delta.throughput = if self.config.balance.pooled_compute {
+            let energy = i64::from(p.economy.total_connected_energy) + delta.energy;
+            let capacity =
+                i64::from(p.economy.total_connected_datacenter_capacity) + delta.capacity;
+            energy.min(capacity) - i64::from(p.economy.usable_throughput)
+        } else {
+            i64::from(after.empire_usable_throughput)
+                - i64::from(l.economy.empire_usable_throughput)
+        };
+        delta
+    }
+
+    fn would_unstall(&self, p: &PlayerState, throughput: i64) -> bool {
+        let run = p.training.as_ref();
+        let project = p.research.active_project.as_ref().filter(|job| job.paused);
+        if !run.is_some_and(|r| r.stalled) && project.is_none() {
+            return false;
+        }
+        let upkeep = self
+            .config
+            .balance
+            .upkeep_by_tier
+            .get(usize::from(p.model_tier.saturating_sub(1)))
+            .copied()
+            .unwrap_or(0);
+        let training = run.map_or(0, |r| r.required_training_throughput);
+        let free = throughput - i64::from(upkeep) - i64::from(training);
+        if free < 0 {
+            return false;
+        }
+        let site = self.player_has_research_site(p.player_id);
+        if let Some(r) = run.filter(|r| r.stalled) {
+            let ready = match r.ascension_site_location_id {
+                Some(world) => self.is_valid_ascension_site(p.player_id, world),
+                None => {
+                    site && self.training_worlds(p.player_id)
+                        >= self
+                            .config
+                            .balance
+                            .training(r.target_tier, p.research.models_level)
+                            .minimum_worlds
+                }
+            };
+            if ready {
+                return true;
+            }
+        }
+        // Research receives what remains after training and every deployed agent.
+        site && project.is_some_and(|job| {
+            let agents: i64 = p
+                .agents
+                .iter()
+                .map(|a| i64::from(a.reserved_throughput))
+                .sum();
+            free - agents >= i64::from(job.required_research_throughput)
         })
     }
     pub(super) fn set_overdrive(
@@ -568,7 +715,8 @@ impl GameSession {
         let outage = if response == "shutdown" {
             if let Some(b) = l.infrastructure.iter_mut().find(|b| b.kind == i.family) {
                 b.wear = 0;
-                b.condition = InfrastructureCondition::Operational
+                b.condition = InfrastructureCondition::Operational;
+                l.crippled_families.retain(|k| k != &i.family);
             }
             SHUTDOWN_TICKS
         } else if i.cascade {
@@ -595,6 +743,24 @@ impl GameSession {
             },
         )])
     }
+    pub(super) fn default_besieged_incident(&mut self, body: u32) {
+        let l = self.location_state_mut(body).unwrap();
+        if l.military.siege.is_some()
+            && let Some(owner) = l.controller
+            && l.friction.incident.take().is_some()
+        {
+            self.log_war(
+                owner,
+                notice(
+                    WarEvent::IncidentDefaulted,
+                    body,
+                    None,
+                    "The blockade forced the crew to continue operation. No cascade occurred.",
+                ),
+            );
+        }
+    }
+
     pub(super) fn advance_friction(&mut self) {
         let Some(r) = &self.config.balance.friction else {
             return;
@@ -732,7 +898,13 @@ impl GameSession {
             if let Some((_, body, family, cause)) =
                 candidates.into_iter().find(|(limit, ..)| roll < *limit)
             {
+                // Keep the seeded incident schedule for other worlds and seats. A fault
+                // selected inside a siege consumes its slot without opening a decision.
                 let cascade = self.next_random_u64().is_multiple_of(3);
+                self.state.players[index].next_incident_tick = now.0 + u64::from(cooldown);
+                if self.location_state(body).unwrap().military.siege.is_some() {
+                    continue;
+                }
                 self.state.last_incident += 1;
                 let id = self.state.last_incident;
                 let l = self.location_state_mut(body).unwrap();
@@ -744,7 +916,6 @@ impl GameSession {
                     deadline: now.0 + u64::from(window),
                     cascade,
                 });
-                self.state.players[index].next_incident_tick = now.0 + u64::from(cooldown);
                 self.log_war(
                     owner,
                     notice(

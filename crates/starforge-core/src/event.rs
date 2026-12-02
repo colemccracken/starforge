@@ -22,6 +22,8 @@ pub struct EventRecord {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventKind {
     War {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        strike: Option<crate::escalation::StrikeNotice>,
         action: crate::war::WarEvent,
         body: u32,
         other: Option<PlayerId>,

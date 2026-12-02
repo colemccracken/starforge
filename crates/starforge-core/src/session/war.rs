@@ -10,6 +10,7 @@ fn invalid(msg: &str) -> ValidationError {
 }
 fn notice(action: WarEvent, body: u32, other: Option<PlayerId>, text: String) -> EventKind {
     EventKind::War {
+        strike: None,
         action,
         body,
         other,
@@ -130,6 +131,7 @@ impl GameSession {
                 strength: self.strengths(s.attacker).ships,
             });
         Intel {
+            crippled: !l.crippled_families.is_empty(),
             observed_tick: Some(self.current_tick().0),
             orbital_holder,
             remnant: self.private_intel().then_some(l.hostile_remnant.is_some()),
@@ -891,6 +893,7 @@ impl GameSession {
                 }
             }
         }
+        self.default_besieged_incident(body);
         self.record_survey(id, body);
         self.state.recompute_economy(&self.config.balance);
     }

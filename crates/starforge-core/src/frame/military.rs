@@ -282,7 +282,7 @@ impl GameSession {
                             troops: *troops,
                         },
                         &i,
-                        b.intel_tick.is_some_and(|t| t < frame.tick),
+                        i.observed_tick.is_some_and(|t| t < frame.tick),
                     )));
                 }
             }
@@ -373,7 +373,14 @@ impl GameSession {
                                         "Orbital defence {defence} repels this strength {attack} raid."
                                     )
                                 },
-                                stale: b.intel_tick.is_some_and(|t| t < frame.tick),
+                                stale: !b.in_sensor_range
+                                    && self
+                                        .player_state(id)?
+                                        .visibility
+                                        .surveys
+                                        .get(target)
+                                        .and_then(|i| i.observed_tick)
+                                        .is_some_and(|t| t < frame.tick),
                             }));
                         }
                     }

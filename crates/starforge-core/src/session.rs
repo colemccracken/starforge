@@ -143,6 +143,17 @@ impl GameSession {
             replay_log: snapshot.replay_log,
             pending_commands: snapshot.pending_commands,
         };
+        // An older save may already have an incident inside a siege.
+        let besieged: Vec<_> = session
+            .state
+            .locations
+            .iter()
+            .filter(|l| l.military.siege.is_some() && l.friction.incident.is_some())
+            .map(|l| l.location_id)
+            .collect();
+        for body in besieged {
+            session.default_besieged_incident(body);
+        }
         if session.config.balance.mind.is_some() {
             session.allocate_mind();
         }
@@ -1013,6 +1024,8 @@ impl GameSession {
         }
 
         self.state.locations.push(LocationState {
+            crippled_families: Vec::new(),
+            last_impact: None,
             friction: Default::default(),
             military: Default::default(),
             relay_restore_at: None,
@@ -3648,6 +3661,9 @@ impl GameSession {
             return event.player_id == Some(player_id);
         }
         match &event.kind {
+            EventKind::War {
+                strike: Some(_), ..
+            } => true,
             EventKind::War {
                 action: crate::war::WarEvent::StrikeLaunched,
                 ..

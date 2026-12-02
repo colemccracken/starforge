@@ -239,6 +239,9 @@ impl GameState {
                             {
                                 infrastructure.condition = InfrastructureCondition::Operational;
                                 infrastructure.wear = 0;
+                                location
+                                    .crippled_families
+                                    .retain(|k| k != &infrastructure_kind);
                                 completions.push(InfrastructureProjectCompletion {
                                     location_id: location.location_id,
                                     kind: infrastructure_kind.clone(),
@@ -436,6 +439,10 @@ impl PlayerState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocationState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crippled_families: Vec<InfrastructureKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_impact: Option<crate::escalation::Impact>,
     #[serde(default)]
     pub friction: crate::escalation::LocalState,
     #[serde(default)]
@@ -510,6 +517,8 @@ impl LocationState {
         );
 
         Self {
+            crippled_families: Vec::new(),
+            last_impact: None,
             friction: Default::default(),
             military: Default::default(),
             relay_restore_at: None,

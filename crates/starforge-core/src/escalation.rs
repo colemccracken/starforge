@@ -94,6 +94,45 @@ impl Salvo {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrikeNotice {
+    pub transit_id: u32,
+    pub data: StrikeEvent,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrikeEvent {
+    pub r#yield: StrikeYield,
+    pub launched: u32,
+    pub intercepted: Option<u32>,
+    pub landed: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SalvoOutcome {
+    Stopped,
+    Crippled,
+    Destroyed,
+    Disarmed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SalvoResult {
+    pub tick: u64,
+    pub by_id: crate::PlayerId,
+    pub r#yield: StrikeYield,
+    pub launched: u32,
+    pub intercepted: u32,
+    pub landed: u32,
+    pub result: SalvoOutcome,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Impact {
+    pub salvo: SalvoResult,
+    pub interception: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StrikeOptions {
     pub cripple: StrikeOption,
@@ -118,7 +157,15 @@ pub struct Arsenal {
     pub remaining_ticks: Option<u32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverdriveDelta {
+    pub energy: i64,
+    pub capacity: i64,
+    pub throughput: i64,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overdrive {
+    pub delta: Option<OverdriveDelta>,
+    pub would_unstall: bool,
     pub on: bool,
     pub effect: String,
     pub enabled: bool,
@@ -208,6 +255,7 @@ impl LocationState {
         self.relay_status = crate::RelayStatus::Disconnected;
         self.relay_restore_at = None;
         self.infrastructure.clear();
+        self.crippled_families.clear();
         self.infrastructure_projects.clear();
         self.stockpiles = Default::default();
         self.hostile_remnant = None;

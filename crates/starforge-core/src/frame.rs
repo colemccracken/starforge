@@ -62,6 +62,7 @@ impl Owner {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Match {
+    pub strikes: bool,
     pub players: usize,
     pub mode: MatchMode,
     pub winning_tier: u8,
@@ -231,6 +232,8 @@ pub struct Traits {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Body {
+    pub last_salvo: Option<crate::escalation::SalvoResult>,
+    pub crippled: bool,
     pub intel_tick: Option<u64>,
     pub defence: Option<Defence>,
     pub owner_id: Option<PlayerId>,
@@ -345,6 +348,7 @@ pub struct Transit {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameEvent {
+    pub strike: Option<crate::escalation::StrikeEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ticks: Option<u64>,
     pub actor_id: Option<PlayerId>,
@@ -834,6 +838,12 @@ impl GameSession {
         let p = self.player_state(id)?;
         let skirmish = self.config().balance.skirmish.as_ref();
         let sensors = self.sensors(id);
+        let strikes = self
+            .config()
+            .balance
+            .friction
+            .as_ref()
+            .is_some_and(|r| r.ordnance.is_some());
         let economy = &p.economy;
         let energy = economy.total_connected_energy;
         let capacity = economy.total_connected_datacenter_capacity;
@@ -923,8 +933,22 @@ impl GameSession {
                 l.site
             };
             let observed = intel.as_ref().filter(|i| i.observed_tick.is_some());
+            // A public impact updates interception only. All other defences retain their survey date.
+            let observed_tick = observed.and_then(|i| i.observed_tick);
+            let impact = l.last_impact.filter(|_| strikes);
+            let (interception, intel_tick) = match impact {
+                Some(hit) if Some(hit.salvo.tick) >= observed_tick => {
+                    (Some(hit.interception), Some(hit.salvo.tick))
+                }
+                _ => (
+                    observed.filter(|_| strikes).and_then(|i| i.interception),
+                    observed_tick,
+                ),
+            };
             bodies.push(Body {
-                intel_tick: observed.and_then(|i| i.observed_tick),
+                last_salvo: impact.map(|hit| hit.salvo),
+                crippled: observed.is_some_and(|i| i.crippled),
+                intel_tick,
                 defence: observed.map(|i| Defence {
                     orbital: i.orbital_defence_against(id),
                     surface: i.surface_defence(),
@@ -944,19 +968,25 @@ impl GameSession {
                     .as_ref()
                     .filter(|_| owner == Some(Owner::Rival))
                     .map(|i| i.connected && i.contribution > 0),
-                interception: observed.and_then(|i| i.interception),
+                interception,
                 known_rival_arsenal: observed
                     .filter(|_| owner == Some(Owner::Rival))
                     .map(|i| i.arsenal),
                 arsenal: owned.then(|| self.arsenal(id, l)).flatten(),
-                strike: target.and_then(|_| {
-                    self.strike_options(
-                        id,
-                        l,
-                        observed?,
-                        observed?.observed_tick != Some(self.current_tick().0),
-                    )
-                }),
+                strike: target
+                    .filter(|_| {
+                        observed.is_some_and(|i| {
+                            !i.destroyed && i.owner.is_some_and(|owner| owner != id)
+                        })
+                    })
+                    .and_then(|_| {
+                        self.strike_options(
+                            id,
+                            l,
+                            interception?,
+                            intel_tick != Some(self.current_tick().0),
+                        )
+                    }),
                 overdrive: owned.then(|| self.overdrive(l)).flatten(),
                 is_capital,
                 forces: observed.map(|i| i.forces),
@@ -1433,6 +1463,7 @@ impl GameSession {
             events,
             next_event_index,
             r#match: Match {
+                strikes,
                 players: self.state().players.len(),
                 mode: if self.config().balance.is_full_match() {
                     MatchMode::Full
@@ -1722,7 +1753,10 @@ impl GameSession {
                 let record = &self.event_log()[index];
                 let mut public = matches!(
                     record.kind,
-                    EventKind::PlayerDefeated { .. }
+                    EventKind::War {
+                        strike: Some(_),
+                        ..
+                    } | EventKind::PlayerDefeated { .. }
                         | EventKind::CommandCollapseStarted { .. }
                         | EventKind::CommandCollapseRecovered { .. }
                         | EventKind::TrainingRunStarted { .. }
@@ -1811,9 +1845,7 @@ impl GameSession {
                     if matches!(
                         record.kind,
                         EventKind::War {
-                            action: WarEvent::StrikeLaunched
-                                | WarEvent::AttackLaunched
-                                | WarEvent::FleetLaunched,
+                            action: WarEvent::AttackLaunched | WarEvent::FleetLaunched,
                             ..
                         } | EventKind::TransitDispatched { .. }
                     ) {
@@ -2537,6 +2569,10 @@ impl GameSession {
             text
         };
         Some(GameEvent {
+            strike: match &record.kind {
+                War { strike, .. } => strike.map(|s| s.data),
+                _ => None,
+            },
             duration_ticks: match record.kind {
                 RelayCut { duration, .. } => Some(u64::from(duration)),
                 CommandCollapseStarted {
@@ -2555,6 +2591,17 @@ impl GameSession {
                 _ => None,
             },
             transit: match record.kind {
+                War {
+                    action: WarEvent::StrikeLaunched,
+                    strike: Some(s),
+                    ..
+                } => self
+                    .state()
+                    .transits
+                    .iter()
+                    .find(|t| t.transit_id == s.transit_id)
+                    .and_then(|t| t.contact_ids.get(&viewer))
+                    .copied(),
                 CraftSighted { contact, .. } => Some(contact),
                 TransitDispatched { transit_id, .. } | TransitArrived { transit_id, .. }
                     if !skirmish =>

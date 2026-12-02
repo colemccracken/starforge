@@ -429,6 +429,8 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
     );
 }
 
+pub(super) const BODY_KEYS: &str = "crippled last_salvo intel_tick defence owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault";
+
 pub(super) fn keys(v: &Value, names: &str) {
     let mut expected: Vec<_> = names.split_whitespace().collect();
     expected.sort_unstable();
@@ -465,10 +467,7 @@ fn contract_round_trip_and_golden_keys() {
         "kind cost site target_tier target_name required_throughput available_throughput required_ticks required_worlds owned_worlds enabled blockers",
     );
     let b = &f["bodies"][0];
-    keys(
-        b,
-        "intel_tick defence owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
-    );
+    keys(b, BODY_KEYS);
     keys(&b["orbit"], "parent radius phase_mdeg period_ticks");
     keys(
         &b["traits"],
@@ -492,7 +491,7 @@ fn contract_round_trip_and_golden_keys() {
     );
     keys(
         &f["events"][0],
-        "actor_id target_id agent transit index tick kind tone body infra text actor",
+        "strike actor_id target_id agent transit index tick kind tone body infra text actor",
     );
     let mut s = ready();
     issue(&mut s, Command::StartTraining);
@@ -641,7 +640,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     assert_eq!(tutorial, read(&mut sim));
     assert_eq!(
         tutorial["match"],
-        json!({"mode":"opening","players":1,"winning_tier":2,"outcome":null})
+        json!({"mode":"opening","players":1,"winning_tier":2,"outcome":null,"strikes":false})
     );
     assert_eq!(tutorial["rival"], Value::Null);
     for b in tutorial["bodies"].as_array().unwrap() {
@@ -694,15 +693,15 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
         "relocation you players exchange incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     assert!(initial["opening"].is_null());
-    keys(&initial["match"], "players mode winning_tier outcome");
+    keys(
+        &initial["match"],
+        "players mode winning_tier outcome strikes",
+    );
     keys(
         &initial["rival"],
         "id collapse personality name model worlds home training",
     );
-    keys(
-        &initial["bodies"][0],
-        "intel_tick defence owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
-    );
+    keys(&initial["bodies"][0], BODY_KEYS);
     keys(&initial["bodies"][0]["relay"], "status restore_ticks");
     let array = sim
         .session

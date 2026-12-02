@@ -121,6 +121,7 @@ impl GameSession {
             .add_assign(&get.stock(amount));
         self.state.recompute_economy(&self.config.balance);
         Ok(vec![EventKind::War {
+            strike: None,
             action: crate::war::WarEvent::ExchangeMade,
             body: capital,
             other: None,

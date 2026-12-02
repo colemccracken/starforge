@@ -131,6 +131,8 @@ pub struct Siege {
 }
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intel {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub crippled: bool,
     #[serde(default)]
     pub observed_tick: Option<u64>,
     /// The blockading fleet as last observed, independent of the surface owner.
