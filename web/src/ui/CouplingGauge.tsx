@@ -17,6 +17,7 @@ import type { Frame } from "../sim/contract";
 import type { ActionPreview } from "../lib/previewMath";
 import { shedOf, shedSentence, type SplitKey } from "../lib/allocation";
 import { fmtInt } from "../lib/format";
+import { mindAwake } from "../lib/firstSteps";
 import { Glyph } from "./Glyph";
 import { Term } from "./bits";
 
@@ -214,7 +215,8 @@ export function CouplingGauge({ frame, preview, largestRail, need, needLabel, on
 
   const limiterWord =
     limiter === "balanced" ? "Balanced" : limiter === "energy" ? "Energy-bound" : "Capacity-bound";
-  const mind = frame.agents.length > 0 || frame.research !== null;
+  // agents and research keep out of the way until something in them can be done
+  const mind = mindAwake(frame);
   const line = preview ? preview.verdict : mind ? shedSentence(frame) : null;
   const ri = R_BAND - BAND_W / 2 + 1.2;
   const ro = R_BAND + BAND_W / 2 - 1.2;

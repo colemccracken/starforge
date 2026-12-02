@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Game, MindTab } from "../game/game";
 import type { Agent, Frame, Research, ResearchTrack, TrackKind } from "../sim/contract";
 import { shedOf } from "../lib/allocation";
+import { mindAwake } from "../lib/firstSteps";
 import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { findMindAction } from "../lib/previewMath";
 import { tierName } from "../lib/text";
@@ -27,7 +28,7 @@ export function MindDrawer({ game }: { game: Game }) {
   const tab = game.mind.value;
   const f = game.frame.value;
   const ref = useRef<HTMLDivElement>(null);
-  const has = !!f && (f.agents.length > 0 || f.research !== null);
+  const has = !!f && mindAwake(f);
   useEffect(() => {
     if (tab && has) ref.current?.querySelector<HTMLElement>(`[data-tab="${tab}"]`)?.focus({ preventScroll: true });
   }, [tab, has]);

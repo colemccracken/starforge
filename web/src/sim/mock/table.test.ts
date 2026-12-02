@@ -543,14 +543,15 @@ describe("table presets", () => {
       const from = sim.debugState.next_event;
       if (res.after) sim.step(res.after);
       const f = sim.frame(0);
-      checkFrame(f, p.name);
+      // the start screen's preset is the one game's; the rest play the skirmish fixture
+      checkFrame(f, p.name, res.start === "full" ? "full" : "skirmish");
       const sel = res.select === null ? null : view(f, res.select);
       if (res.select !== null) expect(sel).toBeDefined();
       const live = since(sim, from);
       const other = (id: number | null | undefined) => id != null && id !== 1;
       switch (p.name) {
         case "tb-start":
-          expect(res).toEqual({ select: null, start: "skirmish", rivals: ["easy", "standard", "aggressor"] });
+          expect(res).toEqual({ select: null, start: "full", rivals: ["easy", "standard", "aggressor"] });
           expect([f.tick, f.match.players]).toEqual([0, 4]);
           break;
         case "tb-midgame":

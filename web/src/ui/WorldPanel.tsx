@@ -675,6 +675,9 @@ function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body
 function InfraLists({ game, frame, body, active, passive }: { game: Game; frame: Frame; body: Body; active: Infra[]; passive: Infra[] }) {
   const all = [...active, ...passive];
   const split = !!body.orbital_slots || all.some((r) => r.orbital);
+  // families the sim keeps for later (a tier or a research to reach first) stay one quiet line each, at the foot
+  const later = active.filter(isLater);
+  const now = active.filter((r) => !isLater(r));
   const list = (rows: Infra[], cls: string) =>
     rows.length ? (
       <ul class={cls}>
@@ -683,12 +686,29 @@ function InfraLists({ game, frame, body, active, passive }: { game: Game; frame:
         ))}
       </ul>
     ) : null;
+  const laterList = later.length ? (
+    <>
+      <Label class="section-label">Later</Label>
+      <ul class="infra-later">
+        {later.map((inf) => (
+          <li key={inf.kind} class="infra-later__row" id={`infra-${body.id}-${inf.kind}`}>
+            <span class="infra-later__glyph" aria-hidden="true">
+              <Glyph name={inf.kind} size={13} />
+            </span>
+            <span class="infra-later__name">{INFRA_NAME[inf.kind]}</span>
+            <span class="infra-later__why">{inf.upgrade?.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  ) : null;
   if (!split) {
     return (
       <>
         <Label class="section-label">Infrastructure</Label>
-        {list(active, "infra-list")}
+        {list(now, "infra-list")}
         {list(passive, "infra-list infra-list--passive")}
+        {laterList}
       </>
     );
   }
@@ -701,13 +721,25 @@ function InfraLists({ game, frame, body, active, passive }: { game: Game; frame:
         Orbit
       </Label>
       <Berths body={body} rows={all} />
-      {list(active.filter(orbit), "infra-list")}
+      {list(now.filter(orbit), "infra-list")}
       {list(passive.filter(orbit), "infra-list infra-list--passive")}
       <Label class="section-label">Surface</Label>
-      {list(active.filter(ground), "infra-list")}
+      {list(now.filter(ground), "infra-list")}
       {list(passive.filter(ground), "infra-list infra-list--passive")}
+      {laterList}
     </>
   );
+}
+
+/**
+ * A family not built here that the sim keeps for later: no project, and its
+ * build refused for a tier or a research still to reach ("Reach Analytical
+ * to build military production.", "Research Strategic Ordnance and…"), not
+ * for materials or a busy family. Any other refusal keeps its full row.
+ */
+function isLater(r: Infra): boolean {
+  const up = r.upgrade;
+  return r.level === 0 && !r.project && !r.repair && !!up && !up.enabled && /^(Reach|Research) /.test(up.reason ?? "");
 }
 
 /** A built ascension complex always keeps its full row: it is the match's last landmark. */

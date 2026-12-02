@@ -1,11 +1,13 @@
 /**
- * The guidance thread: one quiet line, driven by frame.opening, saying what
- * to do next and why. It replaces a tutorial and disappears once the opening
- * is done.
+ * The guidance thread: one quiet line saying what to do next and why, through
+ * the first minutes (survey, claim, raise throughput, start training, see it
+ * through). It replaces a tutorial and goes once the model is Analytical.
+ * A game's advisor speaks these lines from `firstSteps(frame)`; a save under
+ * the opening's earlier rules drives them from `frame.opening`.
  */
 import type { ComponentChildren } from "preact";
 import type { Game } from "../game/game";
-import type { Frame, OpeningStep } from "../sim/contract";
+import type { Frame, Opening, OpeningStep } from "../sim/contract";
 import { INFRA_NAME, fmtEta, fmtInt, fmtPercent } from "../lib/format";
 import { bestClaimTarget, bestSurveyTarget, computeProject, raiseTarget, sideToRaise, transitOf } from "../lib/guide";
 import { Glyph } from "./Glyph";
@@ -20,7 +22,7 @@ const STEP_NAME: Record<OpeningStep, string> = {
   complete_training: "Complete training",
 };
 
-interface Line {
+export interface StepLine {
   text: ComponentChildren;
   tone?: "alert" | "ready";
   action?: { label: string; run: () => void };
@@ -42,9 +44,8 @@ function Side({ side }: { side: "energy" | "capacity" }) {
 /** Keep pointing at the same body while it stays a good answer, so the line does not flicker as orbits move. */
 const sticky: { survey: number | null; claim: number | null } = { survey: null, claim: null };
 
-function lineFor(game: Game, f: Frame): Line | null {
-  if (!f.opening) return null;
-  const step = f.opening.current;
+/** The line for the step the player is on. */
+export function stepLine(game: Game, f: Frame, step: OpeningStep | null): StepLine | null {
   const t = game.clock.peek();
   switch (step) {
     case null:
@@ -91,15 +92,46 @@ function lineFor(game: Game, f: Frame): Line | null {
       }
       const target = bestClaimTarget(f, sticky.claim);
       sticky.claim = target?.id ?? null;
+      const opt = f.training_option;
+      // a run that needs more than one claim (a game's first needs three worlds): say how many, every time
+      const left = opt ? opt.required_worlds - opt.owned_worlds : 0;
+      const count =
+        opt && opt.required_worlds > 2 ? (
+          <>
+            {" "}
+            Training needs <span class="num">{opt.required_worlds}</span> <Term k="relay">relay</Term>-connected worlds; you have{" "}
+            <span class="num">{opt.owned_worlds}</span>.
+          </>
+        ) : null;
       if (!target) {
-        const next = bestSurveyTarget(f);
+        // a probe already out answers "survey another": follow it rather than send the player elsewhere
+        const probe = transitOf(f, "survey");
+        if (probe) {
+          const dest = f.bodies.find((b) => b.id === probe.destination);
+          return {
+            text: (
+              <>
+                Probe en route to <strong>{dest?.name}</strong>, <span class="num">{fmtEta(probe.arrive_tick - t)}</span>. When its
+                traits are in, see whether it can be claimed.{count}
+              </>
+            ),
+            action: dest ? { label: "Follow", run: () => game.focus(dest.id) } : undefined,
+          };
+        }
+        const next = bestSurveyTarget(f, sticky.survey);
+        sticky.survey = next?.id ?? null;
         return {
-          text: <>No surveyed world can be claimed yet. Survey another.</>,
+          text: <>No surveyed world can be claimed yet. Survey another.{count}</>,
           action: next ? { label: `Show ${next.name}`, run: () => game.focus(next.id) } : undefined,
         };
       }
       return {
-        text: (
+        text: count ? (
+          <>
+            {left > 1 ? "Claim worlds." : "Claim one more world."} <strong>{target.name}</strong> is surveyed: a colony package brings it into
+            your empire.{count}
+          </>
+        ) : (
           <>
             Claim a world. <strong>{target.name}</strong> is surveyed: a colony package brings it into your{" "}
             <Term k="relay">relay network</Term>.
@@ -110,8 +142,11 @@ function lineFor(game: Game, f: Frame): Line | null {
     }
     case "raise_throughput": {
       const opt = f.training_option;
-      const side = sideToRaise(f);
       const proj = computeProject(f);
+      // level, with one side already being raised: the other is what to raise next; otherwise the limiter, wherever it can rise
+      const working = proj ? (proj.infra === "energy_producer" ? "energy" : "capacity") : null;
+      const limiter = f.compute.limiter;
+      const side = working && limiter === "balanced" ? (working === "energy" ? "capacity" : "energy") : sideToRaise(f);
       const target = raiseTarget(f, side);
       const balanced = f.compute.limiter === "balanced";
       const need = opt ? opt.required_throughput : 0;
@@ -121,16 +156,18 @@ function lineFor(game: Game, f: Frame): Line | null {
           text: (
             <>
               {INFRA_NAME[proj.infra]} work on <strong>{proj.body.name}</strong>: <span class="num">{fmtEta(proj.remaining)}</span>.{" "}
-              {balanced ? (
+              {limiter === "balanced" ? (
                 <>Energy and capacity are level; both must rise.</>
               ) : (
                 <>
-                  <Term k="throughput">Throughput</Term> is still held by <Side side={side} />.
+                  <Term k="throughput">Throughput</Term> is still held by <Side side={limiter} />.
                 </>
               )}
             </>
           ),
-          action: target ? { label: "Show", run: () => game.focus(target.body.id, { infra: target.infra }) } : undefined,
+          action: target
+            ? { label: `${target.body.name} ${INFRA_NAME[target.infra].toLowerCase()}`, run: () => game.focus(target.body.id, { infra: target.infra }) }
+            : undefined,
         };
       }
       return {
@@ -154,9 +191,15 @@ function lineFor(game: Game, f: Frame): Line | null {
     }
     case "start_training": {
       const opt = f.training_option;
+      // throughput and worlds are there; the sim may still hold the run for something else (its cost)
+      const held = opt && !opt.enabled ? opt.blockers : [];
       return {
-        tone: "ready",
-        text: (
+        tone: held.length ? undefined : "ready",
+        text: held.length ? (
+          <>
+            Throughput is ready for <strong>{opt?.target_name ?? "the next tier"}</strong>, but the run waits: {lower(held.join("; "))}
+          </>
+        ) : (
           <>
             Throughput is ready. Begin the <strong>{opt?.target_name ?? "next"}</strong> training run; it reserves{" "}
             <span class="num">{fmtInt(opt?.required_throughput ?? 0)}</span> for its whole length.
@@ -196,26 +239,42 @@ function lineFor(game: Game, f: Frame): Line | null {
   }
 }
 
+function lower(s: string): string {
+  const t = s.charAt(0).toLowerCase() + s.slice(1);
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+
+/** The five first steps as dots: done, now, to come. */
+export function StepDots({ progress }: { progress: Opening }) {
+  const current = progress.current;
+  return (
+    <ol class="guide__steps" aria-label="First steps">
+      {STEPS.map((s) => {
+        const done = progress.completed.includes(s);
+        const now = s === current;
+        return (
+          <li key={s} class={done ? "done" : now ? "now" : ""} data-tip={`${STEP_NAME[s]}${done ? ": done" : now ? ": now" : ""}`}>
+            <span class="sr-only">
+              {STEP_NAME[s]}
+              {done ? ": done" : now ? ": now" : ""}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** The thread on its own, for a save kept under the opening's earlier rules (its frames carry `opening`). */
 export function Guidance({ game }: { game: Game }) {
   const f = game.frame.value;
   if (!f) return null;
-  const line = lineFor(game, f);
   const opening = f.opening;
+  const line = opening ? stepLine(game, f, opening.current) : null;
   if (!line || !opening) return null;
-  const current = opening.current;
   return (
     <div class={`guide${line.tone ? ` guide--${line.tone}` : ""}`} role="status" aria-live="polite">
-      <ol class="guide__steps" aria-label="Opening progress">
-        {STEPS.map((s) => {
-          const done = opening.completed.includes(s);
-          const now = s === current;
-          return (
-            <li key={s} class={done ? "done" : now ? "now" : ""} data-tip={`${STEP_NAME[s]}${done ? ": done" : now ? ": now" : ""}`}>
-              <span class="sr-only">{STEP_NAME[s]}</span>
-            </li>
-          );
-        })}
-      </ol>
+      <StepDots progress={opening} />
       <p class="guide__text">{line.text}</p>
       {line.action ? (
         <button class="btn btn--quiet btn--small guide__go" onClick={line.action.run}>

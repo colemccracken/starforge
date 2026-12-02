@@ -140,12 +140,17 @@ const AUTOSAVE_MS = 20000;
 const MAX_STEPS_PER_FRAME = 8;
 const ATTRACT_RATE = 3; // visual ticks per second on the start screen
 const LOG_LIMIT = 160;
-const MODE_KEY = "starforge.mode";
-const RIVAL_KEY = "starforge.rival";
-const RIVALS_KEY = "starforge.rivals";
+/** The table the start screen sets, remembered: one personality per opponent. */
+const TABLE_KEY = "starforge.table";
+/** Keys from before there was one game, read once to carry a remembered table over. */
+const OLD_MODE_KEY = "starforge.mode";
+const OLD_RIVAL_KEY = "starforge.rival";
+const OLD_RIVALS_KEY = "starforge.rivals";
 const PERSONALITIES: readonly Personality[] = ["easy", "standard", "aggressor"];
 /** How many opponents a match may have. */
 export const MAX_RIVALS = 3;
+/** The table a first visit is set with: one rival that defends, relieves its sieges and takes weak colonies. */
+export const DEFAULT_TABLE: readonly Personality[] = ["standard"];
 const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "survey_arrived",
   "claim_arrived",
@@ -192,9 +197,13 @@ export class Game {
   readonly clock = signal(0);
   readonly speed = signal<Speed>(1);
   readonly phase = signal<Phase>("start");
-  /** The mode chosen on the start screen (and of the match being played). */
-  readonly mode = signal<MatchMode>("opening");
-  /** Which modes this sim build can play. The real wasm learnt skirmishes later. */
+  /**
+   * The rules a new game starts with. Always the game's own ("full"): the
+   * shorter rulesets are fixtures, reached only by a dev escape (`?mode=`, the
+   * dev panel). A match in play, or a save, says its own in `match.mode`.
+   */
+  readonly mode = signal<MatchMode>("full");
+  /** Which rulesets this sim build can play. The real wasm learnt skirmishes later. */
   readonly modes = signal<readonly MatchMode[]>(["opening"]);
   readonly selected = signal<number | null>(null);
   readonly hovered = signal<number | null>(null);
@@ -204,7 +213,10 @@ export class Game {
   readonly celebration = signal<Celebration | null>(null);
   readonly announcement = signal<Announcement | null>(null);
   readonly toast = signal<Toast | null>(null);
+  /** One slot per ruleset, so an old save is never overwritten by a new game; the start screen offers only the latest. */
   readonly saves = signal<Saves>({ opening: null, skirmish: null, full: null });
+  /** The most recently saved game, whatever its rules: what Continue offers. */
+  readonly latestSave = computed<SaveRecord | null>(() => latestSave(this.saves.value));
   readonly savedFlash = signal(0);
   /** Ask the map to bring a body into view. */
   readonly focusRequest = signal<{ id: number; at: number } | null>(null);
@@ -215,8 +227,8 @@ export class Game {
   readonly mind = signal<MindTab | null>(null);
   readonly stats = signal<Stats>({ peakThroughput: 0, probes: 0, colonies: 0 });
   readonly error = signal<string | null>(null);
-  /** The opponents chosen for each competitive mode on the start screen: one personality each, one to three. */
-  readonly rivals = signal<Record<"skirmish" | "full", readonly Personality[]>>({ skirmish: ["easy"], full: ["easy"] });
+  /** The table set on the start screen: one personality per opponent, one to three. Remembered. */
+  readonly rivals = signal<readonly Personality[]>(DEFAULT_TABLE);
   /** The fleet order being composed, or null. */
   readonly composer = signal<Composer | null>(null);
   /** The relocation remembered from the order, for engines whose frames do not carry it. */
@@ -274,7 +286,7 @@ export class Game {
     // a client that cannot start a match (a hosted one) plays the one it has: nothing to probe
     this.modes.value = sim.capabilities.canStart ? probeModes(sim) : [];
     this.mode.value = this.initialMode();
-    this.rivals.value = initialRivals();
+    this.rivals.value = rememberedTable(safeLocalStorage());
     this.readSaves();
     this.hosted = sim instanceof RemoteSim ? sim : null;
     if (this.hosted) {
@@ -288,37 +300,34 @@ export class Game {
     }
   }
 
-  /** The opponents for a mode, one personality each (the opening has none). */
+  /** The opponents a game under these rules starts with: the table (the opening fixture has none). */
   rivalsFor(mode: MatchMode = this.mode.peek()): readonly Personality[] | undefined {
-    return mode === "opening" ? undefined : this.rivals.peek()[mode];
+    return mode === "opening" ? undefined : this.rivals.peek();
   }
 
-  /** Set the opponents for a competitive mode (one to three); remembered per mode. */
-  setRivals(list: readonly Personality[], mode: MatchMode = this.mode.peek()): void {
-    if (mode === "opening" || list.length === 0) return;
+  /** Set the table (one to three opponents); remembered for next time. */
+  setRivals(list: readonly Personality[]): void {
+    if (list.length === 0) return;
     const next = list.slice(0, MAX_RIVALS);
-    this.rivals.value = { ...this.rivals.peek(), [mode]: next };
+    this.rivals.value = next;
     try {
-      // the first keeps the key it always had, so a one-rival choice reads back on an older build too
-      localStorage.setItem(`${RIVAL_KEY}.${mode}`, next[0]!);
-      localStorage.setItem(`${RIVALS_KEY}.${mode}`, JSON.stringify(next));
+      localStorage.setItem(TABLE_KEY, JSON.stringify(next));
     } catch {
       /* storage unavailable: remembering is a convenience */
     }
   }
 
   /** Choose one opponent's personality (the first by default). */
-  chooseRival(p: Personality, mode: MatchMode = this.mode.peek(), seat = 0): void {
-    if (mode === "opening") return;
-    const list = [...this.rivals.peek()[mode]];
+  chooseRival(p: Personality, seat = 0): void {
+    const list = [...this.rivals.peek()];
     if (seat < 0 || seat >= list.length) return;
     list[seat] = p;
-    this.setRivals(list, mode);
+    this.setRivals(list);
   }
 
-  /** The record for the mode on the start screen. */
+  /** The game Continue offers: the most recently saved, whatever its rules. */
   get save(): SaveRecord | null {
-    return this.saves.value[this.mode.value];
+    return this.latestSave.value;
   }
 
   /** True once the match has a result: the sim no longer advances and nothing can be ordered. */
@@ -355,15 +364,14 @@ export class Game {
     return () => this.listeners.delete(fn);
   }
 
-  /** Choose a mode on the start screen; it is remembered for next time. */
+  /**
+   * Dev escape: start new games under a fixture ruleset (the opening, the
+   * skirmish) instead of the game's own. Not remembered: a reload is the game
+   * again unless the address says `?mode=`.
+   */
   chooseMode(mode: MatchMode): void {
     if (!this.modes.peek().includes(mode)) return;
     this.mode.value = mode;
-    try {
-      localStorage.setItem(MODE_KEY, mode);
-    } catch {
-      /* storage unavailable: remembering is a convenience */
-    }
   }
 
   /** Show a system on the start screen without starting play: the table as chosen, so the system is the size it will be. */
@@ -378,18 +386,18 @@ export class Game {
   }
 
   /**
-   * Start a match. `rivals` (dev tools, `window.starforge.newGame(42,
-   * "skirmish", ["easy", "aggressor"])`) sets the opponents first, as the
-   * start screen's picker would, and is remembered for the mode.
+   * Start a game. `rivals` (dev tools, `window.starforge.newGame(42,
+   * "full", ["easy", "aggressor"])`) sets the table first, as the start
+   * screen would, and is remembered. `mode` is the dev escape: a fixture
+   * ruleset for this one game, leaving the start screen's rules as they are.
    */
   newGame(seed: number, mode: MatchMode = this.mode.peek(), rivals?: readonly Personality[]): void {
     if (!this.sim.capabilities.canStart) return;
-    if (rivals && rivals.length && mode !== "opening") this.setRivals(rivals, mode);
+    if (rivals && rivals.length && mode !== "opening") this.setRivals(rivals);
     this.guard(() => {
       this.sim.newGame(seed, mode, this.rivalsFor(mode));
       this.resetSession();
       batch(() => {
-        this.mode.value = mode;
         this.phase.value = "playing";
         this.speed.value = 1;
       });
@@ -399,15 +407,16 @@ export class Game {
     });
   }
 
-  continueGame(mode: MatchMode = this.mode.peek()): boolean {
-    const rec = this.saves.peek()[mode];
+  /** Continue a saved game: the most recent by default, or the one kept under a ruleset (dev). */
+  continueGame(mode?: MatchMode): boolean {
+    const saves = this.saves.peek();
+    const rec = mode ? saves[mode] : latestSave(saves);
     if (!rec || !this.sim.capabilities.canSave) return false;
     let ok = false;
     this.guard(() => {
       this.sim.load(rec.snapshot);
       this.resetSession();
       this.celebrated = rec.finished;
-      this.mode.value = mode;
       this.phase.value = "playing";
       this.speed.value = 1;
       this.refresh(false);
@@ -428,7 +437,6 @@ export class Game {
     this.speed.value = 1;
     this.refresh(false);
     const f = this.frame.value;
-    if (f) this.mode.value = f.match.mode;
     this.selected.value = select ?? this.homeId();
     if (f?.opening?.finished) {
       this.celebrated = true;
@@ -1394,16 +1402,16 @@ export class Game {
     this.saves.value = { ...this.saves.value, [mode]: null };
   }
 
+  /** The game's own rules, unless the address asks for a fixture ruleset (`?mode=opening|skirmish`, dev). */
   private initialMode(): MatchMode {
     let want: string | null = null;
     try {
       want = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("mode");
-      want ??= typeof localStorage === "undefined" ? null : localStorage.getItem(MODE_KEY);
     } catch {
       want = null;
     }
     const modes = this.modes.peek();
-    return modes.find((m) => m === want) ?? "opening";
+    return modes.find((m) => m === want) ?? gameRules(modes);
   }
 
   private guard(fn: () => void): void {
@@ -1436,19 +1444,51 @@ export function probeModes(sim: SimClient): readonly MatchMode[] {
   return modes;
 }
 
-function initialRivals(): Record<"skirmish" | "full", readonly Personality[]> {
-  const read = (mode: "skirmish" | "full"): readonly Personality[] => {
-    try {
-      if (typeof localStorage === "undefined") return ["easy"];
-      const list = parseRivals(localStorage.getItem(`${RIVALS_KEY}.${mode}`));
+/** The rules a new game starts with: the game's own where the build can play them (an old wasm learnt them late). */
+export function gameRules(modes: readonly MatchMode[]): MatchMode {
+  return modes.includes("full") ? "full" : modes.includes("skirmish") ? "skirmish" : "opening";
+}
+
+/** The most recently saved of the slots, whatever its rules. */
+export function latestSave(saves: Readonly<Record<MatchMode, SaveRecord | null>>): SaveRecord | null {
+  let best: SaveRecord | null = null;
+  for (const rec of Object.values(saves)) {
+    if (rec && (!best || rec.savedAt > best.savedAt)) best = rec;
+  }
+  return best;
+}
+
+/**
+ * The remembered table. Before there was one game, a table was remembered per
+ * mode: the first visit after carries over the one last chosen (the mode the
+ * start screen was last left on first, then the longer game's, then the
+ * skirmish's). A first visit ever is set with `DEFAULT_TABLE`.
+ */
+export function rememberedTable(storage: Pick<Storage, "getItem"> | null): readonly Personality[] {
+  if (!storage) return DEFAULT_TABLE;
+  try {
+    const own = parseRivals(storage.getItem(TABLE_KEY));
+    if (own) return own;
+    const last = storage.getItem(OLD_MODE_KEY);
+    const order = last === "skirmish" ? (["skirmish", "full"] as const) : (["full", "skirmish"] as const);
+    for (const mode of order) {
+      const list = parseRivals(storage.getItem(`${OLD_RIVALS_KEY}.${mode}`));
       if (list) return list;
-      const v = localStorage.getItem(`${RIVAL_KEY}.${mode}`);
-      return [PERSONALITIES.find((p) => p === v) ?? "easy"];
-    } catch {
-      return ["easy"];
+      const one = PERSONALITIES.find((p) => p === storage.getItem(`${OLD_RIVAL_KEY}.${mode}`));
+      if (one) return [one];
     }
-  };
-  return { skirmish: read("skirmish"), full: read("full") };
+  } catch {
+    /* storage unavailable */
+  }
+  return DEFAULT_TABLE;
+}
+
+function safeLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
 }
 
 /** A remembered list of opponents, or null when it is not one. */

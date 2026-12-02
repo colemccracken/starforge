@@ -1106,6 +1106,33 @@ button.log__row:focus-visible .log__go {
   color: var(--ivory-3);
 }
 
+/* families kept for later (a tier or research to reach): one quiet line each, the sim's reason beside the name */
+.infra-later {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 var(--sp-2);
+}
+.infra-later__row {
+  display: grid;
+  grid-template-columns: 22px auto 1fr;
+  align-items: baseline;
+  column-gap: 8px;
+  padding: 3px 0;
+  font-size: var(--fs-small);
+  line-height: 1.35;
+  color: var(--ivory-3);
+}
+.infra-later__glyph {
+  display: inline-flex;
+  justify-content: center;
+  align-self: center;
+  color: var(--ivory-4);
+}
+.infra-later__name {
+  color: var(--ivory-2);
+  white-space: nowrap;
+}
+
 .project {
   margin: 8px 0 0 30px;
 }

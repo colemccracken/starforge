@@ -4,14 +4,14 @@
  */
 import type { Body, Frame, InfraKind, Transit } from "../sim/contract";
 
-/** The quickest obscured body to survey right now, preferring planets over moons and rocks. */
+/** The quickest obscured body to survey right now, preferring planets over moons and rocks, and never one known to be held. */
 export function bestSurveyTarget(f: Frame, prefer: number | null = null): Body | null {
   if (prefer !== null) {
     const p = f.bodies.find((b) => b.id === prefer);
-    if (p && p.intel === "obscured" && p.survey?.enabled) return p;
+    if (p && p.intel === "obscured" && !p.owner && p.survey?.enabled) return p;
   }
   const rank = (b: Body) => (b.kind === "moon" || b.kind === "asteroid_cluster" ? 1 : 0);
-  const cands = f.bodies.filter((b) => b.intel === "obscured" && b.survey);
+  const cands = f.bodies.filter((b) => b.intel === "obscured" && !b.owner && b.survey);
   cands.sort((a, b) => {
     const ea = a.survey!.enabled ? 0 : 1;
     const eb = b.survey!.enabled ? 0 : 1;
@@ -20,13 +20,13 @@ export function bestSurveyTarget(f: Frame, prefer: number | null = null): Body |
   return cands[0] ?? null;
 }
 
-/** A surveyed world the player could claim, enabled first, then quickest. */
+/** A surveyed world nobody holds that the player could claim, enabled first, then quickest. */
 export function bestClaimTarget(f: Frame, prefer: number | null = null): Body | null {
   if (prefer !== null) {
     const p = f.bodies.find((b) => b.id === prefer);
-    if (p && p.intel === "surveyed" && p.claim?.enabled) return p;
+    if (p && p.intel === "surveyed" && !p.owner && p.claim?.enabled) return p;
   }
-  const cands = f.bodies.filter((b) => b.intel === "surveyed" && b.claim);
+  const cands = f.bodies.filter((b) => b.intel === "surveyed" && !b.owner && b.claim);
   cands.sort((a, b) => {
     const ea = a.claim!.enabled ? 0 : 1;
     const eb = b.claim!.enabled ? 0 : 1;
@@ -35,8 +35,9 @@ export function bestClaimTarget(f: Frame, prefer: number | null = null): Body | 
   return cands[0] ?? null;
 }
 
+/** The player's own craft of a kind in flight (a rival's probe is not yours to follow). */
 export function transitOf(f: Frame, kind: Transit["kind"]): Transit | null {
-  return f.transits.find((t) => t.kind === kind) ?? null;
+  return f.transits.find((t) => t.kind === kind && t.owner !== "rival") ?? null;
 }
 
 const FAMILY_FOR: Record<"energy" | "capacity", InfraKind> = {
@@ -68,9 +69,10 @@ export function raiseTarget(f: Frame, side: "energy" | "capacity"): { body: Body
   return best ? { body: best.body, infra: best.infra } : null;
 }
 
-/** Any upgrade or repair under way on a compute family. */
+/** Any upgrade or repair under way on a compute family of yours. */
 export function computeProject(f: Frame): { body: Body; infra: InfraKind; remaining: number } | null {
   for (const b of f.bodies) {
+    if (b.intel !== "owned") continue;
     for (const i of b.infrastructure ?? []) {
       if (i.project && (i.kind === "energy_producer" || i.kind === "datacenter")) {
         return { body: b, infra: i.kind, remaining: i.project.remaining_ticks };

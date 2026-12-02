@@ -1,7 +1,7 @@
 /**
- * The payoff. A full-screen beat when the model advances a tier, then (for
- * the opening) a card with the run's numbers and a choice to keep playing,
- * or (for a decided skirmish) the result card.
+ * The payoff. A full-screen beat when the model advances a tier, then the
+ * result card once the game is decided (or, for a save kept under the
+ * opening's earlier rules, its end card).
  */
 import { useEffect } from "preact/hooks";
 import type { Celebration as C, Game } from "../game/game";
@@ -101,7 +101,7 @@ function EndCard({ game, c }: { game: Game; c: C }) {
         <div class="endcard__mark" aria-hidden="true">
           <Glyph name="mark" size={22} />
         </div>
-        <div class="label endcard__kicker">The opening is complete</div>
+        <div class="label endcard__kicker">Earlier rules: the end of this game</div>
         <h2 id="end-title" class="endcard__title">
           The model is {c.tierName}.
         </h2>
@@ -132,7 +132,7 @@ function EndCard({ game, c }: { game: Game; c: C }) {
             Keep playing
           </button>
           <button class="btn btn--quiet btn--large" onClick={() => game.newGame(randomSeed())}>
-            New system
+            New game
           </button>
         </div>
       </div>
@@ -141,7 +141,7 @@ function EndCard({ game, c }: { game: Game; c: C }) {
 }
 
 /**
- * The end of a skirmish: who won and how, the honest numbers, and a way to
+ * The end of a game: who won and how, the honest numbers, and a way to
  * start another. Losing gets the same card, quieter, and no consolation.
  */
 function ResultCard({ game, c }: { game: Game; c: C }) {
@@ -157,7 +157,6 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
   const theirs = counted(rival?.id) ?? rival?.worlds ?? 0;
   const conquered = c.outcome.path === "conquest" ? (copy.won ? "rival" : "you") : null;
   const tone = copy.won ? (c.outcome.path === "conquest" ? "conquest" : f.match.mode === "full" ? "ascension" : "model") : "lost";
-  const again = f.match.mode === "full" ? "New full match" : "New skirmish";
   return (
     <div class={`endcard-wrap endcard-wrap--${tone}`} role="dialog" aria-modal="true" aria-labelledby="end-title">
       <div class={`endcard endcard--result endcard--${tone}`}>
@@ -219,8 +218,8 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
           <HostedActions game={game} />
         ) : (
           <div class="endcard__actions">
-            <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), f.match.mode)} autoFocus>
-              {again}
+            <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed())} autoFocus>
+              New game
             </button>
             <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
               Look at the system
@@ -252,7 +251,6 @@ function TableResultCard({ game, c }: { game: Game; c: C }) {
   const winner = f.players.find((p) => p.id === o.winner_id) ?? null;
   const wslot = winner ? (winner.you ? 0 : asSlot(winner.colour)) : 1;
   const tone = copy.won ? (o.path === "conquest" ? "conquest" : f.match.mode === "full" ? "ascension" : "model") : "lost";
-  const again = f.match.mode === "full" ? "New full match" : "New skirmish";
   return (
     <div class={`endcard-wrap endcard-wrap--${tone}`} role="dialog" aria-modal="true" aria-labelledby="end-title">
       <div class={`endcard endcard--result endcard--table endcard--${tone}`}>
@@ -330,8 +328,8 @@ function TableResultCard({ game, c }: { game: Game; c: C }) {
           <HostedActions game={game} />
         ) : (
           <div class="endcard__actions">
-            <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), f.match.mode)} autoFocus>
-              {again}
+            <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed())} autoFocus>
+              New game
             </button>
             <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
               Look at the system

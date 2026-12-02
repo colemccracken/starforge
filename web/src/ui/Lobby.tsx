@@ -18,11 +18,11 @@ import { Mark } from "./Mark";
 import { RIVAL_COPY } from "./StartScreen";
 import { freeRect, rectOf, sameRect } from "./layout";
 
-const MODE_NAME = { skirmish: "Skirmish", full: "Full match" } as const;
-const MODE_LINE = {
-  skirmish: "First to Strategic, or the last one standing.",
-  full: "The whole climb: agents, research, and the ascension.",
-} as const;
+/**
+ * The rules, said only when they are not the game's own: a server started
+ * with the short ruleset. The game's own rules need no words.
+ */
+const SHORT_RULES = "Short rules: no agents, research or strikes. First to Strategic wins, or the last one standing.";
 
 /** The address as people say it: no scheme for plain http. */
 export function addressOf(origin: string): string {
@@ -62,11 +62,11 @@ export function Lobby({ game }: { game: Game }) {
         </div>
         <h1 class="start__title">Starforge</h1>
         <div class="lobby__kicker label">
-          Hosted match{info ? <> · {MODE_NAME[info.mode]} · seed <span class="num">{fmtSeed(info.seed)}</span></> : null}
+          Hosted match{info ? <> · seed <span class="num">{fmtSeed(info.seed)}</span></> : null}
           <span class="lobby__where"> at {where}</span>
         </div>
         <p class="start__premise lobby__premise">{premise(view, info ? countWord(info.seats.length) : null, remembered?.name ?? null)}</p>
-        {info ? <p class="lobby__mode">{MODE_LINE[info.mode]}</p> : null}
+        {info?.mode === "skirmish" ? <p class="lobby__mode">{SHORT_RULES}</p> : null}
 
         {info ? <Seats seats={lobbySeats(info, seat?.seat ?? remembered?.seat ?? null)} seated={!!seat} lobby={info.state === "lobby"} /> : null}
 
@@ -301,7 +301,7 @@ function HostStart({ h, open, alone }: { h: RemoteSim; open: number; alone: bool
       </button>
       <p class="lobby__mode">
         {open > 0
-          ? `${countWord(open).replace(/^./, (c) => c.toUpperCase())} open ${open === 1 ? "seat goes" : "seats go"} to Standard bots when it starts.`
+          ? `${countWord(open).replace(/^./, (c) => c.toUpperCase())} open ${open === 1 ? "seat goes to a Standard bot" : "seats go to Standard bots"} when it starts.`
           : alone
             ? "Every other seat is a bot."
             : "Every seat is taken."}{" "}

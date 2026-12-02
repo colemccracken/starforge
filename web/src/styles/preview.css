@@ -20,9 +20,11 @@
   from { opacity: 0; }
 }
 
-/* ARIA-disabled world actions remain in the tab order. */
+/* ARIA-disabled world actions, and a run that cannot start yet, remain in the tab order. */
 .world .btn[aria-disabled="true"],
-.world .btn[aria-disabled="true"]:is(:hover, :active) {
+.world .btn[aria-disabled="true"]:is(:hover, :active),
+.training .btn[aria-disabled="true"],
+.training .btn[aria-disabled="true"]:is(:hover, :active) {
   cursor: not-allowed;
   color: var(--ivory-4);
   border: var(--hair) dashed var(--line-2);

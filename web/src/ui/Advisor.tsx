@@ -1,9 +1,15 @@
 /**
- * The skirmish's one quiet line, where the opening has its guidance thread.
- * Left: the race, your tiers against the rival's toward the winning tier.
- * Right: what wins, or at most one concrete observation from the frame
- * (lib/advisor.ts picks it and keeps it still). It never repeats itself
- * every tick: advice is said, then rests.
+ * The game's one quiet line. Left: the race, your tiers against the rival's
+ * toward the winning tier. Right: what wins, or at most one concrete
+ * observation from the frame (lib/advisor.ts picks it and keeps it still).
+ * It never repeats itself every tick: advice is said, then rests.
+ *
+ * Through the first minutes, until the model is Analytical, the line teaches
+ * what the opening once taught (lib/firstSteps.ts: survey, claim, raise
+ * throughput, start training, see it through), with the five steps as dots.
+ * Only what is urgent interrupts it; advice about later things (launch
+ * windows, the exchange, overdrive, scarce materials, a rival's ordinary run,
+ * which the plate and the top bar already say) waits until the steps are done.
  */
 import type { ComponentChildren } from "preact";
 import type { Game } from "../game/game";
@@ -19,16 +25,20 @@ import { Term } from "./bits";
 import { isMatch } from "../lib/mode";
 import { Sigil } from "./Sigil";
 import type { Counter } from "../lib/ascension";
+import { firstSteps } from "../lib/firstSteps";
+import { StepDots, stepLine } from "./Guidance";
 
 const picker = new Picker();
 const HIDE_RUN: ReadonlySet<Observation["kind"]> = new Set(["rival_run"]);
 const HIDE_SALVO: ReadonlySet<Observation["kind"]> = new Set(["salvo"]);
 const NONE: ReadonlySet<Observation["kind"]> = new Set();
+/** What waits while the first steps are taught: advice about later things, and the stall the step line itself says. */
+const EARLY: ReadonlySet<Observation["kind"]> = new Set(["window", "exchange", "scarce", "limiter", "overdrive", "rival_run", "stalled"]);
 let session: { seed: number; tick: number } | null = null;
 
 interface Line {
   text: ComponentChildren;
-  tone?: "alert" | "rival";
+  tone?: "alert" | "rival" | "ready";
   action?: { label: string; run: () => void };
 }
 
@@ -616,17 +626,19 @@ export function Advisor({ game }: { game: Game }) {
   session = { seed: f.seed, tick: f.tick };
   // what the plate is already saying, the line does not repeat
   const plate = game.announcement.value;
-  const hide = plate?.side === "rival" && plate.kind === "training" ? HIDE_RUN : plate?.kind === "salvo" ? HIDE_SALVO : NONE;
+  const shown = plate?.side === "rival" && plate.kind === "training" ? HIDE_RUN : plate?.kind === "salvo" ? HIDE_SALVO : NONE;
+  // the first minutes: the opening's steps, interrupted only by what is urgent
+  const first = firstSteps(f);
+  const hide = first ? new Set([...shown, ...EARLY]) : shown;
   const o = picker.pick(f, f.tick, hide);
-  const line = o ? lineFor(game, f, o) : null;
+  const step = !o && first ? stepLine(game, f, first.current) : null;
+  const line: Line | null = o ? lineFor(game, f, o) : step;
+  const key = o?.key ?? (step && first ? `step:${first.current ?? ""}` : "objective");
   return (
-    <div
-      class={`guide advisor${line?.tone ? ` guide--${line.tone === "rival" ? "rival" : "alert"}` : ""}`}
-      role="status"
-      aria-live="polite"
-    >
+    <div class={`guide advisor${line?.tone ? ` guide--${line.tone}` : ""}`} role="status" aria-live="polite">
       <Race f={f} />
-      <p class="guide__text" key={o?.key ?? "objective"}>
+      {step && first ? <StepDots progress={first} /> : null}
+      <p class="guide__text" key={key}>
         {line ? line.text : objective(f)}
       </p>
       {line?.action ? (

@@ -7,6 +7,8 @@
   inset: 0;
   display: grid;
   grid-template-columns: minmax(440px, 42%) 1fr;
+  /* the stage is always the window's height, so the system is framed where it is drawn */
+  grid-template-rows: minmax(0, 1fr);
 }
 .start__veil {
   position: absolute;
@@ -50,8 +52,152 @@
   font-size: var(--fs-body);
   line-height: 1.6;
   color: var(--ivory-2);
-  max-width: 46ch;
-  margin-bottom: var(--sp-6);
+  max-width: 50ch;
+  margin-bottom: var(--sp-5);
+}
+
+/* the table: one hairline row per seat, in the lobby's manner, in the colour and mark each will wear */
+.tableset {
+  max-width: 460px;
+  margin: 0 0 var(--sp-5);
+}
+.tableset__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-2);
+}
+.tableset__head .label {
+  color: var(--ivory-2);
+}
+.tableset__add {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ivory-3);
+  font: 500 var(--fs-label) / 1.3 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.tableset__add:hover,
+.tableset__add:focus-visible {
+  color: var(--ivory-1);
+}
+.tableset__seats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: var(--hair) solid var(--line-1);
+}
+.tseat {
+  display: grid;
+  grid-template-columns: 16px auto 1fr auto 18px;
+  grid-template-areas:
+    "mark name . pick drop"
+    ". line line line line";
+  align-items: center;
+  column-gap: var(--sp-3);
+  row-gap: 1px;
+  padding: 8px 0;
+  border-bottom: var(--hair) solid var(--line-1);
+}
+.tseat > .mark {
+  grid-area: mark;
+}
+.tseat__name {
+  grid-area: name;
+  font: 500 18px / 1.15 var(--font-serif);
+  color: var(--pc-hi, var(--ivory-1));
+  white-space: nowrap;
+}
+.tseat__tag {
+  grid-column: 4 / 6;
+  grid-row: 1;
+  justify-self: end;
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+}
+.tseat__pick {
+  grid-area: pick;
+  display: inline-flex;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+}
+.tseat__opt {
+  padding: 3px 8px;
+  border: 0;
+  background: none;
+  color: var(--ivory-3);
+  font: 500 var(--fs-label) / 1.3 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.tseat__opt + .tseat__opt {
+  border-left: var(--hair) solid var(--line-2);
+}
+.tseat__opt:hover,
+.tseat__opt:focus-visible {
+  color: var(--ivory-1);
+}
+.tseat__opt.is-on {
+  color: var(--pc-hi);
+  background: var(--pc-soft);
+  box-shadow: inset 0 -1px 0 var(--pc);
+}
+.tseat__drop {
+  grid-area: drop;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ivory-4);
+  cursor: pointer;
+}
+button.tseat__drop:hover,
+button.tseat__drop:focus-visible {
+  color: var(--ivory-1);
+}
+.tseat__line {
+  grid-area: line;
+  font: italic 500 15px / 1.25 var(--font-serif);
+  color: var(--ivory-2);
+}
+
+/* a dev escape's fixture rules: dashed, mono, never in a player's way */
+.dev-rules {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  max-width: 460px;
+  margin: 0 0 var(--sp-4);
+  padding: 5px 8px;
+  border: var(--hair) dashed var(--line-3);
+  border-radius: var(--radius);
+  font: 400 11px / 1.4 var(--font-mono);
+  color: var(--ivory-3);
+}
+.dev-rules__tag {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--ivory-4);
+}
+.dev-rules__back {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ivory-2);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 .start__actions {
   display: flex;
@@ -127,6 +273,10 @@
   grid-column: 3;
   color: var(--ivory-3);
 }
+.continue__rules {
+  font-style: italic;
+  color: var(--ivory-2);
+}
 
 .start__keys {
   display: flex;
@@ -143,6 +293,61 @@
 .start__stage {
   position: relative;
   pointer-events: none;
+}
+
+/* a window 900 high still fits a table of four, Continue and the keys: the mark goes, the title steps down */
+@media (max-height: 960px) {
+  .start__body {
+    padding-top: var(--sp-6);
+    padding-bottom: var(--sp-6);
+  }
+  .start__mark {
+    display: none;
+  }
+  .start__title {
+    font-size: 72px;
+  }
+  .start__keys {
+    margin-top: var(--sp-5);
+  }
+}
+/* and one 800 high (1280 × 800): the rest tightens too */
+@media (max-height: 860px) {
+  .start__body {
+    padding-top: var(--sp-5);
+    padding-bottom: var(--sp-5);
+  }
+  .start__mark {
+    display: none;
+  }
+  .start__title {
+    font-size: 64px;
+    margin-bottom: var(--sp-4);
+  }
+  .start__premise {
+    font-size: 21px;
+    margin-bottom: var(--sp-3);
+  }
+  .start__sub {
+    margin-bottom: var(--sp-4);
+  }
+  .tableset {
+    margin-bottom: var(--sp-4);
+  }
+  .tseat {
+    padding: 6px 0;
+  }
+  .continue {
+    margin-top: var(--sp-4);
+    padding-top: var(--sp-2);
+    padding-bottom: var(--sp-2);
+  }
+  .join-hosted {
+    margin-top: var(--sp-4);
+  }
+  .start__keys {
+    margin-top: var(--sp-4);
+  }
 }
 
 @media (max-width: 980px) {
@@ -474,6 +679,14 @@
 .dev__btn:hover {
   color: var(--ivory-1);
   border-color: var(--ivory-3);
+}
+.dev__btn.is-on {
+  color: var(--ivory-1);
+  border-color: var(--ivory-1);
+}
+.dev__btn:disabled {
+  color: var(--ivory-4);
+  border-style: dashed;
 }
 .dev__group {
   margin: 2px 0 4px;

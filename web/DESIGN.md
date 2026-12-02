@@ -208,7 +208,7 @@ guessed.
 - The radial projection `r' = R·(r/R)^0.62` gives the inner system room.
   Angles are true.
 
-### The map in a skirmish (`src/map/skirmish.ts`)
+### The map with rivals (`src/map/skirmish.ts`)
 
 - **Sensor coverage** is the union of each owned world's `sensor_radius`. It
   is drawn as a 3% ivory wash with a fine dotted edge, and the edge is left
@@ -372,15 +372,79 @@ between its two tabs. Plates and toasts move into the space beside it.
   project is a hold-to-confirm control (`HoldConfirm`, `--hold-ms`), with
   "Progress is lost; materials are not refunded." beside it.
 
-## The match (skirmish and full)
+## The start screen (`src/ui/StartScreen.tsx`)
 
-One human, one scripted rival, one system. The opening's look holds; a
-skirmish adds a second side and the means to hurt it.
+There is one game, and the start screen sets it up. Nothing on it names a
+mode: no mode cards, no "skirmish", no "full match".
 
-A full match (`mode: "full"`) is the same instrument with the whole climb:
-five tiers, agents and research, and the ascension as the last run.
+- **Order.** The mark (it goes in a window under 960px high), the title, one
+  italic serif line ("One star, 21 worlds, and two minds racing to
+  ascend.", the worlds counted from the system behind it), one plain
+  paragraph that says what the game is: the model runs on throughput, the
+  lesser of energy and datacenter capacity; survey, claim, balance the two,
+  train it tier by tier; the first mind to complete its ascension wins, and
+  so does the last sovereign standing. Then the table, then **New game**
+  with the seed, Continue, the quiet "Join a hosted match", and the keys.
+- **The table** is the centre of the screen and is drawn as the lobby draws
+  one: hairline rows, each seat in the colour and mark it will wear, the
+  name in serif. You first ("You", "Sovereign 1" on the right). Each rival
+  is named as the game will name it (Sovereign 2 to 4) with its personality
+  as a three-way segmented choice (Easy, Standard, Aggressor) in its colour
+  and that personality's line beneath in italic serif; × drops it while more
+  than one remains, and "+ Add a rival" adds one, up to three. The table is
+  remembered (one list, `starforge.table`; a first visit after the per-mode
+  lists carries over the one last used). A first visit is set with **one
+  Standard rival**: it defends, relieves its sieges and takes weak
+  colonies, so a newcomer meets a rival that plays the whole game without
+  coming for their capital in the first minutes, as an Aggressor would, or
+  never contesting anything, as Easy would.
+- **The system behind it** is the one this seed and this table make: the
+  preview is the same `newGame(seed, "full", table)` that New game runs, so
+  adding a rival grows the system (21, 27, 35 worlds) where it is drawn.
+- **Continue** offers the most recent save, whatever its rules. One kept
+  under rules the game no longer starts (an opening or a skirmish from
+  before there was one game) loads and plays as it was and says "earlier
+  rules" (its tip says which). Each ruleset keeps its own slot, so a new
+  game never overwrites an old save.
+- **Dev escapes**, never in a player's way: `?mode=opening|skirmish`, or
+  the dev panel's "rules for a new game · dev only" row, start new games
+  under a fixture ruleset. The start screen then says so in a dashed mono
+  note ("DEV Skirmish rules: no agents, research or strikes; first to
+  Strategic.") with "Back to the game". It is not remembered: a plain
+  address is the game again.
+- **Height.** Under 960px high the mark goes and the title steps down;
+  under 860px the rest tightens, so a table of four with Continue and the
+  keys fits 1280 × 800.
 
-- **Top bar.** Your model is its sigil and tier name (no label). In a match,
+## The game
+
+One human, one to three scripted rivals, one system, and the whole climb:
+five tiers, agents and research, fleets and strikes, the exchange, and the
+ascension as the last run. The opening and the skirmish survive only as
+fixture rulesets (the mock, presets, tests, the dev escape) and in saves
+made under them; they look as they always did.
+
+- **The first minutes** teach what the opening taught, through the advisor
+  line (`src/lib/firstSteps.ts`): survey a world, claim worlds until the
+  first run can start (a game's needs three, and the line says how many
+  you have), raise throughput, start training, see it through, with the
+  five steps as dots after the race. The steps are read from the frame by
+  the engine's own rule for the opening's thread. Only what is urgent (an
+  inbound raid, a cut relay, a siege, a salvo) interrupts them; advice about
+  later things (launch windows, the exchange, overdrive, scarce materials, a
+  rival's ordinary run, which the plate and the top bar already say) waits
+  until the model is Analytical. While one side of the coupling is already
+  being raised and the two are level, "Show" points at the other.
+- **Quiet until it matters.** Agents and research are listed in the frame
+  from the first tick, locked; until one can be deployed or started (or
+  the model is past Foundation) the gauge keeps the plain Upkeep · Training
+  · Free split, the mind stays shut and A and R do nothing. A family the sim
+  keeps for later on a world (a tier or a research to reach first:
+  shipyard ring, military works, strategic arsenal, ascension complex) is
+  one quiet line under **Later**, its name and the sim's reason, until it
+  can be built. The exchange stays the small glyph beside Stock.
+
+- **Top bar.** Your model is its sigil and tier name (no label). In a game,
   the wordmark goes at 1760px wide and below, and the Stock, Throughput and
   limiter labels at 1600px and below: the limiter lives on the gauge, and so
   does the allocation. The bar fits 1280 with a cost preview showing, and
@@ -392,10 +456,11 @@ five tiers, agents and research, and the ascension as the last run.
   `→ Strategic` or `→ Ascension`, `1:24 left`, `progress unknown`, `stalled`
   or `not training`. The slot keeps its width, so the bar never jumps. A run
   that would win the match turns the slot alert.
-- **Advisor** (where the opening has its guidance thread). On the left, the
-  race: both sides' sigils, side by side. On the right, either what wins
-  ("First to Strategic wins, or take Antares." / "First to complete the
-  ascension wins, or take Antares.") or one observation from the frame: an
+- **Advisor.** On the left, the race: both sides' sigils, side by side
+  (and the first steps' dots through the first minutes). On the right,
+  either what wins ("First to complete the ascension wins, or take
+  Antares."; under the skirmish fixture "First to Strategic wins, or take
+  Antares.") or one observation from the frame: an
   inbound raid or assault, the rival's ascension, a cut relay, a rival run, a
   stall, a launch window, a material nobody is bringing in, or the limiter.
   Urgent facts stay while they are true. Advice is said for 30 ticks, then
@@ -430,8 +495,11 @@ five tiers, agents and research, and the ascension as the last run.
   `--ascend` with a soft glow for a win by the ascension, brass for a win by
   conquest, and teal for any loss, never red. A model or ascension result
   wears the winner's sigil. The card states the time, worlds (yours ·
-  theirs), both tiers with their sigils and peak throughput, then offers a
-  new match of the same mode, Look at the system and Title. Losing is said plainly and briefly ("Sovereign 2 reached Strategic
+  theirs), both tiers with their sigils and peak throughput, then offers
+  **New game** (the game, against the remembered table), Look at the
+  system and Title. A save under the opening's earlier rules ends at
+  Analytical with its own card: "Earlier rules: the end of this game",
+  Keep playing and New game. Losing is said plainly and briefly ("Sovereign 2 reached Strategic
   first. Yours stands at Analytical."). Once the match is decided nothing
   steps, no action is offered, and the top bar's speed controls become a
   way back to the result.
@@ -665,7 +733,7 @@ explicit than war, and every number is still the frame's.
 
 ## The ascension
 
-The last run of a full match, and the best thing in the interface. It is
+The last run of the game, and the best thing in the interface. It is
 public, it reveals its site, and it can be stopped, so it must be legible
 from anywhere on screen.
 
@@ -703,11 +771,10 @@ from anywhere on screen.
 A duel looks exactly as it did. Everything below appears only when
 `frame.match.players` is above two.
 
-- **Choosing.** The start screen keeps one rival as it was: three
-  personality cards and a quiet "+ Add a rival". With two or three, a row of
-  seats appears above the cards, each in its colour and mark and named as the
-  match will name it ("Sovereign 3"); the cards set the chosen seat, × drops
-  it. The list is remembered per mode. Personalities are described in the
+- **Choosing.** The start screen's table (see "The start screen"): a row
+  per seat in its colour and mark, named as the game will name it
+  ("Sovereign 3"), each with its own personality; × drops one, "+ Add a
+  rival" adds one. The list is remembered. Personalities are described in the
   same words everywhere ("Builds for war and comes for capitals.": at a table
   the sim gives the human no special weight, so the copy does not either).
 - **Names.** Players are named by id, as the sim names them. Every plate,
@@ -801,7 +868,10 @@ frame and sends orders. Nothing here changes local play.
   page).
 - **The lobby** is the start screen's place and manner: the title, the veil
   over the system (your seat's own system once you have one), a small-caps
-  kicker "Hosted match · Skirmish · seed 42 at 127.0.0.1:7777", one italic
+  kicker "Hosted match · seed 42 at 127.0.0.1:7777" (no rules named: a
+  server started with the short ruleset adds one plain line, "Short rules:
+  no agents, research or strikes. First to Strategic wins, or the last one
+  standing."; the game's own rules need no words), one italic
   serif line for the situation ("A table of four is set. Take a seat.", "You
   hold the clock. Start when the table is ready.", "This match is already
   under way."), then the table: one hairline row per seat in the colour and
@@ -935,3 +1005,5 @@ Terse, concrete, a little dry, like an engineer's log.
 | Keep a player's seat through a lost link, and say so | Drop a player to the lobby because the network blinked |
 | Say "the host restarts the server" for another match | Offer "new match" in a session the page does not own |
 | Offer the engine's suggested seat first in a collapse, and the exchange when it would pay for the move | Leave a collapsing player to find which world they can afford |
+| Offer one game, "New game", and say rules in plain words only where they differ ("Short rules: no agents, research or strikes") | Name a mode ("skirmish", "full match", "opening") anywhere a player reads |
+| Keep locked agents, research and later families quiet until something in them can be done | Show a newcomer every locked feature with its reason in the first minute |

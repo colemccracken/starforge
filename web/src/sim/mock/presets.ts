@@ -163,7 +163,7 @@ export interface PresetResult {
   strike?: { origin?: number; target?: number; yield?: StrikeYield };
   /** Ticks to play once adopted, so what they bring (a salvo landing) arrives as it would live. */
   after?: number;
-  /** Show the start screen in this mode instead of play. */
+  /** Show the start screen, starting games under these rules (the game's own, "full", unless a preset tests a fixture). */
   start?: MatchMode;
   /** The player's capital relocation under way (the game remembers it from the order). */
   relocation?: { body: number; ticks: number; done: number };
@@ -540,9 +540,13 @@ function wargame(sim: MockSim) {
 }
 
 function applyWar(sim: MockSim, name: string, seed: number): PresetResult {
-  sim.newGame(seed, "skirmish");
   const preset = name as WarPreset;
-  if (preset === "war-start") return { select: null, start: "skirmish" };
+  // the start screen is the one game's: it shows the rival seat as a new game would set it
+  if (preset === "war-start") {
+    sim.newGame(seed, "full", ["standard"]);
+    return { select: null, start: "full", rivals: ["standard"] };
+  }
+  sim.newGame(seed, "skirmish");
   const m = wargame(sim);
   const frame = () => sim.frame(sim.debugState.next_event);
   const view = (id: number) => frame().bodies.find((b) => b.id === id)!;
@@ -981,8 +985,8 @@ function tablegame(sim: MockSim, seed: number, rivals: readonly Personality[] = 
 function applyTable(sim: MockSim, name: string, seed: number): PresetResult {
   const preset = name as TablePreset;
   if (preset === "tb-start") {
-    sim.newGame(seed, "skirmish", TABLE_RIVALS);
-    return { select: null, start: "skirmish", rivals: [...TABLE_RIVALS] };
+    sim.newGame(seed, "full", TABLE_RIVALS);
+    return { select: null, start: "full", rivals: [...TABLE_RIVALS] };
   }
   if (preset === "tb-unknown") return tableUnknown(sim, seed);
   if (preset === "tb-lost-model") {

@@ -4,9 +4,10 @@ import type { SimKind } from "../sim/client";
 const KEY = "starforge.save.v1";
 
 /**
- * One slot per sim kind and match mode, so a mock session never overwrites a
- * real save and a skirmish never overwrites the opening. The opening keeps
- * the key it always had, so existing saves still continue.
+ * One slot per sim kind and ruleset, so a mock session never overwrites a
+ * real save and a new game never overwrites one kept under earlier rules
+ * (the opening, the skirmish). The opening keeps the key it always had, so
+ * the oldest saves still continue.
  */
 export function saveKey(kind: SimKind, mode: MatchMode = "opening"): string {
   return mode === "opening" ? `${KEY}.${kind}` : `${KEY}.${kind}.${mode}`;
@@ -40,6 +41,11 @@ export interface SaveRecord {
 
 export function recordMode(rec: SaveRecord): MatchMode {
   return rec.mode ?? "opening";
+}
+
+/** A save kept under rules the game no longer starts (the opening, the skirmish): it still loads and plays as it was. */
+export function earlierRules(rec: SaveRecord): boolean {
+  return recordMode(rec) !== "full";
 }
 
 export interface SaveStore {

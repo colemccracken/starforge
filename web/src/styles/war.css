@@ -942,59 +942,6 @@
   }
 }
 
-/* ---- start screen: the rival's personality, under the match's premise ------------- */
-
-.rivals {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  max-width: 600px;
-  margin: calc(-1 * var(--sp-2)) 0 var(--sp-5);
-}
-.rivals__cards {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--sp-2);
-}
-.rivals__label {
-  color: var(--rival-hi);
-}
-.rival-pick {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 8px 12px 9px;
-  border: var(--hair) solid var(--line-2);
-  border-radius: var(--radius);
-  background: var(--veil);
-  text-align: left;
-  color: var(--ivory-2);
-  font: inherit;
-  cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
-}
-.rival-pick:hover {
-  border-color: var(--rival-line);
-}
-.rival-pick.is-on {
-  border-color: var(--rival);
-  background: var(--rival-soft);
-}
-.rival-pick__name {
-  font: 500 var(--fs-label) / 1.3 var(--font-sans);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
-  color: var(--ivory-1);
-}
-.rival-pick.is-on .rival-pick__name {
-  color: var(--rival-hi);
-}
-.rival-pick__line {
-  font-size: var(--fs-small);
-  line-height: 1.3;
-}
-
 /* ---- the model panel: the step after the next run, in one line --------------------- */
 
 .path__ahead {

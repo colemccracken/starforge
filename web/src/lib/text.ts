@@ -80,7 +80,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   ascension: {
     term: "Ascension",
-    text: "The last run of a full match, channelled through an ascension complex. Its site is public; it stops while the site is cut or throughput is short, and ends if the site is taken. Completing it wins.",
+    text: "The last run of the game, channelled through an ascension complex. Its site is public; it stops while the site is cut or throughput is short, and ends if the site is taken. Completing it wins.",
   },
   limiter: {
     term: "Limiter",
@@ -235,7 +235,7 @@ export function traitMeaning(key: TraitKey, level: Level3): string {
 }
 
 export const HAZARD_LINE = "Hazardous. Construction is slower and infrastructure wears faster.";
-export const REMNANT_LINE = "A hostile remnant holds this world. It cannot be claimed in the opening.";
+export const REMNANT_LINE = "A hostile remnant holds this world. Under these earlier rules it cannot be claimed.";
 export const REMNANT_LINE_SKIRMISH = "A hostile remnant holds this world. Pacify it, then claim it.";
 
 /** One line summing up what a surveyed world is good for. */

@@ -7,6 +7,7 @@ import { Hud } from "./Hud";
 import { Lobby } from "./Lobby";
 import { StartScreen } from "./StartScreen";
 import { TooltipLayer } from "./bits";
+import { mindAwake } from "../lib/firstSteps";
 
 export function App({ game, seed, note }: { game: Game; seed: number; note: string | null }) {
   const phase = game.phase.value;
@@ -39,7 +40,7 @@ export function App({ game, seed, note }: { game: Game; seed: number; note: stri
         game.select(null);
       } else if (e.key === "a" || e.key === "A" || e.key === "r" || e.key === "R") {
         const f = game.frame.peek();
-        if (!f || (!f.agents.length && !f.research)) return;
+        if (!f || !mindAwake(f)) return;
         game.openMind(e.key.toLowerCase() === "a" ? "agents" : "research", true);
       }
     };

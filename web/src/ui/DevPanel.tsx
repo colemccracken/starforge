@@ -1,6 +1,7 @@
 /** Dev-only tools for the mock sim: presets, stepping, materials. */
 import { useEffect, useState } from "preact/hooks";
-import type { Game } from "../game/game";
+import { gameRules, type Game } from "../game/game";
+import type { MatchMode } from "../sim/contract";
 import { MockSim } from "../sim/mock/mock";
 import { PRESETS, applyPreset, type PresetResult } from "../sim/mock/presets";
 import { HOSTED_PRESETS } from "../sim/remote/presets";
@@ -19,12 +20,52 @@ export function adoptPreset(game: Game, res: PresetResult): void {
   if (res.exchange) game.openExchange(res.exchange);
   if (res.start) {
     game.chooseMode(res.start);
-    if (res.rivals && res.start !== "opening") game.setRivals(res.rivals, res.start);
+    if (res.rivals && res.start !== "opening") game.setRivals(res.rivals);
     game.phase.value = "start";
   }
   // what the next ticks bring (a salvo landing) arrives as it would in play
   if (res.after) game.stepNow(res.after);
   if (res.pause) game.setSpeed(0);
+}
+
+const RULES: readonly MatchMode[] = ["full", "skirmish", "opening"];
+
+/**
+ * Dev escape: which rules the next new game starts with. The game is "full";
+ * the opening and the skirmish are fixtures for testing and for making saves
+ * under the earlier rules. The choice goes into the address (`?mode=`), so a
+ * reload keeps it and a plain address is the game again.
+ */
+export function setDevRules(game: Game, mode: MatchMode): void {
+  game.chooseMode(mode);
+  const url = new URL(location.href);
+  if (mode === gameRules(game.modes.peek())) url.searchParams.delete("mode");
+  else url.searchParams.set("mode", mode);
+  history.replaceState(null, "", url);
+}
+
+function DevRules({ game }: { game: Game }) {
+  const on = game.mode.value;
+  const can = game.modes.value;
+  return (
+    <div>
+      <div class="dev__group label">rules for a new game · dev only</div>
+      <div class="dev__grid">
+        {RULES.map((m) => (
+          <button
+            key={m}
+            class={`dev__btn${m === on ? " is-on" : ""}`}
+            disabled={!can.includes(m)}
+            aria-pressed={m === on}
+            onClick={() => setDevRules(game, m)}
+            title={m === "full" ? "The game" : `Fixture: ${m} rules (also ?mode=${m})`}
+          >
+            {m === "full" ? "the game" : m}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function DevPanel({ game, note }: { game: Game; note: string | null }) {
@@ -100,6 +141,7 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
               </div>
             </div>
           ) : null}
+          {game.sim.capabilities.canStart ? <DevRules game={game} /> : null}
           {local ? (
           <div class="dev__row">
             <button

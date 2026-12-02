@@ -114,12 +114,13 @@ describe("skirmish presets", () => {
       const sim = new MockSim(PRESET_SEED);
       const res = applyPreset(sim, p.name);
       const f = sim.frame(0);
-      checkFrame(f, p.name);
+      // the start screen's preset is the one game's; the rest play the skirmish fixture
+      checkFrame(f, p.name, res.start === "full" ? "full" : "skirmish");
       const sel = f.bodies.find((b) => b.id === res.select) ?? null;
       const home = f.bodies.find((b) => b.is_home)!;
       switch (p.name) {
         case "war-start":
-          expect(res.start).toBe("skirmish");
+          expect(res.start).toBe("full");
           break;
         case "war-slots-full":
           expect(sel?.orbital_slots?.used).toBe(sel?.orbital_slots?.total);

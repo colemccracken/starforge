@@ -8,53 +8,6 @@
   color: var(--rival-hi);
 }
 
-/* ---- start screen: the match choice ---------------------------------------- */
-
-.modes {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--sp-2);
-  max-width: 600px;
-  margin: 0 0 var(--sp-5);
-}
-.mode {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 10px 12px 11px;
-  border: var(--hair) solid var(--line-2);
-  border-radius: var(--radius);
-  background: var(--veil);
-  text-align: left;
-  color: var(--ivory-2);
-  transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
-}
-.mode:hover:not(.is-off) {
-  border-color: var(--ivory-3);
-}
-.mode.is-on {
-  border-color: var(--ivory-1);
-  background: var(--ink-2);
-  box-shadow: inset 0 2px 0 var(--empire);
-}
-.mode--skirmish.is-on {
-  box-shadow: inset 0 2px 0 var(--rival);
-}
-.mode--full.is-on {
-  box-shadow: inset 0 2px 0 var(--throughput);
-}
-.mode.is-on .mode__name {
-  color: var(--ivory-1);
-}
-.mode.is-off {
-  border-style: dashed;
-  color: var(--ivory-4);
-  cursor: not-allowed;
-}
-.mode__line {
-  font: italic 500 15px / 1.25 var(--font-serif);
-}
 .continue__rival {
   color: var(--rival-hi);
 }
