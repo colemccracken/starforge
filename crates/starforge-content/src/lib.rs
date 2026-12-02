@@ -191,6 +191,20 @@ fn validate_documents(
     }
 
     let balance = &ruleset.balance;
+    if let Some(w) = balance.war()
+        && (balance.conflict().is_none()
+            || w.warship.ticks == 0
+            || w.ground_force.ticks == 0
+            || w.warship.strength == 0
+            || w.ground_force.strength == 0
+            || w.capital_hold == 0
+            || w.hold == 0
+            || w.collapse == 0
+            || ruleset.world.neutral_orbital_slots_min == 0
+            || ruleset.world.homeworld_orbital_slots == 0)
+    {
+        return Err(ContentError::Validation("Fleet rules require conflict rules, a relay slot, positive unit strengths and positive build, occupation and collapse times.".into()));
+    }
     if balance.spatial
         && (balance.travel.speed == 0
             || balance.travel.min == 0

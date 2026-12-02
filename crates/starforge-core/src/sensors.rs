@@ -35,7 +35,10 @@ impl GameSession {
         } else {
             0
         };
-        base + scout + p.tech(rules, crate::mind::Track::SensorsAndIntelligence)
+        base + self.config().balance.war().map_or(0, |w| {
+            w.sensor * location.working_level(crate::InfrastructureKind::SensorArray)
+        }) + scout
+            + p.tech(rules, crate::mind::Track::SensorsAndIntelligence)
     }
 
     pub(crate) fn sensors(&self, viewer: PlayerId) -> Option<Sensors> {

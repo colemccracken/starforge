@@ -12,6 +12,7 @@ mod sensors;
 pub mod session;
 pub mod snapshot;
 pub mod state;
+pub mod war;
 
 pub use balance::{
     ProjectPreview, ResearchPreview, TrainingPreview, buildable_infrastructure_kinds,

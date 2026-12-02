@@ -405,7 +405,8 @@ fn survey_pacify_claim_preserves_dormant_array_and_moon_discount_is_charged() {
     assert_eq!(before.common - after.common, claim.cost.common);
     assert_eq!(before.volatiles - after.volatiles, claim.cost.volatiles);
     assert_eq!(before.rare - after.rare, claim.cost.rare);
-    assert!(body(&game, array).name.contains("Dormant array"));
+    assert!(!body(&game, array).name.contains("Dormant array"));
+    assert_eq!(body(&game, array).site.unwrap().kind, "dormant_array");
     assert!(!body(&game, array).claim.unwrap().enabled);
     let pacify = body(&game, array).pacify.unwrap();
     let before = frame(&game).stockpiles;
@@ -634,7 +635,7 @@ fn fog_hides_rival_economy_unseen_colonies_and_historical_claims() {
 }
 
 #[test]
-fn sensors_track_craft_and_worlds_but_only_a_home_contact_unlocks_run_progress() {
+fn sensors_track_craft_and_a_capital_survey_unlocks_early_run_progress() {
     use starforge_core::frame::Owner;
     let enemy = PlayerId(2);
     let mut bundle = compiled(3, &[]);
@@ -708,10 +709,12 @@ fn sensors_track_craft_and_worlds_but_only_a_home_contact_unlocks_run_progress()
             && b.output.is_none()
             && b.infrastructure.is_none()
     );
-    assert_eq!(f.rival.unwrap().training.unwrap().progress_ticks, Some(0));
+    assert_eq!(f.rival.unwrap().training.unwrap().progress_ticks, None);
+    game.issue_frame_command(HUMAN, Command::Survey { target: 2 })
+        .unwrap();
     game.advance_ticks(50);
     let f = frame(&game);
-    assert!(!f.bodies[1].in_sensor_range && f.bodies[1].owner.is_none());
+    assert!(!f.bodies[1].in_sensor_range && f.bodies[1].owner == Some(Owner::Rival));
     assert_eq!(f.rival.unwrap().home, Some(2));
     game.issue_command_now(
         enemy,
@@ -1015,6 +1018,17 @@ const DEFENDER: PlayerId = PlayerId(2);
 // decisions here, so the tests can compare alternative orders on the same tick.
 fn conflict_fixture(home_force_level: u8, guard: u8) -> GameSession {
     let mut b = compiled(42, &[]);
+    // Exercise the legacy expedition rules carried by pre-fleet snapshots.
+    b.game_config.balance.skirmish.as_mut().unwrap().war = None;
+    b.game_config
+        .balance
+        .skirmish
+        .as_mut()
+        .unwrap()
+        .conflict
+        .as_mut()
+        .unwrap()
+        .home_bonus = 50;
     b.game_config.balance.home_stockpiles = Some(ResourceStockpiles {
         common_materials: 100_000,
         volatiles: 10_000,

@@ -1,0 +1,315 @@
+use super::*;
+impl GameSession {
+    pub(super) fn tier_path(&self, p: &PlayerState) -> Vec<TierStep> {
+        let bal = &self.config().balance;
+        (p.model_tier + 1..=if bal.skirmish.is_some() {
+            bal.final_tier
+        } else {
+            2
+        })
+            .map(|tier| {
+                let r = bal.training(tier, p.research.models_level);
+                let mut requirements = vec![];
+                if tier == 5 {
+                    requirements.push("A connected working ascension complex.".into());
+                } else {
+                    requirements
+                        .push("A working nexus and datacenter on one connected world.".into());
+                }
+                if tier == 3
+                    && let Some(s) = &bal.skirmish
+                    && s.strategic_home_datacenter > 0
+                {
+                    requirements.push(format!(
+                        "A level {} capital datacenter.",
+                        s.strategic_home_datacenter
+                    ));
+                }
+                TierStep {
+                    tier,
+                    name: tier_name(tier),
+                    kind: run_kind(tier),
+                    required_throughput: r.required_throughput,
+                    required_ticks: r.required_ticks,
+                    required_worlds: r.minimum_worlds,
+                    cost: (&self.training_cost(tier)).into(),
+                    requirements,
+                }
+            })
+            .collect()
+    }
+    pub(super) fn installation_description(&self, k: &InfrastructureKind) -> Option<String> {
+        let w = self.config().balance.war()?;
+        use InfrastructureKind::*;
+        Some(match k {
+            ShipyardRing => format!(
+                "Builds warships. Each working level supports {} warships.",
+                w.warship.support
+            ),
+            MilitaryWorks => format!(
+                "Trains ground forces. Each working level supports {} ground forces.",
+                w.ground_force.support
+            ),
+            GroundDefenseSite => format!(
+                "Adds {} fixed landing defence per working level.",
+                self.config().balance.conflict()?.garrison_per_level
+            ),
+            DefenseLattice => format!(
+                "Adds {} fixed orbital defence per working level.",
+                w.lattice
+            ),
+            SensorArray => format!("Extends sensor range by {} per working level.", w.sensor),
+            RelayUplink => {
+                "Connects this world to the empire. Higher levels shorten raid cuts.".into()
+            }
+            ComputePlatform => format!(
+                "Adds {} datacenter capacity per level in orbit.",
+                w.capacity
+            ),
+            HarvestPlatform => format!(
+                "Adds {} common and {} volatiles per level. Gas giants yield twice the volatiles.",
+                w.harvest, w.harvest
+            ),
+            _ => return None,
+        })
+    }
+    pub(super) fn assault_option(
+        &self,
+        p: &PlayerState,
+        l: &LocationState,
+        intel: &Intel,
+        stale: bool,
+    ) -> Option<AssaultOption> {
+        let id = p.player_id;
+        let target = l.location_id;
+        let (origin, f, ticks) = self.best_fleet(id, target, intel)?;
+        let forecast = self.fleet_forecast(id, l, f, intel, stale);
+        let reason = if self.skirmish_finished() {
+            Some("The match has ended.".into())
+        } else {
+            self.fleet_validation(id, origin, target, f)
+                .err()
+                .map(|e| e.message)
+        };
+        Some(AssaultOption {
+            strength: self.strengths(id).ships * f.ships,
+            defence: intel.orbital_defence(),
+            forces: Some(f),
+            forecast: Some(forecast),
+            expedition: ExpeditionOption {
+                raid_strength: None,
+                strength: None,
+                defence: None,
+                cut_ticks: None,
+                origin,
+                ticks,
+                cost: (&ResourceStockpiles::default()).into(),
+                enabled: reason.is_none(),
+                reason,
+                window: self.launch_window_from(
+                    id,
+                    target,
+                    &TransitKind::Fleet,
+                    ticks,
+                    Some(origin),
+                ),
+            },
+        })
+    }
+    fn fleet_forecast(
+        &self,
+        id: PlayerId,
+        l: &LocationState,
+        f: Forces,
+        i: &Intel,
+        stale: bool,
+    ) -> BattleForecast {
+        let f = l
+            .military
+            .siege
+            .as_ref()
+            .filter(|s| s.attacker == id)
+            .map_or(f, |s| s.forces.plus(f));
+        self.battle(id, f, i.clone(), l, stale)
+    }
+    pub fn preview(
+        &self,
+        id: PlayerId,
+        command: Command,
+    ) -> Result<CommandPreview, ValidationError> {
+        let frame = self.frame(id, usize::MAX)?;
+        let body = |n: u32| frame.bodies.iter().find(|b| b.id == n);
+        let mut p = CommandPreview {
+            window: None,
+            detail: None,
+            enabled: true,
+            reason: None,
+            cost: (&ResourceStockpiles::default()).into(),
+            ticks: None,
+            forecast: None,
+        };
+        let mut quote = |cost: &Resources, ticks: u32| {
+            p.cost = cost.clone();
+            p.ticks = Some(ticks);
+        };
+        match &command {
+            Command::BuildUnit { body, unit, count } => {
+                if let Some(w) = self.config().balance.war() {
+                    let r = unit.rule(w);
+                    let backlog = self
+                        .location_state(*body)
+                        .ok()
+                        .filter(|l| l.controller == Some(id))
+                        .map_or(0, |l| {
+                            l.military
+                                .queue
+                                .iter()
+                                .fold(0u32, |ticks, u| ticks.saturating_add(u.rule(w).ticks))
+                                .saturating_sub(l.military.work)
+                        });
+                    quote(
+                        &(&batch_cost(&r.cost, *count)).into(),
+                        backlog.saturating_add(r.ticks.saturating_mul(*count)),
+                    );
+                }
+            }
+            Command::RelocateCapital { .. } => {
+                if let Some(w) = self.config().balance.war() {
+                    quote(&(&w.relocate_cost).into(), w.relocate_ticks);
+                }
+            }
+            Command::SendFleet {
+                origin,
+                target,
+                ships,
+                troops,
+            } => {
+                p.ticks = self.fleet_ticks(id, *origin, *target);
+                if self.config().balance.war().is_some()
+                    && let Some(b) = body(*target)
+                    && (b.owner == Some(Owner::Rival) || b.contest.is_some())
+                    && let Ok(l) = self.location_state(*target)
+                    && let Some(i) = self.known_defenders(id, l, b.in_sensor_range)
+                {
+                    p.forecast = Some(self.fleet_forecast(
+                        id,
+                        l,
+                        Forces {
+                            ships: *ships,
+                            troops: *troops,
+                        },
+                        &i,
+                        !b.in_sensor_range,
+                    ));
+                }
+            }
+            Command::Assault { target } => {
+                if let Some(o) = body(*target).and_then(|b| b.assault.as_ref()) {
+                    quote(&o.expedition.cost, o.expedition.ticks);
+                    p.forecast = o.forecast.clone();
+                }
+            }
+            Command::Survey { target }
+            | Command::Claim { target }
+            | Command::Pacify { target }
+            | Command::Raid { target } => {
+                if let Some(b) = body(*target) {
+                    let o = match command {
+                        Command::Survey { .. } => &b.survey,
+                        Command::Claim { .. } => &b.claim,
+                        Command::Pacify { .. } => &b.pacify,
+                        _ => &b.raid,
+                    };
+                    let repeat = if matches!(command, Command::Survey { .. }) && o.is_none() {
+                        self.expedition(self.player_state(id)?, *target, TransitKind::Survey)
+                    } else {
+                        None
+                    };
+                    if let Some(o) = o.as_ref().or(repeat.as_ref()) {
+                        quote(&o.cost, o.ticks);
+                        if let (Some(attack), Some(defence)) = (o.strength, o.defence) {
+                            let wins = attack > defence;
+                            let cut = o.cut_ticks.unwrap_or(0);
+                            p.forecast = Some(BattleForecast {
+                                orbit: (defence > 0).then_some(StageForecast {
+                                    attack,
+                                    defence,
+                                    attacker_wins: wins,
+                                    attacker_losses: Default::default(),
+                                    defender_losses: Default::default(),
+                                }),
+                                surface: None,
+                                result: if wins {
+                                    ResultStage::Blockade
+                                } else {
+                                    ResultStage::RepelledInOrbit
+                                },
+                                hold_ticks: None,
+                                summary: if wins {
+                                    format!(
+                                        "Raid strength {attack} beats orbital defence {defence}. The relay goes dark for {cut} ticks."
+                                    )
+                                } else {
+                                    format!(
+                                        "Orbital defence {defence} repels this strength {attack} raid."
+                                    )
+                                },
+                                stale: !b.in_sensor_range,
+                            });
+                        }
+                    }
+                }
+            }
+            Command::Upgrade { body: n, infra } | Command::Repair { body: n, infra } => {
+                if let Some(i) = body(*n)
+                    .and_then(|b| b.infrastructure.as_ref())
+                    .and_then(|v| v.iter().find(|i| i.kind == <&str>::from(infra)))
+                    && let Some(o) = if matches!(command, Command::Upgrade { .. }) {
+                        &i.upgrade
+                    } else {
+                        &i.repair
+                    }
+                {
+                    quote(&o.cost, o.ticks);
+                }
+            }
+            Command::StartResearch { track } => {
+                if let Some(o) = frame
+                    .research
+                    .as_ref()
+                    .and_then(|r| r.tracks.iter().find(|t| t.kind == *track))
+                    .and_then(|t| t.next.as_ref())
+                {
+                    quote(&o.cost, o.ticks);
+                }
+            }
+            Command::StartTraining => {
+                if let Some(o) = frame.training_option {
+                    quote(&o.cost, o.required_ticks);
+                }
+            }
+            _ => {}
+        }
+        // Exercise the same authoritative command path, including legacy rules, without changing the session.
+        if let Err(e) = self.clone().issue_frame_command(id, command.clone()) {
+            p.enabled = false;
+            p.reason = Some(e.message);
+        } else if let Command::SendFleet { origin, target, .. } = command
+            && let Some(ticks) = p.ticks
+        {
+            p.window =
+                self.launch_window_from(id, target, &TransitKind::Fleet, ticks, Some(origin));
+            p.detail = Some(
+                if body(target).is_some_and(|b| b.owner.is_none()) {
+                    "Survey the neutral world and return to base. Flights cannot be recalled."
+                } else if p.forecast.is_none() {
+                    "Reinforce the destination. Flights cannot be recalled."
+                } else {
+                    "Fight for orbit on arrival. Flights cannot be recalled."
+                }
+                .into(),
+            );
+        }
+        Ok(p)
+    }
+}

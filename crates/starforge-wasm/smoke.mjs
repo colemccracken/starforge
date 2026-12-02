@@ -86,6 +86,10 @@ function modelMatch(mode, mind) {
             break;
         }
         assert.ok(f.tick < 3600, 'skirmish timed out');
+        if(mode==='skirmish' && !mind && f.tick===conquestTick){
+            console.log(`Model campaign throughput at tick ${f.tick}: ${f.compute.throughput}; conquest campaign: ${warThroughput}.`);
+            assert.ok(f.compute.throughput>warThroughput);
+        }
         const owned = f.bodies.filter(b => b.owner === 'you');
         const infrastructure = owned.flatMap(b => b.infrastructure.map(i => ({b, i})));
         const repair = infrastructure.find(({i}) => i.repair?.enabled && i.condition === 'offline');
@@ -93,7 +97,7 @@ function modelMatch(mode, mind) {
         const upgrade = infrastructure.filter(({i}) => i.kind === limiter && i.upgrade?.enabled)
             .sort((a, b) => a.i.level - b.i.level || b.i.effect.next - a.i.effect.next)[0];
         const scarce = b => ['gas_giant','asteroid_cluster'].includes(b.kind) && !owned.some(o => o.kind === b.kind);
-        const choose = kind => f.bodies.filter(b => b[kind]?.enabled).sort((a, b) =>
+        const choose = kind => f.bodies.filter(b => b[kind]?.enabled && (kind!=='survey' || b.intel!=='surveyed')).sort((a, b) =>
             Number(scarce(b)) - Number(scarce(a)) || a[kind].ticks - b[kind].ticks)[0];
         const claim = choose('claim'), pacify = choose('pacify'), survey = choose('survey');
         if (repair) command({type:'repair', body:repair.b.id, infra:repair.i.kind});
@@ -121,7 +125,7 @@ function modelMatch(mode, mind) {
             const mine = infrastructure.find(({i}) => i.kind === 'mining_site' && i.upgrade?.enabled);
             if (mine) command({type:'upgrade',body:mine.b.id,infra:mine.i.kind});
         }
-        step(6);
+        step(conquestTick>f.tick ? Math.min(6,conquestTick-f.tick):6);
     }
     assert.equal(result.winner, 'you');
     assert.equal(result.path, 'model');
@@ -131,7 +135,7 @@ function modelMatch(mode, mind) {
     if (mode === 'full') assert.ok(ascended && frame().model.tier === 5);
     console.log(`ABI ${mode} (agents and research: ${mind}): model win at tick ${result.tick}.`);
 }
-modelMatch('skirmish', false);
+
 
 // A single raid during Analytical. Replay the same position without the raid to
 // measure how much time the defender loses, including its ordinary repair policy.
@@ -165,46 +169,161 @@ const uninterrupted = finishRun();
 assert.ok(disrupted - uninterrupted >= 20 && disrupted - uninterrupted <= 60);
 console.log(`ABI raid cut ${raidTarget.name} at tick ${cutTick}. Easy reached Analytical at ${disrupted}, compared with ${uninterrupted} without the raid.`);
 
-// Build from ordinary claims and pooled materials, survey the rival hub and
-// commit the force shown in its assault option.
-call({op:'new_game',seed:42,mode:'skirmish'});
-const sky = frame().bodies;
-const homeOrbit = sky.find(b => b.is_home).orbit.radius;
-const oppositePlanet = sky.find(b => b.survey && b.kind === 'habitable_planet' && b.orbit.radius === homeOrbit);
-command({type:'survey',target:oppositePlanet.id});
-let conquest;
-let cursorWar = 0;
-while (true) {
-    const f = frame(cursorWar);
-    cursorWar = f.next_event_index;
-    if (f.match.outcome) { conquest = f.match.outcome; break; }
-    assert.ok(f.tick < 2400, 'conquest timed out');
-    const owned = f.bodies.filter(b => b.owner === 'you');
-    const works = owned.flatMap(b => b.infrastructure.filter(i => i.kind === 'military_works' && i.upgrade?.enabled)
-        .map(i => ({b, i}))).sort((a,b) => a.i.level-b.i.level || a.b.id-b.b.id)[0];
-    const hub = f.bodies.find(b => b.id === f.rival.home);
-    const a = hub?.assault;
-    const inFlight = f.transits.some(t => t.owner === 'you' && t.kind === 'assault');
-    const nearest = action => f.bodies.filter(b => b[action]?.enabled)
-        .sort((a,b) => a[action].ticks - b[action].ticks)[0];
-    const claim = nearest('claim'), survey = nearest('survey');
-    if (a?.enabled && a.strength > a.defence) command({type:'assault',target:hub.id});
-    else if (!inFlight && works && (!a || a.strength <= a.defence)) command({type:'upgrade',body:works.b.id,infra:works.i.kind});
-    else if (claim) command({type:'claim',target:claim.id});
-    else if (survey) command({type:'survey',target:survey.id});
-    else {
-        const bestMine = owned.flatMap(b => b.infrastructure.filter(i => i.kind === 'mining_site' && i.upgrade?.enabled)
-            .map(i => ({b,i}))).sort((a,b) => a.i.level-b.i.level)[0];
-        if (bestMine && f.stockpiles.common >= 4000) command({type:'upgrade',body:bestMine.b.id,infra:'mining_site'});
-    }
-    step(6);
+// Both campaigns pay for their forces from a fresh human seat. The invasion
+// timeline can also be replayed with crates/starforge-cli/conquest.sh.
+function installation(body, kind) {
+    return body.infrastructure?.find(i => i.kind === kind);
 }
-assert.equal(conquest.winner,'you');
-assert.equal(conquest.path,'conquest');
-assert.ok(conquest.tick >= 690, `conquest rush finished too early at ${conquest.tick}`);
-assert.equal(step(100),conquest.tick);
-assert.ok(frame().events.some(e => e.kind === 'world_captured' && e.body === oppositePlanet.id));
-console.log(`ABI conquest: captured the easy rival's command nexus at tick ${conquest.tick}.`);
+function upgrade(body, infra) {
+    return {type:'upgrade', body:body.id, infra};
+}
+function openingWarOrder(f, home, hub, owned) {
+    const nearest = action => f.bodies
+        .filter(b => b[action]?.enabled && (action !== 'survey' || b.intel !== 'surveyed'))
+        .sort((a, b) => a[action].ticks - b[action].ticks)[0];
+    if (hub.intel !== 'surveyed' && hub.survey?.enabled) return {type:'survey', target:hub.id};
+    if (f.training_option?.enabled) return {type:'start_training'};
+    if (owned.length < 3) {
+        const claim = nearest('claim');
+        if (claim) return {type:'claim', target:claim.id};
+        const survey = nearest('survey');
+        if (survey && !f.transits.some(t => t.owner === 'you' && t.kind === 'survey'))
+            return {type:'survey', target:survey.id};
+    }
+    if (!f.training && f.compute.throughput < 100) {
+        const kind = f.compute.capacity <= f.compute.energy ? 'datacenter' : 'energy_producer';
+        const site = owned.filter(b => installation(b, kind)?.upgrade?.enabled)
+            .sort((a, b) => installation(a, kind).level - installation(b, kind).level)[0];
+        if (site) return upgrade(site, kind);
+    }
+    const mine = installation(home, 'mining_site');
+    if (f.training && mine.level < 3 && mine.upgrade?.enabled) return upgrade(home, 'mining_site');
+}
 
+function reliefOrder(f, home, owned) {
+    const reserve = f.bodies.find(b => b.id === 3);
+    const occupation = owned.find(b => b.contest?.attacker === 'rival' && b.contest.stage === 'hold');
+    const fleet = (origin, target) => ({type:'send_fleet', origin:origin.id, target:target.id, ...origin.forces});
+    if (reserve.intel === 'owned' && reserve.forces.ships && reserve.forces.troops) {
+        if (occupation && occupation.id !== reserve.id) {
+            const order = fleet(reserve, occupation);
+            const plan = call({op:'preview', command:order}).preview;
+            if (plan.enabled && plan.forecast?.result === 'occupation') return order;
+        }
+        if (home.contest) return fleet(reserve, home);
+    }
+    if (home.intel !== 'owned') return;
+    if (home.forces.ships && reserve.owner === 'you' && (home.forces.troops >= 2 || reserve.forces.troops >= 2))
+        return fleet(home, reserve);
+    const support = home.units.find(u => u.unit === 'warship')?.supported;
+    if (support?.total === 4 && support.used >= 3) {
+        const depot = owned.find(b => b.id !== home.id && !installation(b, 'shipyard_ring').level
+            && installation(b, 'shipyard_ring').upgrade?.enabled);
+        if (depot) return upgrade(depot, 'shipyard_ring');
+        if (support.used === 4 && installation(home, 'shipyard_ring').upgrade?.enabled)
+            return upgrade(home, 'shipyard_ring');
+    }
+}
+
+function campaignOrder(f, relief) {
+    const home = f.bodies.find(b => b.is_home);
+    const owned = f.bodies.filter(b => b.owner === 'you');
+    const hub = f.bodies.find(b => b.kind === 'habitable_planet' && b.id !== home.id && b.orbit.radius === home.orbit.radius);
+    if (f.model.tier === 1) return openingWarOrder(f, home, hub, owned);
+    if (relief) {
+        const orbital = f.research.tracks.find(t => t.kind === 'orbital_warfare');
+        if (!orbital.level && orbital.next?.enabled) return {type:'start_research', track:orbital.kind};
+        const order = reliefOrder(f, home, owned);
+        if (order) return order;
+        if (home.intel !== 'owned') return;
+    } else {
+        if (hub.intel !== 'surveyed' && hub.survey?.enabled) return {type:'survey', target:hub.id};
+        if (hub.contest || hub.owner !== 'rival' || f.transits.some(t => t.owner === 'you' && t.kind === 'fleet')) return;
+        const strike = hub.assault;
+        if (strike?.enabled && strike.forces.ships >= 3 && strike.forces.troops >= 4 && strike.forecast.result === 'occupation')
+            return {type:'assault', target:hub.id};
+    }
+    for (const kind of ['shipyard_ring', 'military_works']) {
+        const factory = installation(home, kind);
+        if (!factory.level && factory.upgrade?.enabled) return upgrade(home, kind);
+    }
+    const unit = home.units.find(u => u.enabled && u.supported.used < (relief ? 7 : u.unit === 'warship' ? 4 : 6));
+    if (unit) return {type:'build_unit', body:home.id, unit:unit.unit, count:1};
+    if (f.income.common < 8 && installation(home, 'mining_site').upgrade?.enabled) return upgrade(home, 'mining_site');
+}
+
+function militaryCampaign(relief, seed = 42) {
+    call({op:'new_game', seed, mode:'skirmish', rival:relief ? 'aggressor' : 'easy'});
+    const orders = [];
+    let cursor = 0;
+    for (;;) {
+        const f = frame(cursor);
+        cursor = f.next_event_index;
+        const rescued = f.events.find(e => e.kind === 'occupation_broken');
+        if (relief && rescued) {
+            console.log(`ABI relief broke the occupation at tick ${rescued.tick}.`);
+            return;
+        }
+        if (f.match.outcome) {
+            assert.equal(relief, false, 'the relief expedition must break an occupation');
+            assert.deepEqual([f.match.outcome.winner, f.match.outcome.path], ['you', 'conquest']);
+            const events = frame().events.map(e => e.kind);
+            const stages = ['unit_built', 'fleet_launched', 'fleet_arrived', 'orbit_won', 'landing_won',
+                'occupation_started', 'world_captured', 'capital_lost', 'rival_collapse_started'];
+            for (const stage of stages) assert.ok(events.includes(stage), stage);
+            assert.ok(f.tick >= 750);
+            console.log(`ABI staged conquest at tick ${f.tick}, throughput ${f.compute.throughput}.`);
+            if (process.env.STARFORGE_TRACE_CAMPAIGN) console.log(JSON.stringify(orders));
+            return {tick:f.tick, throughput:f.compute.throughput};
+        }
+        assert.ok(f.tick < 3000, 'military campaign timed out');
+        const order = campaignOrder(f, relief);
+        if (order) {
+            orders.push([f.tick, order]);
+            command(order);
+        }
+        step(6);
+    }
+}
+const {tick:conquestTick,throughput:warThroughput}=militaryCampaign(false);
+
+call({op:'new_game',seed:42,mode:'skirmish',rival:'aggressor'});
+step(3600);
+assert.deepEqual([frame().match.outcome?.winner,frame().match.outcome?.path],['rival','conquest']);
+console.log(`ABI passive human lost to Aggressor at tick ${frame().tick}.`);
+
+modelMatch('skirmish', false);
 modelMatch('skirmish', true);
 modelMatch('full', true);
+
+militaryCampaign(true, 0);
+// A second command center is funded in flight, while the old seat still counts.
+call({op:'new_game',seed:42,mode:'skirmish',rival:'aggressor'});
+command({type:'survey',target:3});step(18);command({type:'claim',target:3});
+let relocationStart;
+for(let n=0;n<3600;n++) {
+    const f=frame(1e8),home=f.bodies.find(b=>b.is_home),colony=f.bodies.find(b=>b.id===3);
+    const t=f.transits.find(t=>t.kind==='fleet' && t.owner==='rival' && t.destination===home.id);
+    if(t && t.arrive_tick-f.tick<=9 && colony.relocate?.enabled && relocationStart===undefined){
+        command({type:'relocate_capital',body:3}); relocationStart=f.tick;
+    }
+    if(relocationStart!==undefined && colony.is_capital)break;
+    if(f.match.outcome)break;
+    step(1);
+}
+const rescue=frame();
+assert.ok(relocationStart!==undefined && rescue.bodies.find(b=>b.id===3).is_capital && !rescue.collapse);
+assert.ok(rescue.events.some(e=>e.kind==='collapse_started'));
+assert.ok(rescue.events.some(e=>e.kind==='collapse_averted'));
+console.log(`ABI relocation ordered at tick ${relocationStart}, averted collapse at ${rescue.tick}.`);
+
+// Leave the first colony undefended. Standard can exploit a visible weakness.
+call({op:'new_game', seed:42, mode:'skirmish', rival:'standard'});
+command({type:'survey', target:3});
+step(18);
+command({type:'claim', target:3});
+step(3600);
+const undefended = frame();
+const lostColony = undefended.events.find(e => e.kind === 'world_lost' && e.body === 3);
+assert.ok(lostColony, 'Standard should capture the undefended colony');
+console.log(`ABI Standard captured the undefended colony at tick ${lostColony.tick}.`);

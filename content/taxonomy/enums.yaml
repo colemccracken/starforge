@@ -40,6 +40,10 @@ entries:
       - infrastructure_kind.military_works
       - infrastructure_kind.ground_defense_site
       - infrastructure_kind.ascension_complex
+      - infrastructure_kind.harvest_platform
+      - infrastructure_kind.compute_platform
+      - infrastructure_kind.sensor_array
+      - infrastructure_kind.defense_lattice
   - id: enums.infrastructure_condition
     title: Infrastructure Condition
     kind: enum_category
@@ -174,4 +178,5 @@ entries:
       - transit_kind.claim
       - transit_kind.raid
       - transit_kind.assault
+      - transit_kind.fleet
       - transit_kind.strategic_strike

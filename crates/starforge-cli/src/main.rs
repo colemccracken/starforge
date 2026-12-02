@@ -69,6 +69,52 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             println!("{}", cmd_new(args)?);
             Ok(())
         }
+        CliCommand::Preview { args, command } => {
+            let s = load_session(&args.session.session)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &s.preview(args.player, serde_json::from_str(&command)?)?
+                )?
+            );
+            Ok(())
+        }
+        CliCommand::BuildUnit {
+            args,
+            body,
+            unit,
+            count,
+        } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::BuildUnit { body, unit, count },
+        ),
+        CliCommand::CancelUnits { args, body, unit } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::CancelUnits { body, unit },
+        ),
+        CliCommand::SendFleet {
+            args,
+            origin,
+            target,
+            ships,
+            troops,
+        } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::SendFleet {
+                origin,
+                target,
+                ships,
+                troops,
+            },
+        ),
+        CliCommand::RelocateCapital { args, body } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::RelocateCapital { body },
+        ),
         CliCommand::DeployAgent { args, agent } => opening::command(
             None,
             args,
@@ -116,11 +162,15 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             session,
             seed,
             mode,
-        } => create_scenario_session(
-            starforge_scenarios::spatial_match_harness(seed, mode == "full")?,
-            session.session,
-            0,
-        ),
+            rival,
+        } => {
+            let mut h = starforge_scenarios::spatial_match_harness(seed, mode == "full")?;
+            let s = h.game_config.balance.skirmish.as_mut().unwrap();
+            for id in &s.bot_players {
+                s.personalities.insert(*id, rival);
+            }
+            create_scenario_session(h, session.session, 0)
+        }
         CliCommand::BotMatch {
             mode,
             seed,
@@ -208,6 +258,53 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
 fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
     match command {
         CliCommand::New(args) => cmd_new_api(api_base, args.session),
+        CliCommand::Preview { args, command } => {
+            let id = parse_session_id_arg(&args.session.session)?;
+            let cmd: starforge_core::frame::Command = serde_json::from_str(&command)?;
+            let preview: starforge_core::war::CommandPreview = api_post_json(
+                &api_client(),
+                &format!("{}/sessions/{}/preview", normalize_api_base(api_base), id.0),
+                &serde_json::json!({"player_id":args.player.0,"command":cmd}),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&preview)?);
+            Ok(())
+        }
+        CliCommand::BuildUnit {
+            args,
+            body,
+            unit,
+            count,
+        } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::BuildUnit { body, unit, count },
+        ),
+        CliCommand::CancelUnits { args, body, unit } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::CancelUnits { body, unit },
+        ),
+        CliCommand::SendFleet {
+            args,
+            origin,
+            target,
+            ships,
+            troops,
+        } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::SendFleet {
+                origin,
+                target,
+                ships,
+                troops,
+            },
+        ),
+        CliCommand::RelocateCapital { args, body } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::RelocateCapital { body },
+        ),
         CliCommand::DeployAgent { args, agent } => opening::command(
             Some(api_base),
             args,

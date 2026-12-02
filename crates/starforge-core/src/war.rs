@@ -1,0 +1,398 @@
+//! Shared deterministic battle arithmetic, saved military state and player-facing forecasts.
+use crate::{InfrastructureKind, PlayerId, ResourceStockpiles, TickId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WarRules {
+    pub warship: UnitRule,
+    pub ground_force: UnitRule,
+    pub lattice: u32,
+    pub sensor: u32,
+    pub capacity: u32,
+    pub harvest: u32,
+    pub hold: u32,
+    pub capital_hold: u32,
+    pub pacification: u32,
+    pub collapse: u32,
+    pub relocate_ticks: u32,
+    pub relocate_cost: ResourceStockpiles,
+    pub window_percent: u32,
+    pub window_min: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct UnitRule {
+    pub cost: ResourceStockpiles,
+    pub ticks: u32,
+    pub strength: u32,
+    pub support: u32,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnitKind {
+    Warship,
+    GroundForce,
+}
+impl UnitKind {
+    pub const ALL: [Self; 2] = [Self::Warship, Self::GroundForce];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Warship => "Warship",
+            Self::GroundForce => "Ground force",
+        }
+    }
+    pub fn factory(self) -> InfrastructureKind {
+        match self {
+            Self::Warship => InfrastructureKind::ShipyardRing,
+            Self::GroundForce => InfrastructureKind::MilitaryWorks,
+        }
+    }
+    pub fn rule(self, w: &WarRules) -> &UnitRule {
+        match self {
+            Self::Warship => &w.warship,
+            Self::GroundForce => &w.ground_force,
+        }
+    }
+}
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forces {
+    pub ships: u32,
+    pub troops: u32,
+}
+impl Forces {
+    pub(crate) fn manifest(self) -> String {
+        let ships = if self.ships == 1 {
+            "warship"
+        } else {
+            "warships"
+        };
+        let troops = if self.troops == 1 {
+            "ground force"
+        } else {
+            "ground forces"
+        };
+        format!("{} {ships} and {} {troops}", self.ships, self.troops)
+    }
+    pub fn count(self, u: UnitKind) -> u32 {
+        match u {
+            UnitKind::Warship => self.ships,
+            UnitKind::GroundForce => self.troops,
+        }
+    }
+    pub fn plus(self, b: Self) -> Self {
+        Self {
+            ships: self.ships.saturating_add(b.ships),
+            troops: self.troops.saturating_add(b.troops),
+        }
+    }
+    pub fn minus(self, b: Self) -> Self {
+        Self {
+            ships: self.ships.saturating_sub(b.ships),
+            troops: self.troops.saturating_sub(b.troops),
+        }
+    }
+    fn single(unit: UnitKind, n: u32) -> Self {
+        match unit {
+            UnitKind::Warship => Self {
+                ships: n,
+                troops: 0,
+            },
+            UnitKind::GroundForce => Self {
+                ships: 0,
+                troops: n,
+            },
+        }
+    }
+}
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Garrison {
+    pub forces: Forces,
+    pub queue: Vec<UnitKind>,
+    pub work: u32,
+    pub siege: Option<Siege>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Siege {
+    pub attacker: PlayerId,
+    pub forces: Forces,
+    pub capture_at: Option<TickId>,
+}
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Intel {
+    pub owner: Option<PlayerId>,
+    pub capital: bool,
+    pub forces: Forces,
+    pub strength: Forces,
+    pub fixed: Forces,
+    pub used_slots: u32,
+    pub cut_ticks: u32,
+    pub restore_at: Option<TickId>,
+    pub connected: bool,
+    pub contribution: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageForecast {
+    pub attack: u32,
+    pub defence: u32,
+    pub attacker_wins: bool,
+    pub attacker_losses: Forces,
+    pub defender_losses: Forces,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultStage {
+    RepelledInOrbit,
+    Blockade,
+    RepelledOnSurface,
+    Occupation,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattleForecast {
+    pub orbit: Option<StageForecast>,
+    pub surface: Option<StageForecast>,
+    pub result: ResultStage,
+    pub hold_ticks: Option<u32>,
+    pub summary: String,
+    pub stale: bool,
+}
+fn stage(
+    unit: UnitKind,
+    attackers: u32,
+    defenders: u32,
+    attack_unit: u32,
+    defence_unit: u32,
+    fixed: u32,
+) -> StageForecast {
+    let attack = attackers.saturating_mul(attack_unit);
+    let defence = defenders.saturating_mul(defence_unit).saturating_add(fixed);
+    let attacker_wins = attack > defence;
+    // The losing line breaks. The winner loses one unit per two unit-strengths of opposition.
+    let loss = if attacker_wins {
+        defence / attack_unit.saturating_mul(2).max(1)
+    } else {
+        attackers
+    };
+    let kills = if attacker_wins {
+        defenders
+    } else {
+        (attack / defence_unit.saturating_mul(2).max(1)).min(defenders)
+    };
+    StageForecast {
+        attack,
+        defence,
+        attacker_wins,
+        attacker_losses: Forces::single(unit, loss.min(attackers)),
+        defender_losses: Forces::single(unit, kills),
+    }
+}
+pub fn forecast(
+    f: Forces,
+    strength: Forces,
+    intel: &Intel,
+    hold: u32,
+    stale: bool,
+) -> BattleForecast {
+    let mut orbit = stage(
+        UnitKind::Warship,
+        f.ships,
+        intel.forces.ships,
+        strength.ships,
+        intel.strength.ships,
+        intel.fixed.ships,
+    );
+    if !orbit.attacker_wins {
+        orbit.attacker_losses.troops = f.troops;
+    }
+    let surface = (orbit.attacker_wins && f.troops > 0).then(|| {
+        stage(
+            UnitKind::GroundForce,
+            f.troops,
+            intel.forces.troops,
+            strength.troops,
+            intel.strength.troops,
+            intel.fixed.troops,
+        )
+    });
+    let result = match &surface {
+        Some(s) if s.attacker_wins => ResultStage::Occupation,
+        Some(_) => ResultStage::RepelledOnSurface,
+        None if orbit.attacker_wins => ResultStage::Blockade,
+        None => ResultStage::RepelledInOrbit,
+    };
+    let mut summary = format!("Orbit {} against {}. ", orbit.attack, orbit.defence);
+    if let Some(s) = &surface {
+        summary += &format!("Landing {} against {}. ", s.attack, s.defence);
+    }
+    summary += &match result {
+        ResultStage::Occupation => format!("Hold for {hold} ticks to capture."),
+        ResultStage::RepelledInOrbit => "The fleet will be lost with all embarked troops.".into(),
+        ResultStage::Blockade => "The fleet will blockade the relay.".into(),
+        ResultStage::RepelledOnSurface => {
+            "The landing will fail. Surviving ships will blockade.".into()
+        }
+    };
+    summary += " Flights cannot be recalled.";
+    BattleForecast {
+        orbit: (orbit.defence > 0).then_some(orbit),
+        surface,
+        result,
+        hold_ticks: (result == ResultStage::Occupation).then_some(hold),
+        summary,
+        stale,
+    }
+}
+impl InfrastructureKind {
+    pub fn orbital(&self) -> bool {
+        use InfrastructureKind::*;
+        matches!(
+            self,
+            RelayUplink
+                | ShipyardRing
+                | DefenseLattice
+                | SensorArray
+                | ComputePlatform
+                | HarvestPlatform
+        )
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum WarEvent {
+    UnitBuilt,
+    FleetLaunched,
+    #[strum(serialize = "fleet_launched")]
+    AttackLaunched,
+    FleetArrived,
+    OrbitWon,
+    OrbitLost,
+    BlockadeStarted,
+    BlockadeLifted,
+    LandingWon,
+    LandingLost,
+    OccupationStarted,
+    OccupationBroken,
+    #[strum(serialize = "occupation_broken")]
+    OccupationWithdrawn,
+    CapitalLost,
+    CapitalRelocated,
+}
+
+impl crate::LocationState {
+    pub fn blockaded(&self) -> bool {
+        self.military
+            .siege
+            .as_ref()
+            .is_some_and(|s| s.forces.ships > 0)
+    }
+    pub fn working_level(&self, k: InfrastructureKind) -> u32 {
+        if k.orbital() && self.blockaded() {
+            return 0;
+        }
+        self.infrastructure
+            .iter()
+            .filter(|i| i.kind == k && i.condition != crate::InfrastructureCondition::Offline)
+            .map(|i| u32::from(i.tier))
+            .sum()
+    }
+    pub fn slots_used(&self) -> u32 {
+        crate::infrastructure_family_kinds()
+            .iter()
+            .filter(|k| {
+                k.orbital()
+                    && (self.infrastructure.iter().any(|i| &i.kind == *k)
+                        || self
+                            .infrastructure_projects
+                            .iter()
+                            .any(|p| p.kind.infrastructure_kind() == *k))
+            })
+            .count() as u32
+    }
+}
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Support {
+    pub used: u32,
+    pub total: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitOption {
+    pub unit: UnitKind,
+    pub name: String,
+    pub cost: crate::frame::Resources,
+    pub ticks: u32,
+    pub strength: u32,
+    pub enabled: bool,
+    pub reason: Option<String>,
+    pub queued: u32,
+    pub remaining_ticks: Option<u32>,
+    pub supported: Support,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collapse {
+    pub remaining_ticks: u64,
+}
+impl Collapse {
+    pub fn of(p: &crate::PlayerState) -> Option<Self> {
+        match p.collapse {
+            crate::CommandCollapseState::Collapsing { ticks_remaining } => Some(Self {
+                remaining_ticks: ticks_remaining,
+            }),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Slots {
+    pub used: u32,
+    pub total: u8,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contest {
+    pub attacker: crate::frame::Owner,
+    pub stage: String,
+    pub remaining_ticks: Option<u64>,
+    pub forces: Option<Forces>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TierStep {
+    pub tier: u8,
+    pub name: String,
+    pub kind: String,
+    pub required_throughput: u32,
+    pub required_ticks: u32,
+    pub required_worlds: usize,
+    pub cost: crate::frame::Resources,
+    pub requirements: Vec<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandPreview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<crate::frame::LaunchWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub enabled: bool,
+    pub reason: Option<String>,
+    pub cost: crate::frame::Resources,
+    pub ticks: Option<u32>,
+    pub forecast: Option<BattleForecast>,
+}
+pub fn batch_cost(r: &ResourceStockpiles, n: u32) -> ResourceStockpiles {
+    ResourceStockpiles {
+        common_materials: r.common_materials.saturating_mul(n),
+        volatiles: r.volatiles.saturating_mul(n),
+        rare_materials: r.rare_materials.saturating_mul(n),
+    }
+}
+impl Intel {
+    pub fn orbital_defence(&self) -> u32 {
+        self.forces
+            .ships
+            .saturating_mul(self.strength.ships)
+            .saturating_add(self.fixed.ships)
+    }
+    pub fn surface_defence(&self) -> u32 {
+        self.forces
+            .troops
+            .saturating_mul(self.strength.troops)
+            .saturating_add(self.fixed.troops)
+    }
+}

@@ -225,6 +225,7 @@ impl SingularSite {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SkirmishConfig {
+    pub war: Option<crate::war::WarRules>,
     pub strategic_home_datacenter: u8,
     pub foundation_datacenter_cap: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -301,6 +302,7 @@ impl Allocation {
 impl Default for SkirmishConfig {
     fn default() -> Self {
         Self {
+            war: None,
             strategic_home_datacenter: 0,
             foundation_datacenter_cap: None,
             conflict: None,
@@ -350,14 +352,19 @@ impl BalanceConfig {
         self.skirmish.is_some() && self.mind.is_some() && self.final_tier == 5
     }
 
+    pub fn war(&self) -> Option<&crate::war::WarRules> {
+        self.skirmish.as_ref()?.war.as_ref()
+    }
     pub fn conflict(&self) -> Option<&ConflictConfig> {
         self.skirmish.as_ref()?.conflict.as_ref()
     }
 
     pub fn travel_ticks(&self, distance: u32, kind: &crate::TransitKind) -> u32 {
         let ticks = self.travel.ticks(distance, kind);
-        if *kind == crate::TransitKind::Assault
-            && let Some(c) = self.conflict()
+        if matches!(
+            kind,
+            crate::TransitKind::Assault | crate::TransitKind::Fleet
+        ) && let Some(c) = self.conflict()
         {
             ticks.saturating_mul(c.assault_travel_multiplier)
         } else {

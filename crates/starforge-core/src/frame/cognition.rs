@@ -61,6 +61,7 @@ impl GameSession {
                 1 => vec!["Survey, settle, build and train.".into()],
                 2 => vec![
                     "Deploy agents and research level 1 technologies.".into(),
+                    "Build shipyards and military works to raise fleets.".into(),
                     format!(
                         "Build datacenters above level {}.",
                         balance

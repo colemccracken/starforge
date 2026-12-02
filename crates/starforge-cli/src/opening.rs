@@ -119,6 +119,12 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
         f.stockpiles.rare,
         f.income.rare
     );
+    if let Some(c) = &f.collapse {
+        println!(
+            "Your capital fell. {} ticks until defeat.",
+            c.remaining_ticks
+        );
+    }
     let skirmish = f.rival.is_some();
     if let Some(rival) = &f.rival {
         println!(
@@ -128,6 +134,9 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             rival.worlds,
             rival.home.map_or("unknown".into(), |id| format!("#{id}"))
         );
+        if let Some(c) = &rival.collapse {
+            println!("Rival command collapses in {} ticks.", c.remaining_ticks);
+        }
         if let Some(run) = &rival.training {
             print!("Rival training {}", run.target_name);
             if let (Some(progress), Some(required)) = (run.progress_ticks, run.required_ticks) {
@@ -204,6 +213,24 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
     }
     for b in f.bodies {
         print!("  #{:<2} {:14} {:10} {}", b.id, b.name, b.intel, b.kind);
+        if b.is_capital {
+            print!("    capital");
+        }
+        if let Some(s) = b.orbital_slots {
+            print!("    orbital slots {}/{}", s.used, s.total);
+        }
+        if let Some(f) = b.forces {
+            print!("    {} ships, {} ground forces", f.ships, f.troops);
+        }
+        if let Some(c) = &b.contest {
+            print!(
+                "    {:?} {} ({} ticks)",
+                c.attacker,
+                c.stage,
+                c.remaining_ticks
+                    .map_or_else(|| "indefinite".into(), |n| n.to_string())
+            );
+        }
         if skirmish {
             if let Some(owner) = b.owner {
                 print!("    {owner:?}");

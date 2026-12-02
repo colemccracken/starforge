@@ -75,6 +75,48 @@ pub(crate) enum Command {
     Frame(FrameArgs),
     #[command(alias = "start_training")]
     StartTraining(SessionPlayerArgs),
+    Preview {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long, help = "Browser command as JSON")]
+        command: String,
+    },
+    BuildUnit {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+        #[arg(long,value_parser=parse_unit)]
+        unit: starforge_core::war::UnitKind,
+        #[arg(long, default_value_t = 1)]
+        count: u32,
+    },
+    CancelUnits {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+        #[arg(long,value_parser=parse_unit)]
+        unit: starforge_core::war::UnitKind,
+    },
+    SendFleet {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        origin: u32,
+        #[arg(long)]
+        target: u32,
+        #[arg(long)]
+        ships: u32,
+        #[arg(long, default_value_t = 0)]
+        troops: u32,
+    },
+    RelocateCapital {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+    },
     DeployAgent {
         #[command(flatten)]
         args: SessionPlayerArgs,
@@ -103,6 +145,8 @@ pub(crate) enum Command {
     ScenarioRun(ScenarioRunArgs),
     /// Start a file-backed skirmish against the easy bot (player 2).
     Skirmish {
+        #[arg(long,default_value="easy",value_parser=parse_personality)]
+        rival: starforge_core::config::Personality,
         #[arg(long, default_value="skirmish",value_parser=["skirmish","full"])]
         mode: String,
         #[command(flatten)]
@@ -447,6 +491,10 @@ fn parse_player_id(value: &str) -> Result<PlayerId, String> {
         .map_err(|_| format!("invalid player: '{value}'"))
 }
 
+fn parse_unit(s: &str) -> Result<starforge_core::war::UnitKind, String> {
+    serde_json::from_value(serde_json::Value::String(s.replace('-', "_")))
+        .map_err(|_| "Choose warship or ground_force".into())
+}
 fn parse_infrastructure_kind(value: &str) -> Result<InfrastructureKind, String> {
     match normalize_token(value).as_str() {
         "commandnexus" => Ok(InfrastructureKind::CommandNexus),
@@ -454,6 +502,10 @@ fn parse_infrastructure_kind(value: &str) -> Result<InfrastructureKind, String> 
         "energyproducer" => Ok(InfrastructureKind::EnergyProducer),
         "datacenter" => Ok(InfrastructureKind::Datacenter),
         "relayuplink" => Ok(InfrastructureKind::RelayUplink),
+        "sensorarray" => Ok(InfrastructureKind::SensorArray),
+        "defenselattice" => Ok(InfrastructureKind::DefenseLattice),
+        "harvestplatform" => Ok(InfrastructureKind::HarvestPlatform),
+        "computeplatform" => Ok(InfrastructureKind::ComputePlatform),
         "shipyardring" => Ok(InfrastructureKind::ShipyardRing),
         "militaryworks" => Ok(InfrastructureKind::MilitaryWorks),
         "ascensioncomplex" => Ok(InfrastructureKind::AscensionComplex),

@@ -232,6 +232,10 @@ pub(crate) fn render_location(location: &LocationView) -> String {
 
 pub(crate) fn render_event(event: &EventKind) -> String {
     match event {
+        EventKind::War { text, .. } => text.clone(),
+        EventKind::CraftSighted { contact, kind, .. } => {
+            format!("Rival {kind:?} sighted (contact {contact})")
+        }
         EventKind::AgentDeployed { agent } => format!("{} deployed", agent.name()),
         EventKind::AgentRetired { agent } => format!("{} retired", agent.name()),
         EventKind::AgentResumed { agent } => format!("{} resumed", agent.name()),
@@ -612,6 +616,7 @@ pub(crate) fn render_transit_kind(kind: &TransitKind) -> &'static str {
         TransitKind::Claim => "claim",
         TransitKind::Raid => "raid",
         TransitKind::Assault => "assault",
+        TransitKind::Fleet => "fleet",
         TransitKind::StrategicStrike => "strategic-strike",
     }
 }

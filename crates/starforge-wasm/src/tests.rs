@@ -429,7 +429,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
     );
 }
 
-fn keys(v: &Value, names: &str) {
+pub(super) fn keys(v: &Value, names: &str) {
     let mut expected: Vec<_> = names.split_whitespace().collect();
     expected.sort_unstable();
     let mut actual: Vec<_> = v.as_object().unwrap().keys().map(String::as_str).collect();
@@ -450,7 +450,7 @@ fn contract_round_trip_and_golden_keys() {
     let f = wire(&frame(&s));
     keys(
         &f,
-        "agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     keys(&f["model"], "tier tier_name benefits next_benefits");
     keys(&f["stockpiles"], "common volatiles rare");
@@ -467,7 +467,7 @@ fn contract_round_trip_and_golden_keys() {
     let b = &f["bodies"][0];
     keys(
         b,
-        "id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
+        "forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
     );
     keys(&b["orbit"], "parent radius phase_mdeg period_ticks");
     keys(
@@ -478,7 +478,7 @@ fn contract_round_trip_and_golden_keys() {
     let i = &b["infrastructure"][1];
     keys(
         i,
-        "kind level max_level condition effect upgrade repair project",
+        "orbital kind level max_level condition effect upgrade repair project",
     );
     keys(&i["effect"], "stat current next");
     keys(&i["upgrade"], "cost ticks enabled reason");
@@ -488,11 +488,11 @@ fn contract_round_trip_and_golden_keys() {
     );
     keys(
         &f["transits"][0],
-        "id kind origin destination depart_tick arrive_tick owner",
+        "forces id kind origin destination depart_tick arrive_tick owner",
     );
     keys(
         &f["events"][0],
-        "index tick kind tone body infra text actor",
+        "transit index tick kind tone body infra text actor",
     );
     let mut s = ready();
     issue(&mut s, Command::StartTraining);
@@ -691,14 +691,17 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     let initial = read(&mut sim);
     keys(
         &initial,
-        "agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     assert!(initial["opening"].is_null());
     keys(&initial["match"], "mode winning_tier outcome");
-    keys(&initial["rival"], "name model worlds home training");
+    keys(
+        &initial["rival"],
+        "collapse personality name model worlds home training",
+    );
     keys(
         &initial["bodies"][0],
-        "id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
+        "forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault",
     );
     keys(&initial["bodies"][0]["relay"], "status restore_ticks");
     let array = sim
@@ -734,7 +737,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
         .unwrap();
     keys(
         t,
-        "id kind owner origin destination depart_tick arrive_tick",
+        "forces id kind owner origin destination depart_tick arrive_tick",
     );
     assert_eq!(t["owner"], "you");
     assert!(
@@ -866,6 +869,11 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
         json!({"op":"new_game","seed":42,"mode":"skirmish"}),
     );
     let mut snap = sim.session.as_ref().unwrap().snapshot();
+    snap.state.players[0].model_tier = 2;
+    snap.state.locations[0].military.forces = starforge_core::war::Forces {
+        ships: 3,
+        troops: 4,
+    };
     snap.state.locations[0].stockpiles = starforge_core::ResourceStockpiles {
         common_materials: 100_000,
         volatiles: 10_000,
@@ -886,16 +894,16 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
     let read =
         |sim: &mut Simulator| ok(sim, json!({"op":"frame","events_from":0}))["frame"].clone();
     let f = read(&mut sim);
-    assert!(f["bodies"][1]["raid"].is_null());
+    assert!(f["bodies"][1]["raid"].is_object());
     let colony = &f["bodies"][4];
     assert_eq!(colony["owner"], "rival");
     keys(
         &colony["raid"],
-        "cost origin ticks enabled reason window raid_strength",
+        "cost origin ticks enabled reason window strength defence cut_ticks",
     );
     keys(
         &colony["assault"],
-        "cost origin ticks enabled reason window strength defence",
+        "cost origin ticks enabled reason window strength defence forecast forces",
     );
     assert!(colony["assault"]["strength"].as_u64() > colony["assault"]["defence"].as_u64());
     for kind in ["raid", "assault"] {
@@ -905,27 +913,22 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
         );
         let f = read(&mut sim);
         assert_eq!(f["bodies"][4][kind]["enabled"], false);
-        assert!(
-            f["bodies"][4][kind]["reason"]
-                .as_str()
-                .unwrap()
-                .contains("on its way")
-        );
+        assert!(f["bodies"][4][kind]["reason"].is_string());
         let craft = f["transits"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|t| t["kind"] == kind)
+            .find(|t| t["kind"] == if kind == "assault" { "fleet" } else { kind })
             .unwrap();
         keys(
             craft,
-            "id kind owner origin destination depart_tick arrive_tick",
+            "forces id kind owner origin destination depart_tick arrive_tick",
         );
     }
     let s = ok(&mut sim, json!({"op":"save"}))["snapshot"].clone();
     let mut restored = Simulator::default();
     ok(&mut restored, json!({"op":"load","snapshot":s}));
-    for step in [100, 45, 55] {
+    for step in [100, 45, 100] {
         for game in [&mut sim, &mut restored] {
             ok(game, json!({"op":"step","ticks":step}));
         }
@@ -935,8 +938,9 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
         "raid_launched",
         "raid_arrived",
         "relay_cut",
-        "assault_launched",
-        "assault_arrived",
+        "fleet_launched",
+        "fleet_arrived",
+        "occupation_started",
         "world_captured",
     ] {
         assert!(

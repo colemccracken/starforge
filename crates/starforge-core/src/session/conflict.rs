@@ -75,6 +75,24 @@ impl GameSession {
             .players
             .iter()
             .find(|p| p.player_id != viewer && p.training.is_some())?;
+        if self.config.balance.war().is_some() {
+            let sensors = self.sensors(viewer)?;
+            return self
+                .state
+                .locations
+                .iter()
+                .filter(|l| intel.surveyed_location_ids.contains(&l.location_id))
+                .filter_map(|l| {
+                    let i =
+                        self.known_defenders(viewer, l, self.sees_body(&sensors, l.location_id))?;
+                    (i.owner == Some(rival.player_id)
+                        && i.connected
+                        && i.orbital_defence() < rules.raid_strength)
+                        .then_some((i.contribution, Reverse(l.location_id)))
+                })
+                .max()
+                .map(|(_, Reverse(id))| id);
+        }
         self.state
             .locations
             .iter()
@@ -121,11 +139,13 @@ impl GameSession {
             return None;
         }
         self.event_log.iter().rev().find_map(|e| match &e.kind {
-            EventKind::VictoryDeclared { reason, .. } => Some(if reason == "homeworld_captured" {
-                "conquest"
-            } else {
-                "model"
-            }),
+            EventKind::VictoryDeclared { reason, .. } => Some(
+                if matches!(reason.as_str(), "homeworld_captured" | "command_collapse") {
+                    "conquest"
+                } else {
+                    "model"
+                },
+            ),
             _ => None,
         })
     }
@@ -180,7 +200,13 @@ impl GameSession {
         let tick = self.current_tick();
         let conquered_home = target.homeworld_of == Some(defender_id);
         let result = if flight.kind == TransitKind::Raid {
-            if force <= self.garrison(rules, target) {
+            if force
+                <= if self.config.balance.war().is_some() {
+                    self.military_intel(target).orbital_defence()
+                } else {
+                    self.garrison(rules, target)
+                }
+            {
                 EventKind::RaidRepelled { location_id }
             } else {
                 let level = infrastructure_family_level(

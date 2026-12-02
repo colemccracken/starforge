@@ -185,13 +185,16 @@ fn repair_cost(
             volatiles: 15,
             rare_materials: 4,
         },
-        InfrastructureKind::AscensionComplex | InfrastructureKind::Datacenter => {
-            ResourceStockpiles {
-                common_materials: 40,
-                volatiles: 10,
-                rare_materials: 4,
-            }
-        }
+        InfrastructureKind::DefenseLattice
+        | InfrastructureKind::SensorArray
+        | InfrastructureKind::ComputePlatform
+        | InfrastructureKind::HarvestPlatform
+        | InfrastructureKind::AscensionComplex
+        | InfrastructureKind::Datacenter => ResourceStockpiles {
+            common_materials: 40,
+            volatiles: 10,
+            rare_materials: 4,
+        },
         InfrastructureKind::RelayUplink => ResourceStockpiles {
             common_materials: 25,
             volatiles: 8,
@@ -267,13 +270,16 @@ fn construction_cost(
             volatiles: 30,
             rare_materials: 8,
         },
-        InfrastructureKind::AscensionComplex | InfrastructureKind::Datacenter => {
-            ResourceStockpiles {
-                common_materials: 80,
-                volatiles: 20,
-                rare_materials: 8,
-            }
-        }
+        InfrastructureKind::DefenseLattice
+        | InfrastructureKind::SensorArray
+        | InfrastructureKind::ComputePlatform
+        | InfrastructureKind::HarvestPlatform
+        | InfrastructureKind::AscensionComplex
+        | InfrastructureKind::Datacenter => ResourceStockpiles {
+            common_materials: 80,
+            volatiles: 20,
+            rare_materials: 8,
+        },
         InfrastructureKind::RelayUplink => ResourceStockpiles {
             common_materials: 50,
             volatiles: 15,
@@ -309,7 +315,12 @@ fn construction_duration(
     let base_duration: i32 = match infrastructure_kind {
         InfrastructureKind::MiningSite => 3,
         InfrastructureKind::EnergyProducer => 4,
-        InfrastructureKind::AscensionComplex | InfrastructureKind::Datacenter => 4,
+        InfrastructureKind::DefenseLattice
+        | InfrastructureKind::SensorArray
+        | InfrastructureKind::ComputePlatform
+        | InfrastructureKind::HarvestPlatform
+        | InfrastructureKind::AscensionComplex
+        | InfrastructureKind::Datacenter => 4,
         InfrastructureKind::RelayUplink => 3,
         InfrastructureKind::ShipyardRing => 6,
         InfrastructureKind::MilitaryWorks => 5,

@@ -16,6 +16,8 @@ enum Request {
     NewGame {
         seed: u64,
         #[serde(default)]
+        rival: starforge_core::config::Personality,
+        #[serde(default)]
         mode: MatchMode,
     },
     Load {
@@ -28,12 +30,30 @@ enum Request {
     Frame {
         events_from: usize,
     },
+    Preview {
+        command: Command,
+    },
     Command {
         command: Command,
     },
 }
 
+#[cfg(test)]
 fn new_game(seed: u64, mode: MatchMode) -> Result<GameSession, ValidationError> {
+    new_game_with_rival(seed, mode, Default::default())
+}
+fn new_game_with_rival(
+    seed: u64,
+    mode: MatchMode,
+    rival: starforge_core::config::Personality,
+) -> Result<GameSession, ValidationError> {
+    use starforge_core::config::Personality::*;
+    if !matches!(rival, Easy | Standard | Aggressor) {
+        return Err(ValidationError::new(
+            "invalid_rival",
+            "Choose easy, standard or aggressor.",
+        ));
+    }
     let (rules, scenario) = match mode {
         MatchMode::Opening => (RULESET, SCENARIO),
         MatchMode::Full => (
@@ -45,8 +65,13 @@ fn new_game(seed: u64, mode: MatchMode) -> Result<GameSession, ValidationError> 
             include_str!("../../../scenarios/skirmish.yaml"),
         ),
     };
-    let rules = parse_ruleset_document(rules)
+    let mut rules = parse_ruleset_document(rules)
         .map_err(|e| ValidationError::new("invalid_content", e.to_string()))?;
+    if let Some(s) = &mut rules.balance.skirmish {
+        for id in &s.bot_players {
+            s.personalities.insert(*id, rival);
+        }
+    }
     let mut scenario = parse_scenario_document(scenario)
         .map_err(|e| ValidationError::new("invalid_content", e.to_string()))?;
     scenario.seed = MatchSeed(seed);
@@ -79,8 +104,11 @@ impl Simulator {
 
     fn handle(&mut self, request: Request) -> Result<Value, ValidationError> {
         match request {
-            Request::NewGame { seed, mode } => {
-                self.session = Some(new_game(seed, mode)?);
+            Request::Preview { command } => {
+                Ok(json!({"ok":true,"preview":self.game()?.preview(PLAYER,command)?}))
+            }
+            Request::NewGame { seed, mode, rival } => {
+                self.session = Some(new_game_with_rival(seed, mode, rival)?);
                 Ok(json!({"ok":true}))
             }
             Request::Load { snapshot } => {
@@ -224,3 +252,6 @@ mod tests;
 
 #[cfg(test)]
 mod mind_tests;
+
+#[cfg(test)]
+mod war_tests;

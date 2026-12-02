@@ -127,6 +127,10 @@ entries:
     status: implemented
     implementation_keys:
       - command_kind.dispatch_assault_transit
+      - command_kind.send_fleet
+      - command_kind.build_unit
+      - command_kind.cancel_units
+      - command_kind.relocate_capital
     related_ids:
       - conflict.conquest_rules
   - id: commands.dispatch_strategic_strike

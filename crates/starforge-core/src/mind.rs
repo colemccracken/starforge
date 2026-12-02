@@ -62,7 +62,7 @@ impl AgentKind {
                 format!("Adds {strength}% research progress while the project has compute.")
             }
             Self::BattleCoordinator => {
-                format!("Adds {strength}% to garrison and assault strength.")
+                format!("Adds {strength}% to unit strength and connected fixed defences.")
             }
         }
     }
@@ -121,8 +121,10 @@ impl Track {
             Self::ExtractionAndIndustry => format!("Mine output increases by {n}%."),
             Self::PropulsionAndLogistics => format!("Expeditions take {n}% less time."),
             Self::SensorsAndIntelligence => format!("Sensor range increases by {n} orbital units."),
-            Self::OrbitalWarfare => format!("Assault strength increases by {n}%."),
-            Self::PlanetaryWarfare => format!("Garrison strength increases by {n}%."),
+            Self::OrbitalWarfare => format!("Warship and lattice strength increases by {n}%."),
+            Self::PlanetaryWarfare => {
+                format!("Ground force and fixed surface defence strength increases by {n}%.")
+            }
         }
     }
 }

@@ -59,6 +59,8 @@ fn useful_affordable(f: &Frame) -> bool {
                 .into_iter()
                 .flatten()
                 .any(|o| o.enabled)
+                || b.units.iter().flatten().any(|o| o.enabled)
+                || b.relocate.as_ref().is_some_and(|o| o.enabled)
                 || b.assault
                     .as_ref()
                     .is_some_and(|a| a.expedition.enabled && a.strength > a.defence)
@@ -117,6 +119,12 @@ impl MaterialSamples {
             if let Some(o) = &b.assault {
                 offer(&o.expedition.cost);
             }
+            for u in b.units.iter().flatten() {
+                offer(&u.cost);
+            }
+            if let Some(r) = &b.relocate {
+                offer(&r.cost);
+            }
             for i in b.infrastructure.iter().flatten() {
                 for o in [&i.upgrade, &i.repair].into_iter().flatten().filter(|o| {
                     o.enabled
@@ -167,11 +175,16 @@ fn measure(
     stretches: &mut [Stretches; 2],
 ) -> Result<(), DynError> {
     let work = game.state().transits.iter().any(|t| t.player_id == side)
-        || game
-            .state()
-            .locations
-            .iter()
-            .any(|l| l.controller == Some(side) && !l.infrastructure_projects.is_empty());
+        || game.state().locations.iter().any(|l| {
+            l.military
+                .siege
+                .as_ref()
+                .is_some_and(|s| s.attacker == side)
+                || l.controller == Some(side)
+                    && (!l.infrastructure_projects.is_empty()
+                        || !l.military.queue.is_empty()
+                        || l.military.siege.is_some())
+        });
     let training = game
         .state()
         .players
@@ -184,10 +197,11 @@ fn measure(
     let work = work
         || game.state().players.iter().any(|p| {
             p.player_id == side
-                && p.research
-                    .active_project
-                    .as_ref()
-                    .is_some_and(|r| !r.paused)
+                && (p.relocating.is_some()
+                    || p.research
+                        .active_project
+                        .as_ref()
+                        .is_some_and(|r| !r.paused))
         });
     for player in &game.state().players {
         let b = &player.throughput;
@@ -227,11 +241,24 @@ pub(super) fn bot_matches(
     });
     let mut responded = [0_u32; 2]; // Repelled, captured after a defensive build order.
     let mut material = MaterialSamples::default();
+    let mut stock_curve = std::collections::BTreeMap::<&str, [Vec<u32>; 3]>::new();
+    let mut sample_stock = |label, resources: &starforge_core::ResourceStockpiles| {
+        let values = stock_curve.entry(label).or_default();
+        for (samples, value) in values.iter_mut().zip([
+            resources.common_materials,
+            resources.volatiles,
+            resources.rare_materials,
+        ]) {
+            samples.push(value);
+        }
+    };
     let mut interrupted_matches = 0;
     let mut both_sources = 0;
     let mut site_raid_matches = 0;
     // Connected per-tick income at minute fifteen, grouped by control of the specialist world.
     let mut source_income = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
+    let mut war = [0u32; 7];
+    let mut windows = [0u64; 2];
     let mut analytical = Vec::new();
     let mut finishes = Vec::new();
     let mut wins = [0_u32; 2];
@@ -270,6 +297,17 @@ pub(super) fn bot_matches(
             if game.current_tick().0.is_multiple_of(20) {
                 let frame = game.frame(side, usize::MAX)?;
                 material.sample(&frame, &game.config().balance);
+                for b in &frame.bodies {
+                    for o in [&b.survey, &b.claim, &b.pacify, &b.raid]
+                        .into_iter()
+                        .flatten()
+                        .chain(b.assault.iter().map(|a| &a.expedition))
+                        .filter(|o| o.enabled)
+                    {
+                        windows[0] += 1;
+                        windows[1] += u64::from(o.window.is_some());
+                    }
+                }
                 if frame.tick == 900 {
                     for (index, (kind, output)) in [
                         ("gas_giant", frame.income.volatiles),
@@ -324,8 +362,20 @@ pub(super) fn bot_matches(
                     stalled[i] += 1;
                 }
             }
-            if trace && [200, 400, 600, 800].contains(&game.current_tick().0) {
-                print_stock(&game, side);
+            if let Some((_, label)) = [(200, "200"), (400, "400"), (600, "600"), (800, "800")]
+                .into_iter()
+                .find(|(t, _)| *t == game.current_tick().0)
+            {
+                let player = game
+                    .state()
+                    .players
+                    .iter()
+                    .find(|p| p.player_id == side)
+                    .unwrap();
+                sample_stock(label, &player.economy.connected_stockpiles);
+                if trace {
+                    print_stock(&game, side);
+                }
             }
             game.advance_tick();
         }
@@ -335,6 +385,45 @@ pub(super) fn bot_matches(
         let mut counts = [[0_u32; 4]; 2];
         let mut warnings = std::collections::BTreeMap::new();
         for event in game.event_log() {
+            use starforge_core::war::WarEvent::*;
+            match event.kind {
+                EventKind::War {
+                    action: AttackLaunched,
+                    ..
+                } => war[0] += 1,
+                EventKind::War {
+                    action: OrbitLost, ..
+                } => war[1] += 1,
+                EventKind::War {
+                    action: LandingLost,
+                    ..
+                } => war[2] += 1,
+                EventKind::War {
+                    action: OccupationBroken,
+                    ..
+                } => war[3] += 1,
+                EventKind::LocationCaptured { .. } => war[4] += 1,
+                EventKind::War {
+                    action: CapitalLost,
+                    ..
+                } => war[5] += 1,
+                EventKind::CommandCollapseRecovered { player_id }
+                    if !game.event_log().iter().any(|e| {
+                        e.tick_id == event.tick_id
+                            && e.player_id == Some(player_id)
+                            && matches!(
+                                e.kind,
+                                EventKind::War {
+                                    action: CapitalRelocated,
+                                    ..
+                                }
+                            )
+                    }) =>
+                {
+                    war[6] += 1
+                }
+                _ => {}
+            }
             match event.kind {
                 EventKind::RivalIncoming {
                     location_id,
@@ -416,6 +505,13 @@ pub(super) fn bot_matches(
                 .iter()
                 .any(|e| matches!(e.kind, EventKind::AscensionInterrupted { .. })),
         );
+        let player = game
+            .state()
+            .players
+            .iter()
+            .find(|p| p.player_id == side)
+            .unwrap();
+        sample_stock("end", &player.economy.connected_stockpiles);
         if trace {
             print_stock(&game, side);
             for e in game.frame(side, 0)?.events {
@@ -481,6 +577,13 @@ pub(super) fn bot_matches(
         wins[1],
         count - wins[0] - wins[1]
     );
+    println!(
+        "Battles [attacks launched, orbit repulses, landing repulses, occupations broken, captures, capitals lost, capitals retaken] {war:?}"
+    );
+    println!(
+        "Launch windows {} of {} enabled options",
+        windows[1], windows[0]
+    );
     if !finishes.is_empty() {
         finishes.sort_unstable();
         let middle = finishes.len() / 2;
@@ -500,6 +603,17 @@ pub(super) fn bot_matches(
     println!(
         "Matches with an ascension interruption {interrupted_matches}/{count}, including {site_raid_matches} interrupted by a raid on the site"
     );
+    for (label, values) in stock_curve {
+        let medians = values.map(|mut samples| {
+            samples.sort_unstable();
+            (f64::from(samples[samples.len() / 2]) + f64::from(samples[(samples.len() - 1) / 2]))
+                / 2.0
+        });
+        println!(
+            "P{} median stock at {label} (common/volatiles/rare) {medians:?}",
+            side.0
+        );
+    }
     for (resource, groups) in ["volatiles", "rare"]
         .into_iter()
         .zip(source_income.iter_mut())

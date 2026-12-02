@@ -28,6 +28,10 @@ fn fixture(tier: u8) -> GameSession {
         r.minimum_worlds = 1;
     }
     snap.state.players[0].model_tier = tier;
+    snap.state.locations[0].military.forces = starforge_core::war::Forces {
+        ships: 2,
+        troops: 0,
+    };
     for index in [0, 3] {
         let b = &mut snap.state.locations[index];
         b.controller = Some(PLAYER);
@@ -105,7 +109,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         let f = &wire(&mut sim, json!({"op":"frame","events_from":0}))["frame"];
         keys(
             f,
-            "agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+            "path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
         );
         keys(&f["model"], "tier tier_name benefits next_benefits");
         keys(
@@ -519,6 +523,11 @@ fn ascension_ready() -> GameSession {
     );
     s.advance_ticks(32);
     let mut snap = s.snapshot();
+    snap.state.players[1].model_tier = 2;
+    snap.state.locations[1].military.forces = starforge_core::war::Forces {
+        ships: 2,
+        troops: 3,
+    };
     // A hostile assault can take this site if its owner leaves it unguarded.
     snap.state.locations[3]
         .infrastructure
@@ -672,7 +681,7 @@ fn site_cut_alone_interrupts_and_capture_or_offline_complex_loses_run() {
     assert!(frame(&lost).training.is_none() && !frame(&lost).training_option.unwrap().enabled);
     s.issue_frame_command(enemy, Command::Assault { target: 4 })
         .unwrap();
-    s.advance_ticks(220);
+    s.advance_ticks(330);
     let f = frame(&s);
     assert!(f.training.is_none());
     assert_eq!(f.training_option.unwrap().site, None);
@@ -691,7 +700,18 @@ fn site_cut_alone_interrupts_and_capture_or_offline_complex_loses_run() {
         .unwrap()
         .required_ticks = 100;
     let mut s = GameSession::from_snapshot(snap);
-    assert!(s.frame(enemy, 0).unwrap().training_option.unwrap().enabled);
+    // Captured production transfers degraded and has to recover before funding a new channel.
+    for infra in [
+        Kind::Datacenter,
+        Kind::EnergyProducer,
+        Kind::AscensionComplex,
+    ] {
+        s.issue_frame_command(enemy, Command::Repair { body: 4, infra })
+            .unwrap();
+    }
+    s.advance_ticks(100);
+    let option = s.frame(enemy, 0).unwrap().training_option.unwrap();
+    assert!(option.enabled, "{:?}", option.blockers);
     s.issue_frame_command(enemy, Command::StartTraining)
         .unwrap();
     assert_eq!(

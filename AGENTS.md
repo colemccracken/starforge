@@ -103,9 +103,17 @@ Player 1 uses the opening commands. Every step also advances the bot. A surveyed
 remnant can be cleared with `pacify -s skirmish.json -p 1 --origin 1 --destination ID`.
 Claim after arrival. Survey a rival colony and use `raid -s skirmish.json -p 1 --target ID`
 to cut its uplink. The owner can restore it immediately with `repair --body ID --infra relay_uplink`
-and the usual session and player flags. Build military works and use `assault -s skirmish.json -p 1 --target ID`
-to capture a surveyed world. Reaching Strategic or taking the rival home nexus wins.
-The frame gives the launch strength, target defence and sensor-visible incoming flights.
+and the usual session and player flags. A raid must beat the orbital defence. A blockade
+lasts until the attacker withdraws or a relief fleet wins orbit.
+At Analytical, build a shipyard ring and military works, then use `build-unit` for
+warships and ground forces. `send-fleet --origin ID --target ID --ships N --troops N`
+reinforces a friendly world or attacks a surveyed rival. Use the besieged world's ID
+as the origin to withdraw a blockading fleet. `assault --target ID` selects a fleet.
+Use `preview --command '{"type":"assault","target":2}'` with the session and player flags
+to inspect the forecast. Capture follows an occupation. Losing the capital starts
+command collapse. Retake it or finish `relocate-capital --body ID` before time expires.
+Start a game with `skirmish --rival aggressor` or the ABI's `rival` field. For a complete
+seed-42 conquest replay, build the release CLI and run `bash crates/starforge-cli/conquest.sh`. Pass a fresh save path and `full` to replay it in full mode.
 Use `--p1 aggressor --p2 standard` to exercise military play. The
 harness reports games still in progress at tick 3600 as unfinished. It logs intervals over 40 ticks and the three longest for the chosen side. Use `new_game` with `"mode":"skirmish"` in the browser ABI. An omitted mode starts the opening.
 

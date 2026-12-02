@@ -405,6 +405,7 @@ pub fn planned_routes() -> &'static [&'static str] {
         "POST /sessions/{id}/commands",
         "GET /sessions/{id}/state",
         "GET /sessions/{id}/frame",
+        "POST /sessions/{id}/preview",
         "GET /sessions/{id}/events",
         "POST /sessions/{id}/save",
         "GET /sessions/{id}/metrics",
@@ -438,6 +439,7 @@ pub async fn app_router(config: ApiServerConfig) -> Result<Router, ApiBootstrapE
         .route("/sessions/{id}/pause", post(pause_local_session))
         .route("/sessions/{id}/step", post(step_local_session))
         .route("/sessions/{id}/commands", post(issue_local_command))
+        .route("/sessions/{id}/preview", post(preview_local_command))
         .route("/sessions/{id}/frame", get(get_local_frame))
         .route("/sessions/{id}/state", get(get_local_player_state))
         .route("/sessions/{id}/events", get(get_local_player_events))
@@ -681,6 +683,29 @@ async fn issue_local_command(
             .issue_frame_command(player_id(id), command)?,
     }
     Ok(Json(api_session_summary(session)))
+}
+
+#[derive(Deserialize)]
+struct PreviewRequest {
+    player_id: u8,
+    command: starforge_core::frame::Command,
+}
+async fn preview_local_command(
+    AxumPath(id): AxumPath<u64>,
+    State(state): State<Arc<ApiState>>,
+    Json(req): Json<PreviewRequest>,
+) -> Result<Json<starforge_core::war::CommandPreview>, ApiRouteError> {
+    let sessions = lock_sessions(&state)?;
+    let id = SessionId(id);
+    let session = sessions
+        .sessions
+        .get(&id)
+        .ok_or(ApiRouteError::SessionNotFound(id))?;
+    Ok(Json(
+        session
+            .session
+            .preview(player_id(req.player_id), req.command)?,
+    ))
 }
 
 async fn get_local_frame(

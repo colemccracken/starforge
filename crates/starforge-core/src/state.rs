@@ -36,6 +36,13 @@ impl GameState {
             transits: Vec::new(),
             victory: VictoryState::Ongoing,
         };
+        for p in &mut state.players {
+            p.capital = state
+                .locations
+                .iter()
+                .find(|l| l.homeworld_of == Some(p.player_id))
+                .map(|l| l.location_id);
+        }
         state.recompute_economy(balance);
         state
     }
@@ -119,7 +126,7 @@ impl GameState {
                 continue;
             }
 
-            if location.relay_restore_at.is_some() {
+            if location.relay_restore_at.is_some() || location.blockaded() {
                 continue;
             }
             location
@@ -329,6 +336,10 @@ impl GameState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerState {
+    #[serde(default)]
+    pub capital: Option<u32>,
+    #[serde(default)]
+    pub relocating: Option<(u32, TickId)>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub opening_steps: u8,
     pub player_id: PlayerId,
@@ -365,6 +376,8 @@ impl PlayerState {
     pub fn new(player_id: PlayerId) -> Self {
         Self {
             player_id,
+            capital: None,
+            relocating: None,
             opening_steps: 0,
             model_tier: 1,
             economy: PlayerEconomyState::default(),
@@ -380,6 +393,8 @@ impl PlayerState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocationState {
+    #[serde(default)]
+    pub military: crate::war::Garrison,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_restore_at: Option<TickId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -443,6 +458,7 @@ impl LocationState {
         );
 
         Self {
+            military: Default::default(),
             relay_restore_at: None,
             site: location.site,
             orbit: location.orbit,
@@ -529,6 +545,10 @@ fn normalize_infrastructure_family_states(
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransitState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warned: Vec<PlayerId>,
+    #[serde(default)]
+    pub forces: Option<crate::war::Forces>,
     /// Strength is committed at launch, even if the origin later changes hands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub force: Option<u32>,
@@ -547,6 +567,8 @@ pub struct TransitState {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VisibilityState {
+    #[serde(default)]
+    pub surveys: BTreeMap<u32, crate::war::Intel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub announced_sites: Vec<u32>,
     /// Last relay identified by this seat's surveys during an announced run.
@@ -672,6 +694,7 @@ pub enum TransitKind {
     Raid,
     Assault,
     StrategicStrike,
+    Fleet,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -904,7 +927,11 @@ pub(crate) struct InfrastructureProjectCompletion {
 
 pub const MAX_INFRASTRUCTURE_LEVEL: u8 = 5;
 
-const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 9] = [
+const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 13] = [
+    InfrastructureKind::DefenseLattice,
+    InfrastructureKind::SensorArray,
+    InfrastructureKind::ComputePlatform,
+    InfrastructureKind::HarvestPlatform,
     InfrastructureKind::CommandNexus,
     InfrastructureKind::MiningSite,
     InfrastructureKind::EnergyProducer,
@@ -1145,6 +1172,11 @@ pub enum LocationKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum InfrastructureKind {
+    DefenseLattice,
+    SensorArray,
+    ComputePlatform,
+    HarvestPlatform,
+
     AscensionComplex,
     CommandNexus,
     MiningSite,
@@ -1312,6 +1344,7 @@ pub(crate) fn compute_location_economy(
             .mind
             .as_ref()
             .map_or(100, |m| m.mine_marginal_percent),
+        balance.war().is_none(),
     );
     let (generated_energy, datacenter_capacity) = if let Some(role) =
         balance.world_roles.get(&location.kind)
@@ -1378,8 +1411,40 @@ pub(crate) fn compute_location_economy(
         extraction_output.volatiles = percent(extraction_output.volatiles, yield_pct);
         extraction_output.rare_materials = percent(extraction_output.rare_materials, yield_pct);
     }
+    if let Some(w) = balance.war() {
+        let factor = |kind| {
+            location
+                .infrastructure
+                .iter()
+                .filter(|i| i.kind == kind && !location.blockaded())
+                .map(|i| u32::from(i.tier) * condition_modifier_percent(&i.condition))
+                .sum::<u32>()
+        };
+        datacenter_capacity += w.capacity
+            * factor(InfrastructureKind::ComputePlatform)
+            * pacification_modifier_percent
+            / 10000;
+        let harvest = w.harvest * factor(InfrastructureKind::HarvestPlatform) / 100;
+        extraction_output.volatiles += harvest
+            * if location.kind == LocationKind::GasGiant {
+                2
+            } else {
+                1
+            };
+        extraction_output.common_materials += harvest;
+        if location.pacification_ticks_remaining > 0 {
+            extraction_output.common_materials /= 2;
+            extraction_output.volatiles /= 2;
+            extraction_output.rare_materials /= 2;
+        }
+        if owner.is_some_and(|p| matches!(p.collapse, CommandCollapseState::Collapsing { .. })) {
+            generated_energy = generated_energy * 3 / 4;
+            datacenter_capacity = datacenter_capacity * 3 / 4;
+        }
+    }
     let local_usable_throughput = generated_energy.min(datacenter_capacity);
-    let connected_to_empire = location.relay_status == RelayStatus::Connected
+    let connected_to_empire = !location.blockaded()
+        && location.relay_status == RelayStatus::Connected
         && location.infrastructure.iter().any(|infrastructure| {
             infrastructure.kind == InfrastructureKind::RelayUplink
                 && infrastructure.condition != InfrastructureCondition::Offline
@@ -1458,7 +1523,11 @@ const fn condition_modifier_percent(condition: &InfrastructureCondition) -> u32 
     }
 }
 
-fn resource_extraction_output(location: &LocationState, marginal: u32) -> ResourceStockpiles {
+fn resource_extraction_output(
+    location: &LocationState,
+    marginal: u32,
+    local_pacification: bool,
+) -> ResourceStockpiles {
     let mut output = location
         .infrastructure
         .iter()
@@ -1498,7 +1567,11 @@ fn resource_extraction_output(location: &LocationState, marginal: u32) -> Resour
         output.volatiles /= 2;
     }
 
-    let pacification_modifier_percent = pacification_modifier_percent(location);
+    let pacification_modifier_percent = if local_pacification {
+        pacification_modifier_percent(location)
+    } else {
+        100
+    };
     output.common_materials = output
         .common_materials
         .saturating_mul(pacification_modifier_percent)
@@ -1564,7 +1637,11 @@ fn infrastructure_wear_rate(
         InfrastructureKind::RelayUplink => config.light_rate,
         InfrastructureKind::ShipyardRing => config.industrial_rate,
         InfrastructureKind::MilitaryWorks => config.industrial_rate,
-        InfrastructureKind::GroundDefenseSite => config.light_rate,
+        InfrastructureKind::DefenseLattice
+        | InfrastructureKind::ComputePlatform
+        | InfrastructureKind::HarvestPlatform
+        | InfrastructureKind::SensorArray
+        | InfrastructureKind::GroundDefenseSite => config.light_rate,
     };
 
     if has_environmental_hazard {

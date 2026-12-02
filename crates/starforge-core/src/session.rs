@@ -1,5 +1,6 @@
 mod cognition;
 mod conflict;
+mod war;
 
 use std::{
     cmp::Reverse,
@@ -201,7 +202,9 @@ impl GameSession {
         }
         for (player, tuning) in reactions {
             if let Ok(frame) = self.frame(player, 0)
-                && let Some(command) = crate::bot::decide_with(&frame, tuning)
+                && let Some(command) = self
+                    .relief_order(player, &frame, tuning)
+                    .or_else(|| crate::bot::decide_with(&frame, tuning))
             {
                 // All orders, including rejections, enter the ordinary event log.
                 let _ = self.issue_frame_command(player, command);
@@ -318,6 +321,7 @@ impl GameSession {
             self.event_log.push(event);
         }
 
+        self.advance_war();
         for event in self.advance_takeover_resolution() {
             self.event_log.push(event);
         }
@@ -333,7 +337,7 @@ impl GameSession {
             self.handle_arrived_transit(transit);
         }
 
-        if self.config.balance.skirmish.is_none() {
+        if self.config.balance.skirmish.is_none() || self.config.balance.war().is_some() {
             for event in self.advance_command_collapse() {
                 self.event_log.push(event);
             }
@@ -631,6 +635,22 @@ impl GameSession {
                 location_id,
                 infrastructure_kind,
             ),
+            CommandKind::BuildUnit { body, unit, count } => {
+                self.queue_units(player_id, body, unit, count)
+            }
+            CommandKind::CancelUnits { body, unit } => self.cancel_units(player_id, body, unit),
+            CommandKind::SendFleet {
+                origin,
+                target,
+                ships,
+                troops,
+            } => self.send_fleet(
+                player_id,
+                origin,
+                target,
+                crate::war::Forces { ships, troops },
+            ),
+            CommandKind::RelocateCapital { body } => self.relocate(player_id, body),
             CommandKind::DispatchSurveyTransit {
                 origin_location_id,
                 destination_location_id,
@@ -834,6 +854,7 @@ impl GameSession {
         }
 
         self.state.locations.push(LocationState {
+            military: Default::default(),
             relay_restore_at: None,
             site: None,
             orbit: None,
@@ -1033,6 +1054,20 @@ impl GameSession {
                 "This ruleset does not offer that upgrade",
             ));
         }
+        if self.config.balance.war().is_none()
+            && matches!(
+                infrastructure_kind,
+                InfrastructureKind::DefenseLattice
+                    | InfrastructureKind::SensorArray
+                    | InfrastructureKind::ComputePlatform
+                    | InfrastructureKind::HarvestPlatform
+            )
+        {
+            return Err(ValidationError::new(
+                "unavailable_family",
+                "This scenario does not offer that installation.",
+            ));
+        }
         let (connected_to_empire, build_capacity, has_environmental_hazard, target_level) = {
             let location = self.controlled_location_state(player_id, location_id)?;
             if has_queued_infrastructure_family_project(
@@ -1045,6 +1080,13 @@ impl GameSession {
                         "a repair or development project is already queued for this infrastructure family"
                             .to_owned(),
                 });
+            }
+            if let Some(e) = self.war_gate(
+                self.player_state(player_id)?.model_tier,
+                location,
+                &infrastructure_kind,
+            ) {
+                return Err(e);
             }
             if let Some(e) = self.complex_gate(
                 self.player_state(player_id)?.model_tier,
@@ -1155,6 +1197,15 @@ impl GameSession {
         destination_location_id: u32,
         kind: TransitKind,
     ) -> Result<Vec<EventKind>, ValidationError> {
+        if kind == TransitKind::Assault && self.config.balance.war().is_some() {
+            let origin = self.controlled_location_state(player_id, origin_location_id)?;
+            return self.send_fleet(
+                player_id,
+                origin_location_id,
+                destination_location_id,
+                origin.military.forces,
+            );
+        }
         if origin_location_id == destination_location_id {
             return Err(ValidationError {
                 code: "same_origin_destination".to_owned(),
@@ -1202,6 +1253,8 @@ impl GameSession {
             _ => None,
         });
         self.state.transits.push(TransitState {
+            warned: vec![],
+            forces: None,
             force,
             contact_ids: Default::default(),
             transit_id,
@@ -1274,7 +1327,10 @@ impl GameSession {
                     });
                 }
             }
-            TransitKind::Survey | TransitKind::Pacification | TransitKind::Claim => {}
+            TransitKind::Fleet
+            | TransitKind::Survey
+            | TransitKind::Pacification
+            | TransitKind::Claim => {}
         }
 
         Ok(())
@@ -1303,6 +1359,7 @@ impl GameSession {
             });
         }
 
+        self.record_survey(player_id, location_id);
         let player = self.player_state_mut(player_id)?;
         player.visibility.mark_surveyed(location_id);
 
@@ -1348,14 +1405,20 @@ impl GameSession {
             .state
             .locations
             .iter()
-            .find(|b| b.homeworld_of == Some(player) && b.controller == Some(player))
+            .find(|b| {
+                (if self.config.balance.war().is_some() {
+                    self.player_state(player).ok().and_then(|p| p.capital) == Some(b.location_id)
+                } else {
+                    b.homeworld_of == Some(player)
+                }) && b.controller == Some(player)
+            })
             .map_or(0, |b| {
                 infrastructure_family_level(&b.infrastructure, InfrastructureKind::Datacenter)
             });
         (built < need).then(|| {
             ValidationError::new(
                 "home_datacenter_level",
-                format!("Strategic needs a level {need} homeworld datacenter (have {built})"),
+                format!("Strategic needs a level {need} capital datacenter (have {built})"),
             )
         })
     }
@@ -1603,7 +1666,9 @@ impl GameSession {
         });
 
         match transit.kind {
+            TransitKind::Fleet => self.arrive_fleet(&transit),
             TransitKind::Survey => {
+                self.record_survey(transit.player_id, transit.destination_id);
                 if let Ok(player) = self.player_state_mut(transit.player_id) {
                     player.visibility.mark_surveyed(transit.destination_id);
                 }
@@ -1642,6 +1707,12 @@ impl GameSession {
                     if let EventKind::LocationClaimed { location_id, .. } = kind
                         && self.config.balance.skirmish.is_some()
                     {
+                        for observer in &mut self.state.players {
+                            if let Some(i) = observer.visibility.surveys.get_mut(&location_id) {
+                                i.owner = Some(transit.player_id);
+                                i.connected = true;
+                            }
+                        }
                         for observer in &self.state.players {
                             if observer.player_id != transit.player_id
                                 && (observer
@@ -1737,6 +1808,16 @@ impl GameSession {
                 ));
             }
             if *kind == TransitKind::Survey
+                && !(self.config.balance.war().is_some()
+                    && self
+                        .player_state(player_id)?
+                        .visibility
+                        .surveys
+                        .get(&destination_location_id)
+                        .is_some_and(|i| i.owner.is_some_and(|p| p != player_id))
+                    && !self
+                        .sensors(player_id)
+                        .is_some_and(|s| self.sees_body(&s, destination_location_id)))
                 && self
                     .player_state(player_id)?
                     .visibility
@@ -1752,14 +1833,26 @@ impl GameSession {
         match kind {
             TransitKind::Raid | TransitKind::Assault if conflict_order => {
                 let target = self.location_state(destination_location_id)?;
-                if target.controller.is_none_or(|id| id == player_id) {
+                let known_owner = if self.config.balance.war().is_some() {
+                    self.known_defenders(
+                        player_id,
+                        target,
+                        self.sensors(player_id)
+                            .is_some_and(|s| self.sees_body(&s, destination_location_id)),
+                    )
+                    .and_then(|i| i.owner)
+                } else {
+                    target.controller
+                };
+                if known_owner.is_none_or(|id| id == player_id) {
                     return Err(ValidationError::new(
                         "not_rival_world",
                         "Choose a world held by the rival",
                     ));
                 }
                 if *kind == TransitKind::Raid {
-                    if target.homeworld_of.is_some()
+                    if self.config.balance.war().is_none()
+                        && target.homeworld_of.is_some()
                         && !self.public_sequence_site(destination_location_id)
                     {
                         return Err(ValidationError::new(
@@ -1767,7 +1860,7 @@ impl GameSession {
                             "The homeworld is the relay hub and cannot be raided",
                         ));
                     }
-                    if target.relay_restore_at.is_some() {
+                    if self.config.balance.war().is_none() && target.relay_restore_at.is_some() {
                         return Err(ValidationError::new(
                             "already_cut",
                             "This relay is already cut",
@@ -1784,6 +1877,10 @@ impl GameSession {
             TransitKind::Raid => Err(ValidationError::new(
                 "conflict_unavailable",
                 "Relay raids are unavailable in this scenario",
+            )),
+            TransitKind::Fleet => Err(ValidationError::new(
+                "fleet_order",
+                "Select the units to send.",
             )),
             TransitKind::Survey => Ok(()),
             TransitKind::Pacification => {
@@ -2284,16 +2381,26 @@ impl GameSession {
                     ));
                 }
             }
+            let incoming = |t: &TransitState| {
+                self.config.balance.war().is_some()
+                    && matches!(t.kind, TransitKind::Raid | TransitKind::Fleet)
+                    && t.player_id != id
+                    && self
+                        .state
+                        .locations
+                        .iter()
+                        .any(|l| l.location_id == t.destination_id && l.controller == Some(id))
+            };
             let craft: Vec<_> = self
                 .state
                 .transits
                 .iter()
                 .enumerate()
                 .filter(|(_, t)| {
-                    !t.contact_ids.contains_key(&id)
+                    (!t.contact_ids.contains_key(&id) || (incoming(t) && !t.warned.contains(&id)))
                         && (t.player_id == id || self.sees_craft(&sensors, t))
                 })
-                .map(|(i, _)| i)
+                .map(|(i, t)| (i, incoming(t)))
                 .collect();
             let relay = self.surveyed_training_relay(id);
             let known = &mut self.state.players[index].visibility;
@@ -2320,13 +2427,32 @@ impl GameSession {
                     },
                 });
             }
-            for i in craft {
+            for (i, incoming) in craft {
                 let known = &mut self.state.players[index].visibility;
-                known.last_contact_id = known.last_contact_id.saturating_add(1);
                 let transit = &mut self.state.transits[i];
-                transit.contact_ids.insert(id, known.last_contact_id);
+                transit.contact_ids.entry(id).or_insert_with(|| {
+                    known.last_contact_id = known.last_contact_id.saturating_add(1);
+                    known.last_contact_id
+                });
+                if incoming {
+                    transit.warned.push(id);
+                }
                 let transit = &self.state.transits[i];
                 if transit.player_id == id {
+                    continue;
+                }
+                if self.config.balance.war().is_some() {
+                    let contact = transit.contact_ids[&id];
+                    self.event_log.push(EventRecord {
+                        tick_id: self.state.tick_id,
+                        player_id: Some(id),
+                        kind: EventKind::CraftSighted {
+                            contact,
+                            kind: transit.kind.clone(),
+                            destination: transit.destination_id,
+                            incoming,
+                        },
+                    });
                     continue;
                 }
                 self.event_log.push(EventRecord {
@@ -2705,7 +2831,13 @@ impl GameSession {
         for index in 0..self.state.players.len() {
             let player_id = self.state.players[index].player_id;
             if !self.player_has_owned_presence(player_id) {
-                continue;
+                if self.config.balance.war().is_none() {
+                    continue;
+                }
+                if self.state.players[index].collapse != crate::CommandCollapseState::Defeated {
+                    self.state.players[index].collapse =
+                        crate::CommandCollapseState::Collapsing { ticks_remaining: 0 };
+                }
             }
             let has_active_nexus = active_nexus_by_player
                 .iter()
@@ -2716,8 +2848,13 @@ impl GameSession {
             match self.state.players[index].collapse.clone() {
                 crate::CommandCollapseState::Stable => {
                     if !has_active_nexus {
-                        let ticks_remaining = collapse_countdown_ticks(
-                            self.state.players[index].research.resilience_level,
+                        let ticks_remaining = self.config.balance.war().map_or_else(
+                            || {
+                                collapse_countdown_ticks(
+                                    self.state.players[index].research.resilience_level,
+                                )
+                            },
+                            |w| u64::from(w.collapse),
                         );
                         self.state.players[index].collapse =
                             crate::CommandCollapseState::Collapsing { ticks_remaining };
@@ -2813,6 +2950,14 @@ impl GameSession {
     }
 
     fn player_has_active_command_nexus(&self, player_id: PlayerId) -> bool {
+        if self.config.balance.war().is_some() {
+            return self
+                .player_state(player_id)
+                .ok()
+                .and_then(|p| p.capital)
+                .and_then(|id| self.location_state(id).ok())
+                .is_some_and(|l| l.controller == Some(player_id));
+        }
         self.state.locations.iter().any(|location| {
             location.controller == Some(player_id)
                 && location.territory == TerritoryState::Owned
@@ -2841,6 +2986,14 @@ impl GameSession {
             location
                 .contesting_players
                 .retain(|candidate_id| *candidate_id != player_id);
+            if location
+                .military
+                .siege
+                .as_ref()
+                .is_some_and(|s| s.attacker == player_id)
+            {
+                location.military.siege = None;
+            }
             if location.takeover_attacker == Some(player_id) {
                 location.takeover_attacker = None;
                 location.takeover_ticks_remaining = 0;
@@ -2849,6 +3002,7 @@ impl GameSession {
             if location.controller == Some(player_id)
                 && location.territory != TerritoryState::Destroyed
             {
+                location.military = Default::default();
                 location.territory = TerritoryState::Neutral;
                 location.controller = None;
                 location.relay_status = RelayStatus::Disconnected;
@@ -3186,6 +3340,10 @@ impl GameSession {
             return event.player_id == Some(player_id);
         }
         match &event.kind {
+            EventKind::War { other, .. } => {
+                event.player_id == Some(player_id) || *other == Some(player_id)
+            }
+            EventKind::CraftSighted { .. } => event.player_id == Some(player_id),
             EventKind::RelayCut { .. }
             | EventKind::RelayRestored { .. }
             | EventKind::RaidRepelled { .. } => true,
@@ -3480,6 +3638,7 @@ impl GameSession {
             | TransitKind::Claim
             | TransitKind::Assault
             | TransitKind::Raid
+            | TransitKind::Fleet
             | TransitKind::StrategicStrike => {
                 self.travel_time_between(origin_location_id, destination_location_id)
             }

@@ -334,6 +334,8 @@ entries:
     status: implemented
     implementation_keys:
       - event_kind.rival_sighted
+      - event_kind.craft_sighted
+      - event_kind.war
   - id: events.rival_claimed
     title: RivalClaimed
     kind: event

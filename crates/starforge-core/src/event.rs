@@ -21,6 +21,18 @@ pub struct EventRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventKind {
+    War {
+        action: crate::war::WarEvent,
+        body: u32,
+        other: Option<PlayerId>,
+        text: String,
+    },
+    CraftSighted {
+        contact: u32,
+        kind: TransitKind,
+        destination: u32,
+        incoming: bool,
+    },
     AgentDeployed {
         agent: crate::mind::AgentKind,
     },
@@ -262,6 +274,8 @@ pub enum EventKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum EventDiscriminant {
+    War,
+    CraftSighted,
     AgentDeployed,
     AgentRetired,
     AgentSuspended,
@@ -331,6 +345,8 @@ impl EventDiscriminant {
 impl From<&EventKind> for EventDiscriminant {
     fn from(value: &EventKind) -> Self {
         match value {
+            EventKind::War { .. } => Self::War,
+            EventKind::CraftSighted { .. } => Self::CraftSighted,
             EventKind::AgentDeployed { .. } => Self::AgentDeployed,
             EventKind::AgentRetired { .. } => Self::AgentRetired,
             EventKind::AgentSuspended { .. } => Self::AgentSuspended,
