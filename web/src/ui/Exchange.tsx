@@ -8,11 +8,10 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Game } from "../game/game";
 import type { Material } from "../sim/contract";
-import { MATERIAL_LONG, fmtCompact, fmtInt, fmtRate } from "../lib/format";
+import { MATERIAL_LONG, MATERIAL_WORD as WORD, fmtCompact, fmtInt, fmtRate } from "../lib/format";
 import { MATERIAL_ORDER, clampAmount, offerFor, priceOf } from "../lib/exchange";
 import { Glyph } from "./Glyph";
 
-const WORD: Record<Material, string> = { common: "common", volatiles: "volatiles", rare: "rare" };
 
 export function ExchangePanel({ game }: { game: Game }) {
   const at = game.exchange.value;
@@ -21,6 +20,11 @@ export function ExchangePanel({ game }: { game: Game }) {
   const [amount, setAmount] = useState(1);
   // a new pair opens at one unit (or nothing, when nothing can be bought)
   useEffect(() => setAmount((n) => clampAmount(n, offer)), [at?.give, at?.get, offer?.max]);
+  // opened for a figure (a relocation's shortfall): start there
+  useEffect(() => {
+    if (at?.amount) setAmount(clampAmount(at.amount, offer));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at]);
   if (!f || !at || !f.exchange) return null;
   const close = () => (game.exchange.value = null);
   const n = clampAmount(amount, offer);
@@ -45,7 +49,7 @@ export function ExchangePanel({ game }: { game: Game }) {
       <header class="exchange__head">
         <Glyph name="exchange" size={13} />
         <span class="label exchange__title">Exchange</span>
-        <span class="exchange__where muted">{capital ? `at ${capital.name}` : "at the capital"}</span>
+        <span class="exchange__where muted">{f.collapse ? "emergency, while the capital is lost" : capital ? `at ${capital.name}` : "at the capital"}</span>
         <button class="icon-btn exchange__close" onClick={close} aria-label="Close the exchange" data-tip="Close (Esc)">
           <Glyph name="close" size={11} />
         </button>

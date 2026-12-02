@@ -7,6 +7,7 @@ import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
 import { freeRect, rectOf, sameRect } from "./layout";
+import { HostApi, HostUnreachable, hostOrigin } from "../sim/remote/api";
 
 const MODES: readonly MatchMode[] = ["opening", "skirmish", "full"];
 const SEED_KEY = "starforge.seed.";
@@ -210,6 +211,8 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
           </button>
         ) : null}
 
+        <JoinHosted />
+
         <ul class="start__keys" aria-label="Controls">
           <li>
             <kbd>Space</kbd> pause
@@ -228,6 +231,76 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
       </div>
       <div class="start__stage" ref={stage} aria-hidden="true" />
     </div>
+  );
+}
+
+/**
+ * The quiet way into a match someone else is hosting: an address, checked
+ * before the page goes there, so a wrong or dead one is said here, kindly,
+ * rather than on a blank lobby.
+ */
+function JoinHosted() {
+  const [open, setOpen] = useState(false);
+  const [addr, setAddr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!open) {
+    return (
+      <div class="join-hosted">
+        <button class="join-hosted__open" onClick={() => setOpen(true)}>
+          Join a hosted match
+        </button>
+      </div>
+    );
+  }
+  const go = async (e: Event) => {
+    e.preventDefault();
+    const origin = hostOrigin(addr);
+    if (!origin) {
+      setError("That is not an address. The host's terminal shows one like 192.168.1.20:7777.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await new HostApi(origin, (i, init) => fetch(i, init), 3000).info();
+      const url = new URL(location.href);
+      url.searchParams.set("host", origin);
+      url.searchParams.delete("state");
+      url.searchParams.delete("local");
+      location.assign(url);
+    } catch (err) {
+      setBusy(false);
+      const why = err instanceof HostUnreachable && err.status === 0 ? `Nothing answers at ${origin.replace(/^http:\/\//, "")}.` : err instanceof Error ? err.message : String(err);
+      setError(`${why} Check the address, and that the host's server is running.`);
+    }
+  };
+  return (
+    <form class="join-hosted join-hosted__form" onSubmit={go}>
+      <label class="lobby__field">
+        <span class="label">Address of the match</span>
+        <input
+          class="lobby__input"
+          value={addr}
+          placeholder="127.0.0.1:7777"
+          spellcheck={false}
+          autoComplete="url"
+          onInput={(e) => setAddr((e.target as HTMLInputElement).value)}
+          autoFocus
+        />
+      </label>
+      <button class="btn btn--quiet" type="submit" disabled={busy || !addr.trim()}>
+        {busy ? "Looking…" : "Join"}
+      </button>
+      <button class="btn btn--quiet btn--small" type="button" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
+      {error ? (
+        <p class="reason" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </form>
   );
 }
 

@@ -8,6 +8,7 @@
  * nothing to say, never as zero.
  */
 import type { BattleForecast, Body, Contest, Forces, Frame, Owner, StageForecast, StrikeForecast, Transit } from "../sim/contract";
+import { exchangeCover, type Cover } from "./exchange";
 
 export const known = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
 
@@ -269,8 +270,49 @@ export function isCapital(f: Pick<Frame, "bodies" | "rival"> & { match?: Pick<Fr
 }
 
 /** Worlds the capital can move to now, cheapest wait first (all cost the same). */
-export function relocations(f: Pick<Frame, "bodies">): Body[] {
-  return f.bodies.filter((b) => b.owner === "you" && b.relocate).sort((a, b) => Number(b.relocate!.enabled) - Number(a.relocate!.enabled));
+/**
+ * Worlds of yours that could take the capital: the engine's suggestion first
+ * (`collapse.suggested`, stage 8), then those you can move to now.
+ */
+export function relocations(f: Pick<Frame, "bodies"> & { collapse?: Frame["collapse"] }): Body[] {
+  const pick = f.collapse?.suggested ?? null;
+  const rank = (b: Body) => (b.id === pick ? 2 : 0) + Number(b.relocate!.enabled);
+  return f.bodies.filter((b) => b.owner === "you" && b.relocate).sort((a, b) => rank(b) - rank(a));
+}
+
+export interface CapitalMove {
+  body: Body;
+  /** The engine's own pick (`collapse.suggested`). */
+  suggested: boolean;
+  /** Refused for want of one material the exchange could buy. */
+  cover: Cover | null;
+}
+
+/**
+ * Where to move a fallen capital: the engine's suggestion; else a world you
+ * can move to now; else one the exchange could make affordable; else the
+ * first, whose panel says why not.
+ */
+export function capitalMove(f: Pick<Frame, "bodies" | "collapse" | "exchange" | "stockpiles">): CapitalMove | null {
+  const seats = relocations(f);
+  if (!seats.length) return null;
+  const pick = suggestedSeat(f);
+  if (pick) return { body: pick, suggested: true, cover: null };
+  const ready = seats.find((b) => b.relocate!.enabled);
+  if (ready) return { body: ready, suggested: false, cover: null };
+  for (const b of seats) {
+    const cover = exchangeCover(f, b.relocate!);
+    if (cover) return { body: b, suggested: false, cover };
+  }
+  return { body: seats[0]!, suggested: false, cover: null };
+}
+
+/** The world the engine suggests for the capital, when it is still one of yours that can take it. */
+export function suggestedSeat(f: Pick<Frame, "bodies" | "collapse">): Body | null {
+  const id = f.collapse?.suggested ?? null;
+  if (id === null) return null;
+  const b = f.bodies.find((x) => x.id === id);
+  return b && b.owner === "you" && b.relocate ? b : null;
 }
 
 type CapitalEvent = { kind: string; actor: Owner | null; target_id?: number | null };

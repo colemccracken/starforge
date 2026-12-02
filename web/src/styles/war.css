@@ -869,6 +869,19 @@
   display: block;
   color: var(--ivory-3);
 }
+.way__why--cover {
+  color: var(--ivory-1);
+}
+.way__pick {
+  margin-left: var(--sp-2);
+  padding: 0 6px;
+  border: var(--hair) solid var(--empire-line);
+  border-radius: var(--radius);
+  color: var(--empire);
+  font-size: var(--fs-label);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
 
 /* ---- top bar: your collapse where the wordmark was; theirs in the rival's run slot -- */
 

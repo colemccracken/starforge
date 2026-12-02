@@ -154,7 +154,12 @@ function nearest(f: TableFrame, not: number | null): Player | null {
   return list.sort((a, b) => b.model.tier - a.model.tier || Number(a.defeated) - Number(b.defeated) || a.id - b.id)[0] ?? null;
 }
 
-export function tableResultCopy(outcome: Outcome, f: TableFrame, events: readonly LogEvent[] = []): TableResult {
+/**
+ * `final`: the caller knows the table is decided (a hosted match whose server
+ * says finished). Without it the frame decides: one sovereign left standing,
+ * or a model run to the winning tier.
+ */
+export function tableResultCopy(outcome: Outcome, f: TableFrame, events: readonly LogEvent[] = [], final?: boolean): TableResult {
   const won = outcome.winner === "you";
   const rows = standings(f);
   const you = f.players.find((p) => p.you) ?? null;
@@ -167,15 +172,34 @@ export function tableResultCopy(outcome: Outcome, f: TableFrame, events: readonl
   const base = { won, standings: rows, out: false };
 
   // your own defeat: the match ends for you; the sim names whoever is closest to winning then (by tier, then run)
+  const playing = opponents(f).filter((p) => !p.defeated);
+  const decided =
+    final ??
+    (playing.length === 0 ||
+      (playing.length === 1 && winner?.id === playing[0]!.id) ||
+      (outcome.path === "model" && !!winner && !winner.defeated && winner.model.tier >= f.match.winning_tier));
   if (!won && you?.defeated) {
     const fall = fallOf(events, "you", f.bodies);
     const captor = name(fall?.by ?? null);
-    const playing = opponents(f).filter((p) => !p.defeated);
+    const lost = you.defeated_tick ?? outcome.tick;
     const story = fall
       ? `${captor ?? "A rival"} took your ${fall.relocated ? "new " : ""}capital${fall.name ? `, ${fall.name},` : ""} at ${fmtClock(fall.tick)}${
-          fall.collapsed ? `; ${fmtDuration(Math.max(0, outcome.tick - fall.tick))} later your command collapsed` : ""
+          fall.collapsed ? `; ${fmtDuration(Math.max(0, lost - fall.tick))} later your command collapsed` : ""
         }.`
       : "Your sovereign command fell.";
+    // the table is decided after you fell (or as you fell): the final result, with your fall as its story
+    if (decided && winner && !winner.you) {
+      const others = fallen.filter((p) => p.id !== winner.id);
+      const outBefore = others.length ? ` ${joinNames(others.map((p) => p.name))} ${others.length === 1 ? "was" : "were"} out too.` : "";
+      return outcome.path === "model"
+        ? {
+            ...base,
+            kicker: `Match lost · ${full ? "the ascension" : "the model"}`,
+            title: full ? `${winnerName} has ascended.` : `${winnerName} reached ${winning} first.`,
+            line: `${story}${outBefore}`,
+          }
+        : { ...base, kicker: "Match lost · conquest", title: `${winnerName} is the last sovereign standing.`, line: `${story}${outBefore}` };
+    }
     const on =
       playing.length > 1
         ? ` ${joinNames(playing.map((p) => p.name))} play on; ${winnerName} is closest to winning.`

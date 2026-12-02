@@ -5,7 +5,7 @@
  * they leave. Every number and every sentence about what a strike does is the
  * sim's; this file arranges them and says who will see what.
  */
-import type { Body, Command, Frame, StrikeForecast, StrikeOption, StrikeYield } from "../sim/contract";
+import type { Body, Command, Frame, SalvoResult, StrikeForecast, StrikeOption, StrikeYield } from "../sim/contract";
 import type { Composer as ComposerState, Game } from "../game/game";
 import { KIND_NAME, fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
 import {
@@ -155,14 +155,80 @@ export function InterceptionLine({ frame, body, compact }: { frame: Frame; body:
   if (body.destroyed || !known(body.interception) || !strikesExist(frame)) return null;
   const stale = body.owner !== "you" && !body.in_sensor_range;
   const n = body.interception;
+  // a salvo's arrival is public, and refreshes everyone's knowledge of what it met
+  const metBySalvo = stale && !!body.last_salvo && body.intel_tick === body.last_salvo.tick;
   return (
     <p class={`intercept${stale ? " intercept--stale" : ""}${compact ? " intercept--compact" : ""}`}>
       <Glyph name="intercept" size={13} />
       <span>
         <Term k="interception">Interception</Term> <span class="num">{fmtInt(n)}</span> {n === 1 ? "warhead" : "warheads"} per salvo
       </span>
-      {body.owner !== "you" ? <span class="muted small">{stale ? "as last surveyed" : "in sensor range"}</span> : null}
+      {body.owner !== "you" ? <span class="muted small">{metBySalvo ? "as the last salvo met it" : stale ? "as last surveyed" : "in sensor range"}</span> : null}
     </p>
+  );
+}
+
+const SALVO_RESULT: Record<SalvoResult["result"], string> = {
+  stopped: "Stopped",
+  crippled: "Crippled the world",
+  destroyed: "Destroyed it",
+  disarmed: "Disarmed: the world had changed hands",
+};
+
+/**
+ * The last salvo to arrive here, which every player sees once it lands: whose,
+ * when, its yield, what was sent, stopped and landed (a pip each), and what it
+ * did. A failed salvo is how an attacker learns what it was up against, so it
+ * says so when the salvo was yours.
+ */
+export function LastSalvo({ frame, body }: { frame: Frame; body: Body }) {
+  const s = body.last_salvo;
+  if (!s) return null;
+  const mine = s.by_id === frame.you;
+  const who = mine ? null : playerOf(frame, s.by_id);
+  const slot = who ? asSlot(who.colour) : 0;
+  const ago = Math.max(0, frame.tick - s.tick);
+  const pips = s.launched <= 12;
+  const tip = `${s.launched} sent, ${s.intercepted} intercepted, ${s.landed} landed.`;
+  return (
+    <div class={`last-salvo last-salvo--${s.result}${mine ? " last-salvo--yours" : ` pl-${slot}`}`}>
+      <div class="last-salvo__head">
+        <Glyph name="salvo" size={12} />
+        <span class="label">Last salvo</span>
+        <span class="last-salvo__who">
+          {mine ? (
+            "yours"
+          ) : (
+            <>
+              {isTable(frame) && who ? <Mark slot={slot} size={8} /> : null}
+              {who?.name ?? frame.rival?.name ?? "the rival"}&rsquo;s
+            </>
+          )}
+          , {YIELD_NAME[s.yield].toLowerCase()}
+        </span>
+        <span class="last-salvo__ago muted small">
+          <span class="num">{fmtDuration(ago)}</span> ago
+        </span>
+      </div>
+      <div class="last-salvo__count" aria-label={tip} data-tip={tip}>
+        {pips ? (
+          <span class="last-salvo__pips" aria-hidden="true">
+            {Array.from({ length: s.launched }, (_, i) => (
+              <i key={i} class={`pip ${i < s.landed ? "pip--landed" : "pip--stopped"}`} />
+            ))}
+          </span>
+        ) : null}
+        <span class="small">
+          <span class="num">{fmtInt(s.landed)}</span> of <span class="num">{fmtInt(s.launched)}</span> landed
+        </span>
+        <span class={`last-salvo__result last-salvo__result--${s.result}`}>{SALVO_RESULT[s.result]}</span>
+      </div>
+      {mine && s.result === "stopped" ? (
+        <p class="last-salvo__lesson muted small">
+          Their defences stopped {s.launched === 1 ? "it" : `all ${fmtInt(s.launched)}`}. What it met is what you know of their interception now.
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -683,10 +749,20 @@ function SalvoRow({ game, f, s }: { game: Game; f: Frame; s: Salvo }) {
 
 /** A destroyed world: what it was, who destroyed it and when (from the log), and that nothing can be done there. */
 export function DeadView({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
-  const ev = [...game.log.value].reverse().find((e) => e.kind === "world_destroyed" && e.body === body.id) ?? null;
-  const ago = ev ? Math.max(0, frame.tick - ev.tick) : null;
-  const who = ev && ev.actor === "rival" ? actorOf(frame, ev) : null;
-  const by = ev?.actor === "you" ? "your strike" : ev?.actor === "rival" ? `${who?.name ?? frame.rival?.name ?? "the rival"}'s strike` : "a strategic strike";
+  // the salvo that did it is on the body (stage 7); the log is only for older engines
+  const s = body.last_salvo?.result === "destroyed" ? body.last_salvo : null;
+  const ev = s ? null : ([...game.log.value].reverse().find((e) => e.kind === "world_destroyed" && e.body === body.id) ?? null);
+  const at = s?.tick ?? ev?.tick ?? null;
+  const ago = at !== null ? Math.max(0, frame.tick - at) : null;
+  let by: string;
+  if (s) {
+    const p = playerOf(frame, s.by_id);
+    by = s.by_id === frame.you ? "your strike" : `${p?.name ?? frame.rival?.name ?? "the rival"}'s strike`;
+    by += `, ${YIELD_NAME[s.yield].toLowerCase()} yield`;
+  } else {
+    const who = ev && ev.actor === "rival" ? actorOf(frame, ev) : null;
+    by = ev?.actor === "you" ? "your strike" : ev?.actor === "rival" ? `${who?.name ?? frame.rival?.name ?? "the rival"}'s strike` : "a strategic strike";
+  }
   const t = body.traits;
   return (
     <div class="dead">

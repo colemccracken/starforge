@@ -65,6 +65,7 @@ import type {
   Resources,
   Rival,
   RivalTraining,
+  SalvoResult,
   SiteKind,
   StrikeForecast,
   StrikeOptions,
@@ -110,6 +111,17 @@ interface MSeen {
   intercept?: number;
   /** Warships of a third party's blockade holding orbit then (they, not the owner, meet an attack in orbit); absent when none. */
   siege?: number;
+  /** Cripple damage was still unrepaired there; absent when not (and in saves from before stage 7). */
+  crippled?: boolean;
+}
+
+/** A salvo's numbers as its events carry them (GameEvent.strike). */
+type StrikeNumbers = NonNullable<GameEvent["strike"]>;
+
+/** A salvo that has arrived: its craft id and its numbers, for the events it causes. */
+interface SalvoHit {
+  transit: number;
+  strike: StrikeNumbers;
 }
 
 interface MBody {
@@ -164,6 +176,11 @@ interface MBody {
   isolated?: boolean;
   /** Tick until which recent combat damage counts toward incident risk. */
   damaged_until?: number | null;
+  // --- stage 7 (absent in older saves)
+  /** Families a cripple strike knocked offline that have not been repaired since (the engine's crippled_families). */
+  crippled?: InfraKind[];
+  /** The last salvo to arrive here, public, and the interception it met (the engine's last_impact). */
+  impact?: { salvo: SalvoResult; interception: number } | null;
 }
 
 interface MContest {
@@ -255,7 +272,7 @@ interface MBot {
   /** Raising a world's lattice after a launch at it: the world and the tick. */
   harden: { body: number; at: number } | null;
   defeated_tick: number | null;
-  /** Worlds held just before defeat. */
+  /** Worlds held just before defeat (kept in saves; outcome counts are 0 for the defeated since stage 8). */
   worlds_at_defeat: number | null;
   /** Presets: no fleet or salvo before this tick. */
   hold_until?: number;
@@ -271,7 +288,11 @@ interface LegacyRival {
   raided_run: boolean;
 }
 
-type MOutcome = Omit<Outcome, "winner_id" | "worlds"> & Partial<Pick<Outcome, "winner_id" | "worlds">>;
+type MOutcome = Omit<Outcome, "winner_id" | "worlds"> &
+  Partial<Pick<Outcome, "winner_id" | "worlds">> & {
+    /** The viewer is out while two or more others play on (the engine's elimination): the sim keeps running until one of them wins. */
+    elimination?: boolean;
+  };
 
 interface SkState {
   /** Legacy: moved into `bots` on first use. */
@@ -283,8 +304,12 @@ interface SkState {
   outcome: MOutcome | null;
   /** Opponents' worlds the player has had in sight at least once. */
   sighted: number[];
-  /** The viewer's own defeat: when, and the worlds held just before. */
+  /** The viewer's own defeat: when, and the worlds held just before (kept in saves; the outcome counts 0 since stage 8). */
   defeated?: { tick: number; worlds: number } | null;
+  /** Hosted mock: players' names by id (Player.name and sentences); absent means "Sovereign N". */
+  names?: Record<number, string>;
+  /** Hosted mock: ids played by people (no personality shown); the bots still play them underneath. */
+  humans?: number[];
 }
 
 interface MIncident {
@@ -310,8 +335,8 @@ interface EscState {
   rival?: { warheads: number; building: number; next_launch: number; harden: { body: number; at: number } | null };
 }
 
-/** A stored event: ids are absent in saves from before more players. */
-type MEvent = Omit<GameEvent, "actor_id" | "target_id"> & { actor_id?: number | null; target_id?: number | null };
+/** A stored event: ids are absent in saves from before more players; a salvo's numbers only on strike events (absent in older saves). */
+type MEvent = Omit<GameEvent, "actor_id" | "target_id" | "strike"> & { actor_id?: number | null; target_id?: number | null; strike?: GameEvent["strike"] };
 
 export interface MockState {
   version: 1;
@@ -656,6 +681,8 @@ export class MockSim implements SimClient {
     this.pinnedWindows.clear();
     this.positions.clear();
     this.bots(); // a save from before more players: its single rival becomes bot 2
+    // a save from before stage 7 may hold an incident inside a siege: the engine answers it on load
+    for (const b of this.s.bodies) if (b.contest) this.defaultBesiegedIncident(b);
   }
 
   save(): string {
@@ -675,8 +702,19 @@ export class MockSim implements SimClient {
     const option = this.trainingOption(compute);
     const sk = s.sk;
     const match: Match = sk
-      ? { mode: this.full ? "full" : "skirmish", winning_tier: this.finalTier, outcome: this.outcomeView(), players: this.seats() }
-      : { mode: "opening", winning_tier: 2, outcome: null, players: 1 };
+      ? { mode: this.full ? "full" : "skirmish", winning_tier: this.finalTier, outcome: this.outcomeView(), players: this.seats(), strikes: this.strikes }
+      : { mode: "opening", winning_tier: 2, outcome: null, players: 1, strikes: false };
+    const bodies = s.bodies.map((b) => this.bodyView(b));
+    const transits = s.transits
+      .filter((t) => this.transitVisible(t))
+      .map(({ announced: _a, sighted: _s, ...t }) => ({
+        ...t,
+        owner_id: this.tOwner(t),
+        forces: t.forces ? { ...t.forces } : null,
+        strike: t.strike ? { ...t.strike } : null,
+      }));
+    const collapse = this.collapseView(YOU);
+    if (collapse) collapse.suggested = this.suggestedRelocation(bodies, transits, collapse.remaining_ticks);
     return {
       tick: s.tick,
       seed: s.seed,
@@ -686,15 +724,8 @@ export class MockSim implements SimClient {
       compute,
       training,
       training_option: option,
-      bodies: s.bodies.map((b) => this.bodyView(b)),
-      transits: s.transits
-        .filter((t) => this.transitVisible(t))
-        .map(({ announced: _a, sighted: _s, ...t }) => ({
-          ...t,
-          owner_id: this.tOwner(t),
-          forces: t.forces ? { ...t.forces } : null,
-          strike: t.strike ? { ...t.strike } : null,
-        })),
+      bodies,
+      transits,
       events: s.events.filter((e) => e.index >= eventsFrom).map((e) => this.eventView(e)),
       next_event_index: s.next_event,
       opening: sk ? null : this.opening(),
@@ -702,7 +733,7 @@ export class MockSim implements SimClient {
       rival: sk ? this.rivalView() : null,
       agents: this.agentsView(compute),
       research: this.researchView(compute),
-      collapse: this.collapseView(YOU),
+      collapse,
       path: this.path(),
       incidents: this.incidentsView(),
       you: YOU,
@@ -905,6 +936,7 @@ export class MockSim implements SimClient {
         this.emit("strike_launched", "warn", target.id, null, `${target.name}. ${n} ${n === 1 ? "warhead" : "warheads"} launched with ${command.yield} yield.`, YOU, t.id, null, {
           target: this.oid(target),
           duration: t.arrive_tick - s.tick,
+          strike: { yield: command.yield, launched: n, intercepted: null, landed: null },
         });
         // the target's holder answers an announced strike by raising interception where it can
         const holder = this.bot(this.oid(target) ?? -1);
@@ -919,7 +951,7 @@ export class MockSim implements SimClient {
         if (command.on === !!b.overdrive) break;
         if (command.on && !o.enabled) return fail("not_available", o.reason ?? "Not available.");
         b.overdrive = command.on;
-        this.emit(command.on ? "overdrive_on" : "overdrive_off", command.on ? "warn" : "info", b.id, null, `${b.name}. Overdrive ${command.on ? "engaged" : "disengaged"}.`, "you");
+        this.emit(command.on ? "overdrive_on" : "overdrive_off", command.on ? "warn" : "info", b.id, null, `${b.name}. ${command.on ? E.TEXT.overdriveOn : E.TEXT.overdriveOff}`, "you");
         this.updateTrainingStall();
         break;
       }
@@ -937,12 +969,13 @@ export class MockSim implements SimClient {
       case "exchange": {
         const why = this.exchangeBlocker(command.give, command.get, command.amount);
         if (why) return fail("invalid_exchange", why);
-        const cap = this.capitalOf(YOU)!;
+        const site = this.exchangeSite()!;
         const n = Math.floor(command.amount);
         const paid = n * W.WAR.exchangeRate;
-        s.stockpiles[command.give] -= paid;
-        s.stockpiles[command.get] += n;
-        this.emit("exchange_made", "info", cap.id, null, `${cap.name}. Traded ${paid} ${command.give} for ${n} ${command.get}.`, YOU);
+        // from and into the pool, or a cut-off site's own stores
+        this.pay({ ...zero(), [command.give]: paid }, site);
+        this.pay({ ...zero(), [command.get]: n }, site, -1);
+        this.emit("exchange_made", "info", site.id, null, `${site.name}. Traded ${paid} ${command.give} for ${n} ${command.get}.`, YOU);
         break;
       }
       default:
@@ -957,6 +990,28 @@ export class MockSim implements SimClient {
   /** Direct state access for dev presets and tests. Not part of SimClient. */
   get debugState(): MockState {
     return this.s;
+  }
+
+  /**
+   * Hosted mock: the name a seat joined with, as the engine shows it in every
+   * seat's frames and sentences (null puts back "Sovereign N"). Not part of
+   * SimClient.
+   */
+  setPlayerName(id: number, name: string | null): void {
+    const sk = this.s.sk;
+    if (!sk) return;
+    const names = { ...(sk.names ?? {}) };
+    if (name === null) delete names[id];
+    else names[id] = name;
+    sk.names = names;
+  }
+
+  /** Hosted mock: whether a person plays seat `id` (the frame shows no personality); the bot keeps playing it underneath. */
+  setHuman(id: number, human: boolean): void {
+    const sk = this.s.sk;
+    if (!sk) return;
+    const rest = (sk.humans ?? []).filter((x) => x !== id);
+    sk.humans = human ? [...rest, id] : rest;
   }
 
   grant(r: Partial<Resources>): void {
@@ -980,6 +1035,7 @@ export class MockSim implements SimClient {
     if (!f || f.level === 0) return;
     f.condition = condition;
     f.wear = condition === "operational" ? 0 : condition === "degraded" ? R.WEAR_DEGRADED : R.WEAR_OFFLINE;
+    if (condition === "operational") this.mend(this.body(bodyId)!, kind);
     const tone: EventTone = condition === "operational" ? "good" : condition === "degraded" ? "warn" : "bad";
     this.emit("condition_changed", tone, bodyId, kind, this.conditionText(this.body(bodyId)!, f));
     this.updateTrainingStall();
@@ -1009,10 +1065,12 @@ export class MockSim implements SimClient {
 
   /** Presets: set a world's level in one family directly. */
   debugLevel(bodyId: number, kind: InfraKind, level: number): void {
-    const f = this.body(bodyId)?.infra.find((i) => i.kind === kind);
-    if (f) {
+    const b = this.body(bodyId);
+    const f = b?.infra.find((i) => i.kind === kind);
+    if (b && f) {
       f.level = Math.min(level, f.max_level);
       f.condition = f.level > 0 ? "operational" : null;
+      this.mend(b, kind);
     }
   }
 
@@ -1146,6 +1204,7 @@ export class MockSim implements SimClient {
     b.connected = false;
     b.relay_restore = null;
     if (id === YOU && this.oid(b) !== null) this.see(b);
+    this.defaultBesiegedIncident(b);
     this.updateTrainingStall();
   }
 
@@ -1277,15 +1336,19 @@ export class MockSim implements SimClient {
     return tr;
   }
 
-  /** Presets: a strike's result at once, as if a salvo had just landed (`by` launched it). */
+  /**
+   * Presets: a strike's result at once, as if a salvo of just enough warheads
+   * had just landed (`by` launched it): its events, its public result and the
+   * interception it met. The salvo gets a craft id of its own, never flown.
+   */
   debugCripple(bodyId: number, by: Owner | number): void {
     const b = this.body(bodyId);
-    if (b && this.esc()) this.crippleWorld(b, this.pid(by));
+    if (b && this.esc()) this.resolveSalvo(b, this.pid(by), this.s.next_transit++, "cripple", E.warheadsNeeded("cripple", this.interceptionAt(b)));
   }
 
   debugDestroy(bodyId: number, by: Owner | number): void {
     const b = this.body(bodyId);
-    if (b && this.esc()) this.destroyWorld(b, this.pid(by));
+    if (b && this.esc()) this.resolveSalvo(b, this.pid(by), this.s.next_transit++, "destroy", E.warheadsNeeded("destroy", this.interceptionAt(b)));
   }
 
   /** Presets: a world of yours cut off for `ticks`, already holding `local` in its own stock. */
@@ -1305,11 +1368,11 @@ export class MockSim implements SimClient {
     this.updateTrainingStall();
   }
 
-  /** Presets: an open incident at a family, `left` ticks to answer; `opened` ticks ago (the Overseer answers four ticks after opening). */
+  /** Presets: an open incident at a family, `left` ticks to answer; `opened` ticks ago (the Overseer answers four ticks after opening). Never on a besieged world. */
   debugIncident(bodyId: number, kind: InfraKind, cause: E.IncidentCause, left: number = E.ESC.incident.window, opened = 0, cascade = false): void {
     const b = this.body(bodyId);
     const f = b?.infra.find((x) => x.kind === kind);
-    if (!b || !f || !this.esc()) return;
+    if (!b || !f || !this.esc() || b.contest) return;
     const inc = this.openIncident(b, f, cause, left);
     inc.opened -= opened;
     inc.cascade = cascade;
@@ -1340,14 +1403,14 @@ export class MockSim implements SimClient {
 
   private tick(): void {
     const s = this.s;
-    if (s.sk?.outcome) return; // the sim stops once the match is decided
+    if (this.decided) return; // the sim stops once the match is decided (not while others play on after your defeat)
     s.tick += 1;
 
     // Arrivals
     const arriving = s.transits.filter((t) => t.arrive_tick <= s.tick);
     s.transits = s.transits.filter((t) => t.arrive_tick > s.tick);
     for (const t of arriving) this.arrive(t);
-    if (s.sk?.outcome) return;
+    if (this.decided) return;
 
     // Relays restore themselves
     if (s.sk) {
@@ -1358,12 +1421,12 @@ export class MockSim implements SimClient {
           const holder = this.oid(b);
           if (holder === YOU) this.emit("relay_restored", "good", b.id, "relay_uplink", `Relay on ${b.name} restored.`, YOU);
           else if (holder !== null && this.knownFoe(b) === holder) {
-            this.emit("relay_restored", "info", b.id, "relay_uplink", `The rival restored the relay on ${b.name}.`, holder);
+            this.emit("relay_restored", "info", b.id, "relay_uplink", `${this.who(holder)} restored the relay on ${b.name}.`, holder);
           }
         }
       }
       this.warTick();
-      if (s.sk.outcome) return;
+      if (this.decided) return;
       this.escTick();
     }
 
@@ -1391,6 +1454,7 @@ export class MockSim implements SimClient {
             } else {
               f.condition = "operational";
               f.wear = 0;
+              this.mend(b, f.kind);
               this.emit("project_completed", "good", b.id, f.kind, `${INFRA_NAMES[f.kind]} on ${b.name} repaired.`);
             }
           }
@@ -1429,13 +1493,13 @@ export class MockSim implements SimClient {
         this.updateTrainingStall();
       }
     }
-    if (s.sk?.outcome) return;
+    if (this.decided) return;
     this.mindTurn();
 
-    if (s.sk && !s.sk.outcome) {
+    if (s.sk && !this.decided) {
       for (const bot of this.liveBots()) {
         this.rivalTurn(bot);
-        if (s.sk.outcome) return;
+        if (this.decided) return;
       }
       this.watch();
     }
@@ -1508,7 +1572,7 @@ export class MockSim implements SimClient {
         b.relay_restore = s.tick + cut;
         this.breach(b);
         this.emit("raid_arrived", "good", b.id, "relay_uplink", `Raid reached ${b.name}.`, YOU, t.id, null, { target: holder });
-        this.emit("relay_cut", "good", b.id, "relay_uplink", `Relay on ${b.name} cut. It is out of the rival's network.`, YOU, t.id, null, { target: holder, duration: cut });
+        this.emit("relay_cut", "good", b.id, "relay_uplink", `Relay on ${b.name} cut. It is out of ${this.theRival(holder)}'s network.`, YOU, t.id, null, { target: holder, duration: cut });
         return;
       }
       case "claim":
@@ -1524,7 +1588,7 @@ export class MockSim implements SimClient {
       return;
     }
     if (s.sk && this.oid(b) !== null) {
-      this.emit("claim_failed", "bad", b.id, null, `Colony package turned back at ${b.name}: the rival holds it.`, null, t.id);
+      this.emit("claim_failed", "bad", b.id, null, `Colony package turned back at ${b.name}: ${this.theRival(this.oid(b))} holds it.`, null, t.id);
       this.remember(b);
       if (this.oid(b) !== YOU) this.sight(b);
       return;
@@ -1654,10 +1718,31 @@ export class MockSim implements SimClient {
     return !!bot && bot.defeated_tick === null;
   }
 
-  /** How events name a player: "The rival" at two seats, "Sovereign N" at more. */
-  /** The engine's sentences call every opponent "the rival" at any table size; `actor_id` says which one. */
-  private who(_id: number): string {
-    return "The rival";
+  /** A player's name (Player.name): "Sovereign N" for bots and unjoined seats; a joined name where the hosted mock set one. */
+  private nameOf(id: number): string {
+    return this.s.sk?.names?.[id] ?? `Sovereign ${id}`;
+  }
+
+  /** Whether a person plays this seat (hosted mock): the frame shows no personality for it. */
+  private isHuman(id: number): boolean {
+    return !!this.s.sk?.humans?.includes(id);
+  }
+
+  /**
+   * How a sentence names an opponent (stage 8): "the rival" in a duel, its
+   * name at a table of more than two seats. `who` starts a sentence.
+   */
+  private theRival(id: number | null): string {
+    return id !== null && this.seats() > 2 ? this.nameOf(id) : "the rival";
+  }
+
+  private who(id: number | null): string {
+    return id !== null && this.seats() > 2 ? this.nameOf(id) : "The rival";
+  }
+
+  /** An opponent's thing at the start of a sentence: "Rival fleet" in a duel, "Sovereign 3's fleet" at a table. */
+  private whose(id: number | null, noun: string): string {
+    return id !== null && this.seats() > 2 ? `${this.nameOf(id)}'s ${noun}` : `Rival ${noun}`;
   }
 
   /** A public ascension site: anyone's ascension, announced to every player. */
@@ -1777,7 +1862,7 @@ export class MockSim implements SimClient {
         }
       }
     }
-    if (s.sk?.outcome) return;
+    if (this.decided) return;
     this.rivalWar(r);
     this.rivalStrikes(r);
     // a raid on your best colony while you train (easy bot: never before your second world)
@@ -1820,11 +1905,11 @@ export class MockSim implements SimClient {
     if (t.kind === "raid" && this.oid(b) === YOU) {
       const defence = this.orbitalDefence(b);
       if (W.WAR.raidStrength <= defence) {
-        this.emit("raid_repelled", "good", b.id, null, `${b.name}. Rival raid strength ${W.WAR.raidStrength} did not beat orbital defence ${defence}.`, by, t.id, null, { target: YOU });
+        this.emit("raid_repelled", "good", b.id, null, `${b.name}. ${this.whose(by, "raid")} strength ${W.WAR.raidStrength} did not beat orbital defence ${defence}.`, by, t.id, null, { target: YOU });
         return;
       }
       const cut = this.cutTicks(b);
-      this.emit("raid_arrived", "bad", b.id, "relay_uplink", `Rival raid reached ${b.name}.`, by, t.id, null, { target: YOU });
+      this.emit("raid_arrived", "bad", b.id, "relay_uplink", `${this.whose(by, "raid")} reached ${b.name}.`, by, t.id, null, { target: YOU });
       b.connected = false;
       b.relay_restore = s.tick + cut;
       this.breach(b);
@@ -1857,13 +1942,13 @@ export class MockSim implements SimClient {
       const kind = t.kind === "raid" ? "raid" : t.kind === "fleet" || t.kind === "assault" ? "fleet" : "expedition";
       if (!hostile) {
         // one sighting per craft; fleets elsewhere are worth a line
-        if (!t.sighted && t.kind === "fleet") this.emit("rival_fleet_sighted", "info", null, null, `Rival ${kind} sighted.`, by, t.id);
+        if (!t.sighted && t.kind === "fleet") this.emit("rival_fleet_sighted", "info", null, null, `${this.whose(by, kind)} sighted.`, by, t.id);
         t.sighted = true;
         continue;
       }
       t.announced = true;
       t.sighted = true;
-      this.emit("rival_incoming", "warn", dest.id, null, `Rival ${kind} approaching ${dest.name}.`, by, t.id, null, { target: YOU });
+      this.emit("rival_incoming", "warn", dest.id, null, `${this.whose(by, kind)} approaching ${dest.name}.`, by, t.id, null, { target: YOU });
     }
   }
 
@@ -1874,14 +1959,15 @@ export class MockSim implements SimClient {
     sk.sighted.push(b.id);
     const holder = this.oid(b);
     const home = holder !== null && this.homeOf(b) === holder;
-    if (announce) this.emit("rival_sighted", "warn", b.id, null, home ? `Rival homeworld sighted: ${b.name}.` : `Rival colony sighted on ${b.name}.`, holder);
+    if (announce) this.emit("rival_sighted", "warn", b.id, null, home ? `${this.whose(holder, "homeworld")} sighted: ${b.name}.` : `${this.whose(holder, "colony")} sighted on ${b.name}.`, holder);
   }
 
   /** The match is decided: `winner` reached the last tier first, or is the last sovereign. */
   private finish(winner: number, path: Outcome["path"]): void {
     const sk = this.s.sk!;
-    if (sk.outcome) return;
-    sk.outcome = { winner: this.rel(winner), winner_id: winner, path, tick: this.s.tick, worlds: this.worldCounts(false) };
+    // after the viewer's elimination the others play on, and the first of them to win decides the match
+    if (sk.outcome && !sk.outcome.elimination) return;
+    sk.outcome = { winner: this.rel(winner), winner_id: winner, path, tick: this.s.tick, worlds: this.worldCounts() };
     const top = tierName(this.finalTier);
     const text =
       path === "model"
@@ -1892,14 +1978,25 @@ export class MockSim implements SimClient {
     this.emit(winner === YOU ? "match_won" : "match_lost", winner === YOU ? "good" : "bad", null, null, text, winner);
   }
 
-  /** Every player's world count: actual, or as the viewer knows it (`known`); a defeated player's from just before its defeat. */
-  private worldCounts(known: boolean): { id: number; worlds: number }[] {
-    const out = [{ id: YOU, worlds: this.s.sk?.defeated?.worlds ?? this.rivalWorlds(YOU).length }];
-    for (const bot of this.bots()) {
-      const n = bot.worlds_at_defeat ?? (known ? this.s.bodies.filter((b) => this.knownFoe(b) === bot.id).length : this.rivalWorlds(bot.id).length);
-      out.push({ id: bot.id, worlds: n });
-    }
-    return out;
+  /**
+   * Every player's world count for the result card (stage 8, the engine's):
+   * the worlds each survivor holds now, the end tick; always 0 for a defeated
+   * player, the viewer included (its worlds are remnants).
+   */
+  private worldCounts(): { id: number; worlds: number }[] {
+    return [YOU, ...this.bots().map((b) => b.id)].map((id) => ({ id, worlds: this.alive(id) ? this.rivalWorlds(id).length : 0 }));
+  }
+
+  /**
+   * Who holds a defeated player's capital as its collapse runs out (the
+   * engine's captor on player_defeated): the holder of the fallen seat, or
+   * null when nobody holds it (it was destroyed) or there is none.
+   */
+  private captorOf(id: number): number | null {
+    const lost = this.lostCapital(id);
+    const b = lost === null ? undefined : this.body(lost);
+    const holder = b && !b.destroyed ? this.oid(b) : null;
+    return holder === id ? null : holder;
   }
 
   /**
@@ -1909,13 +2006,14 @@ export class MockSim implements SimClient {
    */
   private defeat(bot: MBot): void {
     const s = this.s;
+    const captor = this.captorOf(bot.id);
     bot.worlds_at_defeat = this.rivalWorlds(bot.id).length;
     bot.defeated_tick = s.tick;
     bot.training = null;
     bot.collapse = null;
     bot.lost_capital = null;
     bot.harden = null;
-    this.emit("player_defeated", "info", null, null, `Sovereign ${bot.id} was defeated.`, bot.id, null, null, { tone: "auto" });
+    this.emit("player_defeated", "info", null, null, `${this.nameOf(bot.id)} was defeated.`, bot.id, null, null, { target: captor, tone: "auto" });
     this.neutralize(bot.id);
     this.checkLastSovereign();
   }
@@ -1924,6 +2022,7 @@ export class MockSim implements SimClient {
   private defeatYou(): void {
     const sk = this.s.sk!;
     if (sk.defeated || sk.outcome) return;
+    const captor = this.captorOf(YOU);
     sk.defeated = { tick: this.s.tick, worlds: this.rivalWorlds(YOU).length };
     this.s.training = null;
     const w = this.war();
@@ -1933,19 +2032,33 @@ export class MockSim implements SimClient {
       w.relocating = null;
     }
     const lead = this.leader() ?? this.bots()[0]!;
-    // the counts as the viewer knew them at the end
-    const worlds = this.worldCounts(true);
-    this.emit("player_defeated", "bad", null, null, `Sovereign ${YOU} was defeated.`, YOU);
+    this.emit("player_defeated", "bad", null, null, `${this.nameOf(YOU)} was defeated.`, YOU, null, null, { target: captor });
     // as for anyone: craft and sieges disband, worlds become remnants
     this.neutralize(YOU);
-    sk.outcome = { winner: "rival", winner_id: lead.id, path: "conquest", tick: this.s.tick, worlds };
-    this.emit("match_lost", "bad", null, null, "Sovereign command fell. The match ended by conquest.", lead.id);
+    // the counts at the end: the survivors' worlds held, yours 0; with two or more left the match goes on without you
+    const elimination = this.liveBots().length >= 2;
+    sk.outcome = { winner: "rival", winner_id: lead.id, path: "conquest", tick: this.s.tick, worlds: this.worldCounts(), ...(elimination ? { elimination } : {}) };
+    // the engine announces a victory, not an elimination: while others play on, the end comes later
+    if (!elimination) this.emit("match_lost", "bad", null, null, "Sovereign command fell. The match ended by conquest.", lead.id);
+  }
+
+  /**
+   * Whether the match is over for the sim: an outcome, unless it is the
+   * viewer's elimination while two or more others play on (the engine's
+   * match continues without the viewer until one of them wins).
+   */
+  private get decided(): boolean {
+    const o = this.s.sk?.outcome;
+    return !!o && !(o.elimination && this.liveBots().length >= 2);
   }
 
   private checkLastSovereign(): void {
-    if (this.s.sk?.outcome) return;
+    const o = this.s.sk?.outcome;
+    if (o && !o.elimination) return;
     const live = this.liveBots();
     if (live.length === 0 && this.alive(YOU)) this.finish(YOU, "conquest");
+    // you are out already: the last of the others standing wins
+    else if (!this.alive(YOU) && live.length === 1) this.finish(live[0]!.id, "conquest");
   }
 
   /** A defeated player's assets: craft and sieges disband; worlds become remnants; blockades of them go home. */
@@ -1964,14 +2077,14 @@ export class MockSim implements SimClient {
       const c = b.contest;
       if (c) {
         // at three or more seats the blockading fleet goes home to the besieger's nearest world (at two the siege just ends);
-        // only the besieger is told, and the engine names the destination by its id
+        // only the besieger is told, and the engine names the destination world (stage 8; it used to give its id)
         const by = this.cOwner(c);
         b.contest = null;
         const home = this.seats() > 2 && c.ships > 0 ? this.nearestOrigin(this.rivalWorlds(by), b) : undefined;
         if (home) {
           const t = this.launch("fleet", b.id, home.id, this.cruiseTicks(b, home), by, { ships: c.ships, troops: c.troops });
           if (by === YOU) {
-            this.emit("fleet_launched", "info", b.id, null, `${b.name}. The world became a remnant. The blockading fleet is returning to world ${home.id}.`, by, t.id, null, { target: id });
+            this.emit("fleet_launched", "info", b.id, null, `${b.name}. The world became a remnant. The blockading fleet is returning to ${home.name}.`, by, t.id, null, { target: id });
           }
         }
       }
@@ -2617,11 +2730,16 @@ export class MockSim implements SimClient {
     const now = this.s.tick;
     const dest = this.body(t.destination);
     if (dest && this.oid(dest) === YOU && this.isCapital(dest) && t.arrive_tick - now <= W.WAR.attackWarning) return true;
+    const k = t.kind === "fleet" || t.kind === "assault" ? W.WAR.fleetSignature : 1;
+    return this.inRangeAt(this.craftAt(t, now), k);
+  }
+
+  /** Where a craft is at `now`: the mock flies it straight from where its origin was at departure to where its destination will be at arrival. */
+  private craftAt(t: Pick<Transit, "origin" | "destination" | "depart_tick" | "arrive_tick">, now: number): Vec {
     const a = this.position(t.origin, t.depart_tick);
     const b = this.position(t.destination, t.arrive_tick);
     const p = Math.max(0, Math.min(1, (now - t.depart_tick) / Math.max(1, t.arrive_tick - t.depart_tick)));
-    const k = t.kind === "fleet" || t.kind === "assault" ? W.WAR.fleetSignature : 1;
-    return this.inRangeAt({ x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p }, k);
+    return { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p };
   }
 
   /** Landing defence: fixed defences plus stationed ground forces (a remnant's own garrison on an unheld world). */
@@ -2845,6 +2963,8 @@ export class MockSim implements SimClient {
     // what the player can see of an opponent's world now: surveyed, or under sensors
     const watched = ownerKnown === "rival" && (surveyed || inRange);
     const holder = ownerId !== null ? this.bot(ownerId) : undefined;
+    // interception and its date: as observed, unless a public salvo arrival is at least as recent
+    const known = this.interceptKnown(b);
     return {
       id: b.id,
       name: b.name,
@@ -2905,14 +3025,16 @@ export class MockSim implements SimClient {
       destroyed: dead,
       arsenal: esc ? this.arsenalView(b) : null,
       strike: esc ? this.strikeOptions(b) : null,
-      interception: this.interceptionView(b),
+      interception: known.stops,
       disconnected: !!sk && !dead && (owned || watched) && !b.connected,
       local_stock: owned && !b.connected && b.local ? { ...b.local } : null,
       overdrive: this.overdriveView(b),
       feeds_rival_compute: sk && watched ? b.connected && !this.pacifying(b) : null,
       known_rival_arsenal: watched ? !!b.capital && this.full && !!holder && holder.warheads + holder.building > 0 : null,
       defence: sk && war && !dead ? this.defenceView(b) : null,
-      intel_tick: sk ? this.intelTick(b) : owned ? this.s.tick : null,
+      intel_tick: sk ? known.tick : owned ? this.s.tick : null,
+      last_salvo: this.strikes && b.impact ? { ...b.impact.salvo } : null,
+      crippled: this.crippledView(b),
     };
   }
 
@@ -2932,6 +3054,36 @@ export class MockSim implements SimClient {
   private intelTick(b: MBody): number | null {
     if (b.intel === "owned" || this.oid(b) === YOU || (this.inRange(b) && !b.destroyed)) return this.s.tick;
     return b.seen?.tick ?? null;
+  }
+
+  /**
+   * What the viewer knows of a world's interception, and as of when (Body.interception
+   * and Body.intel_tick). Observed: its own worlds and those under sensors now, others
+   * as last seen. Then the engine's rule: a salvo's arrival is public, so when the last
+   * one here is at least as recent as that view, it is what every player knows: the
+   * interception the salvo met, dated at its arrival. The other defences keep their date.
+   * No interception where strikes do not exist.
+   */
+  private interceptKnown(b: MBody): { stops: number | null; tick: number | null } {
+    const tick = this.s.sk ? this.intelTick(b) : null;
+    if (!this.strikes) return { stops: null, tick };
+    const hit = b.impact;
+    if (hit && (tick === null || hit.salvo.tick >= tick)) return { stops: hit.interception, tick: hit.salvo.tick };
+    return { stops: this.observedIntercept(b), tick };
+  }
+
+  /** Whether cripple damage is unrepaired at a world, as the viewer knows it: live at its own and those under sensors, else as last seen. */
+  private crippledView(b: MBody): boolean {
+    if (b.destroyed) return false;
+    if (b.intel === "owned" || this.oid(b) === YOU || this.inRange(b)) return (b.crippled?.length ?? 0) > 0;
+    return b.seen?.crippled ?? false;
+  }
+
+  /** A family is back in service: the cripple damage there is repaired. */
+  private mend(b: MBody, kind: InfraKind): void {
+    if (!b.crippled) return;
+    b.crippled = b.crippled.filter((k) => k !== kind);
+    if (b.crippled.length === 0) delete b.crippled;
   }
 
   /** Infra.description: an incident outage says so; a full match adds what each defence intercepts. */
@@ -3008,12 +3160,12 @@ export class MockSim implements SimClient {
     const known = this.seats() <= 2 ? this.rivalWorlds(r.id).length : this.s.bodies.filter((b) => this.knownFoe(b) === r.id).length;
     return {
       id: r.id,
-      name: `Sovereign ${r.id}`,
+      name: this.nameOf(r.id),
       model: this.model(r.tier),
       worlds: known,
       home: this.knownHome(r),
       training: this.trainingView(r),
-      personality: r.personality,
+      personality: this.isHuman(r.id) ? null : r.personality,
       collapse: this.collapseView(r.id),
     };
   }
@@ -3025,7 +3177,7 @@ export class MockSim implements SimClient {
     const cap = sk ? this.capitalOf(YOU) : s.bodies.find((b) => b.is_home);
     const me: Player = {
       id: YOU,
-      name: `Sovereign ${YOU}`,
+      name: this.nameOf(YOU),
       you: true,
       colour: 0,
       personality: null,
@@ -3041,10 +3193,10 @@ export class MockSim implements SimClient {
       me,
       ...this.bots().map((r): Player => ({
         id: r.id,
-        name: `Sovereign ${r.id}`,
+        name: this.nameOf(r.id),
         you: false,
         colour: r.id - 1,
-        personality: r.personality,
+        personality: this.isHuman(r.id) ? null : r.personality,
         model: { tier: r.tier, name: tierName(r.tier) },
         worlds: this.seats() <= 2 ? this.rivalWorlds(r.id).length : s.bodies.filter((b) => this.knownFoe(b) === r.id).length,
         home: this.knownHome(r),
@@ -3056,25 +3208,57 @@ export class MockSim implements SimClient {
     ];
   }
 
+  /**
+   * Where the exchange trades (the engine's exchange site): at the capital;
+   * while the capital has fallen (stage 8), against the surviving connected
+   * pool (booked at the lowest-id connected world) or, with every relay cut,
+   * the stores of the colony with the most local stock (ties to the lowest id).
+   * Undefined with no world to trade at.
+   */
+  private exchangeSite(): MBody | undefined {
+    if (!this.collapseOf(YOU)) return this.capitalOf(YOU);
+    let best: MBody | undefined;
+    let key: number[] = [];
+    for (const b of this.s.bodies) {
+      if (this.oid(b) !== YOU || b.intel !== "owned" || b.destroyed) continue;
+      const l = b.local;
+      const units = b.connected || !l ? 0 : l.common + l.volatiles + l.rare;
+      const k = [b.connected ? 1 : 0, units, -b.id];
+      if (!best || MockSim.greater(k, key)) {
+        best = b;
+        key = k;
+      }
+    }
+    return best;
+  }
+
   /** Why no trade goes through now (the engine's gates, in order); null when the exchange is open. */
-  private exchangeGate(): string | null {
-    const cap = this.capitalOf(YOU);
-    if (this.s.sk?.outcome) return ENDED;
-    if (this.collapseOf(YOU)) return "Restore sovereign command to trade.";
-    if (!cap?.connected) return "Reconnect the capital to trade.";
+  private exchangeGate(site: MBody | undefined): string | null {
+    const sk = this.s.sk;
+    // the viewer's defeat ends the mock's match; the engine's goes on while two others remain
+    if (sk?.outcome && !(sk.defeated && this.liveBots().length > 1)) return ENDED;
+    if (sk?.defeated) return "This sovereign was defeated.";
+    if (!site) return "Trade requires a world you control.";
+    if (!this.collapseOf(YOU) && !site.connected) return "Reconnect the capital to trade.";
     if (this.s.tier < 2) return "Reach Analytical to use the exchange.";
     return null;
   }
 
-  /** The six ordered offers at the capital, or null without a capital the viewer holds (and in the opening). */
+  /**
+   * The six ordered offers, null only in the opening. During a collapse the
+   * exchange stays open at the same rate (stage 8), trading against what
+   * `exchangeSite` draws on.
+   */
   private exchangeView(): ExchangeOffer[] | null {
-    if (!this.s.sk || !this.war() || !this.capitalOf(YOU)) return null;
-    const gate = this.exchangeGate();
+    if (!this.s.sk) return null;
+    const site = this.exchangeSite();
+    const gate = this.exchangeGate(site);
+    const stock = this.purse(site);
     const out: ExchangeOffer[] = [];
     for (const give of MATERIALS) {
       for (const get of MATERIALS) {
         if (get === give) continue;
-        const limit = Math.floor(this.s.stockpiles[give] / W.WAR.exchangeRate);
+        const limit = Math.floor(stock[give] / W.WAR.exchangeRate);
         const reason = gate ?? (limit === 0 ? "The exchange needs five units to buy one and room to receive it." : null);
         out.push({ give, get, rate: W.WAR.exchangeRate, max: reason ? 0 : limit, enabled: reason === null, reason });
       }
@@ -3102,7 +3286,11 @@ export class MockSim implements SimClient {
   private outcomeView(): Outcome | null {
     const o = this.s.sk?.outcome;
     if (!o) return null;
-    return { winner: o.winner, path: o.path, tick: o.tick, winner_id: o.winner_id ?? (o.winner === "you" ? YOU : 2), worlds: (o.worlds ?? []).map((w) => ({ ...w })) };
+    // a defeated player counts 0 whatever an older save stored
+    const worlds = (o.worlds ?? []).map((w) => ({ id: w.id, worlds: this.alive(w.id) ? w.worlds : 0 }));
+    // your elimination names whoever leads now, as the engine does while the others play on
+    const winner_id = (o.elimination ? this.leader()?.id : undefined) ?? o.winner_id ?? (o.winner === "you" ? YOU : 2);
+    return { winner: o.winner, path: o.path, tick: o.tick, winner_id, worlds };
   }
 
   private eventView(e: MEvent): GameEvent {
@@ -3113,6 +3301,7 @@ export class MockSim implements SimClient {
       agent: e.agent ?? null,
       actor_id: e.actor_id ?? (actor === "you" ? YOU : actor === "rival" ? 2 : null),
       target_id: e.target_id ?? null,
+      strike: e.strike ? { ...e.strike } : null,
     };
   }
   private opening(): Opening {
@@ -3274,7 +3463,17 @@ export class MockSim implements SimClient {
     const d = this.defenders(b);
     const c = b.contest;
     const siege = c && this.oid(b) !== null && this.cOwner(c) !== YOU && c.ships > 0 ? c.ships : 0;
-    b.seen = { tick: this.s.tick, ships: d.ships, troops: d.troops, lattice: d.lattice, fixed: d.fixed, intercept: this.interceptionAt(b), ...(siege ? { siege } : {}) };
+    const crippled = (b.crippled?.length ?? 0) > 0;
+    b.seen = {
+      tick: this.s.tick,
+      ships: d.ships,
+      troops: d.troops,
+      lattice: d.lattice,
+      fixed: d.fixed,
+      intercept: this.interceptionAt(b),
+      ...(siege ? { siege } : {}),
+      ...(crippled ? { crippled } : {}),
+    };
   }
 
   /** Where a player's fallen capital is, so retaking it restores the seat. */
@@ -3388,9 +3587,59 @@ export class MockSim implements SimClient {
     return at != null ? { remaining_ticks: Math.max(0, at - this.s.tick) } : null;
   }
 
+  /** A collapse as the frame shows it; only the viewer's own carries a suggestion (filled in `frame`), as in the engine. */
   private collapseView(id: number): Collapse | null {
     const c = this.collapseOf(id);
-    return c ? { ...c, penalty: W.WAR.collapsePenalty } : null;
+    return c ? { ...c, penalty: W.WAR.collapsePenalty, suggested: null } : null;
+  }
+
+  /**
+   * The engine's suggested relocation, read off the frame it goes into: of the
+   * worlds the viewer can relocate to now (the option enabled, and finished
+   * before the collapse runs out), one outside the fallen capital's moons
+   * first, then the farthest from known hostile forces (stationed forces or a
+   * siege of a world held by an opponent, and opponents' fleets, raids and
+   * assaults in flight, where they are and where they are going), then the
+   * most built-up (levels summed), then the lowest id. Null when none can.
+   */
+  private suggestedRelocation(bodies: readonly Body[], transits: readonly Transit[], remaining: number): number | null {
+    const now = this.s.tick;
+    const fallen = this.fallenCapital();
+    const threats: Vec[] = [];
+    for (const b of bodies) {
+      const stationed = b.owner === "rival" && !!b.forces && (b.forces.ships > 0 || b.forces.troops > 0);
+      if (stationed || b.contest?.attacker === "rival") threats.push(this.position(b.id, now));
+    }
+    for (const t of transits) {
+      if (t.owner !== "rival" || !(t.kind === "fleet" || t.kind === "raid" || t.kind === "assault")) continue;
+      threats.push(this.craftAt(t, now), this.position(t.destination, now));
+    }
+    let best: Body | null = null;
+    let key: number[] = [];
+    for (const b of bodies) {
+      const o = b.relocate;
+      if (!o?.enabled || o.ticks > remaining) continue;
+      const p = this.position(b.id, now);
+      const distance = threats.reduce((d, q) => Math.min(d, Math.hypot(p.x - q.x, p.y - q.y)), Infinity);
+      const levels = (b.infrastructure ?? []).reduce((n, i) => n + i.level, 0);
+      const k = [b.orbit.parent === null || b.orbit.parent !== fallen ? 1 : 0, distance, levels, -b.id];
+      if (!best || MockSim.greater(k, key)) {
+        best = b;
+        key = k;
+      }
+    }
+    return best?.id ?? null;
+  }
+
+  /** The viewer's fallen capital: the seat it can retake, else the last one lost (destroyed), else its homeworld. */
+  private fallenCapital(): number | null {
+    const lost = this.lostCapital(YOU);
+    if (lost !== null) return lost;
+    for (let i = this.s.events.length - 1; i >= 0; i--) {
+      const e = this.s.events[i]!;
+      if (e.kind === "capital_lost" && e.target_id === YOU && e.body !== null) return e.body;
+    }
+    return this.s.bodies.find((b) => this.homeOf(b) === YOU)?.id ?? null;
   }
 
   /**
@@ -3645,6 +3894,7 @@ export class MockSim implements SimClient {
     b.contest = { attacker: this.rel(attacker), attacker_id: attacker, stage: "blockade", ships, troops: 0, left: null, hold: null };
     b.connected = false;
     war("blockade_started", "The blockade shuts down the relay and orbital installations.", holder);
+    this.defaultBesiegedIncident(b);
     if (holder === YOU || opponent === YOU) this.updateTrainingStall();
     if (f.troops > 0) this.land(b, attacker, f.troops, att, this.strengths(holder), transit);
     if (attacker === YOU) this.see(b);
@@ -3786,7 +4036,7 @@ export class MockSim implements SimClient {
     }
     if (winner === YOU) this.emit("world_captured", "good", b.id, null, `You captured ${b.name}`, YOU, null, null, { target: loser });
     else if (loser === YOU) this.emit("world_lost", "bad", b.id, null, `${this.who(winner)} captured ${b.name}`, winner, null, null, { target: YOU });
-    else if (seen) this.emit("foreign_world_captured", "info", b.id, null, `Sovereign ${winner} captured ${b.name} from Sovereign ${loser}.`, winner, null, null, { target: loser });
+    else if (seen) this.emit("foreign_world_captured", "info", b.id, null, `${this.nameOf(winner)} captured ${b.name} from ${this.nameOf(loser)}.`, winner, null, null, { target: loser });
     // taking back your own fallen seat restores it
     if (this.lostCapital(winner) === b.id) {
       b.capital = true;
@@ -3808,7 +4058,7 @@ export class MockSim implements SimClient {
       if (loser === YOU) {
         this.emit("collapse_started", "bad", null, null, "Your capital fell. Retake it or relocate before command collapses.", YOU, null, null, { target: winner, duration: W.WAR.collapseTicks });
       } else {
-        this.emit("rival_collapse_started", "info", null, null, "The rival must retake its capital or relocate before command collapses.", loser, null, null, { target: winner, duration: W.WAR.collapseTicks, tone: "auto" });
+        this.emit("rival_collapse_started", "info", null, null, `${this.who(loser)} must retake its capital or relocate before command collapses.`, loser, null, null, { target: winner, duration: W.WAR.collapseTicks, tone: "auto" });
       }
     }
     if (this.seats() <= 2 && !this.s.bodies.some((x) => this.oid(x) === loser)) this.finish(winner, "conquest");
@@ -3856,7 +4106,7 @@ export class MockSim implements SimClient {
         c.left -= 1;
         if (c.left <= 0) {
           this.capture(b);
-          if (s.sk?.outcome) return;
+          if (this.decided) return;
         }
       }
       if (b.pacify_until != null && s.tick >= b.pacify_until) b.pacify_until = null;
@@ -3884,7 +4134,7 @@ export class MockSim implements SimClient {
     for (const bot of this.liveBots()) {
       if (bot.collapse !== null && s.tick >= bot.collapse) {
         this.defeat(bot);
-        if (s.sk?.outcome) return;
+        if (this.decided) return;
       }
     }
   }
@@ -3906,6 +4156,7 @@ export class MockSim implements SimClient {
       if (lat && lat.level < plan.lattice) {
         lat.level = plan.lattice;
         lat.condition = "operational";
+        this.mend(cap, lat.kind);
       }
     }
     const here = this.forcesOf(cap);
@@ -4065,6 +4316,11 @@ export class MockSim implements SimClient {
     return s.esc;
   }
 
+  /** Strategic strikes exist in this mode (Match.strikes): the full match, where the mock offers arsenals and salvos. */
+  private get strikes(): boolean {
+    return !!this.s.sk && this.full;
+  }
+
   private ordnance(): number {
     return this.full ? (this.s.mind?.levels.strategic_ordnance ?? 0) : 0;
   }
@@ -4124,15 +4380,19 @@ export class MockSim implements SimClient {
     });
   }
 
-  /** What the player knows of a rival world's interception: current under sensors, else the last sighting (stale). */
+  /**
+   * What the player knows of a rival world's interception, as the frame shows it
+   * (the engine's strike options and forecast read the frame): current under
+   * sensors, else the last sighting or the last public salvo there, whichever
+   * is newer; stale when older than this tick.
+   */
   private knownIntercept(b: MBody): { stops: number; stale: boolean } {
-    const holder = this.oid(b);
-    if (holder === null || holder === YOU || this.inRange(b)) return { stops: this.interceptionAt(b), stale: false };
-    return { stops: b.seen?.intercept ?? 0, stale: !b.seen || b.seen.tick < this.s.tick };
+    const k = this.interceptKnown(b);
+    return { stops: k.stops ?? 0, stale: k.tick === null || k.tick < this.s.tick };
   }
 
-  private interceptionView(b: MBody): number | null {
-    if (!this.s.sk) return null;
+  /** Interception as observed (before any public salvo): the viewer's own worlds and those under sensors now, others as last seen. */
+  private observedIntercept(b: MBody): number | null {
     if (b.destroyed) return 0;
     if (b.intel === "owned") return this.interceptionAt(b);
     if (this.knownFoe(b) !== null) return this.inRange(b) ? this.interceptionAt(b) : b.intel === "surveyed" ? (b.seen?.intercept ?? 0) : null;
@@ -4174,7 +4434,7 @@ export class MockSim implements SimClient {
     const target = this.body(c.target);
     if (!origin || !target) return no("No such world.");
     if (origin.intel !== "owned" || this.level(origin, "strategic_arsenal", false) === 0) return no("Launch from a world of yours with a strategic arsenal.");
-    if (target.destroyed || this.knownFoe(target) === null || target.intel !== "surveyed") return no("Strike a surveyed world the rival holds.");
+    if (target.destroyed || this.knownFoe(target) === null || target.intel !== "surveyed") return no(`Strike a surveyed world ${this.seats() > 2 ? "a rival" : "the rival"} holds.`);
     if (this.ordnance() < (c.yield === "destroy" ? 2 : 1)) return no(E.TEXT.needResearch);
     const ticks = E.flightTicks(this.cruiseTicks(origin, target));
     if (this.level(origin, "strategic_arsenal") === 0) return no(E.TEXT.arsenalOffline, ticks);
@@ -4186,60 +4446,84 @@ export class MockSim implements SimClient {
     return { enabled: true, reason: null, cost: zero(), ticks, forecast };
   }
 
-  /** A salvo reaching its target: the defences there now stop what they can; what lands cripples or destroys. */
+  /** A salvo reaching its target. */
   private salvoArrive(t: MTransit, b: MBody): void {
-    const by = this.tOwner(t);
-    const holder = this.oid(b);
-    const n = t.strike?.warheads ?? 0;
-    const y = t.strike?.yield ?? "cripple";
-    if (b.destroyed || holder === null || holder === by) {
-      this.emit("strike_disarmed", "info", b.id, null, `${b.name}. The salvo arrived at a world no longer held by ${by === YOU ? "the rival" : "you"} and did nothing.`, by, t.id);
-      return;
-    }
-    const stops = this.interceptionAt(b);
-    const landed = Math.max(0, n - stops);
-    if (landed === 0) {
-      this.emit("strike_intercepted", "info", b.id, null, `${b.name}. ${n === 1 ? "Defences stopped the warhead." : `Defences stopped all ${n} warheads.`}`, by, t.id, null, { target: holder, tone: "auto" });
-      if (by === YOU) this.see(b);
-      return;
-    }
-    this.emit("strike_landed", "info", b.id, null, `${b.name}. ${n - landed} intercepted, ${landed} penetrated.`, by, t.id, null, { target: holder, tone: "auto" });
-    if (E.landingResult(y, landed) === "destroyed") this.destroyWorld(b, by);
-    else this.crippleWorld(b, by);
+    this.resolveSalvo(b, this.tOwner(t), t.id, t.strike?.yield ?? "cripple", t.strike?.warheads ?? 0);
   }
 
-  /** Every installation but the relay offline until repaired, stationed forces halved, work and overdrive stopped. */
-  private crippleWorld(b: MBody, by: number): void {
+  /**
+   * A salvo of `n` arriving at `b` (`transit` its craft): the defences there now
+   * stop what they can; what lands cripples or destroys; at a world no longer a
+   * rival's it disarms. Public: the result stays on the world (Body.last_salvo)
+   * with the interception it met, which every player then knows, and every
+   * event it causes carries its craft and its numbers. The launcher learns
+   * nothing else of the world (the engine refreshes interception only).
+   */
+  private resolveSalvo(b: MBody, by: number, transit: number, y: StrikeYield, n: number): void {
     const holder = this.oid(b);
+    const stops = this.interceptionAt(b);
+    const disarmed = !!b.destroyed || holder === null || holder === by;
+    const landed = disarmed ? 0 : Math.max(0, n - stops);
+    const intercepted = disarmed ? 0 : n - landed;
+    const result: SalvoResult["result"] = disarmed ? "disarmed" : E.landingResult(y, landed);
+    b.impact = { salvo: { tick: this.s.tick, by_id: by, yield: y, launched: n, intercepted, landed, result }, interception: stops };
+    const hit: SalvoHit = { transit, strike: { yield: y, launched: n, intercepted, landed } };
+    const said = { target: holder, strike: hit.strike };
+    if (disarmed) {
+      this.emit("strike_disarmed", "info", b.id, null, `${b.name}. ${E.DISARMED_EVENT}`, by, transit, null, said);
+      return;
+    }
+    if (result === "stopped") {
+      this.emit("strike_intercepted", "info", b.id, null, `${b.name}. ${E.interceptedEvent(n)}`, by, transit, null, { ...said, tone: "auto" });
+      return;
+    }
+    this.emit("strike_landed", "info", b.id, null, `${b.name}. ${E.landedEvent(intercepted, landed)}`, by, transit, null, { ...said, tone: "auto" });
+    if (result === "destroyed") this.destroyWorld(b, by, hit);
+    else this.crippleWorld(b, by, hit);
+  }
+
+  /**
+   * Every installation but the relay offline until repaired, stationed forces
+   * halved, work and overdrive stopped. The families it knocked offline stay
+   * crippled until each is repaired (one offline before, or the relay, is not
+   * counted; one in an incident outage is).
+   */
+  private crippleWorld(b: MBody, by: number, hit: SalvoHit): void {
+    const holder = this.oid(b);
+    const now = this.s.tick;
+    const hurt = new Set(b.crippled ?? []);
     for (const f of b.infra) {
+      const out = f.outage_until != null && f.outage_until > now;
       f.project = null;
       f.outage_until = null;
       if (f.level <= 0 || f.kind === "relay_uplink") continue;
+      if (f.condition !== "offline" || out) hurt.add(f.kind);
       f.condition = "offline";
       f.wear = R.WEAR_OFFLINE;
     }
+    if (hurt.size) b.crippled = [...hurt];
     const here = this.forcesOf(b);
     here.ships = Math.floor(here.ships / 2);
     here.troops = Math.floor(here.troops / 2);
     b.overdrive = false;
     if (b.arsenal) b.arsenal.building = null;
-    b.damaged_until = this.s.tick + E.ESC.incident.damageTicks;
-    this.emit("world_crippled", "info", b.id, null, `${b.name}. ${E.CRIPPLED_EVENT}`, by, null, null, { target: holder, tone: "auto" });
+    b.damaged_until = now + E.ESC.incident.damageTicks;
+    this.emit("world_crippled", "info", b.id, null, `${b.name}. ${E.CRIPPLED_EVENT}`, by, hit.transit, null, { target: holder, tone: "auto", strike: hit.strike });
     this.loseRivalSite(b);
-    if (holder !== null && holder !== YOU && by === YOU) this.see(b);
     this.checkAscensionSite();
     this.updateTrainingStall();
   }
 
   /** The world, its installations, stores and every force there are gone; the body stays, dead. Public. */
-  private destroyWorld(b: MBody, by: number): void {
+  private destroyWorld(b: MBody, by: number, hit: SalvoHit): void {
     const s = this.s;
     const w = this.war();
     const owner = this.oid(b);
     const wasCapital = this.isCapital(b);
-    this.emit("world_destroyed", "info", b.id, null, `${b.name}. ${E.DESTROYED_EVENT(wasCapital)}`, by, null, null, { target: owner, tone: "auto" });
+    this.emit("world_destroyed", "info", b.id, null, `${b.name}. ${E.DESTROYED_EVENT}`, by, hit.transit, null, { target: owner, tone: "auto", strike: hit.strike });
     this.loseRivalSite(b);
     b.destroyed = true;
+    delete b.crippled;
     this.setOwner(b, null);
     if (b.known_owner !== undefined) b.known_owner = null;
     if (b.known_capital !== undefined) b.known_capital = false;
@@ -4268,14 +4552,14 @@ export class MockSim implements SimClient {
         return;
       }
       if (wasCapital) {
-        if (owner === YOU || by === YOU) this.emit("capital_lost", "info", b.id, null, `${b.name}. The capital was destroyed.`, by, null, null, { target: owner, tone: "auto" });
+        if (owner === YOU || by === YOU) this.emit("capital_lost", "info", b.id, null, `${b.name}. ${E.CAPITAL_DESTROYED_EVENT}`, by, null, null, { target: owner, tone: "auto" });
         else this.emit("foreign_capital_fell", "info", b.id, null, `The capital on ${b.name} fell.`, by, null, null, { target: owner });
         // a dead capital cannot be retaken: only a relocation saves the seat
         this.setCollapse(owner, null, s.tick + W.WAR.collapseTicks);
         if (owner === YOU) {
           this.emit("collapse_started", "bad", null, null, "Your capital was destroyed. Relocate before command collapses.", YOU, null, null, { target: by, duration: W.WAR.collapseTicks });
         } else {
-          this.emit("rival_collapse_started", "info", null, null, "The rival must retake its capital or relocate before command collapses.", owner, null, null, { target: by, duration: W.WAR.collapseTicks, tone: "auto" });
+          this.emit("rival_collapse_started", "info", null, null, `${this.who(owner)} must retake its capital or relocate before command collapses.`, owner, null, null, { target: by, duration: W.WAR.collapseTicks, tone: "auto" });
         }
       }
     }
@@ -4292,13 +4576,65 @@ export class MockSim implements SimClient {
       this.emit("rival_ascension_interrupted", "good", b.id, "ascension_complex", `Ascension interrupted on ${b.name}. The site or its complex was lost. Restart the sequence.`, r.id);
     }
   }
+  /**
+   * Overdrive at one of your worlds. While it can be switched: `delta`, what
+   * switching would change in the empire's gauges now (zero while the world is
+   * cut off), and `would_unstall`, whether switching it on would by itself let
+   * the stalled run or the paused research go on.
+   */
   private overdriveView(b: MBody): Overdrive | null {
     if (!this.s.sk || b.intel !== "owned" || b.destroyed) return null;
-    const has = this.level(b, "energy_producer", false) > 0 || this.level(b, "datacenter", false) > 0;
+    const on = !!b.overdrive;
+    const working = this.level(b, "energy_producer") + this.level(b, "datacenter") > 0;
     let reason: string | null = null;
     if (this.s.sk.outcome) reason = ENDED;
-    else if (!b.overdrive && !has) reason = E.TEXT.overdriveNothing;
-    return { on: !!b.overdrive, effect: E.TEXT.overdrive, enabled: reason === null, reason };
+    else if (!on && !working) reason = E.TEXT.overdriveNothing;
+    const delta = reason === null ? this.overdriveDelta(b) : null;
+    const would_unstall = !on && !!delta && delta.throughput > 0 && this.unstalledBy(b);
+    return { on, effect: E.TEXT.overdrive, enabled: reason === null, reason, delta, would_unstall };
+  }
+
+  /** The signed change switching overdrive at `b` would make to the empire's energy, capacity and throughput now. */
+  private overdriveDelta(b: MBody): { energy: number; capacity: number; throughput: number } {
+    const before = this.computeBase();
+    const after = this.withOverdrive(b, !b.overdrive, () => this.computeBase());
+    return { energy: after.energy - before.energy, capacity: after.capacity - before.capacity, throughput: after.throughput - before.throughput };
+  }
+
+  /**
+   * Whether overdrive on at `b`, and nothing else, would close the shortfall
+   * stalling the run (training or ascension) or pausing research: the mock's
+   * allocation of free throughput, run again with it on. A run held back by
+   * its site or its worlds stays stalled.
+   */
+  private unstalledBy(b: MBody): boolean {
+    const s = this.s;
+    const run = s.training;
+    const stalled = !!run?.stalled;
+    const paused = !!s.mind?.project?.paused;
+    if (!stalled && !paused) return false;
+    return this.withOverdrive(b, true, () => {
+      const c = this.computeBase();
+      if (s.mind) {
+        const a = this.allocation(c);
+        return (stalled && !a.trainingStalled) || (paused && !a.researchPaused);
+      }
+      const spec = run ? this.spec(run.target_tier) : undefined;
+      return stalled && !!spec && c.throughput - c.upkeep >= spec.required_throughput;
+    });
+  }
+
+  /** Evaluate `f` as if overdrive at `b` were `on`, then put it back. */
+  private withOverdrive<T>(b: MBody, on: boolean, f: () => T): T {
+    const had = "overdrive" in b;
+    const was = b.overdrive;
+    b.overdrive = on;
+    try {
+      return f();
+    } finally {
+      if (had) b.overdrive = was;
+      else delete b.overdrive;
+    }
   }
 
   /** Overdrive's output factor for one family at one world. */
@@ -4346,8 +4682,8 @@ export class MockSim implements SimClient {
         b.isolated = false;
         b.local = null;
         s.stockpiles = add(s.stockpiles, got);
-        this.emit("world_reconnected", "good", b.id, "relay_uplink", `${b.name}. Back on the network.`, "you");
-        if (got.common + got.volatiles + got.rare >= 1) this.emit("local_stock_delivered", "good", b.id, null, `${b.name}. ${E.amounts(got)} joined the pool.`, "you");
+        this.emit("world_reconnected", "good", b.id, "relay_uplink", `${b.name}. ${E.TEXT.reconnected}`, "you");
+        if (got.common + got.volatiles + got.rare >= 1) this.emit("local_stock_delivered", "good", b.id, null, `${b.name}. ${E.deliveredEvent(got)}`, "you");
       }
     }
     if (changed) this.updateTrainingStall();
@@ -4358,9 +4694,10 @@ export class MockSim implements SimClient {
       r.harden = null;
       const b = this.body(h.body);
       const lat = b && this.oid(b) === r.id ? b.infra.find((f) => f.kind === "defense_lattice") : undefined;
-      if (lat && lat.level < lat.max_level) {
+      if (b && lat && lat.level < lat.max_level) {
         lat.level += 1;
         lat.condition = "operational";
+        this.mend(b, lat.kind);
       }
     }
     this.incidentTurn(esc);
@@ -4385,7 +4722,8 @@ export class MockSim implements SimClient {
       if (b.intel !== "owned" || b.destroyed) continue;
       for (const f of b.infra) {
         const rule = E.INCIDENT_FAMILY[f.kind];
-        if (!rule || f.level === 0 || f.outage_until != null) continue;
+        // an offline family cannot fail (the engine's candidates are working installations)
+        if (!rule || f.level === 0 || f.outage_until != null || f.condition === "offline") continue;
         const r = E.familyRisk({
           degraded: f.condition !== "operational",
           repairing: f.project?.kind === "repair",
@@ -4401,6 +4739,11 @@ export class MockSim implements SimClient {
     if (!total || E.roll(s.seed, s.tick, 1) >= Math.min(100, total)) return;
     let pick = (E.roll(s.seed, s.tick, 2) * total) / 100;
     const hit = pool.find((c) => (pick -= c.points) < 0) ?? pool[pool.length - 1]!;
+    // no incident opens on a besieged world: a fault picked there uses up the check (and the cooldown) without opening one
+    if (hit.b.contest) {
+      esc.quiet_until = s.tick + E.ESC.incident.cooldown;
+      return;
+    }
     this.openIncident(hit.b, hit.f, hit.cause);
   }
 
@@ -4445,18 +4788,34 @@ export class MockSim implements SimClient {
       this.pay(E.ESC.incident.shutdownCost, b);
       f.wear = 0;
       this.outage(f, E.ESC.incident.shutdownTicks);
-      text = `${b.name}. The installation will return to service after the shutdown.`;
+      // the shutdown clears the family's wear: any cripple damage there is repaired
+      this.mend(b, f.kind);
+      text = `${b.name}. ${E.INCIDENT_TEXT.outage}`;
     } else if (inc.cascade) {
       this.outage(f, E.ESC.incident.cascadeTicks);
-      text = `${b.name}. The incident took this installation temporarily offline.`;
+      text = `${b.name}. ${E.INCIDENT_TEXT.outage}`;
     } else {
-      text = `${b.name}. The crew kept the installation running.`;
+      text = `${b.name}. ${E.INCIDENT_TEXT.continued}`;
     }
     if (agent) this.emit("agent_acted", "info", b.id, f.kind, `${M.agentRule(agent).name} answered the ${inc.title.toLowerCase()} at ${b.name}.`, null, null, agent);
     const tone: EventTone = response === "continue" && inc.cascade ? "bad" : "info";
     const out = response === "shutdown" ? E.ESC.incident.shutdownTicks : inc.cascade ? E.ESC.incident.cascadeTicks : null;
     this.emit(defaulted ? "incident_defaulted" : "incident_resolved", tone, b.id, f.kind, text, YOU, null, agent, { duration: out });
     this.updateTrainingStall();
+  }
+
+  /**
+   * The engine's rule: no incident stays open inside a siege. A blockade (or
+   * an occupation) at a world answers its open incident at once by free
+   * continuation: no cost, no cascade.
+   */
+  private defaultBesiegedIncident(b: MBody): void {
+    const esc = this.s.esc;
+    if (!esc || !b.contest) return;
+    const open = esc.incidents.filter((i) => i.body === b.id);
+    if (!open.length) return;
+    esc.incidents = esc.incidents.filter((i) => i.body !== b.id);
+    for (const inc of open) this.emit("incident_defaulted", "info", b.id, inc.infra, `${b.name}. ${E.INCIDENT_TEXT.blockade}`, YOU);
   }
 
   private outage(f: MInfra, ticks: number): void {
@@ -4487,7 +4846,7 @@ export class MockSim implements SimClient {
           { ...E.RESPONSES.continue, cost: zero(), enabled: true, reason: null },
         ],
         default_response: E.RESPONSES.continue.id,
-        agent_note: answer ? `The Maintenance Overseer will ${answer === "shutdown" ? "order a shutdown" : "continue operation"} automatically.` : null,
+        agent_note: answer ? E.agentNote(answer) : null,
         agent_response_ticks: answer ? wait : null,
       };
     });
@@ -4528,6 +4887,7 @@ export class MockSim implements SimClient {
       this.emit("rival_strike_launched", holder === YOU ? "bad" : "warn", target.id, null, `${target.name}. ${n} ${n === 1 ? "warhead" : "warheads"} launched with ${y} yield.`, by, t.id, null, {
         target: holder,
         duration: t.arrive_tick - this.s.tick,
+        strike: { yield: y, launched: n, intercepted: null, landed: null },
       });
     }
     return t;
@@ -4589,7 +4949,8 @@ export class MockSim implements SimClient {
    * (null for neutral events); `extra.target` the player it was done to;
    * `extra.duration` a duration it speaks of, in ticks. With `extra.tone`
    * "auto" the tone is the engine's, from the viewer's side: good when it
-   * favours the viewer, bad when it hurts it, info otherwise.
+   * favours the viewer, bad when it hurts it, info otherwise. `extra.strike`:
+   * a salvo's numbers, on strike events only (with `transit` its craft).
    */
   private emit(
     kind: EventKind,
@@ -4600,7 +4961,7 @@ export class MockSim implements SimClient {
     actor: Owner | number | null = null,
     transit: number | null = null,
     agent: AgentKind | null = null,
-    extra: { target?: number | null; duration?: number | null; tone?: "auto" | "against" } = {},
+    extra: { target?: number | null; duration?: number | null; tone?: "auto" | "against"; strike?: StrikeNumbers } = {},
   ): void {
     const s = this.s;
     const actorId = actor === null ? null : this.pid(actor);
@@ -4620,6 +4981,7 @@ export class MockSim implements SimClient {
       actor_id: actorId,
       target_id: target,
       ...(extra.duration != null ? { duration_ticks: extra.duration } : {}),
+      ...(extra.strike ? { strike: { ...extra.strike } } : {}),
     });
     if (s.events.length > MAX_EVENTS) s.events.splice(0, s.events.length - MAX_EVENTS);
   }

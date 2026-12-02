@@ -305,7 +305,13 @@ export interface Frame {
    * closest to winning (ties broken by lowest id), so a two-seat UI keeps
    * working. It gains `id`.
    */
-  /** Material exchange offers, or null where the exchange does not exist (the opening, or no capital). */
+  /**
+   * Material exchange offers, or null where the exchange does not exist (the
+   * opening). Rule (stage 8): while the player's capital has fallen the
+   * exchange does not disappear; it stays usable as an emergency exchange
+   * during the collapse, at the same rate, drawing on the surviving connected
+   * pool (or the richest colony's local stores when every relay is cut).
+   */
   exchange: ExchangeOffer[] | null;
 
   // --- Playtest additions ---
@@ -319,6 +325,13 @@ export interface Collapse {
   remaining_ticks: number;
   /** What it is costing, in the sim's words (e.g. "Energy and capacity are down 25%."). */
   penalty: string;
+  /**
+   * The world the engine would relocate to right now: one the player can
+   * afford to relocate to, preferring worlds far from hostile forces and
+   * outside the captured capital's moons, then the most built-up. Null when no
+   * relocation is possible at the moment.
+   */
+  suggested: number | null;
 }
 
 export interface Relocation {
@@ -330,6 +343,13 @@ export interface Relocation {
 
 export interface Player {
   id: number;
+  /**
+   * "Sovereign N" for bots and unjoined seats. In a hosted match a human's
+   * joined name (trimmed, at most 24 characters, no control characters) from
+   * the moment they join, in every seat's frames and in sentences. In a match
+   * of more than two seats no sim sentence says "the rival" for a specific
+   * player: it uses this name. Two-seat matches keep the duel's wording.
+   */
   name: string;
   you: boolean;
   /** Stable colour slot for this player in this match: 0 is always the viewer; opponents take 1, 2, 3 in seat order. */
@@ -389,6 +409,8 @@ export interface Match {
   outcome: Outcome | null;
   /** The number of players the match started with. */
   players: number;
+  /** Whether strategic strikes exist in this mode. Where false, `Body.interception`, `Body.strike` and `Body.arsenal` are null. */
+  strikes: boolean;
 }
 
 export interface Outcome {
@@ -401,7 +423,12 @@ export interface Outcome {
   tick: number;
   /** The winner's player id. */
   winner_id: number;
-  /** Each player's world count at the moment the match ended, by player id, so the result card can tell the story. */
+  /**
+   * Each player's world count at the moment the match ended, by player id, so
+   * the result card can tell the story. A defeated player's count is always 0,
+   * the viewer included (their worlds are remnants); survivors count the
+   * worlds held at the end tick.
+   */
   worlds: { id: number; worlds: number }[];
 }
 
@@ -796,6 +823,37 @@ export interface Body {
    * the frame tick while in view.
    */
   intel_tick: number | null;
+
+  // --- Stage 7 ---
+
+  /**
+   * The last strategic salvo to arrive at this world. Public, like the launch:
+   * every player sees it once it has arrived. Null when none has.
+   *
+   * Rule (replaces behaviour): when a salvo arrives, every player's knowledge
+   * of that world's interception is refreshed to what the salvo met
+   * (`interception`, `intel_tick`), because the result is public. A failed
+   * salvo therefore teaches the attacker what they are up against.
+   */
+  last_salvo: SalvoResult | null;
+  /**
+   * True while damage from a cripple strike is still unrepaired here (at least
+   * one building it knocked offline has not been repaired). Known to the owner
+   * always, to others while in view or as last surveyed.
+   */
+  crippled: boolean;
+}
+
+export interface SalvoResult {
+  tick: number;
+  /** Player id of the launcher. */
+  by_id: number;
+  yield: "cripple" | "destroy";
+  launched: number;
+  intercepted: number;
+  landed: number;
+  /** What it did: "stopped", "crippled", "destroyed" or "disarmed" (the target was no longer a rival's). */
+  result: "stopped" | "crippled" | "destroyed" | "disarmed";
 }
 
 export interface UnitOption {
@@ -1055,6 +1113,10 @@ export interface Overdrive {
   effect: string;
   enabled: boolean;
   reason: string | null;
+  /** The change switching would make right now, in numbers, for the gauge preview. Null where overdrive is unavailable. */
+  delta: { energy: number; capacity: number; throughput: number } | null;
+  /** True when switching it on here would, by itself, close the shortfall that is stalling the player's training run, ascension or research. */
+  would_unstall: boolean;
 }
 
 export type IncidentKind =
@@ -1190,7 +1252,11 @@ export type EventKind =
   | "world_reconnected"
   | "local_stock_delivered"
   // More players
-  /** Public: a player is out. `actor_id` is the defeated player. */
+  /**
+   * Public: a player is out. `actor_id` is the defeated player; `target_id`
+   * the player holding their capital when the collapse ran out (the captor),
+   * or null when nobody holds it (for example it was destroyed).
+   */
   | "player_defeated"
   /** Public: fighting between two OTHER players that the viewer can see (in sensor range) or that is public by rule (a capital falling). */
   | "foreign_world_captured"
@@ -1238,6 +1304,8 @@ export interface GameEvent {
   target_id: number | null;
   /** Engine addition (optional): a duration the event speaks of (a cut, an outage), in ticks; null when none. */
   duration_ticks?: number | null;
+  /** The salvo's numbers on strike events (launched on launch; all four on arrival). Null on other events. `transit` is set on every strike event, launch included. */
+  strike: { yield: "cripple" | "destroy"; launched: number; intercepted: number | null; landed: number | null } | null;
 }
 
 /** The opening's guided thread. Steps complete in order; `current` is the first incomplete one. */

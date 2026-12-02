@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Body, Frame, GameEvent, Infra, Transit } from "../sim/contract";
 import { MockSim } from "../sim/mock/mock";
 import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
+import { normalizeFrame } from "../sim/normalize";
 import {
   arsenals,
   clampWarheads,
@@ -40,7 +41,7 @@ function strike(id: number, owner: "you" | "rival", origin: number, destination:
 }
 
 function event(over: Partial<GameEvent>): GameEvent {
-  return { index: 0, tick: 0, kind: "strike_landed", tone: "info", body: null, infra: null, actor: null, text: "", transit: null, agent: null, actor_id: null, target_id: null, ...over };
+  return { index: 0, tick: 0, kind: "strike_landed", tone: "info", body: null, infra: null, actor: null, text: "", transit: null, agent: null, actor_id: null, target_id: null, strike: null, ...over };
 }
 
 describe("salvos in flight", () => {
@@ -80,13 +81,22 @@ describe("arsenals and targets", () => {
     expect(stockOf(f)).toEqual({ warheads: 4, capacity: 12, building: 1 });
   });
 
-  it("knows whether the match has strikes at all", () => {
+  it("knows whether the match has strikes at all, as the sim says", () => {
     expect(strikesExist(base)).toBe(true);
     const sim = new MockSim();
     applyPreset(sim, "sk-hostile", PRESET_SEED);
-    const skirmish = sim.frame(0);
-    expect(skirmish.bodies.some((b) => b.interception !== null)).toBe(true);
+    const skirmish = normalizeFrame(sim.frame(0));
+    expect(skirmish.match.strikes).toBe(false);
     expect(strikesExist(skirmish)).toBe(false);
+    // where there are none, the interception figure is not sent
+    expect(skirmish.bodies.every((b) => b.interception === null)).toBe(true);
+  });
+
+  it("answers for an older engine by what its frame shows", () => {
+    const { strikes: _drop, ...older } = base.match;
+    expect(normalizeFrame({ ...base, match: older as typeof base.match }).match.strikes).toBe(true);
+    const bare = { ...base, match: older as typeof base.match, research: null, transits: [], bodies: base.bodies.map((b) => ({ ...b, arsenal: null, strike: null, infrastructure: null })) };
+    expect(normalizeFrame(bare).match.strikes).toBe(false);
   });
 
   it("never offers a dead world as a target", () => {

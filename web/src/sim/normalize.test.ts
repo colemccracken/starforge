@@ -35,7 +35,7 @@ describe("normalizeFrame", () => {
     for (const preset of ["opening", "probe", "colony", "training"]) {
       const f = opening(preset);
       const n = normalizeFrame(strip(f));
-      expect(n.match).toEqual({ mode: "opening", winning_tier: 2, outcome: null, players: 1 });
+      expect(n.match).toEqual({ mode: "opening", winning_tier: 2, outcome: null, players: 1, strikes: false });
       expect(n.rival).toBeNull();
       expect(n.opening).toBeNull();
       for (const b of n.bodies) {
@@ -66,7 +66,7 @@ describe("normalizeFrame", () => {
     const f = sim.frame(0);
     expect(normalizeFrame(f)).toEqual(f);
     const partial = { ...strip(f), match: { mode: "skirmish" as const, winning_tier: 3 } };
-    expect(normalizeFrame(partial).match).toEqual({ mode: "skirmish", winning_tier: 3, outcome: null, players: 1 });
+    expect(normalizeFrame(partial).match).toEqual({ mode: "skirmish", winning_tier: 3, outcome: null, players: 1, strikes: false });
   });
 });
 

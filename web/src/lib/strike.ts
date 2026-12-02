@@ -53,15 +53,12 @@ export function outgoingSalvos(f: Pick<Frame, "bodies" | "transits">): Salvo[] {
 }
 
 /**
- * Whether this match has strategic strikes at all, by what the frame shows:
- * the ordnance track, an arsenal (built or offered) anywhere, a strike option
- * or a salvo. A skirmish frame carries interception too, but nothing can be
- * fired at it there, so it is not shown.
+ * Whether this match has strategic strikes at all, as the sim says
+ * (`match.strikes`; normalize answers for an older build). Where it has none,
+ * interception is not shown: nothing can be fired at it.
  */
-export function strikesExist(f: Pick<Frame, "bodies" | "transits" | "research">): boolean {
-  if (f.research?.tracks.some((t) => t.kind === "strategic_ordnance")) return true;
-  if (f.transits.some((t) => t.kind === "strike")) return true;
-  return f.bodies.some((b) => !!b.arsenal || !!b.strike || !!b.infrastructure?.some((i) => i.kind === "strategic_arsenal"));
+export function strikesExist(f: Pick<Frame, "match">): boolean {
+  return f.match.strikes;
 }
 
 /** Your worlds with a strategic arsenal, most warheads first. */

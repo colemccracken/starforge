@@ -55,6 +55,8 @@ function body(id: number, o: Partial<Orbit>): Body {
     owner_id: null,
     defence: null,
     intel_tick: null,
+    last_salvo: null,
+    crippled: false,
   };
 }
 

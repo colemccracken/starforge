@@ -1,6 +1,6 @@
 import type { Command, CommandPreview, Frame, MatchMode, Personality } from "./contract";
 
-export type SimKind = "wasm" | "mock";
+export type SimKind = "wasm" | "mock" | "remote";
 
 export type CommandResult = { ok: true } | { ok: false; code: string; message: string };
 

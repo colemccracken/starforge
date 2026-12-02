@@ -10,6 +10,9 @@ import { Label } from "./bits";
 
 const SHOWN = 40;
 
+/** Events about a salvo: they carry its craft id, so a line can lead to the salvo while it flies. */
+const SALVO_KINDS: ReadonlySet<string> = new Set(["strike_launched", "rival_strike_launched", "strike_intercepted", "strike_landed", "strike_disarmed", "world_crippled", "world_destroyed"]);
+
 /**
  * Kinds whose actor is the side it happened to, not the side that did it.
  * (Newer engines name the captor as `capital_lost`'s actor, with the loser in
@@ -55,6 +58,10 @@ export function EventLog({ game }: { game: Game }) {
             const folded = foldedLine(entry, line);
             const tone = eventTone(e, f.bodies);
             const by = theirs ? null : agentOf(e, f.agents);
+            // a strike line leads to its salvo while it is still in the air (a rival's at your world opens its plate), else to the world
+            const salvo = e.transit !== null && SALVO_KINDS.has(e.kind) ? f.transits.find((t) => t.id === e.transit && t.kind === "strike") ?? null : null;
+            const atYou = !!salvo && salvo.owner !== "you" && f.bodies.find((b) => b.id === salvo.destination)?.owner === "you";
+            const go = atYou ? () => game.showSalvo(salvo!.id) : salvo ? () => game.focus(salvo.destination) : body !== null ? () => game.focus(body, { infra: e.infra }) : null;
             const content = (
               <>
                 <span class="log__time num">{fmtClock(e.tick)}</span>
@@ -66,7 +73,8 @@ export function EventLog({ game }: { game: Game }) {
                       data-tip={aboutThem(e) ? `About ${whoName}.` : `${whoName.charAt(0).toUpperCase()}${whoName.slice(1)} did this.`}
                     >
                       {who && table ? <Mark slot={asSlot(who.colour)} size={9} /> : <Glyph name="rival" size={11} />}
-                      <span class="sr-only">{who && table ? who.name : "Rival"}: </span>
+                      {/* read aloud as "Ada: …" unless the sentence already starts with the name */}
+                      {who && table && (folded ?? line).startsWith(who.name) ? null : <span class="sr-only">{who && table ? who.name : "Rival"}: </span>}
                     </span>
                   ) : null}
                   {by && e.kind === "agent_acted" ? (
@@ -82,7 +90,7 @@ export function EventLog({ game }: { game: Game }) {
                   )}
                   {folded ? <span class="log__span num"> since {fmtClock(entry.since)}</span> : null}
                 </span>
-                {body !== null && (!folded || entry.key !== "sighted") ? <Glyph name="eye" size={12} class="log__go" /> : null}
+                {go && (!folded || entry.key !== "sighted") ? <Glyph name={salvo ? "salvo" : "eye"} size={12} class="log__go" /> : null}
               </>
             );
             return (
@@ -90,8 +98,8 @@ export function EventLog({ game }: { game: Game }) {
                 key={e.index}
                 class={`log__item log__item--${tone}${theirs ? " log__item--rival" : ""}${by ? " log__item--agent" : ""}${folded ? " log__item--folded" : ""}`}
               >
-                {body !== null && (!folded || entry.key !== "sighted") ? (
-                  <button class="log__row" onClick={() => game.focus(body, { infra: e.infra })}>
+                {go && (!folded || entry.key !== "sighted") ? (
+                  <button class="log__row" onClick={go} data-tip={salvo ? (atYou ? "Show this salvo" : "Show where this salvo is going") : undefined}>
                     {content}
                   </button>
                 ) : (

@@ -91,6 +91,13 @@ export const MATERIAL_LONG: Record<Material, string> = {
   rare: "Rare materials",
 };
 
+/** A material inside a sentence ("short 40 volatiles", "for 200 rare"). */
+export const MATERIAL_WORD: Record<Material, string> = {
+  common: "common",
+  volatiles: "volatiles",
+  rare: "rare",
+};
+
 export const KIND_NAME: Record<BodyKind, string> = {
   habitable_planet: "Habitable planet",
   barren_world: "Barren world",

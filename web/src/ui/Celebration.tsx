@@ -6,6 +6,7 @@
 import { useEffect } from "preact/hooks";
 import type { Celebration as C, Game } from "../game/game";
 import { randomSeed } from "../sim/client";
+import { hostName } from "../sim/remote/remote";
 import { countWord, fmtClock, fmtInt } from "../lib/format";
 import { TIER_LINE } from "../lib/text";
 import { resultCopy, tableResultCopy } from "../lib/outcome";
@@ -149,8 +150,12 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
   if (!f || !c.outcome) return null;
   if (isTable(f)) return <TableResultCard game={game} c={c} />;
   const copy = resultCopy(c.outcome, f, game.log.value);
-  const mine = f.bodies.filter((b) => b.intel === "owned").length;
   const rival = f.rival;
+  // the outcome's counts where it has them (a defeated side's is 0 by definition, shown as a dash)
+  const counted = (id: number | undefined) => (id === undefined ? undefined : c.outcome!.worlds.find((w) => w.id === id)?.worlds);
+  const mine = counted(f.you) ?? f.bodies.filter((b) => b.intel === "owned").length;
+  const theirs = counted(rival?.id) ?? rival?.worlds ?? 0;
+  const conquered = c.outcome.path === "conquest" ? (copy.won ? "rival" : "you") : null;
   const tone = copy.won ? (c.outcome.path === "conquest" ? "conquest" : f.match.mode === "full" ? "ascension" : "model") : "lost";
   const again = f.match.mode === "full" ? "New full match" : "New skirmish";
   return (
@@ -181,11 +186,11 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
           <div>
             <dt>Worlds</dt>
             <dd class="num">
-              <span class="t-empire">{fmtInt(mine)}</span>
+              <span class="t-empire">{conquered === "you" ? "—" : fmtInt(mine)}</span>
               {rival ? (
                 <>
                   <span class="endcard__vs">·</span>
-                  <span class="t-rival">{fmtInt(rival.worlds)}</span>
+                  <span class="t-rival">{conquered === "rival" ? "—" : fmtInt(theirs)}</span>
                 </>
               ) : null}
             </dd>
@@ -210,17 +215,21 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
             <dd class="num t-throughput">{fmtInt(Math.max(stats.peakThroughput, f.compute.throughput))}</dd>
           </div>
         </dl>
-        <div class="endcard__actions">
-          <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), f.match.mode)} autoFocus>
-            {again}
-          </button>
-          <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
-            Look at the system
-          </button>
-          <button class="btn btn--quiet btn--large" onClick={() => game.toMenu()}>
-            Title
-          </button>
-        </div>
+        {game.hosted ? (
+          <HostedActions game={game} />
+        ) : (
+          <div class="endcard__actions">
+            <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), f.match.mode)} autoFocus>
+              {again}
+            </button>
+            <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
+              Look at the system
+            </button>
+            <button class="btn btn--quiet btn--large" onClick={() => game.toMenu()}>
+              Title
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -237,7 +246,9 @@ function TableResultCard({ game, c }: { game: Game; c: C }) {
   const stats = game.stats.value;
   if (!f || !c.outcome) return null;
   const o = c.outcome;
-  const copy = tableResultCopy(o, f, game.log.value);
+  // a hosted table is decided when its server says so; a local one, by the frame
+  const state = game.hosted?.info.value?.state;
+  const copy = tableResultCopy(o, f, game.log.value, state === undefined ? undefined : state === "finished");
   const winner = f.players.find((p) => p.id === o.winner_id) ?? null;
   const wslot = winner ? (winner.you ? 0 : asSlot(winner.colour)) : 1;
   const tone = copy.won ? (o.path === "conquest" ? "conquest" : f.match.mode === "full" ? "ascension" : "model") : "lost";
@@ -315,19 +326,53 @@ function TableResultCard({ game, c }: { game: Game; c: C }) {
             <dd class="num t-throughput">{fmtInt(Math.max(stats.peakThroughput, f.compute.throughput))}</dd>
           </div>
         </dl>
-        <div class="endcard__actions">
-          <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), f.match.mode)} autoFocus>
-            {again}
-          </button>
-          <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
-            Look at the system
-          </button>
-          <button class="btn btn--quiet btn--large" onClick={() => game.toMenu()}>
-            Title
-          </button>
-        </div>
+        {game.hosted ? (
+          <HostedActions game={game} />
+        ) : (
+          <div class="endcard__actions">
+            <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed(), f.match.mode)} autoFocus>
+              {again}
+            </button>
+            <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
+              Look at the system
+            </button>
+            <button class="btn btn--quiet btn--large" onClick={() => game.toMenu()}>
+              Title
+            </button>
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * A hosted match's card: there is no "new match" here, because the server
+ * owns the session. While the others play on after your defeat, you keep
+ * watching (the card returns with the final result); once the table has a
+ * winner, playing again is the host's to do, and the page says how.
+ */
+function HostedActions({ game }: { game: Game }) {
+  const h = game.hosted!;
+  const f = game.frame.value;
+  const goingOn = h.info.value?.state !== "finished";
+  const out = !!f?.players.find((p) => p.you)?.defeated;
+  return (
+    <>
+      <p class="endcard__hosted">
+        {goingOn && out
+          ? "The others play on. You keep watching through what your sensors still see; this card comes back with the final result."
+          : `To play again, ${h.seat.value?.host ? "stop the server and start it again" : `${hostName(h.info.value) ?? "the host"} restarts the server`}: this page finds the new table by itself.`}
+      </p>
+      <div class="endcard__actions">
+        <button class="btn btn--primary btn--large" onClick={() => game.keepPlaying()} autoFocus>
+          {goingOn && out ? "Keep watching" : "Look at the system"}
+        </button>
+        <button class="btn btn--quiet btn--large" onClick={() => game.leaveHosted()}>
+          Leave
+        </button>
+      </div>
+    </>
   );
 }
 

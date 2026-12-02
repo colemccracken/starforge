@@ -5,6 +5,7 @@
  */
 import type { Body, EventTone, Frame, GameEvent, Level3, SiteKind, Traits, Transit } from "../sim/contract";
 import { INFRA_NAME, fmtDuration } from "./format";
+import { its } from "./players";
 
 export type GlossaryKey =
   | "throughput"
@@ -478,7 +479,8 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
     case "strike_launched":
     case "rival_strike_launched": {
       if (!name) return fallback;
-      const l = launchOf(e.text);
+      // the numbers the sim sends with the event; only an engine that sends none has its sentence read
+      const l = e.strike ? { warheads: e.strike.launched, yield: e.strike.yield } : launchOf(e.text);
       const what = l ? `${l.warheads} ${l.warheads === 1 ? "warhead" : "warheads"}, ${l.yield} yield` : null;
       if (theirs || e.kind === "rival_strike_launched") {
         const yours = body?.owner === "you";
@@ -486,12 +488,21 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
       }
       return `Strike launched at ${name}${what ? `: ${what}` : ""}.`;
     }
-    case "strike_intercepted":
+    case "strike_intercepted": {
       if (!name) return fallback;
-      return `${theirs ? `${Rival} salvo` : "Your salvo"} at ${name} stopped. ${sentence(afterName(e.text, name))}`;
-    case "strike_landed":
+      const n = e.strike?.intercepted ?? null;
+      const said = n !== null ? (n === 1 ? "The warhead was intercepted." : `All ${n} warheads were intercepted.`) : sentence(afterName(e.text, name));
+      return `${theirs ? `${Rival} salvo` : "Your salvo"} at ${name} stopped. ${said}`;
+    }
+    case "strike_landed": {
       if (!name) return fallback;
-      return `${theirs ? `${Rival} salvo` : "Your salvo"} hit ${name}: ${afterName(e.text, name).replace(/\.$/, "")}.`;
+      const s = e.strike;
+      const said =
+        s && s.landed !== null && s.intercepted !== null
+          ? `${s.landed} of ${s.launched} ${s.launched === 1 ? "warhead" : "warheads"} got through`
+          : afterName(e.text, name).replace(/\.$/, "");
+      return `${theirs ? `${Rival} salvo` : "Your salvo"} hit ${name}: ${said}.`;
+    }
     case "strike_disarmed":
       return name ? `Salvo at ${name} disarmed: the world changed hands.` : fallback;
     case "world_crippled":
@@ -523,7 +534,8 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
     case "player_defeated": {
       const who = named(frame, e.actor_id);
       if (who === "you") return "You are out of the match.";
-      return who ? `${who} is out of the match. Its worlds are remnants now.` : fallback;
+      const p = frame?.players?.find((x) => x.id === e.actor_id) ?? null;
+      return who ? `${who} is out of the match. ${capital(its(p))} worlds are remnants now.` : fallback;
     }
     case "foreign_capital_fell": {
       if (!name) return fallback;

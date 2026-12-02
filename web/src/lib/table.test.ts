@@ -42,6 +42,7 @@ function event(over: Partial<GameEvent>): GameEvent {
     agent: null,
     actor_id: null,
     target_id: null,
+    strike: null,
     ...over,
   };
 }
@@ -100,10 +101,10 @@ describe("players: identity at the table", () => {
     const rows = standings(f);
     expect(rows[0]!.player.you).toBe(true);
     expect(rows[0]!.winner).toBe(true);
-    // a defeated player keeps the count the outcome recorded, not the zero the roster shows now
+    // a defeated player's count is 0 by definition (stage 8): its worlds are remnants; the card shows a dash
     const s3 = rows.find((r) => r.player.id === 3)!;
-    expect(s3.player.worlds).toBe(0);
-    expect(s3.worlds).toBe(3);
+    expect(s3.player.defeated).toBe(true);
+    expect(s3.worlds).toBe(0);
   });
 
   it("ranks those still standing above the defeated, the last to fall first", () => {
@@ -265,6 +266,22 @@ describe("the result at a table", () => {
     expect(r.line).toContain("Sovereign 4 took your capital, Helios,");
     expect(r.line).toContain("Sovereign 4 is closest to winning");
     expect(r.standings[0]!.player.id).toBe(4);
+  });
+
+  it("your defeat, then the table decided: the final result, with your fall as its story", () => {
+    const f = clone(frameOf("tb-you-defeated"));
+    // everyone but Sovereign 4 has fallen since: it is the last sovereign standing
+    for (const p of f.players) if (!p.you && p.id !== 4) Object.assign(p, { defeated: true, defeated_tick: f.tick });
+    const r = tableResultCopy({ ...f.match.outcome!, winner_id: 4, path: "conquest" }, f, f.events);
+    expect(r.out).toBe(false);
+    expect(r.kicker).toBe("Match lost · conquest");
+    expect(r.title).toBe("Sovereign 4 is the last sovereign standing.");
+    expect(r.line).toContain("Sovereign 4 took your capital, Helios,");
+    expect(r.line).not.toContain("plays on");
+    // a hosted server's word wins over the frame either way
+    expect(tableResultCopy(f.match.outcome!, f, f.events, false).out).toBe(true);
+    const going = frameOf("tb-you-defeated");
+    expect(tableResultCopy(going.match.outcome!, going, going.events, true).kicker).toMatch(/^Match lost/);
   });
 });
 

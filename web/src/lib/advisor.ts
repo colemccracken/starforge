@@ -40,7 +40,17 @@ export type Observation =
   | { kind: "exchange"; key: string; stuck: Stuck & { offer: NonNullable<Stuck["offer"]> } }
   | { kind: "scarce"; key: string; material: Material; source: Body | null }
   | { kind: "limiter"; key: string; side: "energy" | "capacity"; have: number; need: number; focus: { body: Body; infra: InfraKind } | null }
-  | { kind: "overdrive"; key: string; body: Body; have: number; need: number };
+  | {
+      kind: "overdrive";
+      key: string;
+      body: Body;
+      have: number;
+      need: number;
+      /** The throughput switching on would add, as the sim states it (`overdrive.delta`); null on an engine that does not say. */
+      gain: number | null;
+      /** The sim says switching on here would, by itself, restart the stalled run (`overdrive.would_unstall`). */
+      unstall: boolean;
+    };
 
 export type WindowAction = "survey" | "claim" | "pacify";
 
@@ -120,6 +130,19 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
   }
 
   const stalled = !!f.training?.stalled;
+  // a stalled run that overdrive alone would restart: the sim says so outright
+  const unstalls = stalled ? overdriveCandidate(f) : null;
+  if (unstalls?.overdrive?.would_unstall && f.training) {
+    out.push({
+      kind: "overdrive",
+      key: `overdrive:unstall:${unstalls.id}`,
+      body: unstalls,
+      have: f.compute.throughput,
+      need: f.compute.throughput,
+      gain: unstalls.overdrive.delta?.throughput ?? null,
+      unstall: true,
+    });
+  }
   for (const b of f.bodies) {
     // a blockade cuts the relay too; the siege line says so
     if (b.owner === "you" && b.relay?.status === "cut" && !b.contest) {
@@ -171,10 +194,25 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
     const side = f.compute.limiter;
     out.push({ kind: "limiter", key: `limiter:${side}`, side, have: opt.available_throughput, need: opt.required_throughput, focus: raiseTarget(f, side) });
     const od = overdriveCandidate(f);
-    if (od) out.push({ kind: "overdrive", key: `overdrive:${od.id}`, body: od, have: opt.available_throughput, need: opt.required_throughput });
+    if (od && !out.some((o) => o.kind === "overdrive")) {
+      out.push({
+        kind: "overdrive",
+        key: `overdrive:${od.id}`,
+        body: od,
+        have: opt.available_throughput,
+        need: opt.required_throughput,
+        gain: od.overdrive?.delta?.throughput ?? null,
+        unstall: false,
+      });
+    }
   }
 
-  return out.filter((o) => !hide.has(o.kind)).sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind]);
+  return out.filter((o) => !hide.has(o.kind)).sort((a, b) => rank(a) - rank(b));
+}
+
+/** Overdrive that the sim says would restart a stalled run is the answer to the stall, so it is said before the stall's own line. */
+function rank(o: Observation): number {
+  return o.kind === "overdrive" && o.unstall ? PRIORITY.stalled - 0.5 : PRIORITY[o.kind];
 }
 
 const NONE: ReadonlySet<Observation["kind"]> = new Set();
@@ -199,14 +237,23 @@ function theirs(f: Frame): Array<{ key: string; id: { player?: number }; trainin
 
 /**
  * A world where the frame offers overdrive now (its switch is enabled), when
- * no world runs it yet and no incident is open: the one that produces the
- * most energy and capacity, so the bargain is worth the most there.
+ * no world runs it yet and no incident is open. Where the sim states what
+ * switching would do (`overdrive.delta`), the world it says would restart a
+ * stalled run by itself comes first, then the one that adds the most
+ * throughput, and a switch that adds none is never suggested. An engine that
+ * states no delta falls back to the world producing the most energy and
+ * capacity, where the bargain is worth the most.
  */
 export function overdriveCandidate(f: Pick<Frame, "bodies" | "incidents">): Body | null {
   if (f.incidents.length) return null;
   const mine = f.bodies.filter((b) => b.owner === "you" && !b.destroyed);
   if (mine.some((b) => b.overdrive?.on)) return null;
   const ready = mine.filter((b) => b.overdrive?.enabled && !b.overdrive.on);
+  if (ready.some((b) => b.overdrive!.delta)) {
+    const gain = (b: Body) => b.overdrive?.delta?.throughput ?? 0;
+    const stated = ready.filter((b) => gain(b) > 0);
+    return stated.sort((a, b) => Number(!!b.overdrive!.would_unstall) - Number(!!a.overdrive!.would_unstall) || gain(b) - gain(a) || a.id - b.id)[0] ?? null;
+  }
   const worth = (b: Body) => (b.output ? b.output.energy + b.output.capacity : 0);
   return ready.sort((a, b) => worth(b) - worth(a) || a.id - b.id)[0] ?? null;
 }
@@ -265,7 +312,7 @@ export class Advisor {
       return this.pick(f, tick, hide);
     }
     const top = live[0] ?? null;
-    if (cur && top && PRIORITY[top.kind] >= PRIORITY[cur.kind]) return cur;
+    if (cur && top && rank(top) >= rank(cur)) return cur;
     if (!top) {
       this.current = null;
       return null;

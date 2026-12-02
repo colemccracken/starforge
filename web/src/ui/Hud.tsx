@@ -14,6 +14,7 @@ import { ModelPanel } from "./ModelPanel";
 import { TopBar } from "./TopBar";
 import { TablePanel } from "./Table";
 import { ExchangePanel } from "./Exchange";
+import { LinkBanner } from "./Hosted";
 import { WorldPanel } from "./WorldPanel";
 import { freeRect, rectOf, sameRect } from "./layout";
 
@@ -42,6 +43,7 @@ export function Hud({ game }: { game: Game }) {
       </aside>
       <div class="centre" ref={centre}>
         {skirmish ? <Advisor game={game} /> : <Guidance game={game} />}
+        {game.hosted ? <LinkBanner game={game} /> : null}
         <div class={`centre__stage${game.mind.value ? " centre__stage--drawer" : ""}${game.composer.value ? " centre__stage--composer" : ""}`}>
           <MindDrawer game={game} />
           <Composer game={game} />

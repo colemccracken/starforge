@@ -3,6 +3,8 @@ import { useEffect, useState } from "preact/hooks";
 import type { Game } from "../game/game";
 import { MockSim } from "../sim/mock/mock";
 import { PRESETS, applyPreset, type PresetResult } from "../sim/mock/presets";
+import { HOSTED_PRESETS } from "../sim/remote/presets";
+import { MOCK_HOST_ORIGIN } from "../sim/remote/remote";
 
 /** Put the game into a preset's state: play (with whatever it opens), or the start screen. */
 export function adoptPreset(game: Game, res: PresetResult): void {
@@ -28,6 +30,9 @@ export function adoptPreset(game: Game, res: PresetResult): void {
 export function DevPanel({ game, note }: { game: Game; note: string | null }) {
   const [open, setOpen] = useState(false);
   const mock = game.sim instanceof MockSim ? game.sim : null;
+  // a real hosted match has no dev tools (nothing here would be honest there); the hosted mock keeps its presets
+  const hostedMock = game.hosted?.origin === MOCK_HOST_ORIGIN;
+  const local = game.sim.capabilities.ownsClock;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "`") setOpen((o) => !o);
@@ -37,30 +42,39 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
   }, []);
 
   const run = (name: string) => {
-    if (!mock) return;
+    // a hosted preset needs the hosted client, and leaving one needs the mock: both start the page again
+    if (name.startsWith("hs-") || !mock) {
+      const url = new URL(location.href);
+      url.searchParams.set("state", name);
+      url.searchParams.delete("host");
+      location.assign(url);
+      return;
+    }
     adoptPreset(game, applyPreset(mock, name));
     const url = new URL(location.href);
     url.searchParams.set("state", name);
     history.replaceState(null, "", url);
   };
 
+  if (game.hosted && !hostedMock) return null;
+
   return (
     <>
-      {mock ? (
+      {mock || hostedMock ? (
         <button class="dev-marker" onClick={() => setOpen(!open)} data-tip={note ?? "Mock simulation. Press ` for dev tools."}>
-          mock sim
+          {hostedMock ? "hosted mock" : "mock sim"}
         </button>
       ) : null}
       {open ? (
         <div class="dev" role="dialog" aria-label="Developer tools">
           <div class="dev__head">
-            <span class="label">Dev · {mock ? "mock" : "wasm"}</span>
+            <span class="label">Dev · {mock ? "mock" : hostedMock ? "hosted mock" : "wasm"}</span>
             <button class="icon-btn" onClick={() => setOpen(false)} aria-label="Close dev tools">
               ×
             </button>
           </div>
           {note ? <p class="dev__note">{note}</p> : null}
-          {mock
+          {mock || hostedMock
             ? (["opening", "skirmish", "mind", "war", "full", "escalation", "friction", "table"] as const).map((group) => (
                 <div key={group}>
                   <div class="dev__group label">{group}</div>
@@ -74,6 +88,19 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
                 </div>
               ))
             : null}
+          {mock || hostedMock ? (
+            <div>
+              <div class="dev__group label">hosted</div>
+              <div class="dev__grid">
+                {HOSTED_PRESETS.map((p) => (
+                  <button key={p.name} class="dev__btn" onClick={() => run(p.name)} title={p.note}>
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {local ? (
           <div class="dev__row">
             <button
               class="dev__btn"
@@ -99,6 +126,7 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
               </button>
             ) : null}
           </div>
+          ) : null}
         </div>
       ) : null}
     </>

@@ -52,6 +52,16 @@ export function standing(f: Table): Player[] {
   return opponents(f).filter((p) => !p.defeated);
 }
 
+/** A person at a hosted table: the sim gives humans no personality (older engines' bots default to one in normalize). */
+export function isHuman(p: Pick<Player, "personality" | "you">): boolean {
+  return !p.you && p.personality === null;
+}
+
+/** "its" for a sovereign the sim plays, "their" for a person. */
+export function its(p: Pick<Player, "personality" | "you"> | null | undefined): string {
+  return p && isHuman(p) ? "their" : "its";
+}
+
 /** More than one opponent: the table, rather than a duel. */
 export function isTable(f: Pick<Frame, "players" | "match">): boolean {
   return Math.max(f.match.players, f.players.length) > 2;

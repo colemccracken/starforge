@@ -196,7 +196,8 @@ describe("defeat at three or more seats", () => {
     expect(st.bodies.find((b) => b.id === back1.destination)!.owner_id).toBe(1);
     const told = evs.filter((e) => e.kind === "fleet_launched");
     expect(told).toHaveLength(1);
-    expect(told[0]!.text).toBe(`${moon.name}. The world became a remnant. The blockading fleet is returning to world ${back1.destination}.`);
+    const back = st.bodies.find((b) => b.id === back1.destination)!;
+    expect(told[0]!.text).toBe(`${moon.name}. The world became a remnant. The blockading fleet is returning to ${back.name}.`);
     expect(evs.some((e) => e.kind === "siege_withdrawn")).toBe(false);
     const f = sim.frame(0);
     checkFrame(f, "after defeat");
@@ -226,7 +227,7 @@ describe("defeat at three or more seats", () => {
     expect(won.text).toBe("Sovereign command fell. The match ended by conquest.");
   });
 
-  it("your defeat ends the match: the leader wins, the counts as you knew them", () => {
+  it("your defeat ends the match: the leader wins, the survivors' worlds held at the end, yours 0", () => {
     const sim = quietFour();
     sim.step(60);
     const home = homeOf(sim, 1);
@@ -244,17 +245,18 @@ describe("defeat at three or more seats", () => {
     checkFrame(f, "you defeated");
     const o = f.match.outcome!;
     expect([o.winner, o.winner_id, o.path]).toEqual(["rival", 3, "conquest"]);
+    // stage 8: actual counts, not as the viewer knew them; a defeated player's is 0
+    const held = (id: number) => sim.debugState.bodies.filter((b) => b.owner_id === id).length;
     expect(o.worlds).toEqual([
-      { id: 1, worlds: 2 },
-      { id: 2, worlds: 0 },
-      { id: 3, worlds: 0 },
-      { id: 4, worlds: 1 },
+      { id: 1, worlds: 0 },
+      { id: 2, worlds: held(2) },
+      { id: 3, worlds: held(3) },
+      { id: 4, worlds: held(4) },
     ]);
-    const kinds = since(sim, from).map((e) => [e.kind, e.tone, e.actor_id]);
-    expect(kinds).toEqual([
-      ["player_defeated", "bad", 1],
-      ["match_lost", "bad", 3],
-    ]);
+    expect(o.worlds.slice(1).every((w) => w.worlds > 0)).toBe(true);
+    // the captor holds your fallen capital; the three others play on, so no victory is announced yet (the engine's)
+    const kinds = since(sim, from).map((e) => [e.kind, e.tone, e.actor_id, e.target_id]);
+    expect(kinds).toEqual([["player_defeated", "bad", 1, 4]]);
     expect([f.players[0]!.defeated, f.players[0]!.worlds, f.players[0]!.home, f.players[0]!.collapse]).toEqual([true, 0, null, null]);
     expect(f.collapse).toBeNull();
     // your worlds became remnants
@@ -358,17 +360,32 @@ describe("the capital exchange", () => {
     expect(fail({ ...trade, amount: 1 })).toEqual(["invalid_exchange", "Reconnect the capital to trade."]);
   });
 
-  it("no capital, no exchange; none in the opening", () => {
+  it("none in the opening; with the capital fallen it stays open against the pool (stage 8)", () => {
     expect(new MockSim(PRESET_SEED).frame(0).exchange).toBeNull();
+    const r0 = new MockSim(PRESET_SEED).command({ type: "exchange", give: "common", get: "rare", amount: 1 });
+    expect(r0.ok ? null : r0.message).toBe("Trade requires a sovereign capital.");
     const sim = quietFour();
     sim.debugTier(2);
     const home = homeOf(sim, 1);
     sim.debugForces(home.id, { ships: 0, troops: 0 });
     sim.debugContest(home.id, 4, "hold", { ships: 3, troops: 3 }, 1);
     sim.step(2);
-    expect(sim.frame(0).exchange).toBeNull();
-    const r = sim.command({ type: "exchange", give: "common", get: "rare", amount: 1 });
-    expect(r.ok ? null : r.message).toBe("Trade requires a sovereign capital.");
+    // nothing left to trade at
+    expect(sim.frame(0).exchange!.every((o) => o.reason === "Trade requires a world you control.")).toBe(true);
+    sim.debugGive(sector(sim, home.id, "Frost").id, 1);
+    sim.debugGive(sector(sim, home.id, "Cinder").id, 1);
+    const f = sim.frame(0);
+    expect(f.collapse).not.toBeNull();
+    expect(f.exchange!.map((o) => [o.give, o.get])).toEqual(ORDER);
+    expect(f.exchange!.find((o) => o.give === "common" && o.get === "rare")).toMatchObject({ enabled: true, rate: 5, max: Math.floor(f.stockpiles.common / 5) });
+    const before = { ...sim.debugState.stockpiles };
+    const from = sim.debugState.next_event;
+    expect(sim.command({ type: "exchange", give: "common", get: "rare", amount: 2 })).toEqual({ ok: true });
+    expect(sim.debugState.stockpiles).toEqual({ ...before, common: before.common - 10, rare: before.rare + 2 });
+    // booked at the lowest-id connected world you hold
+    const site = sim.debugState.bodies.filter((b) => b.owner_id === 1 && b.connected).sort((a, b) => a.id - b.id)[0]!;
+    const e = since(sim, from)[0]!;
+    expect([e.kind, e.body, e.text]).toEqual(["exchange_made", site.id, `${site.name}. Traded 10 common for 2 rare.`]);
   });
 });
 

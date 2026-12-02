@@ -3,12 +3,23 @@
  * the preset tests; not a test file itself.
  */
 import { expect } from "vitest";
-import type { Body, EventKind, ExpeditionOption, Frame } from "../contract";
+import type { Body, EventKind, ExpeditionOption, Frame, SalvoResult } from "../contract";
 import { normalizeFrame } from "../normalize";
 
 const OWNERS = new Set([null, "you", "rival"]);
 const SITES = new Set(["dormant_array", "deep_vein", "tidal_furnace"]);
-const TRANSIT_KINDS = new Set(["survey", "claim", "pacify", "raid", "assault", "fleet"]);
+const TRANSIT_KINDS = new Set(["survey", "claim", "pacify", "raid", "assault", "fleet", "strike"]);
+/** Strike events: they carry the salvo's craft and its numbers (launched only, on a launch). */
+const STRIKE_LAUNCHES: ReadonlySet<EventKind> = new Set<EventKind>(["strike_launched", "rival_strike_launched"]);
+const STRIKE_ARRIVALS: ReadonlySet<EventKind> = new Set<EventKind>(["strike_intercepted", "strike_landed", "strike_disarmed", "world_crippled", "world_destroyed"]);
+
+/**
+ * Event kinds whose text may say "rival" at a table because it is about no
+ * specific player (stage 8). None in the mock: every sentence that mentioned
+ * the rival names the player at three or four seats.
+ */
+const RIVAL_WORDING_EXEMPT: ReadonlySet<string> = new Set<string>([]);
+
 const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "survey_launched",
   "survey_arrived",
@@ -140,7 +151,34 @@ const BODY_KEYS: ReadonlyArray<keyof Body> = [
   "owner_id",
   "defence",
   "intel_tick",
+  "last_salvo",
+  "crippled",
 ];
+
+/** A public salvo result: numbers that add up, and a result they bear out. */
+function checkSalvo(s: SalvoResult, f: Frame, where: string): void {
+  expect(s.tick, `${where}: a salvo arrived, not ahead`).toBeLessThanOrEqual(f.tick);
+  expect(f.players.some((p) => p.id === s.by_id), `${where}: by_id is a seat`).toBe(true);
+  expect(["cripple", "destroy"]).toContain(s.yield);
+  expect(s.intercepted + s.landed, `${where}: salvo numbers`).toBeLessThanOrEqual(s.launched);
+  switch (s.result) {
+    case "disarmed":
+      expect([s.intercepted, s.landed], `${where}: a disarmed salvo neither hits nor is stopped`).toEqual([0, 0]);
+      break;
+    case "stopped":
+      expect([s.intercepted, s.landed], `${where}: stopped`).toEqual([s.launched, 0]);
+      break;
+    case "crippled":
+    case "destroyed":
+      expect(s.intercepted + s.landed, `${where}: every warhead met`).toBe(s.launched);
+      expect(s.landed, `${where}: something landed`).toBeGreaterThan(0);
+      if (s.result === "destroyed") expect(s.yield === "destroy" && s.landed >= 2, `${where}: destroyed takes two of the destroy yield`).toBe(true);
+      else expect(s.yield === "cripple" || s.landed < 2, `${where}: crippled`).toBe(true);
+      break;
+    default:
+      throw new Error(`${where}: unknown salvo result ${String(s.result)}`);
+  }
+}
 
 function checkOption(o: ExpeditionOption | null, where: string): void {
   if (o === null) return;
@@ -158,6 +196,8 @@ function checkOption(o: ExpeditionOption | null, where: string): void {
 export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = "skirmish"): void {
   expect(f.match.mode, label).toBe(mode);
   expect(f.match.winning_tier, label).toBe(mode === "full" ? 5 : 3);
+  // the mock offers arsenals and salvos in the full match only
+  expect(f.match.strikes, `${label}: strikes exist in the full match`).toBe(mode === "full");
   expect(f.you, label).toBe(1);
   checkPlayers(f, label);
   expect(f.opening, label).toBeNull();
@@ -167,6 +207,10 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
     expect(f.match.outcome.tick).toBeLessThanOrEqual(f.tick);
     expect(f.match.outcome.winner === "you", `${label}: winner_id`).toBe(f.match.outcome.winner_id === 1);
     expect(f.match.outcome.worlds.map((w) => w.id), `${label}: every player's count`).toEqual(f.players.map((p) => p.id));
+    // stage 8: a defeated player's count is 0, the viewer included
+    for (const w of f.match.outcome.worlds) {
+      if (f.players.find((p) => p.id === w.id)!.defeated) expect(w.worlds, `${label}: Sovereign ${w.id} defeated, 0 worlds`).toBe(0);
+    }
   }
 
   // the leader among the undefeated opponents; null (as in the engine) once every one is out
@@ -245,6 +289,17 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
 
   // the war, as the contract's comments state it
   expect(f.collapse === null || f.collapse.remaining_ticks >= 0, `${label}: collapse`).toBe(true);
+  // stage 8: the suggestion is a world the viewer can relocate to now, in time; another's collapse suggests nothing
+  const pick = f.collapse?.suggested ?? null;
+  if (pick !== null) {
+    const b = f.bodies.find((x) => x.id === pick);
+    expect(b?.owner, `${label}: the suggested world is yours`).toBe("you");
+    expect(b?.relocate?.enabled, `${label}: the suggested move is affordable now`).toBe(true);
+    expect(b!.relocate!.ticks, `${label}: the suggested move ends before the collapse`).toBeLessThanOrEqual(f.collapse!.remaining_ticks);
+  }
+  if (f.rival?.collapse) expect(f.rival.collapse.suggested, `${label}: no suggestion for another's collapse`).toBeNull();
+  // stage 8: the exchange exists in every skirmish and full match, a collapse included
+  expect(f.exchange, `${label}: the exchange is never null outside the opening`).not.toBeNull();
   expect(f.bodies.filter((b) => b.owner === "you" && b.is_capital).length, `${label}: at most one capital`).toBeLessThanOrEqual(1);
   if (f.bodies.some((b) => b.owner === "you" && b.is_capital)) expect(f.collapse, `${label}: no collapse while you hold a capital`).toBeNull();
   for (const b of f.bodies) {
@@ -272,17 +327,32 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
       if (b.contest.hold_ticks !== null) expect(b.contest.remaining_ticks!).toBeLessThanOrEqual(b.contest.hold_ticks);
     }
     if (b.pacifying_ticks !== null) expect(b.pacifying_ticks).toBeGreaterThan(0);
-    // escalation and friction: strikes exist only in a full match; local stock only on your worlds cut off
-    if (mode === "skirmish") {
-      expect(b.arsenal, `${where}: no arsenal in a skirmish`).toBeNull();
-      expect(b.strike, `${where}: no strikes in a skirmish`).toBeNull();
+    // escalation and friction: where strikes do not exist, no interception, arsenal, strike or salvo; local stock only on your worlds cut off
+    if (!f.match.strikes) {
+      expect(b.interception, `${where}: no interception without strikes`).toBeNull();
+      expect(b.arsenal, `${where}: no arsenal without strikes`).toBeNull();
+      expect(b.strike, `${where}: no strike options without strikes`).toBeNull();
+      expect(b.last_salvo, `${where}: no salvo without strikes`).toBeNull();
     }
+    if (b.last_salvo) checkSalvo(b.last_salvo, f, where);
+    if (b.crippled) expect(b.destroyed, `${where}: a dead world is not crippled`).toBe(false);
     if (b.local_stock) expect(b.owner === "you" && b.disconnected, `${where}: local stock only on your cut-off worlds`).toBe(true);
-    if (b.overdrive) expect(b.owner, `${where}: overdrive only on your worlds`).toBe("you");
+    if (b.overdrive) {
+      const o = b.overdrive;
+      expect(b.owner, `${where}: overdrive only on your worlds`).toBe("you");
+      expect(o.enabled, `${where}: overdrive enabled iff no reason`).toBe(o.reason === null);
+      expect(o.delta === null, `${where}: a delta exactly while overdrive can be switched`).toBe(!o.enabled);
+      if (o.delta && !b.connected) expect(o.delta, `${where}: a cut-off world changes no gauge`).toEqual({ energy: 0, capacity: 0, throughput: 0 });
+      if (o.would_unstall) {
+        expect(o.on, `${where}: only switching on unstalls`).toBe(false);
+        expect(o.delta!.throughput, `${where}: unstalling adds throughput`).toBeGreaterThan(0);
+      }
+    }
     if (b.interception !== null) expect(b.interception).toBeGreaterThanOrEqual(0);
   }
   for (const i of f.incidents) {
     expect(f.bodies.find((b) => b.id === i.body)?.owner, `${label}: incidents on your worlds`).toBe("you");
+    expect(f.bodies.find((b) => b.id === i.body)?.contest, `${label}: no incident on a besieged world`).toBeNull();
     expect(i.responses.some((r) => r.id === i.default_response), `${label}: the default is offered`).toBe(true);
     expect(i.remaining_ticks).toBeGreaterThanOrEqual(0);
   }
@@ -292,6 +362,8 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
     expect(t.owner === "you", `${label}: transit owner_id`).toBe(t.owner_id === 1);
     if (t.kind === "fleet" && t.owner === "you") expect(t.forces, `${label}: your fleet's forces are exact`).not.toBeNull();
     expect(TRANSIT_KINDS.has(t.kind)).toBe(true);
+    expect(t.kind === "strike" ? t.strike !== null : t.strike === null, `${label}: a salvo, and only a salvo, carries warheads`).toBe(true);
+    if (!f.match.strikes) expect(t.kind, `${label}: no salvo without strikes`).not.toBe("strike");
     expect(ids.has(t.origin) && ids.has(t.destination)).toBe(true);
     expect(t.arrive_tick).toBeGreaterThanOrEqual(t.depart_tick);
     if (t.owner === "rival") {
@@ -300,13 +372,34 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
     }
   }
 
+  const table = f.match.players > 2;
   for (const e of f.events) {
     expect(EVENT_KINDS.has(e.kind), `${label}: event kind ${e.kind}`).toBe(true);
+    // stage 8: at a table of more than two, sentences name the player, never "the rival"
+    if (table && !RIVAL_WORDING_EXEMPT.has(e.kind)) expect(e.text, `${label}: ${e.kind} names the player`).not.toMatch(/\brival\b/i);
+    if (e.kind === "player_defeated") {
+      expect(e.text, label).toBe(`Sovereign ${e.actor_id} was defeated.`);
+      expect(e.target_id, `${label}: the captor is not the defeated`).not.toBe(e.actor_id);
+    }
     expect(OWNERS.has(e.actor), `${label}: actor`).toBe(true);
     expect(e.actor_id === null, `${label}: actor_id null iff actor null`).toBe(e.actor === null);
     if (e.actor !== null) expect(e.actor === "you", `${label}: actor_id 1 iff you`).toBe(e.actor_id === 1);
     expect(/\b\d+ ticks?\b/.test(e.text), `${label}: no durations in "${e.text}"`).toBe(false);
     if (e.body !== null) expect(ids.has(e.body)).toBe(true);
+    // strike events carry the salvo's craft and its numbers; no other event carries numbers
+    const launch = STRIKE_LAUNCHES.has(e.kind);
+    if (launch || STRIKE_ARRIVALS.has(e.kind)) {
+      const s = e.strike;
+      expect(s, `${label}: ${e.kind} carries the salvo's numbers`).not.toBeNull();
+      expect(e.transit, `${label}: ${e.kind} names the salvo's craft`).not.toBeNull();
+      if (!s) continue;
+      expect(s.launched, `${label}: ${e.kind} launched`).toBeGreaterThan(0);
+      if (launch) expect([s.intercepted, s.landed], `${label}: a launch has no outcome yet`).toEqual([null, null]);
+      else {
+        expect(s.intercepted !== null && s.landed !== null, `${label}: ${e.kind} has both outcome numbers`).toBe(true);
+        expect(s.intercepted! + s.landed!, `${label}: ${e.kind} numbers`).toBeLessThanOrEqual(s.launched);
+      }
+    } else expect(e.strike, `${label}: ${e.kind} carries no salvo`).toBeNull();
   }
 
   // normalising a whole frame changes nothing (normalize.ts does not carry match.players yet: see the dedicated test)

@@ -43,6 +43,16 @@
  * every forecast stage observed (the old engines forecast every stage they
  * offered), no hold length, no relocation in the frame (game.ts keeps its own
  * tracking for those builds) and no penalty sentence.
+ *
+ * And for stage 7: no salvo has arrived anywhere (`last_salvo` null), nothing
+ * is crippled, strike events carry no numbers, and overdrive states no delta
+ * and unstalls nothing. `match.strikes` is the one field with no neutral
+ * value: a build that predates it gets what the UI used to infer, which is
+ * whether the frame shows any strike machinery at all (the ordnance track,
+ * an arsenal built or offered, a strike option or a salvo).
+ *
+ * And for stage 8: a collapse suggests no world (`suggested` null; the UI
+ * falls back to the first relocation the frame offers).
  */
 import type {
   Agent,
@@ -116,7 +126,7 @@ type RawProjectOption = Optional<ProjectOption, "reason">;
 type RawArsenal = Omit<Arsenal, "build" | "remaining_ticks"> & { build: RawProjectOption; remaining_ticks?: Maybe<number> };
 type RawStrikeOption = Optional<StrikeOption, "reason" | "stale">;
 type RawStrikeOptions = { cripple: RawStrikeOption; destroy: RawStrikeOption };
-type RawOverdrive = Optional<Overdrive, "reason">;
+type RawOverdrive = Optional<Overdrive, "reason" | "delta" | "would_unstall">;
 type RawResponse = Optional<IncidentResponse, "reason">;
 export type RawIncident = Omit<Incident, "infra" | "agent_note" | "responses"> & {
   infra?: Maybe<string>;
@@ -145,7 +155,7 @@ type SkirmishBodyKeys =
   | TableBodyKeys;
 
 type WarBodyKeys = "is_capital" | "forces" | "orbital_slots" | "units" | "contest" | "relocate" | "pacifying_ticks";
-type TableBodyKeys = "owner_id" | "defence" | "intel_tick";
+type TableBodyKeys = "owner_id" | "defence" | "intel_tick" | "last_salvo" | "crippled";
 type FrictionBodyKeys =
   | "destroyed"
   | "arsenal"
@@ -189,10 +199,12 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
   owner_id?: Maybe<number>;
   defence?: Maybe<Body["defence"]>;
   intel_tick?: Maybe<number>;
+  last_salvo?: Maybe<Body["last_salvo"]>;
+  crippled?: Maybe<boolean>;
 };
 
 export type RawTransit = Optional<Transit, "owner" | "forces" | "strike" | "owner_id">;
-export type RawEvent = Optional<GameEvent, "actor" | "transit" | "agent" | "actor_id" | "target_id">;
+export type RawEvent = Optional<GameEvent, "actor" | "transit" | "agent" | "actor_id" | "target_id" | "strike">;
 export type RawAgent = Optional<Agent, "deploy_order">;
 
 type Optional<T, K extends keyof T> = Omit<T, K> & { [P in K]?: Maybe<T[P]> };
@@ -202,7 +214,7 @@ export type RawCompute = Optional<Compute, "agents" | "research">;
 export type RawTrainingRun = Optional<TrainingRun, "kind" | "site" | "interruption">;
 export type RawTrainingOption = Optional<TrainingOption, "kind" | "site" | "cost">;
 export type RawRivalTraining = Optional<RivalTraining, "kind" | "site" | "interruption">;
-type RawCollapse = Optional<NonNullable<Frame["collapse"]>, "penalty">;
+type RawCollapse = Optional<NonNullable<Frame["collapse"]>, "penalty" | "suggested">;
 export type RawRival = Omit<Rival, "model" | "training" | "personality" | "collapse" | "id"> & {
   id?: Maybe<number>;
   model: RawModel;
@@ -398,6 +410,8 @@ export function normalizeBody(b: RawBody, seats: Seats = TWO_SEATS): Body {
     owner_id: idOf(b.owner_id, owner, seats),
     defence: b.defence ?? null,
     intel_tick: b.intel_tick ?? null,
+    last_salvo: b.last_salvo ?? null,
+    crippled: b.crippled ?? false,
     in_sensor_range: b.in_sensor_range ?? owned,
     sensor_radius: b.sensor_radius ?? null,
     site: b.site ?? null,
@@ -422,7 +436,9 @@ export function normalizeBody(b: RawBody, seats: Seats = TWO_SEATS): Body {
     interception: b.interception ?? null,
     disconnected: b.disconnected ?? false,
     local_stock: b.local_stock ?? null,
-    overdrive: b.overdrive ? { ...b.overdrive, reason: b.overdrive.reason ?? null } : null,
+    overdrive: b.overdrive
+      ? { ...b.overdrive, reason: b.overdrive.reason ?? null, delta: b.overdrive.delta ?? null, would_unstall: b.overdrive.would_unstall ?? false }
+      : null,
     feeds_rival_compute: b.feeds_rival_compute ?? null,
     known_rival_arsenal: b.known_rival_arsenal ?? null,
   };
@@ -456,17 +472,25 @@ function outcome(o: Maybe<RawOutcome>, seats: Seats): Outcome | null {
   return { ...o, winner_id: o.winner_id ?? seatOf(o.winner, seats), worlds: o.worlds ?? [] };
 }
 
-function match(m: RawFrame["match"], seats: Seats, rival: boolean): Match {
+function match(m: RawFrame["match"], seats: Seats, rival: boolean, f: RawFrame): Match {
   return {
     mode: m?.mode ?? "opening",
     winning_tier: m?.winning_tier ?? 2,
     outcome: outcome(m?.outcome, seats),
     players: m?.players ?? (rival ? 2 : 1),
+    strikes: m?.strikes ?? showsStrikes(f),
   };
 }
 
+/** A build that predates `match.strikes`: whether its frame shows any strike machinery. */
+function showsStrikes(f: RawFrame): boolean {
+  if (f.research?.tracks.some((t) => t.kind === "strategic_ordnance")) return true;
+  if (f.transits.some((t) => t.kind === "strike")) return true;
+  return f.bodies.some((b) => !!b.arsenal || !!b.strike || !!b.infrastructure?.some((i) => i.kind === "strategic_arsenal"));
+}
+
 function collapse(c: Maybe<RawCollapse>): Frame["collapse"] {
-  return c ? { ...c, penalty: c.penalty ?? "" } : null;
+  return c ? { ...c, penalty: c.penalty ?? "", suggested: c.suggested ?? null } : null;
 }
 
 function model(m: RawModel): Model {
@@ -568,10 +592,11 @@ export function normalizeFrame(raw: RawFrame | Frame): Frame {
       target_id: e.target_id ?? null,
       transit: e.transit ?? null,
       agent: e.agent ?? null,
+      strike: e.strike ?? null,
     })),
     incidents: f.incidents ? f.incidents.map(incident) : [],
     opening: f.opening ?? null,
-    match: match(f.match, seats, !!f.rival),
+    match: match(f.match, seats, !!f.rival, f),
     rival: r,
     agents: f.agents ? f.agents.map((a) => ({ ...a, deploy_order: a.deploy_order ?? null })) : [],
     research: f.research ?? null,

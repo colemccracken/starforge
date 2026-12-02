@@ -1,0 +1,433 @@
+/*
+ * Hosted matches: the lobby (in the start screen's place and manner), the
+ * host's clock and everyone else's view of it, the connection banner, the
+ * away mark at the table, and the note for a player who is out while the
+ * others play on. See web/DESIGN.md, "Hosted matches".
+ */
+
+/* ---- the lobby ----------------------------------------------------------- */
+
+.lobby__body {
+  gap: 0;
+}
+.lobby .start__title {
+  margin-bottom: var(--sp-3);
+}
+.lobby__kicker {
+  color: var(--ivory-2);
+  margin-bottom: var(--sp-5);
+}
+.lobby__where {
+  color: var(--ivory-3);
+  text-transform: none;
+  letter-spacing: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-num-s);
+}
+.lobby__premise {
+  margin-bottom: var(--sp-2);
+}
+.lobby__mode {
+  font-size: var(--fs-small);
+  line-height: 1.6;
+  color: var(--ivory-2);
+  max-width: 46ch;
+  margin: 0 0 var(--sp-4);
+}
+
+/* the table: one row per seat, as it will be coloured and marked */
+.lobby__seats {
+  list-style: none;
+  margin: var(--sp-2) 0 var(--sp-5);
+  padding: 0;
+  max-width: 440px;
+  border-top: var(--hair) solid var(--line-1);
+}
+.lseat {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  column-gap: var(--sp-3);
+  padding: 9px 0;
+  border-bottom: var(--hair) solid var(--line-1);
+  color: var(--ivory-1);
+}
+.lseat__name {
+  font: 500 18px / 1.15 var(--font-serif);
+  color: var(--pc, var(--ivory-1));
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lseat--you .lseat__name {
+  color: var(--empire-hi);
+}
+.lseat__you {
+  font: 400 var(--fs-small) / 1 var(--font-sans);
+  color: var(--ivory-2);
+}
+.lseat--open .lseat__name {
+  font-style: italic;
+  color: var(--ivory-3);
+}
+.lseat--open.lseat--you .lseat__name {
+  color: var(--empire);
+}
+.lseat--open .mark {
+  opacity: 0.55;
+}
+.lseat--bot .lseat__name {
+  color: var(--ivory-2);
+}
+.lseat__tags {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+  white-space: nowrap;
+}
+.lseat__host {
+  padding: 1px 6px;
+  border: var(--hair) solid var(--empire-line);
+  border-radius: var(--radius);
+  color: var(--empire);
+}
+.lseat__presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lseat__presence::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: var(--hair) solid currentColor;
+}
+.lseat__presence--here {
+  color: var(--ivory-1);
+}
+.lseat__presence--here::before {
+  background: var(--success);
+  border-color: var(--success);
+}
+.lseat__presence--away {
+  color: var(--alert);
+}
+.lseat__presence--open {
+  color: var(--ivory-3);
+}
+.lseat__note {
+  grid-column: 2 / span 2;
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+}
+
+.lobby__join,
+.lobby__start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-4);
+}
+.lobby__join--rejoin {
+  align-items: center;
+}
+.lobby__ends {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+}
+.lobby__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lobby__field .label {
+  color: var(--ivory-2);
+}
+.lobby__input {
+  width: 15ch;
+  height: 34px;
+  padding: 0 4px;
+  border: none;
+  border-bottom: var(--hair) solid var(--line-3);
+  background: transparent;
+  color: var(--ivory-0);
+  font: 500 20px / 1 var(--font-serif);
+}
+.lobby__field--code .lobby__input {
+  width: 10ch;
+  font: 500 var(--fs-num) / 1 var(--font-mono);
+  letter-spacing: 0.06em;
+}
+.lobby__input:focus {
+  outline: none;
+  border-bottom-color: var(--ivory-1);
+}
+.lobby__error {
+  flex-basis: 100%;
+  margin: 0;
+}
+.lobby__start .lobby__mode {
+  flex-basis: 100%;
+  margin: 0;
+}
+.lobby__notice {
+  margin: 0 0 var(--sp-4);
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--alert-line);
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+  max-width: 46ch;
+}
+.lobby__wait {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  max-width: 46ch;
+  margin: 0;
+  font: italic 500 18px / 1.35 var(--font-serif);
+  color: var(--ivory-1);
+}
+.lobby__pulse {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--empire);
+  transform: translateY(-2px);
+  animation: lobby-pulse 2.4s var(--ease-in-out) infinite;
+}
+.lobby__pulse--lost {
+  background: var(--alert);
+}
+@keyframes lobby-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lobby__pulse {
+    animation: none;
+  }
+}
+.lobby__foot {
+  margin-top: var(--sp-6);
+}
+
+/* ---- the start screen's quiet way in ----------------------------------------- */
+
+.join-hosted {
+  margin-top: var(--sp-5);
+  max-width: 440px;
+}
+.join-hosted__open {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ivory-3);
+  font-size: var(--fs-small);
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+  text-underline-offset: 3px;
+}
+.join-hosted__open:hover,
+.join-hosted__open:focus-visible {
+  color: var(--ivory-1);
+}
+.join-hosted__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3);
+}
+.join-hosted__form .lobby__input {
+  width: 22ch;
+  font: 400 var(--fs-num) / 1 var(--font-mono);
+}
+.join-hosted__form .reason {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ---- the top bar in a hosted match ---------------------------------------------- */
+
+/* everyone but the host: the host's speed, read-only, or who paused it */
+.hostclock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  color: var(--ivory-2);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+.hostclock .num {
+  color: var(--ivory-1);
+}
+.hostclock--paused {
+  border-color: var(--empire-line);
+  background: var(--empire-soft);
+  color: var(--empire-hi);
+}
+.hostclock__who {
+  max-width: 15ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.speed--host {
+  position: relative;
+}
+.speed__host-tag {
+  position: absolute;
+  top: -7px;
+  right: 4px;
+  padding: 0 3px;
+  background: var(--ink-1);
+  color: var(--empire);
+  font-size: 9px;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+/* out of the match while the others play on: in the speed's place */
+.watching {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: var(--hair) dashed var(--line-3);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ivory-2);
+  font: inherit;
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+.watching:hover,
+.watching:focus-visible {
+  color: var(--ivory-0);
+  border-color: var(--ivory-3);
+}
+
+/* ---- the link to the host ------------------------------------------------------- */
+
+.linkbanner {
+  position: absolute;
+  top: var(--sp-2);
+  left: 50%;
+  z-index: 40;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  /* sized to its sentence (left: 50% alone would wrap it at half the column) */
+  width: max-content;
+  max-width: min(640px, calc(100% - 2 * var(--sp-4)));
+  padding: 8px 14px;
+  border: var(--hair) solid var(--alert-line);
+  border-left: 2px solid var(--alert);
+  border-radius: var(--radius);
+  background: var(--veil-solid);
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+  animation: fade-in var(--dur-2) var(--ease-out);
+}
+.linkbanner .glyph {
+  color: var(--alert);
+  flex: none;
+}
+.linkbanner__title {
+  color: var(--ivory-0);
+  font-weight: 500;
+}
+.linkbanner__retry {
+  color: var(--ivory-3);
+  white-space: nowrap;
+}
+.linkbanner--back {
+  border-color: var(--line-2);
+  border-left-color: var(--success);
+}
+.linkbanner--back .glyph {
+  color: var(--success);
+}
+
+/* ---- away at the table ------------------------------------------------------------ */
+
+.away-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--alert);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+.away-tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: var(--hair) solid currentColor;
+}
+.seat-chip.is-away {
+  border-style: dashed;
+}
+.seat-chip.is-away .sigil {
+  opacity: 0.55;
+}
+
+/* ---- the result card at a hosted table ------------------------------------------- */
+
+.endcard__hosted {
+  margin: var(--sp-4) 0 0;
+  font-size: var(--fs-small);
+  line-height: 1.55;
+  color: var(--ivory-2);
+  max-width: 48ch;
+}
+
+/* ---- the top bar's plan at 1280 with four seats and the host's clock ------------------
+   Below 1366 px a table's bar gives up, in order: the wordmark's word (the mark
+   stays), the limiter word after throughput (the gauge says it), and a guest's
+   host name beside the speed (its tip keeps it). The spacer keeps a minimum
+   and the menu button never shrinks. */
+
+.topbar__spacer {
+  min-width: var(--sp-3);
+}
+.topbar__menu {
+  flex: none;
+}
+@media (max-width: 1366px) {
+  .topbar--table .wordmark,
+  .topbar--table .topbar__bound,
+  .topbar--hosted .hostclock__who {
+    display: none;
+  }
+  /* the lead's run in words goes (its sigil's ring still shows the run); a collapse countdown stays */
+  .topbar--table .rival__run:not(:has(.rival__fall)) {
+    display: none;
+  }
+  .topbar--table .topbar__brand {
+    padding-right: 0;
+  }
+  .topbar--hosted .speed__host-tag {
+    right: 2px;
+  }
+}

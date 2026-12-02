@@ -68,8 +68,17 @@ export const TEXT = {
   needResearch: "Complete the required Strategic Ordnance research.",
   overdrive:
     "Overdrive raises local producer energy and datacenter capacity by 25%. Their wear rises to 3 times normal. Each overdriven family adds 12 incident risk points per check.",
-  overdriveNothing: "Build an energy producer or a datacenter here first.",
+  /** The engine's reason when no energy producer or datacenter is working here. */
+  overdriveNothing: "Build or repair an energy producer or datacenter.",
+  overdriveOn: "Overdrive engaged.",
+  overdriveOff: "Normal operation restored.",
+  reconnected: "Relay service restored.",
 };
+
+/** What a reconnected world's stock adds to the pool, in the engine's words (every material named, zeros included). */
+export function deliveredEvent(r: Resources): string {
+  return `Delivered ${Math.floor(r.common)} common, ${Math.floor(r.volatiles)} volatiles and ${Math.floor(r.rare)} rare to the pool.`;
+}
 
 /** What each yield does if enough lands, as the strike options say it. */
 export const STRIKE_EFFECT: Record<StrikeYield, string> = {
@@ -79,15 +88,39 @@ export const STRIKE_EFFECT: Record<StrikeYield, string> = {
 
 export const CRIPPLE_LINE = "Every installation except the relay will go offline until repaired. Half the stationed forces survive.";
 export const DESTROY_LINE = "The world and all forces there will be destroyed.";
-/**
- * What the arrival events say. The engine's capital line is "The capital was
- * destroyed."; its other world and cripple lines were not seen in a frame, so
- * these are mock wording in the same past tense.
+/** The forecast when every warhead is expected to be stopped. */
+export const STOPPED_LINE = "All warheads will be intercepted.";
+
+/*
+ * What the arrival events say, in the engine's words (the frame prefixes the
+ * world's name). A destroyed world reads the same whether or not it seated a
+ * capital; the capital's loss follows as its own capital_lost event, "The
+ * capital was destroyed." (CAPITAL_DESTROYED_EVENT).
  */
-export const DESTROYED_EVENT = (capital: boolean) => (capital ? "The capital was destroyed." : "The world was destroyed.");
-export const CRIPPLED_EVENT = "Every installation except the relay went offline until repaired. Half the stationed forces were lost.";
-/** Mock wording: the engine's sentence for a salvo expected to be stopped was not seen in a frame. */
-export const STOPPED_LINE = "Defences are expected to stop every warhead.";
+export const DESTROYED_EVENT = "The world and all forces there were destroyed.";
+export const CAPITAL_DESTROYED_EVENT = "The capital was destroyed.";
+export const CRIPPLED_EVENT = "Every installation except the relay went offline. Half the stationed forces survived.";
+export const DISARMED_EVENT = "The target changed hands. The salvo disarmed.";
+export function interceptedEvent(launched: number): string {
+  return launched === 1 ? "Defences stopped the warhead." : `Defences stopped all ${launched} warheads.`;
+}
+export function landedEvent(intercepted: number, landed: number): string {
+  return `${intercepted} intercepted, ${landed} penetrated.`;
+}
+
+/** The incident sentences, in the engine's words. */
+export const INCIDENT_TEXT = {
+  /** After a controlled shutdown, and after a cascade outage (the engine says the same for both). */
+  outage: "The installation will return to service after the shutdown.",
+  continued: "The crew kept the installation running.",
+  /** A blockade arriving at a world with an open incident answers it for free, with no cascade. */
+  blockade: "The blockade forced the crew to continue operation. No cascade occurred.",
+};
+
+/** The Maintenance Overseer's note on an incident it will answer. */
+export function agentNote(answer: "shutdown" | "continue"): string {
+  return `The Maintenance Overseer will ${answer === "shutdown" ? "order a shutdown" : "continue operation"} automatically.`;
+}
 
 /** What a salvo landing `landing` warheads of `y` does: the forecast's and the arrival event's sentence. */
 export function landingEffect(y: StrikeYield, landing: number): string {

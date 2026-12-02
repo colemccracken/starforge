@@ -28,7 +28,7 @@ import { asSlot, holderOf, isTable, opponents, playerOf } from "../lib/players";
 import { Mark } from "./Mark";
 import { ForcesInline } from "./Forecast";
 import { AssaultPlan, Berths, ContestBlock, ForcesBlock, RaidVersus, RelocateBlock, WarChips } from "./War";
-import { ArsenalBlock, DeadView, InterceptionLine, StrikeBlock } from "./Strike";
+import { ArsenalBlock, DeadView, InterceptionLine, LastSalvo, StrikeBlock } from "./Strike";
 import { LocalStockBlock, OverdriveBlock, RivalCutLine } from "./Friction";
 import { isOutage, purseFor } from "../lib/friction";
 import { YIELD_NAME } from "../lib/strike";
@@ -176,6 +176,12 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
           </span>
         ) : null}
         <DefenceChip game={game} frame={frame} body={body} />
+        {body.crippled && !body.destroyed ? (
+          <span class="chip chip--crippled" data-tip={body.owner === "you" ? "A cripple strike knocked buildings offline here. Crippled until every one of them is repaired." : "A cripple strike knocked buildings offline here, not all repaired when last seen."}>
+            <Glyph name="salvo" size={12} />
+            Crippled
+          </span>
+        ) : null}
         {body.overdrive?.on ? (
           <span class="chip chip--overdrive" data-tip={body.overdrive.effect}>
             <Glyph name="overdrive" size={12} />
@@ -341,6 +347,7 @@ function SurveyedView({ game, frame, body }: { game: Game; frame: Frame; body: B
         </p>
       ) : null}
       {body.owner === "rival" ? <InterceptionLine frame={frame} body={body} /> : null}
+      <LastSalvo frame={frame} body={body} />
       <RivalCutLine body={body} />
       <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} strike={body.strike && !frame.match.outcome ? <StrikeBlock game={game} frame={frame} body={body} /> : null} />
     </>
@@ -652,6 +659,7 @@ function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body
       <OverdriveBlock game={game} frame={frame} body={body} />
       <ArsenalBlock game={game} frame={frame} body={body} />
       <InterceptionLine frame={frame} body={body} />
+      <LastSalvo frame={frame} body={body} />
       <ForcesBlock game={game} frame={frame} body={body} />
       <RelocateBlock game={game} frame={frame} body={body} />
       <InfraLists game={game} frame={frame} body={body} active={active} passive={passive} />

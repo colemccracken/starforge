@@ -512,8 +512,21 @@ are drawn as unknowns, and anything hostile is held to send.
   1. Retake the fallen world (Attack…, or "no warships to send");
   2. Move the capital to a world you hold: its cost and time from the frame,
      and the sim's reason when it cannot (Show opens that world, where
-     Relocate is a hold-to-confirm control). While the capital moves, the
-     row and the clock say "moving · 0:56".
+     Relocate is a hold-to-confirm control). The world offered is the
+     engine's own suggestion when it has one (`collapse.suggested`: the
+     safest seat you can afford, tagged "safest you can afford" in brass).
+     When every move is refused for want of one material the exchange could
+     buy, the row says so in numbers ("Short 440 common: the exchange can
+     buy it for 2,200 rare.") and **Exchange…** opens the exchange on that
+     trade at that amount; the advisor makes the same offer. The exchange
+     stays open during a collapse (an emergency exchange, at the pool). A
+     move that would seat after the countdown ends is no way out, and the
+     row says so ("Seats in 1 min 28 s, after the 1:02 left: command would
+     collapse first."; the advisor: "A new capital takes 1 min 28 s to
+     seat: too long now."); the engine stops suggesting a seat then too.
+     While the capital moves, the row and the clock say "moving · 0:56".
+  A tier reached while your own command collapses is a log line, never the
+  tier beat over the countdown.
   The rival's collapse is the same plate in teal, saying what holding the
   world does. The rival strip's run slot turns into "Collapse · 2:07 left".
   The result card tells the story ("Helios fell, and your command
@@ -597,6 +610,17 @@ explicit than war, and every number is still the frame's.
 - **The advisor** names the salvo at you first, in numbers: "Sovereign 2's
   salvo reaches Helios in 2:17. 2 of 3 would get through its defences as
   they stand: raise its interception before it lands."
+- **The last salvo** to arrive at a world is public, so its panel shows it
+  to everyone: "Last salvo · Sovereign 2's, cripple · 1:40 ago", a pip per
+  warhead (white-hot for landed, an open ring for stopped), "2 of 3 landed"
+  and the result in a word (Stopped, Crippled the world, Destroyed it,
+  Disarmed). Yours has a brass edge; a stopped one of yours adds that what it
+  met is now what you know of their interception, and the interception line
+  says "as the last salvo met it" when that is where the figure came from.
+  The numbers on strike events are the event's (`event.strike`), never a
+  parsed sentence, and a log line about a salvo still in flight shows it.
+- **Crippled** is a chip in the world's header (white-hot on hostile hatch)
+  for as long as any building a cripple strike knocked out is unrepaired.
 
 ## Friction (`src/ui/Friction.tsx`, `src/lib/friction.ts`)
 
@@ -624,8 +648,13 @@ explicit than war, and every number is still the frame's.
   overdrive only when the next run is short of throughput and its limiter
   line has had its say, only on a world whose switch the frame enables (the
   one producing most), and never while a world runs it or an incident is
-  open: "Still 120 throughput short. Overdrive at Helios: " and the sim's
-  sentence.
+  open: "Still 120 throughput short. Overdrive at Helios adds 80: " and the
+  sim's sentence; when the frame says switching it on would restart a
+  stalled run by itself (`would_unstall`), that comes first: "Overdrive at
+  Helios would restart the stalled run by itself (+80 throughput)". The
+  switch shows the change in numbers under the sentence ("Switched on: +40
+  energy · +80 throughput", throughput in amber), and hovering or focusing
+  it redraws the coupling gauge as it would be, like any other choice.
 - **Cut off.** A world out of your network says so in a dashed block: its
   own stock per material, what it banks a second from its own extraction,
   "Orders here are paid from this stock, not your pool.", what happens to
@@ -713,7 +742,9 @@ A duel looks exactly as it did. Everything below appears only when
   the holder; on a relief only the besieger, and the surface only during a
   hold. Losses say whose ("Sovereign 4 loses").
 - **Defeat.** When a player is defeated a plate says so in its struck mark
-  and name: when, who took its capital, that its worlds are remnants now,
+  and name: when, who held its capital when its collapse ran out (the
+  defeat event's captor), or that its capital was destroyed, that its worlds
+  are remnants now,
   and who remains. "The table" opens the panel. A third party's collapse
   plate leaves by itself after 12 s; yours and those that are yours to act
   on stay. Your own collapse plate names who holds your seat.
@@ -752,6 +783,101 @@ A duel looks exactly as it did. Everything below appears only when
   spare") or that the countdown ends first.
 - **Tone.** An event the sim tags with `actor_id` or `target_id` keeps the
   sim's viewer-relative tone; an older one falls back to its kind and side.
+
+## Hosted matches (`src/sim/remote/`, `src/ui/Lobby.tsx`, `src/ui/Hosted.tsx`)
+
+One person hosts a match on their machine (`starforge-cli host`) and
+everyone, the host included, plays by opening its address in a browser. The
+server owns the session, the clock and the save; the page polls its seat's
+frame and sends orders. Nothing here changes local play.
+
+- **Ways in.** A page the match server served goes straight to the lobby (a
+  quick probe of `/match/info` on its own origin, raced against loading the
+  wasm, so an ordinary page never waits for it). `?host=127.0.0.1:7777`
+  names one, and the start screen has a quiet underlined "Join a hosted
+  match" under Continue that takes an address and checks it before going:
+  "Nothing answers at 10.0.0.4:7777. Check the address, and that the host's
+  server is running." `?local` skips the probe (where Leave goes on a served
+  page).
+- **The lobby** is the start screen's place and manner: the title, the veil
+  over the system (your seat's own system once you have one), a small-caps
+  kicker "Hosted match · Skirmish · seed 42 at 127.0.0.1:7777", one italic
+  serif line for the situation ("A table of four is set. Take a seat.", "You
+  hold the clock. Start when the table is ready.", "This match is already
+  under way."), then the table: one hairline row per seat in the colour and
+  mark it will wear (you are brass and the star; before joining, the seat
+  joining would give you is "Your seat"), the name in serif, and on the
+  right "host", "Standard bot", and a presence dot: here (green), away
+  (alert, "their browser has not called for a few seconds"), open. An open
+  human seat says "a Standard bot if still open at the start". Then one
+  action: the name (remembered) and the code when the host set one, and
+  **Take a seat**; or **Rejoin as Ada** when this browser held a seat here
+  (with "Join as someone new"; the table is then coloured from that seat and
+  the line says "The match goes on. Ada's seat is kept for you."); or the
+  host's **Start the match** with what it does to open seats; or a slow
+  brass dot and "Waiting for Ada to start the match." The honest ends are
+  sentences, not errors: full ("If one of them is yours, open this address
+  in the browser you joined from"), finished (the host restarts the server;
+  this page finds the new table by itself; a held seat can still rejoin to
+  read its result), nothing answering (an alert dot, retrying). A name
+  already at the table is refused before it is sent: no table shows a name
+  twice.
+- **Seats and tokens.** The token is kept per server origin in this tab
+  (session storage: a reload re-attaches without asking, and two tabs are
+  two players) and in this browser (local storage, every seat taken there,
+  newest first: offered as Rejoin, never taken by itself). Rejoin offers
+  only a seat the table still shows under the same name, and one that has
+  gone quiet before one that is here (that player is likely in another
+  tab). A token the server no longer knows (a restart) is forgotten, and
+  the page lands in the new lobby by itself and says so once: "The host no
+  longer knows this seat: the match was restarted." (the lobby's own line
+  then says whether there is a seat to take).
+- **The clock** is the host's. The host's speed control is the ordinary one
+  with a small brass "host" tag, and its tips say "for everyone". Every
+  other seat sees the host's speed read-only ("▶ 4× · Ada") or, paused, a
+  brass chip "Paused by Ada"; Space and 1/2/4 there say "Ada sets the speed
+  and the pause." An order while paused is refused before it is sent, in
+  the same words. Below 1366 px the chip drops the name ("▶ 4×", "Paused")
+  and keeps it in the tip; the table top bar drops the wordmark and the
+  "bound" note first, so four seats and the host's controls fit at 1280.
+- **Between frames** the page draws time from the host's rate and the moment
+  the newest tick was first seen (`RemoteClock`), so fleets and countdowns
+  move smoothly at 4 Hz polling. It runs at most 1.25 ticks past the newest
+  frame, never backwards while the match runs, and freezes where it is when
+  the host pauses.
+- **Orders and previews.** Orders go at once and read as sent; a refusal
+  comes back as the usual toast. Previews answer from the last frame's reply
+  while the newer one is fetched, so nothing flickers per poll; the very
+  first ask for an order says "Asking the host…" for a moment.
+- **The link.** Two failed polls in a row put a banner at the top of the map
+  column (alert edge): "Connection to the host lost. Your seat is kept, and
+  the match goes on at the host. Retrying in 4 s"; retries back off from
+  half a second to five. Recovery says "Back with the host. Your seat was
+  kept." for a moment and goes.
+- **At the table** a human who has gone quiet carries an "away" tag (alert,
+  hollow dot) beside their name in the top bar's strip and the table, and
+  their chip is dashed. Humans are named by their joined names (the frame's
+  `Player.name`) and labelled "player" where bots show their personality;
+  sentences about a person say "their", about a sovereign the sim plays
+  "its".
+- **Out while the others play on.** Your defeat brings your result card at
+  once; its button is **Keep watching**, and it says the others play on, you
+  watch through what your sensors still see, and the card comes back with
+  the final result. The top bar's speed is replaced by a dashed "Out ·
+  watching" chip that reopens it. Once the table is decided (the server
+  says finished; locally, one sovereign left or a model at the winning
+  tier) the card is the final
+  result, with your fall as its story: "Sovereign 3 is the last sovereign
+  standing. Sovereign 3 took your capital, Helios, at 14:22. Grace was out
+  too." The engine's own outcome for a defeated seat names the leader as
+  its winner while the match runs; the card calls that one "closest".
+- **The end.** The result card has no "new match": "To play again, Ada
+  restarts the server: this page finds the new table by itself." with
+  **Look at the system** and **Leave**. Leave (also the menu button) keeps
+  the seat.
+- **No local control.** No dev panel, no step, no presets, no save or
+  continue in a hosted match. The hosted mock (`?state=hs-...`) keeps the dev
+  panel for its presets.
 
 ## Voice
 
@@ -805,3 +931,7 @@ Terse, concrete, a little dry, like an engineer's log.
 | Date what you know of others' defence ("seen 2:10 ago") | Show a rival's defence as if it were current |
 | Keep the exchange quiet, and point to it only for a material with no income | Advertise the exchange whenever a cost is short |
 | Keep the overdrive sign up for as long as any world runs it | Let overdrive be a setting you forget you left on |
+| Say whose clock it is ("Paused by Ada") wherever a guest would look for the pause | Show a guest a pause button that does nothing |
+| Keep a player's seat through a lost link, and say so | Drop a player to the lobby because the network blinked |
+| Say "the host restarts the server" for another match | Offer "new match" in a session the page does not own |
+| Offer the engine's suggested seat first in a collapse, and the exchange when it would pay for the move | Leave a collapsing player to find which world they can afford |

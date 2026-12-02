@@ -99,3 +99,36 @@ export function stuckFor(f: Frame): Stuck | null {
     .sort((a, b) => s[b.give] - s[a.give]);
   return { ...found, offer: offers[0] ?? null };
 }
+
+export interface Cover {
+  /** The one material the order is short of. */
+  material: Material;
+  short: number;
+  /** The offer that buys the shortfall and still leaves the rest of the order paid. */
+  offer: ExchangeOffer;
+  /** What buying it costs, in `offer.give`. */
+  price: number;
+}
+
+/**
+ * When an order is refused for want of exactly one material and the exchange
+ * could buy the difference without leaving another part of the order short,
+ * the offer that does it (paying with what is most left over). Read from the
+ * sim's refusal ("Not enough ..."), the order's cost, the stockpile and the
+ * sim's offers; null otherwise.
+ */
+export function exchangeCover(f: Pick<Frame, "exchange" | "stockpiles">, option: { cost: Resources; enabled: boolean; reason: string | null }): Cover | null {
+  if (option.enabled || !f.exchange || !option.reason?.startsWith("Not enough ")) return null;
+  const s = f.stockpiles;
+  const shorts = MATERIAL_ORDER.filter((m) => option.cost[m] > s[m]);
+  if (shorts.length !== 1) return null;
+  const material = shorts[0]!;
+  const short = Math.ceil(option.cost[material] - s[material]);
+  const spare = (m: Material) => s[m] - option.cost[m];
+  const offers = MATERIAL_ORDER.filter((m) => m !== material)
+    .map((give) => offerFor(f, give, material))
+    .filter((o): o is ExchangeOffer => !!o && o.enabled && o.max >= short && priceOf(o, short) <= spare(o.give))
+    .sort((a, b) => spare(b.give) - priceOf(b, short) - (spare(a.give) - priceOf(a, short)));
+  const offer = offers[0];
+  return offer ? { material, short, offer, price: priceOf(offer, short) } : null;
+}

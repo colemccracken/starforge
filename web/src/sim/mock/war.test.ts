@@ -147,7 +147,8 @@ describe("collapse", () => {
   it("is averted by moving the capital, which takes the time the preview said", () => {
     const sim = preset("war-collapse");
     const f = frame(sim);
-    const to = f.bodies.find((b) => b.owner === "you" && b.relocate?.enabled)!;
+    // the preset is short of common for the move (stage 8); the grant covers it
+    const to = f.bodies.find((b) => b.owner === "you" && b.relocate)!;
     sim.grant(W.WAR.relocateCost);
     const p = sim.preview({ type: "relocate_capital", body: to.id });
     if (!p.ok) throw new Error(p.message);

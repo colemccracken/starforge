@@ -15,7 +15,8 @@ import type { ComponentChild } from "preact";
 import type { Game } from "../game/game";
 import type { Frame, Player } from "../sim/contract";
 import { fmtClock, fmtEta } from "../lib/format";
-import { asSlot, pressingOrder } from "../lib/players";
+import { asSlot, isHuman, its, pressingOrder } from "../lib/players";
+import { AWAY_TIP, awayIds } from "./Hosted";
 import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
@@ -63,10 +64,11 @@ function SeatChip({ game, f, p }: { game: Game; f: Frame; p: Player }) {
   const known = !!run && run.progress_ticks !== null && run.required_ticks !== null;
   const progress = known ? Math.min(1, run!.progress_ticks! / Math.max(1, run!.required_ticks!)) : null;
   const falling = p.collapse && !p.defeated && !f.match.outcome ? Math.max(0, p.collapse.remaining_ticks - (game.clock.value - f.tick)) : null;
-  const tip = seatLine(f, p, falling);
+  const away = !p.defeated && awayIds(game).has(p.id);
+  const tip = `${seatLine(f, p, falling)}${away ? ` ${AWAY_TIP}` : ""}`;
   return (
     <button
-      class={`seat-chip pl-${slot}${p.defeated ? " is-out" : ""}${falling !== null ? " is-falling" : ""}${run?.kind === "ascension" ? " is-ascending" : ""}`}
+      class={`seat-chip pl-${slot}${p.defeated ? " is-out" : ""}${away ? " is-away" : ""}${falling !== null ? " is-falling" : ""}${run?.kind === "ascension" ? " is-ascending" : ""}`}
       onClick={() => (falling !== null ? game.showCollapse("rival", p.id) : (game.table.value = true))}
       data-tip={tip}
       aria-label={tip}
@@ -80,7 +82,7 @@ function SeatChip({ game, f, p }: { game: Game; f: Frame; p: Player }) {
 
 /** One player's state in a sentence, for tooltips and the table's last column. */
 export function seatLine(f: Frame, p: Player, falling: number | null = p.collapse?.remaining_ticks ?? null): string {
-  if (p.defeated) return `${p.name} is out${p.defeated_tick !== null ? `, defeated at ${fmtClock(p.defeated_tick)}` : ""}. Its worlds are remnants now.`;
+  if (p.defeated) return `${p.name} is out${p.defeated_tick !== null ? `, defeated at ${fmtClock(p.defeated_tick)}` : ""}. ${its(p).replace(/^./, (c) => c.toUpperCase())} worlds are remnants now.`;
   const counted = `${p.worlds} ${p.you ? "" : "known "}${p.worlds === 1 ? "world" : "worlds"}`;
   if (falling !== null) return `${p.name} (${p.model.name}, ${counted}) has lost its capital: ${fmtEta(falling)} to retake it or move it, or it is out.`;
   const run = p.training;
@@ -167,7 +169,12 @@ function TableRow({ game, f, p, lead }: { game: Game; f: Frame; p: Player; lead:
         <span class="table-row__name" data-tip={p.personality ? `${p.name}, ${RIVAL_COPY[p.personality].name.toLowerCase()}: ${RIVAL_COPY[p.personality].line}` : undefined}>
           {p.you ? "You" : p.name}
         </span>
-        {p.personality ? <span class="table-row__persona label">{p.personality}</span> : null}
+        {p.personality ? <span class="table-row__persona label">{p.personality}</span> : isHuman(p) ? <span class="table-row__persona label">player</span> : null}
+        {!p.defeated && awayIds(game).has(p.id) ? (
+          <span class="away-tag" data-tip={AWAY_TIP}>
+            away
+          </span>
+        ) : null}
         {lead && !p.defeated ? <span class="table-row__lead label" data-tip="Closest to winning: the one the top bar follows">lead</span> : null}
       </span>
       <span class="table-row__tier" role="cell">

@@ -9,6 +9,7 @@ import { normalizeFrame } from "../normalize";
 import { isStrikeForecast } from "../../lib/war";
 import { MockSim } from "./mock";
 import { PRESETS, PRESET_SEED, applyPreset } from "./presets";
+import { checkFrame } from "./frameCheck";
 import * as E from "./escalation";
 
 const frame = (sim: MockSim): Frame => sim.frame(0);
@@ -61,6 +62,7 @@ describe("escalation and friction presets", () => {
     it(`${p.name} gives a whole frame`, () => {
       const { f } = preset(p.name);
       expect(f.match.mode).toBe("full");
+      checkFrame(f, p.name, "full");
       // normalize.ts does not carry match.players yet (see frameCheck's dedicated test)
       const n = normalizeFrame(f);
       expect({ ...n, match: { ...n.match, players: f.match.players } }).toEqual(f);

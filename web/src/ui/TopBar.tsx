@@ -11,6 +11,7 @@ import { overdriven } from "../lib/friction";
 import { isTable, slotOf } from "../lib/players";
 import { Mark } from "./Mark";
 import { TableStrip } from "./Table";
+import { AWAY_TIP, HostedSpeed, Watching, awayIds } from "./Hosted";
 
 const SPEEDS: Speed[] = [1, 2, 4];
 
@@ -29,7 +30,7 @@ export function TopBar({ game }: { game: Game }) {
     run ? `, ${run.kind === "ascension" ? "ascending" : `training for ${run.target_name}`}` : ""
   }.`;
   return (
-    <header class={`topbar${match ? " topbar--match" : ""}`}>
+    <header class={`topbar${match ? " topbar--match" : ""}${match && isTable(f) ? " topbar--table" : ""}${game.hosted ? " topbar--hosted" : ""}`}>
       {f.collapse && !outcome ? (
         <CollapseClock game={game} left={Math.max(0, f.collapse.remaining_ticks - (game.clock.value - f.tick))} />
       ) : (
@@ -119,7 +120,9 @@ export function TopBar({ game }: { game: Game }) {
         <span class="num">{fmtClock(f.tick)}</span>
       </div>
 
-      {outcome ? (
+      {outcome && game.hosted && game.hosted.info.value?.state !== "finished" && f.players.find((p) => p.you)?.defeated ? (
+        <Watching game={game} />
+      ) : outcome ? (
         <button
           class={`over over--${outcome.winner === "you" ? "won" : "lost"}`}
           onClick={() => game.showResult()}
@@ -129,6 +132,8 @@ export function TopBar({ game }: { game: Game }) {
           <span class="over__what">Result</span>
           <Glyph name="arrow" size={12} />
         </button>
+      ) : game.hosted ? (
+        <HostedSpeed game={game} />
       ) : (
       <div class="speed" role="group" aria-label="Speed">
         <button
@@ -154,9 +159,20 @@ export function TopBar({ game }: { game: Game }) {
       </div>
       )}
 
-      <button class="icon-btn topbar__menu" onClick={() => game.toMenu()} data-tip="Save and return to title" aria-label="Save and return to title">
-        <Glyph name="menu" size={16} />
-      </button>
+      {game.hosted ? (
+        <button
+          class="icon-btn topbar__menu"
+          onClick={() => game.leaveHosted()}
+          data-tip="Leave the match. Your seat is kept: open the address again to rejoin."
+          aria-label="Leave the match (your seat is kept)"
+        >
+          <Glyph name="menu" size={16} />
+        </button>
+      ) : (
+        <button class="icon-btn topbar__menu" onClick={() => game.toMenu()} data-tip="Save and return to title" aria-label="Save and return to title">
+          <Glyph name="menu" size={16} />
+        </button>
+      )}
     </header>
   );
 }
@@ -252,9 +268,10 @@ export function SeatStrip({ game, f, seat: r, marked }: { game: Game; f: Frame; 
       }`
     : `${r.name}: ${r.tierName}, ${counted}. Not training.${lead} ${tierName(f.match.winning_tier)} wins.`;
   const slot = slotOf(f, r.id);
+  const away = awayIds(game).has(r.id);
   return (
     <div
-      class={`rival pl-${marked ? slot : 1}${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}${ascending ? " rival--ascending" : ""}${falling !== null ? " rival--collapse" : ""}`}
+      class={`rival pl-${marked ? slot : 1}${away ? " rival--away" : ""}${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}${ascending ? " rival--ascending" : ""}${falling !== null ? " rival--collapse" : ""}`}
       data-tip={tip}
       aria-label={tip}
       role="group"
@@ -266,6 +283,11 @@ export function SeatStrip({ game, f, seat: r, marked }: { game: Game; f: Frame; 
         <span class="rival__name label">
           {marked ? <Mark slot={slot} size={9} /> : null}
           {r.name}
+          {away ? (
+            <span class="away-tag" data-tip={AWAY_TIP}>
+              away
+            </span>
+          ) : null}
         </span>
         <span class="rival__line">
           <span class="rival__tier">{r.tierName}</span>

@@ -111,6 +111,82 @@
   opacity: 0.6;
 }
 
+/* ---- the last salvo to arrive: public, and how a failed one teaches ------------- */
+
+.last-salvo {
+  margin: var(--sp-2) 0 0;
+  padding: 6px var(--sp-2);
+  border: var(--hair) solid var(--line-1);
+  border-left: 2px solid var(--strike-glow);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+}
+.last-salvo--yours {
+  border-left-color: var(--empire-line);
+}
+.last-salvo__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.last-salvo__head > .glyph {
+  color: var(--strike);
+}
+.last-salvo__who {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.last-salvo__ago {
+  margin-left: auto;
+}
+.last-salvo__count {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.last-salvo__pips {
+  display: inline-flex;
+  gap: 2px;
+}
+.last-salvo__pips .pip {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.last-salvo__pips .pip--landed {
+  background: var(--strike);
+  box-shadow: 0 0 4px var(--strike-glow);
+}
+.last-salvo__pips .pip--stopped {
+  border: var(--hair) solid var(--ivory-3);
+}
+.last-salvo__result {
+  margin-left: auto;
+  color: var(--ivory-0);
+}
+.last-salvo__result--stopped {
+  color: var(--ivory-2);
+}
+.last-salvo__result--destroyed {
+  color: var(--dead);
+}
+.last-salvo__lesson {
+  margin: 0;
+}
+
+.chip--crippled {
+  color: var(--strike);
+  border-color: var(--hostile-line);
+  background: var(--strike-soft);
+}
+
 /* ---- on a rival world: what each yield would take ------------------------------ */
 
 .yields {
@@ -920,6 +996,31 @@
   line-height: 1.4;
   color: var(--ivory-1);
   transition: color var(--dur-1) var(--ease-out);
+}
+.overdrive__delta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px var(--sp-2);
+  font-size: var(--fs-small);
+  color: var(--ivory-1);
+  transition: color var(--dur-1) var(--ease-out);
+}
+.overdrive__delta.is-quiet {
+  color: var(--ivory-3);
+}
+.overdrive__d--main .num {
+  color: var(--overdrive);
+}
+.overdrive__delta.is-quiet .overdrive__d--main .num {
+  color: inherit;
+}
+.overdrive__d--neg .num {
+  color: var(--ivory-2);
+}
+.overdrive__unstall {
+  color: var(--overdrive);
 }
 .overdrive__effect.is-quiet {
   color: var(--ivory-3);

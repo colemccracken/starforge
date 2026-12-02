@@ -66,7 +66,7 @@ describe("incidents", () => {
 
 describe("overdrive and cut-off worlds", () => {
   it("lists only your worlds that run overdriven", () => {
-    const on = { on: true, enabled: true, reason: null, effect: "e" };
+    const on = { on: true, enabled: true, reason: null, effect: "e", delta: null, would_unstall: false };
     const bodies: Body[] = [
       { ...home, overdrive: on },
       { ...cut, overdrive: { ...on, on: false } },
@@ -92,7 +92,7 @@ describe("overdrive and cut-off worlds", () => {
   });
 
   it("suggests overdrive only where the frame offers the switch, and not while one runs or an incident is open", () => {
-    const off = { on: false, enabled: true, reason: null, effect: "e" };
+    const off = { on: false, enabled: true, reason: null, effect: "e", delta: null, would_unstall: false };
     const big = { ...home, id: 801, output: { energy: 300, capacity: 200, income: none }, overdrive: off };
     const small = { ...home, id: 802, output: { energy: 20, capacity: 10, income: none }, overdrive: off };
     const refused = { ...home, id: 803, output: { energy: 900, capacity: 900, income: none }, overdrive: { ...off, enabled: false, reason: "no" } };
@@ -127,6 +127,7 @@ describe("agents and runs, by the frame's own fields", () => {
     text: "",
     transit: null,
     agent: null,
+    strike: null,
     actor_id: null,
     target_id: null,
     ...over,

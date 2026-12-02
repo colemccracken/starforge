@@ -218,6 +218,7 @@ describe("the war in the log", () => {
     target_id: null,
     transit,
     agent: null,
+    strike: null,
   });
 
   it("folds the same craft reported again, and a queue's units at one world", () => {

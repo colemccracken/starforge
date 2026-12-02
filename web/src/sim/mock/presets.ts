@@ -6,6 +6,7 @@
 import type { Forces, MatchMode, Material, Personality, StrikeYield } from "../contract";
 import type { MockSim, MockState } from "./mock";
 import { SK } from "./skirmish";
+import * as W from "./war";
 
 export interface PresetInfo {
   name: string;
@@ -75,7 +76,7 @@ const WAR_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
   { name: "war-besieged", label: "Besieged", note: "The rival holds your colony; the hold runs" },
   { name: "war-relief", label: "Relief arriving", note: "Your colony blockaded; your relief lands in seconds" },
   { name: "war-captured", label: "Just captured", note: "A rival colony just taken: damaged and settling" },
-  { name: "war-collapse", label: "Your collapse", note: "Your capital fell; the countdown runs" },
+  { name: "war-collapse", label: "Your collapse", note: "Your capital fell; the countdown runs; short of common to move, rich in rare" },
   { name: "war-rival-collapse", label: "Rival collapse", note: "You took the rival's capital; its countdown runs" },
   { name: "war-relocating", label: "Relocating", note: "Your capital moving to a colony during your collapse" },
   { name: "war-won-conquest", label: "Won: conquest", note: "Result card after the rival's collapse ran out" },
@@ -622,6 +623,9 @@ function applyWar(sim: MockSim, name: string, seed: number): PresetResult {
       sim.debugForces(m.home.id, { ships: 0, troops: 0 });
       fall(m.home.id, "rival");
       sim.step(12);
+      // short of common for a move (440 under the cost) and rich in rare: the emergency exchange covers it,
+      // and the engine's suggestion appears once the move is affordable
+      Object.assign(sim.debugState.stockpiles, { common: W.WAR.relocateCost.common - 440, rare: 3000 });
       return { select: null };
     case "war-rival-collapse":
       fall(m.theirs.id, "you");

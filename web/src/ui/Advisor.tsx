@@ -8,11 +8,11 @@
 import type { ComponentChildren } from "preact";
 import type { Game } from "../game/game";
 import type { Body, Frame, InfraKind } from "../sim/contract";
-import { fallenCapital, fallenCapitalOf, hasForces, manifest, origins, relocations } from "../lib/war";
+import { capitalMove, fallenCapital, fallenCapitalOf, hasForces, manifest, origins } from "../lib/war";
 import { asSlot, isTable, playerOf, standing } from "../lib/players";
 import { Mark } from "./Mark";
 import { Advisor as Picker, type Observation } from "../lib/advisor";
-import { INFRA_NAME, KIND_NAME, MATERIAL_LONG, fmtDuration, fmtEta, fmtInt } from "../lib/format";
+import { INFRA_NAME, KIND_NAME, MATERIAL_LONG, MATERIAL_WORD, fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
 import { Term } from "./bits";
@@ -79,13 +79,19 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
       const fallen = fallenCapital(f, game.log.value, "you");
       const rel = game.relocation.value;
       const moving = rel ? f.bodies.find((b) => b.id === rel.body) ?? null : null;
-      const seat = relocations(f).find((b) => b.relocate?.enabled) ?? null;
+      // the engine's suggestion first, then any seat you can take now, then one the exchange could pay for
+      const move = capitalMove(f);
+      const seat = move?.body.relocate?.enabled ? move.body : null;
+      const cover = seat ? null : move?.cover ?? null;
       // a seat that cannot be taken yet: its panel says why
-      const blocked = seat ? null : relocations(f)[0] ?? null;
+      const blocked = seat ? null : move?.body ?? null;
       const strike = !!fallen && origins(f).some((x) => !x.besieging && x.forces.ships > 0);
       // what is left of the move, and of the countdown once it lands
       const lands = rel ? Math.max(0, rel.ticks - (game.clock.value - rel.from)) : 0;
       const spare = o.remaining - (game.clock.value - f.tick) - lands;
+      // a move that would seat after the countdown ends is no way out (the engine stops suggesting one then)
+      const takes = move?.body.relocate?.ticks ?? null;
+      const late = !moving && takes !== null && takes > o.remaining - (game.clock.value - f.tick);
       return {
         tone: "alert",
         text: moving && rel ? (
@@ -101,21 +107,50 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
               </>
             )}
           </>
+        ) : late ? (
+          <>
+            Capital fallen: <span class="num">{fmtEta(o.remaining)}</span> to retake {fallen ? <strong>{fallen.name}</strong> : "it"}. A new capital takes{" "}
+            <span class="num">{fmtDuration(takes!)}</span> to seat: too long now.
+          </>
         ) : (
           <>
             Capital fallen: <span class="num">{fmtEta(o.remaining)}</span> to retake {fallen ? <strong>{fallen.name}</strong> : "it"} or move
-            the capital{seat ? <> to a world like <strong>{seat.name}</strong></> : null}.
+            the capital
+            {seat ? (
+              <>
+                {" "}to <strong>{seat.name}</strong>
+                {move?.suggested ? ", the safest seat you can afford" : null}
+              </>
+            ) : cover && blocked ? (
+              <>
+                {" "}to <strong>{blocked.name}</strong>, <span class="num">{fmtInt(cover.short)}</span> {MATERIAL_WORD[cover.material]} short: the exchange can buy them for{" "}
+                <span class="num">{fmtInt(cover.price)}</span> {MATERIAL_WORD[cover.offer.give]}
+              </>
+            ) : null}
+            .
           </>
         ),
         action: moving
           ? undefined
-          : seat
-            ? show(seat.id, `Show ${seat.name}`)
-            : strike
+          : late
+            ? strike
               ? { label: `Attack ${fallen!.name}`, run: () => game.openComposer({ target: fallen!.id }) }
-              : blocked
-                ? show(blocked.id, `Show ${blocked.name}`)
-                : undefined,
+              : undefined
+            : seat
+            ? show(seat.id, `Show ${seat.name}`)
+            : cover && blocked
+              ? {
+                  label: "Open the exchange",
+                  run: () => {
+                    game.openExchange({ give: cover.offer.give, get: cover.material, amount: cover.short });
+                    game.focus(blocked.id);
+                  },
+                }
+              : strike
+                ? { label: `Attack ${fallen!.name}`, run: () => game.openComposer({ target: fallen!.id }) }
+                : blocked
+                  ? show(blocked.id, `Show ${blocked.name}`)
+                  : undefined,
       };
     }
     case "rival_collapse": {
@@ -377,17 +412,39 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
           ? show(o.focus.body.id, `${o.focus.body.name} ${INFRA_NAME[o.focus.infra].toLowerCase()}`, o.focus.infra)
           : undefined,
       };
-    case "overdrive":
-      // said only after the limiter line has retired, and only where the frame offers the switch; the bargain is the sim's sentence
+    case "overdrive": {
+      // only where the frame offers the switch; the numbers are the sim's delta, the bargain its sentence
+      const short = Math.max(0, o.need - o.have);
+      const gain = o.gain !== null && o.gain > 0 ? o.gain : null;
       return {
-        text: (
+        text: o.unstall ? (
           <>
-            Still <span class="num">{fmtInt(Math.max(0, o.need - o.have))}</span> <Term k="throughput">throughput</Term> short.{" "}
-            <Term k="overdrive">Overdrive</Term> at <strong>{o.body.name}</strong>: {o.body.overdrive?.effect}
+            <Term k="overdrive">Overdrive</Term> at <strong>{o.body.name}</strong> would restart the stalled run by itself
+            {gain !== null ? (
+              <>
+                {" "}
+                (<span class="num">+{fmtInt(gain)}</span> <Term k="throughput">throughput</Term>)
+              </>
+            ) : null}
+            : {o.body.overdrive?.effect}
+          </>
+        ) : (
+          <>
+            Still <span class="num">{fmtInt(short)}</span> <Term k="throughput">throughput</Term> short.{" "}
+            <Term k="overdrive">Overdrive</Term> at <strong>{o.body.name}</strong>
+            {gain !== null ? (
+              <>
+                {" "}
+                adds <span class="num">{fmtInt(gain)}</span>
+                {gain >= short ? ", enough" : null}
+              </>
+            ) : null}
+            : {o.body.overdrive?.effect}
           </>
         ),
         action: show(o.body.id, o.body.name),
       };
+    }
   }
 }
 

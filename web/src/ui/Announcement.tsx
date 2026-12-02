@@ -37,10 +37,10 @@
 import { useEffect } from "preact/hooks";
 import type { Announcement as A, Game } from "../game/game";
 import type { Frame, Player } from "../sim/contract";
-import { fmtClock, fmtDuration, fmtEta, fmtInt } from "../lib/format";
+import { MATERIAL_WORD, fmtClock, fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { ascensions, latestAscensionNote, runInterruption, type Ascension } from "../lib/ascension";
-import { asSlot, isTable, playerOf } from "../lib/players";
-import { fallenCapital, fallenCapitalOf, hasForces, isCapital, manifest, origins, relocations } from "../lib/war";
+import { asSlot, isTable, its, playerOf } from "../lib/players";
+import { capitalMove, fallenCapital, fallenCapitalOf, hasForces, isCapital, manifest, origins } from "../lib/war";
 import { ForcesInline } from "./Forecast";
 import { SalvoPlate, SalvoTrack } from "./Strike";
 import { Cost } from "./bits";
@@ -341,7 +341,10 @@ function fallenOf(f: Frame, log: Parameters<typeof fallenCapital>[1], them: Play
 function WaysOut({ game, f, fallen }: { game: Game; f: Frame; fallen: ReturnType<typeof fallenCapital> }) {
   const rel = game.relocation.value;
   const moving = rel ? f.bodies.find((b) => b.id === rel.body) ?? null : null;
-  const seats = relocations(f).slice(0, 2);
+  const move = capitalMove(f);
+  // a move that would seat after the countdown ends is no way out
+  const left = f.collapse ? Math.max(0, f.collapse.remaining_ticks - (game.clock.value - f.tick)) : null;
+  const late = !!move && !rel && left !== null && move.body.relocate!.ticks > left;
   const attack = fallen?.assault ?? null;
   // a fleet at a siege can only withdraw home, so only a free reserve can strike back
   const strike = origins(f).some((o) => o.forces.ships > 0 && !o.besieging);
@@ -379,25 +382,51 @@ function WaysOut({ game, f, fallen }: { game: Game; f: Frame; fallen: ReturnType
             Moving the capital to {moving.name}: seated in{" "}
             <span class="num">{fmtEta(Math.max(0, rel.ticks - (game.clock.value - rel.from)))}</span>
           </span>
-        ) : seats.length ? (
+        ) : move ? (
           <>
             <span class="way__what">
-              Move the capital to {seats[0]!.name}
+              Move the capital to {move.body.name}
+              {move.suggested ? <span class="way__pick" data-tip="Affordable now, and the farthest from hostile forces">safest you can afford</span> : null}
               <span class="way__cost way__cost--line">
-                <Cost cost={seats[0]!.relocate!.cost} have={f.stockpiles} /> <span class="num">{fmtDuration(seats[0]!.relocate!.ticks)}</span>
+                <Cost cost={move.body.relocate!.cost} have={f.stockpiles} /> <span class="num">{fmtDuration(move.body.relocate!.ticks)}</span>
               </span>
-              {!seats[0]!.relocate!.enabled && seats[0]!.relocate!.reason ? <span class="way__why">{seats[0]!.relocate!.reason}</span> : null}
+              {late ? (
+                <span class="way__why">
+                  Seats in <span class="num">{fmtDuration(move.body.relocate!.ticks)}</span>, after the <span class="num">{fmtEta(left!)}</span> left: command would
+                  collapse first.
+                </span>
+              ) : move.cover ? (
+                <span class="way__why way__why--cover">
+                  Short <span class="num">{fmtInt(move.cover.short)}</span> {MATERIAL_WORD[move.cover.material]}: the exchange can buy it for{" "}
+                  <span class="num">{fmtInt(move.cover.price)}</span> {MATERIAL_WORD[move.cover.offer.give]}.
+                </span>
+              ) : !move.body.relocate!.enabled && move.body.relocate!.reason ? (
+                <span class="way__why">{move.body.relocate!.reason}</span>
+              ) : null}
             </span>
-            <button
-              class="btn btn--small btn--quiet"
-              onClick={() => {
-                game.focus(seats[0]!.id);
-                game.dismissAnnouncement();
-              }}
-            >
-              Show
-              <Glyph name="arrow" size={12} />
-            </button>
+            {move.cover && !late ? (
+              <button
+                class="btn btn--small"
+                onClick={() => {
+                  game.openExchange({ give: move.cover!.offer.give, get: move.cover!.material, amount: move.cover!.short });
+                  game.focus(move.body.id);
+                  game.dismissAnnouncement();
+                }}
+              >
+                Exchange…
+              </button>
+            ) : (
+              <button
+                class="btn btn--small btn--quiet"
+                onClick={() => {
+                  game.focus(move.body.id);
+                  game.dismissAnnouncement();
+                }}
+              >
+                Show
+                <Glyph name="arrow" size={12} />
+              </button>
+            )}
           </>
         ) : (
           <span class="way__what">No world of yours can take the capital.</span>
@@ -418,6 +447,11 @@ function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   if (!them || them.you) return null;
   const slot = asSlot(them.colour);
   const took = fallenCapitalTaker(f, game.log.value, them.id);
+  // the captor is on the defeat itself (stage 8): whoever held the capital when the collapse ran out
+  const out = [...game.log.value].reverse().find((e) => e.kind === "player_defeated" && e.actor_id === them.id) ?? null;
+  const seat = took ? f.bodies.find((b) => b.id === took.body.id) ?? null : null;
+  // (an older engine sent no captor: the log's taker, while it still holds the seat)
+  const captor = out?.target_id ?? (seat && !seat.destroyed && took && seat.owner_id === took.by ? took.by : null);
   const left = f.players.filter((p) => !p.defeated);
   // the sim's sentence only when it says more than the title
   const said = a.line && a.line.trim() !== `${them.name} was defeated.` ? a.line : null;
@@ -435,12 +469,16 @@ function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
         </div>
         {said ? <p class="announce__line announce__line--sim">{said}</p> : null}
         <p class="announce__line">
-          {took ? (
+          {captor !== null ? (
             <>
-              <Who f={f} id={took.by} cap /> took its capital, {took.body.name}.{" "}
+              <Who f={f} id={captor} cap /> {seat ? <>held {its(them)} capital, {seat.name}.</> : `held ${its(them)} capital.`}{" "}
+            </>
+          ) : seat?.destroyed ? (
+            <>
+              {cap(its(them))} capital, {seat.name}, was destroyed.{" "}
             </>
           ) : null}
-          Its worlds are remnants now, held by no one.
+          {cap(its(them))} worlds are remnants now, held by no one.
         </p>
         {left.length ? (
           <p class="announce__line announce__remain">
@@ -471,8 +509,10 @@ function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   );
 }
 
+const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+
 /** Who took a player's capital and where, from the log (only when the sim named the loser). */
-function fallenCapitalTaker(f: Frame, log: Parameters<typeof fallenCapitalOf>[1], id: number): { body: { name: string }; by: number } | null {
+function fallenCapitalTaker(f: Frame, log: Parameters<typeof fallenCapitalOf>[1], id: number): { body: { id: number; name: string }; by: number } | null {
   for (let i = log.length - 1; i >= 0; i--) {
     const e = log[i]!;
     if ((e.kind === "capital_lost" || e.kind === "foreign_capital_fell") && e.target_id === id && e.body !== null) {

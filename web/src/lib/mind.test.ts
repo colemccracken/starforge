@@ -172,6 +172,7 @@ describe("the log", () => {
     target_id: null,
     transit: null,
     agent: null,
+    strike: null,
     text,
   });
   const bodies = [{ id: 1, owner: "you" }, { id: 2, owner: "rival" }] as Body[];

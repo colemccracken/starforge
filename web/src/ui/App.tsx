@@ -4,6 +4,7 @@ import { MapView } from "../map/MapView";
 import { Celebration } from "./Celebration";
 import { DevPanel } from "./DevPanel";
 import { Hud } from "./Hud";
+import { Lobby } from "./Lobby";
 import { StartScreen } from "./StartScreen";
 import { TooltipLayer } from "./bits";
 
@@ -49,7 +50,7 @@ export function App({ game, seed, note }: { game: Game; seed: number; note: stri
   return (
     <div class={`app app--${phase}`}>
       <MapView game={game} />
-      {phase === "playing" ? <Hud game={game} /> : <StartScreen game={game} initialSeed={seed} />}
+      {phase === "playing" ? <Hud game={game} /> : phase === "lobby" ? <Lobby game={game} /> : <StartScreen game={game} initialSeed={seed} />}
       <Celebration game={game} />
       {error ? (
         <div class="fault" role="alert">

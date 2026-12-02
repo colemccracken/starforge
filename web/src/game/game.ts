@@ -17,9 +17,11 @@ import { isMatch } from "../lib/mode";
 import { availableAt, clampFleet, defaultOrigin, incoming, isCapital, purposeOf } from "../lib/war";
 import { arsenals, clampWarheads, incomingSalvos, interceptCount, openingCount, optionFor } from "../lib/strike";
 import { localSaveStore, saveKey, type SaveRecord, type SaveStore } from "./save";
+import { RemoteSim, hostName } from "../sim/remote/remote";
 
 export type Speed = 0 | 1 | 2 | 4;
-export type Phase = "start" | "playing";
+/** "lobby": a hosted match before it starts, or before this tab has a seat. */
+export type Phase = "start" | "lobby" | "playing";
 /** The mind drawer's tabs. */
 export type MindTab = "agents" | "research";
 
@@ -144,8 +146,6 @@ const RIVALS_KEY = "starforge.rivals";
 const PERSONALITIES: readonly Personality[] = ["easy", "standard", "aggressor"];
 /** How many opponents a match may have. */
 export const MAX_RIVALS = 3;
-/** How often a client that does not own the clock is polled for a frame. */
-const POLL_MS = 500;
 const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "survey_arrived",
   "claim_arrived",
@@ -233,7 +233,8 @@ export class Game {
   /** The full table of players, open over the map. */
   readonly table = signal(false);
   /** The capital exchange, open on an offer (what to give, what to get). */
-  readonly exchange = signal<{ give: Material; get: Material } | null>(null);
+  /** The open exchange card: the pair, and the amount to start at when something asked for a figure. */
+  readonly exchange = signal<{ give: Material; get: Material; amount?: number } | null>(null);
   /** The longest hold seen at each contested world, for engines that send only what remains (newer ones send `hold_ticks`). */
   readonly holds = signal<ReadonlyMap<number, number>>(new Map());
 
@@ -249,7 +250,15 @@ export class Game {
   private listeners = new Set<FrameListener>();
   private previews = new Map<string, PreviewResult>();
   private previewTick = -1;
-  private lastPoll = 0;
+
+  /** The hosted match's client, when the page plays one (the lobby, the host's controls, the link). */
+  readonly hosted: RemoteSim | null;
+  /** Bumped when a hosted preview answer arrives, so panels that asked re-render. */
+  readonly previewEpoch = signal(0);
+  /** A new hosted frame waits to be read. */
+  private hostedDirty = false;
+  /** The host's match state at the last animation frame. */
+  private hostedState: string | null = null;
 
   private readonly stores: Record<MatchMode, SaveStore>;
 
@@ -267,6 +276,16 @@ export class Game {
     this.mode.value = this.initialMode();
     this.rivals.value = initialRivals();
     this.readSaves();
+    this.hosted = sim instanceof RemoteSim ? sim : null;
+    if (this.hosted) {
+      const h = this.hosted;
+      this.phase.value = "lobby";
+      h.subscribe((c) => {
+        if (c === "frame") this.hostedDirty = true;
+        else if (c === "preview") this.previewEpoch.value++;
+      });
+      h.refusal = (m) => this.notify(m, "warn");
+    }
   }
 
   /** The opponents for a mode, one personality each (the opening has none). */
@@ -311,6 +330,12 @@ export class Game {
 
   run(): void {
     if (this.raf) return;
+    if (this.hosted) {
+      this.hosted.start();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") this.hosted?.pollSoon();
+      });
+    }
     // Dev aid: `?timerloop` drives the loop from a timer, for embedded or
     // headless browsers that throttle requestAnimationFrame.
     const timer = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("timerloop");
@@ -427,6 +452,10 @@ export class Game {
   }
 
   toMenu(): void {
+    if (this.hosted) {
+      this.leaveHosted();
+      return;
+    }
     this.composer.value = null;
     this.autosave(true);
     this.readSaves();
@@ -437,9 +466,28 @@ export class Game {
     });
   }
 
+  /**
+   * Leave a hosted match for the ordinary start screen. The seat stays the
+   * player's (the server keeps it; this browser remembers the token), so
+   * coming back to the address offers to rejoin. A page the match server
+   * itself served goes to `?local`, which skips the probe that would bring it
+   * straight back to the lobby.
+   */
+  leaveHosted(): void {
+    const url = new URL(location.href);
+    if (url.searchParams.has("host")) url.searchParams.delete("host");
+    else url.searchParams.set("local", "");
+    url.searchParams.delete("state");
+    location.assign(url.toString().replace(/local=(&|$)/, "local$1"));
+  }
+
   // ------------------------------------------------------------------ play
 
   setSpeed(s: Speed): void {
+    if (this.hosted) {
+      void this.hostSpeed(s);
+      return;
+    }
     // the speed and the pause belong to whoever owns the clock
     if (this.celebration.value || this.over || !this.sim.capabilities.ownsClock) return;
     if (s !== 0) this.resumeSpeed = s;
@@ -447,7 +495,35 @@ export class Game {
   }
 
   togglePause(): void {
+    if (this.hosted) {
+      const st = this.hosted.info.peek()?.state;
+      void this.hostSpeed(st === "paused" ? (this.hosted.info.peek()?.speed as Speed) || 1 : 0);
+      return;
+    }
     this.setSpeed(this.speed.value === 0 ? this.resumeSpeed : 0);
+  }
+
+  /**
+   * A hosted match's speed and pause are the host seat's, sent to the server
+   * (which tells everyone). Another seat pressing them is told whose they are.
+   */
+  private async hostSpeed(s: Speed): Promise<void> {
+    const h = this.hosted;
+    if (!h) return;
+    const info = h.info.peek();
+    if (!info || info.state === "lobby" || info.state === "finished") return;
+    if (!h.seat.peek()?.host) {
+      this.notify(`${hostName(info) ?? "The host"} sets the speed and the pause.`);
+      return;
+    }
+    let res: { ok: boolean; message?: string } = { ok: true };
+    if (s === 0) {
+      if (info.state === "running") res = await h.control("pause");
+    } else {
+      if (info.speed !== s) res = await h.control("speed", s);
+      if (res.ok && info.state === "paused") res = await h.control("resume");
+    }
+    if (!res.ok && res.message) this.notify(res.message, "warn");
   }
 
   command(cmd: Command): boolean {
@@ -481,6 +557,15 @@ export class Game {
    * kept for the current tick, so a panel can ask on every render.
    */
   previewCommand(cmd: Command): PreviewResult {
+    // a hosted answer arrives later: reading the epoch re-renders the asker when it does
+    if (this.hosted) {
+      void this.previewEpoch.value;
+      try {
+        return this.sim.preview(cmd);
+      } catch (err) {
+        return { ok: false, code: "error", message: err instanceof Error ? err.message : String(err) };
+      }
+    }
     const tick = this.frame.peek()?.tick ?? -1;
     const key = JSON.stringify(cmd);
     if (this.previewTick !== tick) {
@@ -657,7 +742,7 @@ export class Game {
    * Open the capital exchange on an offer. Without one it opens on the offer
    * that buys what you are shortest of from what you hold most of.
    */
-  openExchange(at: { give?: Material; get?: Material } = {}): void {
+  openExchange(at: { give?: Material; get?: Material; amount?: number } = {}): void {
     const f = this.frame.peek();
     if (!f?.exchange) return;
     const s = f.stockpiles;
@@ -666,7 +751,7 @@ export class Game {
     const give = at.give && at.give !== get ? at.give : [...mats].filter((m) => m !== get).sort((a, b) => s[b] - s[a])[0]!;
     this.mind.value = null;
     this.table.value = false;
-    this.exchange.value = { give, get };
+    this.exchange.value = at.amount ? { give, get, amount: at.amount } : { give, get };
   }
 
   /** Dev tools: a relocation as an older engine's game would remember it (frames that carry their own ignore it). */
@@ -701,19 +786,17 @@ export class Game {
   private onAnimationFrame(ts: number): void {
     const dt = this.lastTs ? Math.min(0.25, (ts - this.lastTs) / 1000) : 0;
     this.lastTs = ts;
+    if (this.hosted) {
+      this.hostedTick(this.hosted, dt);
+      for (const fn of this.listeners) fn(ts);
+      return;
+    }
     const f = this.frame.value;
     if (f) {
       if (this.phase.value === "playing" && f.match.outcome) {
         // decided: the sim no longer advances, so neither does the clock
         this.acc = 0;
         this.clock.value = f.tick;
-      } else if (this.phase.value === "playing" && !this.sim.capabilities.ownsClock) {
-        // the host owns the clock: ask for the frame now and then, and show the tick it reports
-        if (!this.error.value && ts - this.lastPoll >= POLL_MS) {
-          this.lastPoll = ts;
-          this.guard(() => this.refresh(true));
-        }
-        this.clock.value = (this.frame.value ?? f).tick;
       } else if (this.phase.value === "playing" && !this.celebration.value && !this.error.value) {
         const sp = this.speed.value;
         if (sp > 0) {
@@ -739,6 +822,76 @@ export class Game {
       if (this.phase.value === "playing" && ts - this.lastSaveWall > AUTOSAVE_MS) this.autosave(false);
     }
     for (const fn of this.listeners) fn(ts);
+  }
+
+  /**
+   * One animation frame of a hosted match. The phase follows the server: the
+   * lobby until the match runs and this seat has a frame, then play. The
+   * first frame after joining or re-attaching carries the history and is
+   * read as history (no plates, no beats); later ones are live. The clock is
+   * interpolated from the host's rate (see sim/remote/clock.ts), and the
+   * speed shown is the host's.
+   */
+  private hostedTick(h: RemoteSim, dt: number): void {
+    const info = h.info.peek();
+    const seated = !!h.seat.peek();
+    const inMatch = seated && !!info && info.state !== "lobby" && h.hasFrame;
+    if (!inMatch) {
+      if (this.phase.peek() !== "lobby") this.enterLobby();
+      // seated in the lobby: the seat's own system behind the table, drifting as the start screen's does
+      if (seated && h.hasFrame && this.hostedDirty) {
+        this.hostedDirty = false;
+        this.guard(() => this.refresh(false));
+      }
+      const f = this.frame.peek();
+      if (f) {
+        this.acc += dt * ATTRACT_RATE;
+        this.clock.value = f.tick + this.acc;
+      }
+    } else {
+      if (this.phase.peek() !== "playing") this.enterHostedMatch(info.mode);
+      else if (this.hostedDirty) {
+        this.hostedDirty = false;
+        this.guard(() => this.refresh(true));
+      }
+      const f = this.frame.peek();
+      if (f) this.clock.value = info.state === "finished" ? f.tick : Math.max(f.tick, h.clock.read(performance.now()));
+    }
+    const sp: Speed = info?.state === "running" ? (info.speed === 2 || info.speed === 4 ? info.speed : 1) : 0;
+    if (this.speed.peek() !== sp) this.speed.value = sp;
+    // the table has finished while you watched (out early): the card comes back with the final result
+    const state = info?.state ?? null;
+    if (state === "finished" && this.hostedState && this.hostedState !== "finished" && this.phase.peek() === "playing" && this.frame.peek()?.match.outcome && !this.celebration.peek()) this.showResult();
+    this.hostedState = state;
+  }
+
+  private enterLobby(): void {
+    this.resetSession();
+    batch(() => {
+      this.frame.value = null;
+      this.phase.value = "lobby";
+    });
+  }
+
+  private enterHostedMatch(mode: MatchMode): void {
+    this.hostedDirty = false;
+    this.guard(() => {
+      this.resetSession();
+      batch(() => {
+        this.mode.value = mode;
+        this.phase.value = "playing";
+        // the peak this browser saw before a reload or a rejoin (frames carry no history)
+        this.stats.value = { ...this.stats.peek(), peakThroughput: this.hosted?.peak ?? 0 };
+      });
+      this.refresh(false);
+      this.selected.value = this.homeId();
+      const f = this.frame.peek();
+      if (f) {
+        this.resumePlates(f);
+        // a decided match (or your own defeat) shows its card on arrival
+        if (f.match.outcome) this.showResult();
+      }
+    });
   }
 
   private resetSession(): void {
@@ -787,7 +940,10 @@ export class Game {
         this.log.value = merged.length > LOG_LIMIT ? merged.slice(merged.length - LOG_LIMIT) : merged;
       }
       const st = this.stats.value;
-      if (f.compute.throughput > st.peakThroughput) this.stats.value = { ...st, peakThroughput: f.compute.throughput };
+      if (f.compute.throughput > st.peakThroughput) {
+        this.stats.value = { ...st, peakThroughput: f.compute.throughput };
+        if (this.phase.peek() === "playing") this.hosted?.notePeak(f.compute.throughput);
+      }
       if (!live) this.clock.value = f.tick + this.acc;
       this.trackWar(f);
     });
@@ -845,7 +1001,12 @@ export class Game {
     } else if (justFinished && !this.celebrated) {
       this.celebrated = true;
       this.beginCelebration(f, { opening: true, outcome: null, stage: "beat", added });
-    } else if (tierUp && !f.match.outcome) {
+    } else if (this.hosted && prev?.match.outcome && f.match.outcome && (prev.match.outcome.winner_id !== f.match.outcome.winner_id || prev.match.outcome.tick !== f.match.outcome.tick)) {
+      // hosted: you were out while the others played on, and now the table has its winner
+      this.announcement.value = null;
+      this.showResult();
+    } else if (tierUp && !f.match.outcome && !f.collapse) {
+      // while your own command is collapsing the tier is a log line (training_completed), not a beat over the countdown
       this.beginCelebration(f, { opening: false, outcome: null, stage: "beat", added });
     }
   }
@@ -966,11 +1127,17 @@ export class Game {
    * A salvo arrived: what it did, from the events that report it. The
    * gravest result wins when several arrive at once.
    */
-  private impactOf(fresh: GameEvent[]): { body: number; impact: Impact } | null {
+  private impactOf(fresh: GameEvent[], f: Frame | null = this.frame.peek()): { body: number; impact: Impact } | null {
     const at = (kind: GameEvent["kind"]) => fresh.find((e) => e.kind === kind && e.body !== null) ?? null;
-    const counts = (body: number) => {
-      const e = fresh.find((x) => (x.kind === "strike_landed" || x.kind === "strike_intercepted") && x.body === body);
-      return e ? interceptCount(e.text) : null;
+    // the salvo's numbers as the sim states them: on the arrival event, else the world's last salvo;
+    // only an engine that states neither has its sentence read
+    const counts = (body: number): { stopped: number; of: number } | null => {
+      const e = fresh.find((x) => (x.kind === "strike_landed" || x.kind === "strike_intercepted" || x.kind === "world_crippled" || x.kind === "world_destroyed") && x.body === body && x.strike);
+      if (e?.strike && e.strike.intercepted !== null) return { stopped: e.strike.intercepted, of: e.strike.launched };
+      const last = f?.bodies.find((b) => b.id === body)?.last_salvo ?? null;
+      if (last) return { stopped: last.intercepted, of: last.launched };
+      const said = fresh.find((x) => (x.kind === "strike_landed" || x.kind === "strike_intercepted") && x.body === body);
+      return said ? interceptCount(said.text) : null;
     };
     const by = (e: GameEvent): Owner => e.actor ?? "you";
     const who = (e: GameEvent): number | null => e.actor_id ?? null;
@@ -987,7 +1154,7 @@ export class Game {
     }
     const stopped = at("strike_intercepted");
     if (stopped) {
-      const c = interceptCount(stopped.text);
+      const c = counts(stopped.body!);
       return { body: stopped.body!, impact: { by: by(stopped), player: who(stopped), result: "stopped", stopped: c?.stopped ?? null, of: c?.of ?? null, line: strip(stopped.text) } };
     }
     const disarmed = at("strike_disarmed");

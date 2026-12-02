@@ -10,7 +10,9 @@ import { anyStock, defaultResponse, incidentLeft, openIncident, purseFor, respon
 import type { InfraKind } from "../sim/contract";
 import { Glyph } from "./Glyph";
 import { Cost, Label, MaterialAmount, Term } from "./bits";
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useState } from "preact/hooks";
+import { overdriveAction } from "../lib/previewMath";
+import { enterPreview, leavePreview } from "./preview";
 
 /** The sim's infra name, when the incident names a family the contract knows. */
 function infraName(infra: string | null): string | null {
@@ -148,9 +150,20 @@ function Answer({ game, inc, r, lapse, have }: { game: Game; inc: Incident; r: I
 export function OverdriveBlock({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const o = body.overdrive;
   const [peek, setPeek] = useState(false);
+  // the sim's numbers for flipping it now: hovering the switch redraws the gauge with them
+  const action = overdriveAction(body);
+  const key = action ? `${body.id}:${action.on}` : "";
+  useLayoutEffect(() => () => {
+    if (!action) return;
+    leavePreview(action, "pointer");
+    leavePreview(action, "focus");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   if (!o || frame.match.outcome) return null;
   const id = `overdrive-${body.id}`;
   const showing = o.on || peek;
+  const d = o.delta;
+  const changes = !!d && (d.energy !== 0 || d.capacity !== 0 || d.throughput !== 0);
   return (
     <div class={`overdrive${o.on ? " overdrive--on" : ""}${peek && !o.on ? " overdrive--peek" : ""}`}>
       <div class="overdrive__row">
@@ -167,11 +180,22 @@ export function OverdriveBlock({ game, frame, body }: { game: Game; frame: Frame
           aria-disabled={!o.enabled}
           aria-describedby={`${id}-effect${!o.enabled && o.reason ? ` ${id}-reason` : ""}`}
           onPointerEnter={(e) => {
-            if (e.pointerType !== "touch") setPeek(true);
+            if (e.pointerType === "touch") return;
+            setPeek(true);
+            if (action) enterPreview(action, "pointer");
           }}
-          onPointerLeave={() => setPeek(false)}
-          onFocus={() => setPeek(true)}
-          onBlur={() => setPeek(false)}
+          onPointerLeave={() => {
+            setPeek(false);
+            if (action) leavePreview(action, "pointer");
+          }}
+          onFocus={(e) => {
+            setPeek(true);
+            if (action && e.currentTarget.matches(":focus-visible")) enterPreview(action, "focus");
+          }}
+          onBlur={() => {
+            setPeek(false);
+            if (action) leavePreview(action, "focus");
+          }}
           onClick={() => {
             if (o.enabled) game.command({ type: "set_overdrive", body: body.id, on: !o.on });
           }}
@@ -182,12 +206,34 @@ export function OverdriveBlock({ game, frame, body }: { game: Game; frame: Frame
       <p class={`overdrive__effect${showing ? "" : " is-quiet"}`} id={`${id}-effect`}>
         {o.effect}
       </p>
+      {d && changes ? (
+        <p class={`overdrive__delta${showing ? "" : " is-quiet"}`} aria-label={`${o.on ? "Returning to normal" : "Switching on"} would change throughput by ${d.throughput}`}>
+          <span class="muted">{o.on ? "Back to normal" : "Switched on"}:</span>
+          <DeltaNum label="energy" n={d.energy} />
+          <DeltaNum label="capacity" n={d.capacity} />
+          <DeltaNum label="throughput" n={d.throughput} strong />
+          {o.would_unstall && !o.on ? <span class="overdrive__unstall">restarts the stalled run</span> : null}
+        </p>
+      ) : null}
       {!o.enabled && o.reason ? (
         <p class="reason" id={`${id}-reason`}>
           {o.reason}
         </p>
       ) : null}
     </div>
+  );
+}
+
+function DeltaNum({ label, n, strong }: { label: string; n: number; strong?: boolean }) {
+  if (n === 0) return null;
+  return (
+    <span class={`overdrive__d${strong ? " overdrive__d--main" : ""}${n < 0 ? " overdrive__d--neg" : ""}`}>
+      <span class="num">
+        {n > 0 ? "+" : "−"}
+        {fmtInt(Math.abs(n))}
+      </span>{" "}
+      {label}
+    </span>
   );
 }
 
