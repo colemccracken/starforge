@@ -77,7 +77,10 @@ describe("the mind before it matters", () => {
     expect(f.agents.length).toBeGreaterThan(0);
     for (const a of f.agents) a.deploy = { enabled: false, reason: "Reach Analytical to deploy agents." };
     for (const t of f.research?.tracks ?? []) if (t.next) t.next.enabled = false;
-    if (f.research) f.research.active = null;
+    if (f.research) {
+      f.research.active = null;
+      f.research.projects = [];
+    }
     expect(mindAwake(f)).toBe(false);
     f.agents[0]!.deploy = { enabled: true, reason: null };
     expect(mindAwake(f)).toBe(true);

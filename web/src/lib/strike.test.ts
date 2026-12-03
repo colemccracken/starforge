@@ -41,7 +41,7 @@ function strike(id: number, owner: "you" | "rival", origin: number, destination:
 }
 
 function event(over: Partial<GameEvent>): GameEvent {
-  return { index: 0, tick: 0, kind: "strike_landed", tone: "info", body: null, infra: null, actor: null, text: "", transit: null, agent: null, actor_id: null, target_id: null, strike: null, ...over };
+  return { index: 0, tick: 0, kind: "strike_landed", tone: "info", body: null, infra: null, actor: null, text: "", transit: null, agent: null, actor_id: null, target_id: null, strike: null, track: null, ...over };
 }
 
 describe("salvos in flight", () => {

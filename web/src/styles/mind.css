@@ -283,6 +283,22 @@
   background: var(--throughput);
   transform-origin: left;
 }
+/* several projects: one hairline each, side by side within the cell */
+.ledger__bars {
+  display: flex;
+  gap: 3px;
+  width: 100%;
+  max-width: 52px;
+}
+.ledger__bars .ledger__bar {
+  flex: 1;
+  min-width: 6px;
+}
+.ledger__bar.is-paused {
+  height: 0;
+  border-top: var(--hair) dashed var(--alert);
+  background: none;
+}
 .gauge-preview-verdict--shed {
   color: var(--alert);
 }
@@ -662,6 +678,88 @@
 .project__effect {
   color: var(--ivory-1);
 }
+/* stage 11: every project under way, oldest first, one compact row each */
+.studies {
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3) var(--sp-2);
+  border: var(--hair) solid var(--throughput);
+  border-radius: var(--radius);
+  background: var(--ink-1);
+}
+.studies__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin-bottom: 4px;
+}
+.studies__count {
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.studies__tp {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-small);
+  color: var(--throughput);
+}
+.studies__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.study {
+  padding: 6px 0;
+  border-top: var(--hair) solid var(--line-1);
+}
+.study:first-child {
+  border-top: 0;
+}
+.study__top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: 4px;
+}
+.study__name {
+  flex: 1;
+  min-width: 0;
+  font: 500 var(--fs-body) / 1.2 var(--font-sans);
+  color: var(--ivory-1);
+}
+.study__level {
+  font-weight: 400;
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+  white-space: nowrap;
+}
+.study__pct {
+  font-size: var(--fs-num-s);
+  color: var(--throughput);
+}
+.study.is-paused .study__pct {
+  color: var(--alert);
+}
+.study__abandon {
+  flex: none;
+}
+.study__meta {
+  margin: 4px 0 0;
+  font-size: var(--fs-small);
+  color: var(--ivory-2);
+}
+.study .reason {
+  margin-top: 4px;
+}
+.studies__note {
+  display: block;
+  margin: 4px 0 0;
+}
+.track.is-paused .track__status {
+  color: var(--alert);
+}
+
 .tracks {
   margin-top: var(--sp-2);
 }

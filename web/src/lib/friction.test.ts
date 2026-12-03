@@ -106,6 +106,7 @@ describe("agents and runs, by the frame's own fields", () => {
     transit: null,
     agent: null,
     strike: null,
+    track: null,
     actor_id: null,
     target_id: null,
     ...over,

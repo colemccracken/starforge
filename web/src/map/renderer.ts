@@ -1000,18 +1000,26 @@ export class MapRenderer {
       // Bodies in the open map keep their labels out from under the panels.
       const fr = this.free;
       const inFree = p.x >= fr.x && p.x <= fr.x + fr.w && p.y >= fr.y && p.y <= fr.y + fr.h;
-      const bound = inFree ? { x: fr.x + 2, y: fr.y + 2, x2: fr.x + fr.w - 2, y2: fr.y + fr.h - 2 } : { x: 2, y: 2, x2: this.w - 2, y2: this.h - 2 };
+      const freeBound = { x: fr.x + 2, y: fr.y + 2, x2: fr.x + fr.w - 2, y2: fr.y + fr.h - 2 };
+      const canvasBound = { x: 2, y: 2, x2: this.w - 2, y2: this.h - 2 };
+      // The camera stays put on select, so a focused world just under a panel's edge
+      // puts its label out into the open map when a side there is clear.
+      const bounds = inFree ? [freeBound] : focus ? [freeBound, canvasBound] : [canvasBound];
+      const bound = bounds[0]!;
       let chosen: LabelBox | null = null;
-      for (const c of cands) {
-        const box = { x: c.x - 2, y: c.y - 1, w: w + 4, h: h + 2 };
-        if (box.x < bound.x || box.y < bound.y || box.x + box.w > bound.x2 || box.y + box.h > bound.y2) continue;
-        const hitsLabel = placedBoxes.some((o) => overlap(o, box));
-        const hitsBody = obstacles.some((o, i) => i > 0 && overlap(o, box) && !(Math.abs(o.x + o.w / 2 - p.x) < 0.5 && Math.abs(o.y + o.h / 2 - p.y) < 0.5));
-        const hitsStar = overlap(obstacles[0]!, box);
-        if (!hitsLabel && !hitsBody && !hitsStar) {
-          chosen = box;
-          break;
+      for (const lim of bounds) {
+        for (const c of cands) {
+          const box = { x: c.x - 2, y: c.y - 1, w: w + 4, h: h + 2 };
+          if (box.x < lim.x || box.y < lim.y || box.x + box.w > lim.x2 || box.y + box.h > lim.y2) continue;
+          const hitsLabel = placedBoxes.some((o) => overlap(o, box));
+          const hitsBody = obstacles.some((o, i) => i > 0 && overlap(o, box) && !(Math.abs(o.x + o.w / 2 - p.x) < 0.5 && Math.abs(o.y + o.h / 2 - p.y) < 0.5));
+          const hitsStar = overlap(obstacles[0]!, box);
+          if (!hitsLabel && !hitsBody && !hitsStar) {
+            chosen = box;
+            break;
+          }
         }
+        if (chosen) break;
       }
       if (!chosen) {
         if (!focus) continue;
@@ -1020,8 +1028,9 @@ export class MapRenderer {
         let bestCost = Infinity;
         for (const c of cands) {
           const box = { x: c.x - 2, y: c.y - 1, w: w + 4, h: h + 2 };
-          const outside = box.x < bound.x || box.y < bound.y || box.x + box.w > bound.x2 || box.y + box.h > bound.y2;
-          let cost = outside ? 1e6 : 0;
+          // off the canvas is worst; under a panel next; then whatever it covers
+          const out = (lim: typeof bound) => box.x < lim.x || box.y < lim.y || box.x + box.w > lim.x2 || box.y + box.h > lim.y2;
+          let cost = out(canvasBound) ? 2e6 : out(bound) ? 1e6 : 0;
           for (const o of placedBoxes) cost += overlapArea(o, box);
           for (let i = 0; i < obstacles.length; i++) cost += overlapArea(obstacles[i]!, box) * (i === 0 ? 4 : 1);
           if (cost < bestCost) {

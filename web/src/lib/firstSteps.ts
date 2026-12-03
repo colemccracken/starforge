@@ -27,7 +27,7 @@ export const FIRST_STEPS: readonly OpeningStep[] = ["survey_a_world", "claim_a_w
 export function mindAwake(f: Pick<Frame, "agents" | "research" | "model">): boolean {
   if (!f.agents.length && !f.research) return false;
   if (f.model.tier >= 2) return true;
-  return f.agents.some((a) => a.active || a.deploy.enabled) || !!f.research?.active || !!f.research?.tracks.some((t) => t.next?.enabled);
+  return f.agents.some((a) => a.active || a.deploy.enabled) || !!f.research?.projects.length || !!f.research?.tracks.some((t) => t.next?.enabled);
 }
 
 export function firstSteps(f: Frame): Opening | null {

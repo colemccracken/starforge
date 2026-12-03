@@ -22,30 +22,37 @@ function preset(name: string): { sim: MockSim; f: Frame } {
 
 describe("allocate", () => {
   it("serves training, then agents in deployment order, then research", () => {
-    const a = allocate({ budget: 200, training: { required: 100, held: false }, agents: [40, 40], research: { throughput: 30, site: true } });
-    expect(a).toMatchObject({ training: 100, agents: 80, suspended: [false, false], research: 0, researchPaused: true, free: 20 });
+    const a = allocate({ budget: 200, training: { required: 100, held: false }, agents: [40, 40], research: { projects: [30], site: true } });
+    expect(a).toMatchObject({ training: 100, agents: 80, suspended: [false, false], research: 0, researchPaused: [true], free: 20 });
   });
 
   it("sheds everything behind a load that does not fit, even if later ones would", () => {
-    const a = allocate({ budget: 120, training: null, agents: [50, 90, 10], research: { throughput: 5, site: true } });
+    const a = allocate({ budget: 120, training: null, agents: [50, 90, 10], research: { projects: [5], site: true } });
     expect(a.suspended).toEqual([false, true, true]);
-    expect(a.researchPaused).toBe(true);
+    expect(a.researchPaused).toEqual([true]);
     expect(a.free).toBe(70);
   });
 
   it("holds a run's reservation while its site is cut, but stalls it", () => {
-    const a = allocate({ budget: 900, training: { required: 775, held: true }, agents: [], research: null });
+    const a = allocate({ budget: 900, training: { required: 775, held: true }, agents: [], research: { projects: [], site: true } });
     expect(a).toMatchObject({ training: 775, trainingStalled: true, free: 125 });
   });
 
   it("reserves nothing for a run that does not fit", () => {
-    const a = allocate({ budget: 500, training: { required: 600, held: false }, agents: [20], research: null });
+    const a = allocate({ budget: 500, training: { required: 600, held: false }, agents: [20], research: { projects: [], site: true } });
     expect(a).toMatchObject({ training: 0, trainingStalled: true, agents: 0, suspended: [true], free: 500 });
   });
 
   it("pauses research without its site even when it fits", () => {
-    const a = allocate({ budget: 500, training: null, agents: [], research: { throughput: 55, site: false } });
-    expect(a).toMatchObject({ research: 0, researchPaused: true, free: 500 });
+    const a = allocate({ budget: 500, training: null, agents: [], research: { projects: [55], site: false } });
+    expect(a).toMatchObject({ research: 0, researchPaused: [true], free: 500 });
+  });
+
+  it("serves research projects in start order, each by itself (stage 11)", () => {
+    // 160 left after the agent: the first two fit, the third (105) does not, the fourth (40) still does
+    const a = allocate({ budget: 200, training: null, agents: [40], research: { projects: [55, 55, 105, 40], site: true } });
+    expect(a.researchPaused).toEqual([false, false, true, false]);
+    expect(a).toMatchObject({ research: 150, free: 10 });
   });
 });
 
@@ -75,18 +82,47 @@ describe("MockSim: the mind", () => {
     invariant(sim.frame(0));
   });
 
-  it("starts and cancels research; one project at a time", () => {
+  it("starts and cancels research; one project per track, throughput the only other limit", () => {
     const { sim } = preset("mind-agents");
     expect(sim.command({ type: "start_research", track: "power_systems" }).ok).toBe(true);
     let f = sim.frame(0);
     expect(f.research?.active).toMatchObject({ track: "power_systems", target_level: 1, progress_ticks: 0, paused: false });
+    expect(f.research?.projects).toHaveLength(1);
     expect(f.compute.research).toBe(55);
-    expect(f.research?.tracks.find((t) => t.kind === "sensors_and_intelligence")?.next?.reason).toBe("Finish or cancel the current research project.");
+    expect(f.research?.tracks.find((t) => t.kind === "power_systems")?.next?.reason).toBe("Power Systems already has a research project.");
+    // another track is no bar
+    expect(f.research?.tracks.find((t) => t.kind === "sensors_and_intelligence")?.next?.enabled).toBe(true);
+    expect(sim.command({ type: "start_research", track: "sensors_and_intelligence" }).ok).toBe(true);
+    f = sim.frame(0);
+    expect(f.research?.projects.map((p) => p.track)).toEqual(["power_systems", "sensors_and_intelligence"]);
+    expect(f.compute.research).toBe(110);
+    invariant(f);
     sim.step(10);
+    expect(sim.frame(0).research?.projects.every((p) => p.progress_ticks >= 10)).toBe(true);
+    // with two running, a cancel must name its track
+    expect(sim.command({ type: "cancel_research" }).ok).toBe(false);
+    expect(sim.command({ type: "cancel_research", track: "power_systems" }).ok).toBe(true);
+    f = sim.frame(0);
+    expect(f.research?.projects.map((p) => p.track)).toEqual(["sensors_and_intelligence"]);
+    expect(f.research?.active?.track).toBe("sensors_and_intelligence");
+    expect(f.events.at(-1)?.text).toBe("Power Systems abandoned. Progress and setup materials are lost.");
+    // research events name their track, as the engine's do
+    expect(f.events.at(-1)?.track).toBe("power_systems");
     expect(sim.command({ type: "cancel_research" }).ok).toBe(true);
     f = sim.frame(0);
     expect(f.research?.active).toBeNull();
+    expect(f.research?.projects).toEqual([]);
     expect(f.compute.research).toBe(0);
+  });
+
+  it("takes a save from before stage 11 with its one project", () => {
+    const { sim } = preset("mind-research");
+    const old = JSON.parse(sim.save()) as { mind: { projects?: unknown; project?: unknown } };
+    old.mind.project = (old.mind.projects as unknown[])[0];
+    delete old.mind.projects;
+    const back = new MockSim(1, "skirmish");
+    back.load(JSON.stringify(old));
+    expect(back.frame(0).research?.projects.map((p) => p.track)).toEqual(["datacenter_systems"]);
   });
 
   it("completes research and shows the level in effect", () => {
@@ -144,6 +180,16 @@ describe("mind and full presets", () => {
           expect(f.compute.research).toBe(0);
           expect(deployed.every((a) => !a.suspended)).toBe(true);
           break;
+        case "mind-parallel": {
+          const ps = f.research!.projects;
+          expect(ps.filter((x) => !x.paused)).toHaveLength(3);
+          // the newest is the one shed; the older three keep their compute
+          expect(ps.map((x) => x.paused)).toEqual([false, false, false, true]);
+          expect(f.compute.research).toBe(3 * ps[0]!.throughput);
+          expect(f.research!.active?.track).toBe(ps[0]!.track);
+          expect(f.events.at(-1)?.text).toBe("Propulsion and Logistics paused until its site and compute are available.");
+          break;
+        }
         case "mind-contest":
           expect(f.training?.stalled).toBe(true);
           expect(deployed.every((a) => a.suspended)).toBe(true);

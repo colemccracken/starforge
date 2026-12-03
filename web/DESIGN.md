@@ -272,7 +272,9 @@ card and marks it on the map; it never moves or zooms the map. Pan, zoom and
 C (recentre) are the only moves, plus one on request: the card head's
 **show on map** control (the recentre glyph) centres that world at the
 current zoom. The fly-in and the close-up mode are gone. Zooming in by hand
-still turns bodies into globes.
+still turns bodies into globes. Because the map no longer moves to it, a
+selected world sitting at a panel's edge puts its label out into the open
+map when a side there is clear, rather than under the card.
 
 **The planet lives in the card** (`src/ui/Portrait.tsx`). A 104 px portrait
 heads the world card, beside the kicker, name and chips: the same globe the
@@ -280,7 +282,10 @@ world renderer draws (`src/world/`), lit from the star's true direction and
 turning with sim time, with its lights, platforms and sites. One portrait
 serves the session: its canvases and WebGL context are made once and moved
 into whichever card is open, so selecting worlds never opens new contexts
-(browsers drop the oldest, the map's, past about sixteen).
+(browsers drop the oldest, the map's, past about sixteen). It redraws on a
+new frame and otherwise about twelve times a second, which at its size looks
+the same as every frame; under reduced motion it redraws only when the frame
+or the light changes.
 
 Kind decides what a world looks like and traits vary it: oceans
 and weather for habitable worlds, bands and rings for giants, a rock among
@@ -308,7 +313,8 @@ energy on the outer rail, capacity on the inner rail, and between them the
 throughput band. The band reaches only as far as the shorter rail. It is
 split, in the sim's service order, into upkeep (deep iris), training (iris,
 or alert when stalled), agents (one bead per running agent, cut by a hairline
-of ink), research (iris dots on a faint ground) and free (hatched iris). A
+of ink), research (iris dots on a faint ground, one share per running
+project, oldest first) and free (hatched iris). A
 radial cursor marks where coupling stops. Past it, the longer rail runs on as
 heavy dots ("idle") and the limiter's rail as fine dots ("shortfall"), so you
 can see the gap. A notch marks what the next training run needs. Corner
@@ -321,7 +327,8 @@ Under the dial in a match, a ledger of five cells in the band's order:
 Upkeep, Training (Ascend during the ascension), Agents, Research, Free. Each
 cell has a 4px strip in its segment's texture, a sentence-case label, the
 reserved number, and a note (running, stalled, interrupted; beads for agents;
-a progress hairline or paused/idle for research). Agents and Research are
+for research one progress hairline per project, a paused one dashed in alert,
+or idle). Agents and Research are
 buttons that open the mind drawer on their tab. It is how training, agents
 and research compete without a pie chart: one band, one order, one ledger.
 
@@ -330,10 +337,11 @@ keeps its place on the dial as a dashed alert ghost running on from the
 funded end past the coupling cursor, so you see how far throughput would
 have to reach. Its ledger cell turns alert with a dashed strip, and the line
 under the dial names what is shed and why, from frame numbers only:
-"Research paused. 6 more throughput runs it; capacity is the limiter." or
-"Ascension interrupted: Rime's relay is cut." Shedding order is the
-contract's (research, then agents newest first, then training); the UI never
-decides it.
+"Propulsion and Logistics paused. 19 more throughput runs it; capacity is the
+limiter." ("2 research projects paused" when more than one is) or
+"Ascension interrupted: Rime's relay is cut." Each paused project keeps its
+own ghost. Shedding order is the contract's (research, the newest project
+first, then agents newest first, then training); the UI never decides it.
 
 ### Previews
 
@@ -350,9 +358,11 @@ new split: the incoming share is drawn in `--alloc-incoming` at the end of
 its segment, a retiring agent's bead is outlined, and the ledger shows each
 changed cell's value after with a signed delta. The verdict is one line from
 frame numbers: "Free 665 → 583." and, when a single cut relay would no
-longer fit, "A cut relay on Rime would pause research first." An agent is
-named there only when it is the one being deployed, because the frame does
-not carry deployment order. Pins: `?preview=deploy:scout_director`,
+longer fit, "A cut relay on Rime would pause Power Systems first." The
+project named is the newest running one, or the one being started, since the
+sim serves projects in the order they began. An agent is named there when it
+is the one being deployed, or the running agent with the highest
+`deploy_order`. Pins: `?preview=deploy:scout_director`,
 `research:power_systems`, `train:next`.
 
 ## The mind (`src/ui/Mind.tsx`)
@@ -369,12 +379,22 @@ between its two tabs. Plates and toasts move into the space beside it.
   what it would do at the next tier ("At Strategic: …") beside that tier's
   sigil. A suspended agent says why. Deploy and Retire preview the split.
   The latest act any agent took is quoted at the top, in its own words.
-- **Research**: the active project first, as a card with progress, its
-  reservation, its effect and a hold-to-abandon control; paused says why.
-  Then the tracks, grouped (Compute; Industry and reach; Conflict) as an
-  accordion of single lines with level pips. Opening one shows Now and the
-  next level's effect, time, reservation and cost, and Start with the sim's
-  reason when disabled. The tracks never become a wall of rows.
+- **Research** runs in parallel: any number of projects, one per track, and
+  free throughput is the only limit. Every project under way is listed first,
+  oldest first (the order the sim serves them), one compact row each: name
+  and level, percent or "paused", its own progress bar, then time left and
+  its reservation, or, paused, why ("Needs 55; 36 is free. Older projects are
+  served first.", or, when a later, smaller one runs past it, "Later projects
+  that fit run meanwhile."), and its own hold-to-abandon. One line under the list
+  says what abandoning does: "Abandoning frees its throughput; the progress
+  is lost and materials are not refunded." The tab carries the count (running, +paused in
+  alert). Then the tracks, grouped (Compute; Industry and reach; Conflict) as
+  an accordion of single lines with level pips; a track with a project shows
+  its percent or "paused" where the reservation would be, and every other
+  track stays startable while throughput allows. Opening one shows Now and
+  the next level's effect, time, reservation and cost, and Start with the
+  sim's reason when disabled. The tracks never become a wall of rows. Never
+  say "one at a time" or that research is busy.
 - **Training** stays in the model column: the next tier's sigil and name,
   the stakes, what the tier adds (`next_benefits`), its requirements, its
   material cost with shortfall and wait, and Begin training. A run under way

@@ -2,11 +2,12 @@
  * How free throughput is shared, read from the frame. Throughput is split
  * into upkeep, training, agents, research and free (the contract's
  * invariant). When it falls short the sim sheds load in a fixed order:
- * research pauses, then agents suspend, then training stalls. Everything
+ * research pauses (the newest project first; each project pauses and resumes
+ * by itself), then agents suspend, then training stalls. Everything
  * here is arithmetic on the frame's own numbers; the sim decides what is
  * shed, this only says what it decided and what each side of a choice costs.
  */
-import type { Agent, Body, Compute, Frame } from "../sim/contract";
+import type { Agent, Body, Compute, Frame, Research, ResearchProject } from "../sim/contract";
 import { fmtInt } from "./format";
 
 export interface Split {
@@ -33,8 +34,11 @@ export interface Shed {
   /** Deployed agents that are suspended, in the frame's order. */
   agents: Agent[];
   agentsThroughput: number;
+  /** Any research project paused. */
   researchPaused: boolean;
-  /** The paused project's reservation. */
+  /** The paused projects, oldest first. */
+  projects: ResearchProject[];
+  /** The paused projects' reservations together. */
   research: number;
   /** Throughput all shed loads together are waiting for. */
   total: number;
@@ -47,15 +51,16 @@ export function shedOf(f: Pick<Frame, "compute" | "training" | "agents" | "resea
   const training = run && f.compute.training < run.required_throughput ? run.required_throughput - f.compute.training : 0;
   const agents = f.agents.filter((a) => a.active && a.suspended);
   const agentsThroughput = agents.reduce((s, a) => s + a.throughput, 0);
-  const p = f.research?.active ?? null;
-  const research = p?.paused ? p.throughput : 0;
+  const projects = (f.research?.projects ?? []).filter((p) => p.paused);
+  const research = projects.reduce((s, p) => s + p.throughput, 0);
   const total = training + agentsThroughput + research;
   return {
     trainingStalled: !!run?.stalled,
     training,
     agents,
     agentsThroughput,
-    researchPaused: !!p?.paused,
+    researchPaused: projects.length > 0,
+    projects,
     research,
     total,
     short: Math.max(0, total - f.compute.free),
@@ -88,8 +93,22 @@ export function worstExposure(f: Pick<Frame, "bodies" | "compute">): Exposure | 
   return worst;
 }
 
-/** The order loads are shed in, as the contract states it: research first, agents next, training last. */
-export type ShedFirst = { kind: "research" } | { kind: "agent"; name: string | null } | { kind: "training"; ascension: boolean } | null;
+/** A research track's name, from the frame. */
+export function trackName(research: Pick<Research, "tracks"> | null | undefined, track: string): string {
+  return research?.tracks.find((t) => t.kind === track)?.name ?? "Research";
+}
+
+/** The running project started last, which the sim pauses first; null when none runs. */
+export function newestProject(research: Pick<Research, "projects"> | null | undefined): ResearchProject | null {
+  const running = (research?.projects ?? []).filter((p) => !p.paused);
+  return running.at(-1) ?? null;
+}
+
+/**
+ * The order loads are shed in, as the contract states it: research first
+ * (the newest project), agents next, training last.
+ */
+export type ShedFirst = { kind: "research"; name: string | null } | { kind: "agent"; name: string | null } | { kind: "training"; ascension: boolean } | null;
 
 /**
  * What would go first if throughput fell, given what will be running. The
@@ -99,6 +118,8 @@ export type ShedFirst = { kind: "research" } | { kind: "agent"; name: string | n
  */
 export function shedFirst(opts: {
   research: boolean;
+  /** The project that would be newest (the one just being started, else the last running), when known. */
+  project?: string | null;
   agents: number;
   newAgent?: string | null;
   /** The running agent deployed last (highest `deploy_order`), when the sim says. */
@@ -106,7 +127,7 @@ export function shedFirst(opts: {
   training: boolean;
   ascension?: boolean;
 }): ShedFirst {
-  if (opts.research) return { kind: "research" };
+  if (opts.research) return { kind: "research", name: opts.project ?? null };
   if (opts.newAgent) return { kind: "agent", name: opts.newAgent };
   if (opts.agents > 0) return { kind: "agent", name: opts.newest ?? null };
   if (opts.training) return { kind: "training", ascension: !!opts.ascension };
@@ -117,7 +138,7 @@ export function shedVerb(s: ShedFirst): string | null {
   if (!s) return null;
   switch (s.kind) {
     case "research":
-      return "pause research";
+      return s.name ? `pause ${s.name}` : "pause research";
     case "agent":
       return s.name ? `suspend the ${s.name}` : "suspend an agent";
     case "training":
@@ -154,7 +175,8 @@ export function shedSentence(f: Pick<Frame, "compute" | "training" | "agents" | 
   if (s.trainingStalled && run) parts.push(run.kind === "ascension" ? "ascension interrupted" : "training stalled");
   if (s.agents.length === 1) parts.push(`${s.agents[0]!.name} suspended`);
   else if (s.agents.length > 1) parts.push(`${s.agents.length} agents suspended`);
-  if (s.researchPaused) parts.push("research paused");
+  if (s.projects.length === 1) parts.push(`${trackName(f.research, s.projects[0]!.track)} paused`);
+  else if (s.projects.length > 1) parts.push(`${s.projects.length} research projects paused`);
   const head = list(parts);
   const first = head.charAt(0).toUpperCase() + head.slice(1);
   // a run that keeps its reservation but cannot progress is held by its site or worlds, not throughput
@@ -164,7 +186,7 @@ export function shedSentence(f: Pick<Frame, "compute" | "training" | "agents" | 
   }
   if (s.short > 0) {
     const lim = f.compute.limiter === "balanced" ? "" : `; ${f.compute.limiter} is the limiter`;
-    return `${first}. ${fmtInt(s.short)} more throughput runs ${parts.length > 1 || s.agents.length > 1 ? "them all" : "it"}${lim}.`;
+    return `${first}. ${fmtInt(s.short)} more throughput runs ${parts.length > 1 || s.agents.length > 1 || s.projects.length > 1 ? "them all" : "it"}${lim}.`;
   }
   return `${first}.`;
 }

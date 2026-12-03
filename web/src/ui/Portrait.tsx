@@ -7,6 +7,13 @@ import { WorldView, type GlobeItem, type WorldInput } from "../world/WorldView";
 /** The portrait's box, CSS px. The globe sits at under a third of it so orbiting platforms stay inside. */
 export const PORTRAIT_SIZE = 104;
 const RADIUS = PORTRAIT_SIZE * 0.3;
+/**
+ * How often the portrait redraws while nothing in the frame changes. Its
+ * motion is slow at this size (a turn takes a minute and a half of sim time,
+ * lights pulse over seconds, the grain changes seven times a second), so a
+ * dozen draws a second look the same as sixty.
+ */
+const IDLE_MS = 1000 / 12;
 
 interface Stage {
   root: HTMLDivElement;
@@ -64,26 +71,39 @@ export function Portrait({ game, bodyId }: { game: Game; bodyId: number }) {
     const view = s.view;
     el.appendChild(s.root);
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    const size = () => {
+    const size = (): boolean => {
       const d = Math.min(2, devicePixelRatio || 1);
-      if (d === s.dpr) return;
+      if (d === s.dpr) return false;
       s.dpr = d;
       view.resize(PORTRAIT_SIZE, PORTRAIT_SIZE, d);
       s.back.width = Math.round(PORTRAIT_SIZE * d);
       s.back.height = Math.round(PORTRAIT_SIZE * d);
+      return true;
     };
+    // what the last picture was drawn from: redraw on a new frame or size, else only as fast as it moves
+    let drawnFrame: Frame | null = null;
+    let drawnAt = -Infinity;
+    let drawnT = Number.NaN;
     let index: Map<number, Frame["bodies"][number]> | null = null;
     let indexed: Frame | null = null;
     const draw = (now: number) => {
       const f = game.frame.peek();
       const body = f?.bodies.find((b) => b.id === bodyId);
       if (!f || !body) return;
-      size();
+      const resized = size();
+      const t = game.clock.peek();
+      const reduced = motion.matches;
+      if (!resized && f === drawnFrame) {
+        // reduced motion freezes the spin and the shimmer: only the light, moving with the orbit, changes
+        if (reduced ? Math.abs(t - drawnT) < 0.5 : now - drawnAt < IDLE_MS) return;
+      }
+      drawnFrame = f;
+      drawnAt = now;
+      drawnT = t;
       if (indexed !== f) {
         index = indexBodies(f.bodies);
         indexed = f;
       }
-      const t = game.clock.peek();
       // the star's true direction from this world, so the lit side is the one facing it
       const at = absolutePosition(index!, bodyId, t);
       const d = Math.hypot(at.x, at.y) || 1;
@@ -98,7 +118,7 @@ export function Portrait({ game, bodyId }: { game: Game; bodyId: number }) {
         scan: body.destroyed ? 0.12 : null,
         focus: false,
       };
-      const input: WorldInput = { frame: f, items: [item], t, now, reduced: motion.matches };
+      const input: WorldInput = { frame: f, items: [item], t, now, reduced };
       const prepared = view.prepare(input);
       const ctx = s.ctx;
       ctx.setTransform(1, 0, 0, 1, 0, 0);

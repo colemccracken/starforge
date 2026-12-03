@@ -208,10 +208,13 @@ export type Command =
   | { type: "deploy_agent"; agent: AgentKind }
   /** Retire an active agent, freeing its throughput at once. */
   | { type: "retire_agent"; agent: AgentKind }
-  /** Begin the next level of a research track. One project at a time. */
+  /** Begin the next level of a research track. At most one project per track; throughput is the only other limit. */
   | { type: "start_research"; track: TrackKind }
-  /** Abandon the active research project. Progress is lost; materials are not refunded. */
-  | { type: "cancel_research" }
+  /**
+   * Abandon a research project. Progress is lost; materials are not refunded.
+   * `track` names the project; it may be omitted only when exactly one is running.
+   */
+  | { type: "cancel_research"; track?: TrackKind }
   /** Abandon the active training run. Progress is lost; materials are not refunded. */
   | { type: "cancel_training" }
   /** Queue `count` units at a world with the right structure (shipyard ring for warships, military works for ground forces). */
@@ -538,7 +541,7 @@ export interface Compute {
   training: number;
   /** Throughput reserved by active, running agents. */
   agents: number;
-  /** Throughput reserved by the active research project while it is running. */
+  /** Throughput reserved by every research project that is running (paused ones reserve none). */
   research: number;
   /** Unreserved throughput. */
   free: number;
@@ -635,8 +638,18 @@ export type TrackKind =
   | "planetary_warfare"
   | "strategic_ordnance";
 
+/**
+ * Research is limited only by throughput (stage 11): any number of projects
+ * may run at once, at most one per track. Each reserves its own throughput
+ * while it runs. Throughput is served upkeep, the training run, agents (in
+ * deployment order), then research projects in the order they were started.
+ * A project that cannot be served pauses by itself, keeps its progress and
+ * resumes when throughput returns; the others carry on.
+ */
 export interface Research {
-  /** The project in progress, if any. One at a time. */
+  /** Every project in progress, oldest first. Empty when none. Older modules send only `active`; normalize fills this from it. */
+  projects: ResearchProject[];
+  /** Kept for one stage for older clients: the oldest project, or null. New code reads `projects`. */
   active: ResearchProject | null;
   /** Every track available in this ruleset, in a stable order. */
   tracks: ResearchTrack[];
@@ -653,6 +666,11 @@ export interface ResearchTrack {
   next: ResearchOption | null;
 }
 
+/**
+ * The next level of a track. `enabled` is false with a `reason` when this
+ * track already has a project running, the tier or materials are short, or
+ * free throughput cannot cover it. Never merely because another track is busy.
+ */
 export interface ResearchOption {
   cost: Resources;
   /** Productive ticks needed (ticks during which it holds its throughput). */
@@ -1353,6 +1371,8 @@ export interface GameEvent {
   duration_ticks?: number | null;
   /** The salvo's numbers on strike events (launched on launch; all four on arrival). Null on other events. `transit` is set on every strike event, launch included. */
   strike: { yield: "cripple" | "destroy"; launched: number; intercepted: number | null; landed: number | null } | null;
+  /** The research track a research_* event concerns (stage 11: projects run in parallel, one per track); null otherwise. */
+  track: TrackKind | null;
 }
 
 /** The opening's guided thread. Steps complete in order; `current` is the first incomplete one. */

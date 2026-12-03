@@ -5,8 +5,9 @@
  * player can read this, they can play the game.
  *
  * The band is a queue, in the sim's service order: upkeep, training, agents
- * (one bead each), research, then free. Load the sim has shed (research
- * paused, agents suspended, training stalled) is drawn as a dashed ghost
+ * (one bead each), research (one share per running project, oldest first),
+ * then free. Load the sim has shed (research paused, agents suspended,
+ * training stalled) is drawn as a dashed ghost, one per paused project,
  * continuing from the end of what is funded, so a shortfall shows as ghost
  * running past the coupling line. Hovering a choice redraws the band as it
  * would be after it.
@@ -158,7 +159,12 @@ export function CouplingGauge({ frame, preview, largestRail, need, needLabel, on
   if (beadTotal > 0 && agentsNow > 0.05) for (const b of beads) push("seg seg--agent", (agentsNow * b) / beadTotal);
   else push("seg seg--agent", agentsNow);
   push("seg seg--agent seg--incoming", incoming("agents"));
-  push("seg seg--research", split.research - incoming("research"));
+  // one share per running project, in the order they were started (the order they are served)
+  const shares = (frame.research?.projects ?? []).filter((p) => !p.paused).map((p) => p.throughput);
+  const shareTotal = shares.reduce((s, v) => s + v, 0);
+  const researchNow = split.research - incoming("research");
+  if (shareTotal > 0 && researchNow > 0.05) for (const v of shares) push("seg seg--research", (researchNow * v) / shareTotal);
+  else push("seg seg--research", researchNow);
   push("seg seg--research seg--incoming", incoming("research"));
   const fundedEnd = acc;
   push("seg seg--free", split.free);
@@ -173,7 +179,7 @@ export function CouplingGauge({ frame, preview, largestRail, need, needLabel, on
     for (const [cls, v] of [
       ["shed shed--training", shed.training],
       ...shed.agents.map((a) => ["shed shed--agent", a.throughput] as [string, number]),
-      ["shed shed--research", shed.research],
+      ...shed.projects.map((p) => ["shed shed--research", p.throughput] as [string, number]),
     ] as Array<[string, number]>) {
       const w = v * scaleShed;
       if (w > 0.05) ghosts.push({ cls, from: ang(g), to: ang(g + w) });
@@ -355,7 +361,8 @@ function Ledger({ frame, preview, onOpen }: { frame: Frame; preview: ActionPrevi
   const shed = shedOf(frame);
   const run = frame.training;
   const deployed = frame.agents.filter((a) => a.active);
-  const project = frame.research?.active ?? null;
+  const projects = frame.research?.projects ?? [];
+  const pausedN = shed.projects.length;
   const value = (k: SplitKey) => (alloc ? alloc.after[k] : c[k]);
   const delta = (k: SplitKey) => (alloc ? alloc.after[k] - alloc.before[k] : 0);
   const cell = (k: SplitKey, label: ComponentChildren, note: ComponentChildren, opts: { alert?: boolean; tab?: "agents" | "research"; aria?: string } = {}) => {
@@ -377,7 +384,8 @@ function Ledger({ frame, preview, onOpen }: { frame: Frame; preview: ActionPrevi
       <div class={cls}>{content}</div>
     );
   };
-  const pct = project ? Math.min(1, project.progress_ticks / Math.max(1, project.required_ticks)) : 0;
+  const pct = (p: (typeof projects)[number]) => Math.min(1, p.progress_ticks / Math.max(1, p.required_ticks));
+  const doneWord = projects.length === 1 && !projects[0]!.paused ? `, ${Math.floor(pct(projects[0]!) * 100)}% done` : "";
   return (
     <div class="ledger" role="group" aria-label="Throughput allocation">
       {cell("upkeep", <Term k="upkeep">Upkeep</Term>, null)}
@@ -408,21 +416,26 @@ function Ledger({ frame, preview, onOpen }: { frame: Frame; preview: ActionPrevi
       {cell(
         "research",
         <span class="ledger__open">Research</span>,
-        project ? (
-          project.paused ? (
-            <span class="t-alert">paused</span>
-          ) : (
-            <span class="ledger__bar" aria-hidden="true">
-              <i style={{ transform: `scaleX(${pct})` }} />
-            </span>
-          )
+        projects.length === 1 && projects[0]!.paused ? (
+          <span class="t-alert">paused</span>
+        ) : projects.length ? (
+          // one hairline per project, oldest first; a paused one dashed in alert
+          <span class="ledger__bars" aria-hidden="true">
+            {projects.map((p) => (
+              <span key={p.track} class={`ledger__bar${p.paused ? " is-paused" : ""}`}>
+                <i style={{ transform: `scaleX(${p.paused ? 0 : pct(p)})` }} />
+              </span>
+            ))}
+          </span>
         ) : (
           <span class="ledger__none">idle</span>
         ),
         {
           alert: shed.researchPaused,
           tab: "research",
-          aria: `Research: ${fmtInt(c.research)} reserved${project ? (project.paused ? ", paused" : `, ${Math.floor(pct * 100)}% done`) : ", no project"}. Open research.`,
+          aria: `Research: ${fmtInt(c.research)} reserved${
+            projects.length ? `, ${projects.length - pausedN} running${pausedN ? `, ${pausedN} paused` : ""}${doneWord}` : ", no project"
+          }. Open research.`,
         },
       )}
       {cell("free", <Term k="free">Free</Term>, null)}

@@ -43,6 +43,7 @@ function event(over: Partial<GameEvent>): GameEvent {
     actor_id: null,
     target_id: null,
     strike: null,
+    track: null,
     ...over,
   };
 }

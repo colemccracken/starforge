@@ -7,7 +7,7 @@ import type { Body, Compute, Frame, GameEvent } from "../sim/contract";
 import { MockSim } from "../sim/mock/mock";
 import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
 import { normalizeFrame, type RawFrame } from "../sim/normalize";
-import { fragilityLine, reserve, shedFirst, shedOf, shedSentence, splitOf, worstExposure } from "./allocation";
+import { fragilityLine, newestProject, reserve, shedFirst, shedOf, shedSentence, splitOf, worstExposure } from "./allocation";
 import { ascensionOf, ascensions, counters, interruptionReason, latestAscensionNote, raidStrength } from "./ascension";
 import { agentOf, foldable, foldedLine, logEntries, FOLD_WINDOW } from "./log";
 import { findMindAction, previewAction, resolveAction } from "./previewMath";
@@ -37,7 +37,8 @@ describe("allocation", () => {
   });
 
   it("names what sheds first in the contract's order", () => {
-    expect(shedFirst({ research: true, agents: 2, training: true })).toEqual({ kind: "research" });
+    expect(shedFirst({ research: true, agents: 2, training: true })).toEqual({ kind: "research", name: null });
+    expect(shedFirst({ research: true, project: "Power Systems", agents: 2, training: true })).toEqual({ kind: "research", name: "Power Systems" });
     expect(shedFirst({ research: false, agents: 2, newAgent: "Scout Director", training: true })).toEqual({ kind: "agent", name: "Scout Director" });
     expect(shedFirst({ research: false, agents: 1, training: true })).toEqual({ kind: "agent", name: null });
     expect(shedFirst({ research: false, agents: 0, training: true, ascension: true })).toEqual({ kind: "training", ascension: true });
@@ -46,8 +47,9 @@ describe("allocation", () => {
 
   it("says nothing about fragility while the worst cut still fits", () => {
     const body = { name: "Rime" } as Body;
-    expect(fragilityLine(100, { body, loss: 60 }, { kind: "research" })).toBeNull();
-    expect(fragilityLine(40, { body, loss: 60 }, { kind: "research" })).toBe("A cut relay on Rime would pause research first.");
+    expect(fragilityLine(100, { body, loss: 60 }, { kind: "research", name: null })).toBeNull();
+    expect(fragilityLine(40, { body, loss: 60 }, { kind: "research", name: null })).toBe("A cut relay on Rime would pause research first.");
+    expect(fragilityLine(40, { body, loss: 60 }, { kind: "research", name: "Power Systems" })).toBe("A cut relay on Rime would pause Power Systems first.");
     expect(fragilityLine(40, { body, loss: 60 }, { kind: "training", ascension: true })).toBe("A cut relay on Rime would interrupt the ascension first.");
   });
 
@@ -56,7 +58,7 @@ describe("allocation", () => {
     const s = shedOf(paused);
     expect(s.researchPaused).toBe(true);
     expect(s.research).toBeGreaterThan(0);
-    expect(shedSentence(paused)).toMatch(/^Research paused\./);
+    expect(shedSentence(paused)).toMatch(/^Extraction and Industry paused\./);
 
     const suspended = preset("mind-suspended");
     const t = shedOf(suspended);
@@ -64,6 +66,18 @@ describe("allocation", () => {
     expect(shedSentence(suspended)).toContain("suspended");
 
     expect(shedSentence(preset("mind-agents"))).toBeNull();
+  });
+
+  it("counts each research project by itself (stage 11)", () => {
+    const f = preset("mind-parallel");
+    const s = shedOf(f);
+    expect(s.projects.map((p) => p.track)).toEqual(["propulsion_and_logistics"]);
+    expect(s.research).toBe(55);
+    expect(newestProject(f.research)?.track).toBe("extraction_and_industry");
+    expect(shedSentence(f)).toMatch(/^Propulsion and Logistics paused\. \d+ more throughput runs it/);
+    const two = structuredClone(f);
+    two.research!.projects[2]!.paused = true;
+    expect(shedSentence(two)).toMatch(/^2 research projects paused\. \d+ more throughput runs them all/);
   });
 
   it("finds the world whose cut relay would cost the most throughput", () => {
@@ -95,6 +109,18 @@ describe("mind previews", () => {
     const s = previewAction(f, findMindAction(f, "retire", asleep.kind)!);
     expect(s.allocation!.delta).toBe(0);
     expect(s.verdict).toBe("Suspended, it holds no throughput now.");
+  });
+
+  it("previews a second project beside a running one as its own share (stage 11)", () => {
+    const f = preset("mind-research");
+    expect(f.research!.projects).toHaveLength(1);
+    const action = findMindAction(f, "research", "sensors_and_intelligence")!;
+    expect(action.option.enabled).toBe(true);
+    const p = previewAction(f, action);
+    expect(p.allocation!.after.research - p.allocation!.before.research).toBe(action.throughput);
+    expect(p.verdict).toMatch(new RegExp(`^Free ${f.compute.free} → ${f.compute.free - action.throughput}\\.`));
+    // the running track itself is refused, in the sim's words
+    expect(findMindAction(f, "research", "datacenter_systems")!.option.reason).toBe("Datacenter Systems already has a research project.");
   });
 
   it("resolves pins for mind actions and refuses unknown ones", () => {
@@ -173,6 +199,7 @@ describe("the log", () => {
     transit: null,
     agent: null,
     strike: null,
+    track: null,
     text,
   });
   const bodies = [{ id: 1, owner: "you" }, { id: 2, owner: "rival" }] as Body[];
@@ -245,5 +272,27 @@ describe("normalize: the mind's fields", () => {
       expect(n.training_option.site).toBeNull();
       expect(n.training_option.cost).toEqual({ common: 0, volatiles: 0, rare: 0 });
     }
+  });
+});
+
+describe("normalize: research in parallel (stage 11)", () => {
+  it("makes a list of one from a module that sends only `active`", () => {
+    const f = preset("mind-research");
+    const raw = structuredClone(f) as unknown as { research: Record<string, unknown> };
+    delete raw.research.projects;
+    const n = normalizeFrame(raw as unknown as RawFrame);
+    expect(n.research!.projects).toEqual([f.research!.active]);
+    expect(n.research!.active).toEqual(f.research!.active);
+    raw.research.active = null;
+    expect(normalizeFrame(raw as unknown as RawFrame).research!.projects).toEqual([]);
+  });
+
+  it("keeps a stage 11 module's list as sent, and fills `active` from it if missing", () => {
+    const f = preset("mind-parallel");
+    const raw = structuredClone(f) as unknown as { research: Record<string, unknown> };
+    delete raw.research.active;
+    const n = normalizeFrame(raw as unknown as RawFrame);
+    expect(n.research!.projects).toHaveLength(4);
+    expect(n.research!.active).toEqual(f.research!.projects[0]);
   });
 });

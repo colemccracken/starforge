@@ -74,11 +74,11 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   research: {
     term: "Research",
-    text: "One project at a time. It reserves throughput while it runs; its progress freezes while paused.",
+    text: "Any number of projects at once, one per track. Each reserves its own throughput while it runs; free throughput is the only limit. A paused project keeps its progress.",
   },
   shed: {
     term: "Shed load",
-    text: "When throughput falls short the sim sheds load, last first: research pauses, then agents suspend (newest first), then training stalls. Everything resumes by itself.",
+    text: "When throughput falls short the sim sheds load, last first: research pauses (the newest project first), then agents suspend (newest first), then training stalls. Everything resumes by itself.",
   },
   ascension: {
     term: "Ascension",

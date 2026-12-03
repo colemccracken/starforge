@@ -13,7 +13,7 @@ import type {
   Resources,
   TrackKind,
 } from "../sim/contract";
-import { fragilityLine, reserve, shedFirst, splitOf, worstExposure, type ReservationPreview, newestAgent } from "./allocation";
+import { fragilityLine, reserve, shedFirst, splitOf, worstExposure, type ReservationPreview, newestAgent, newestProject, trackName } from "./allocation";
 import { MATERIALS, STAT_NAME, countWord, fmtDuration, fmtInt, type Material } from "./format";
 
 /** The expeditions a world can be the target of. Raid and assault are the hostile ones. */
@@ -196,9 +196,11 @@ function mindPreview(frame: Frame, action: MindAction): ActionPreview {
     else if (paid.wait > 0) verdict += ` Affordable in ${fmtInt(paid.wait)} s.`;
     else {
       const running = frame.agents.filter((a) => a.active && !a.suspended).length;
-      const project = frame.research?.active;
+      // a project just started is the newest, so it is the first research paused
+      const newest = newestProject(frame.research);
       const first = shedFirst({
-        research: action.kind === "research" || (!!project && !project.paused),
+        research: action.kind === "research" || !!newest,
+        project: action.kind === "research" ? trackName(frame.research, action.track) : newest ? trackName(frame.research, newest.track) : null,
         agents: running + (action.kind === "deploy" ? 1 : 0),
         newAgent: action.kind === "deploy" ? agent?.name ?? null : null,
         newest: newestAgent(frame.agents),

@@ -4,10 +4,12 @@
  * is the sim's own sentence; every number is the frame's. Hovering or
  * focusing Deploy, Retire or Start redraws the gauge as it would be after.
  * Abandoning a project destroys its progress, so it is held, not clicked.
+ * Research runs in parallel (stage 11): one project per track, each with its
+ * own reservation, progress, pause and abandon; throughput is the only limit.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Game, MindTab } from "../game/game";
-import type { Agent, Frame, Research, ResearchTrack, TrackKind } from "../sim/contract";
+import type { Agent, Frame, Research, ResearchProject, ResearchTrack, TrackKind } from "../sim/contract";
 import { shedOf } from "../lib/allocation";
 import { mindAwake } from "../lib/firstSteps";
 import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
@@ -35,7 +37,8 @@ export function MindDrawer({ game }: { game: Game }) {
   if (!tab || !f || !has) return null;
   const deployed = f.agents.filter((a) => a.active);
   const suspended = deployed.filter((a) => a.suspended).length;
-  const project = f.research?.active ?? null;
+  const projects = f.research?.projects ?? [];
+  const paused = projects.filter((p) => p.paused).length;
   const select = (t: MindTab) => game.openMind(t);
   const onTabKey = (e: KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -70,12 +73,17 @@ export function MindDrawer({ game }: { game: Game }) {
             data-tab="research"
             aria-selected={tab === "research"}
             tabIndex={tab === "research" ? 0 : -1}
-            class={`mind__tab${tab === "research" ? " is-on" : ""}${project?.paused ? " is-shed" : ""}`}
+            class={`mind__tab${tab === "research" ? " is-on" : ""}${paused ? " is-shed" : ""}`}
             onClick={() => select("research")}
           >
             <Glyph name="research" size={13} />
             Research
-            {project ? <span class={`mind__dot${project.paused ? " is-shed" : ""}`} aria-label={project.paused ? "paused" : "in progress"} /> : null}
+            {projects.length ? (
+              <span class="num mind__count" aria-label={`${projects.length - paused} running${paused ? `, ${paused} paused` : ""}`}>
+                {projects.length - paused}
+                {paused ? <span class="t-alert">+{paused}</span> : null}
+              </span>
+            ) : null}
           </button>
         </div>
         <span class="mind__free" data-tip="Unreserved throughput: what a new agent or project can take.">
@@ -170,18 +178,21 @@ function AgentRow({ game, f, a }: { game: Game; f: Frame; a: Agent }) {
 // ---------------------------------------------------------------- research
 
 function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Research | null }) {
-  const active = research?.active ?? null;
+  const projects = research?.projects ?? [];
   const tracks = research?.tracks ?? [];
   const firstOpen = tracks.find((t) => t.next?.enabled) ?? tracks.find((t) => t.next) ?? tracks[0];
-  const [open, setOpen] = useState<TrackKind | null>(active?.track ?? firstOpen?.kind ?? null);
+  const [open, setOpen] = useState<TrackKind | null>(firstOpen?.kind ?? null);
   if (!research) return <p class="mind__intro">There is no research in this match.</p>;
   const byKind = new Map(tracks.map((t) => [t.kind, t]));
+  const byTrack = new Map(projects.map((p) => [p.track, p]));
   return (
     <>
-      {active ? <Project game={game} f={f} research={research} /> : (
+      {projects.length ? (
+        <Projects game={game} f={f} research={research} />
+      ) : (
         <p class="mind__intro">
-          One project at a time. It reserves its throughput while it runs, after training and agents, so it is the first
-          thing paused when throughput falls short.
+          Run as many projects as free throughput allows, one per track. Each reserves its own throughput after training and
+          agents, so research is the first thing paused when throughput falls short, the newest project first.
         </p>
       )}
       {GROUPS.map((g) => {
@@ -192,7 +203,7 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
             <h3 class="tracks__head label">{g.name}</h3>
             <ul>
               {list.map((t) => (
-                <TrackRow key={t.kind} game={game} f={f} t={t} open={open === t.kind} active={active?.track === t.kind} onToggle={() => setOpen(open === t.kind ? null : t.kind)} />
+                <TrackRow key={t.kind} game={game} f={f} t={t} open={open === t.kind} project={byTrack.get(t.kind) ?? null} onToggle={() => setOpen(open === t.kind ? null : t.kind)} />
               ))}
             </ul>
           </section>
@@ -202,59 +213,103 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
   );
 }
 
-function Project({ game, f, research }: { game: Game; f: Frame; research: Research }) {
-  const p = research.active!;
-  const track = research.tracks.find((t) => t.kind === p.track);
-  const t = game.clock.value;
+/** A project's progress, eased between ticks while it runs. */
+function progressOf(p: ResearchProject, f: Frame, t: number): { value: number; left: number } {
   const frac = p.paused ? 0 : Math.max(0, Math.min(1, t - f.tick));
-  const progress = Math.min(1, (p.progress_ticks + frac) / Math.max(1, p.required_ticks));
+  return {
+    value: Math.min(1, (p.progress_ticks + frac) / Math.max(1, p.required_ticks)),
+    left: Math.max(0, p.required_ticks - p.progress_ticks - frac),
+  };
+}
+
+/**
+ * Every project under way, oldest first (the order the sim serves them), each
+ * with its own progress, reservation or reason, and its own hold-to-abandon.
+ */
+function Projects({ game, f, research }: { game: Game; f: Frame; research: Research }) {
+  const projects = research.projects;
+  const paused = projects.filter((p) => p.paused).length;
+  const running = projects.length - paused;
+  const t = game.clock.value;
   const shed = shedOf(f);
   const ahead = shed.trainingStalled && shed.training > 0 ? "training" : shed.agents.length ? "suspended agents" : null;
-  let why: string;
-  if (f.compute.free < p.throughput) why = `It needs ${fmtInt(p.throughput)}; ${fmtInt(f.compute.free)} is free.`;
-  else if (ahead) why = `It waits behind ${ahead}, which come back first.`;
-  else why = "Paused until its site and compute are available.";
+  const name = (k: TrackKind) => research.tracks.find((x) => x.kind === k)?.name ?? k;
   return (
-    <div class={`project${p.paused ? " project--paused" : ""}`} aria-live="polite">
-      <div class="project__head">
-        <Label>{p.paused ? "Research paused" : "Researching"}</Label>
-        <span class="project__pct num">{Math.floor(progress * 100)}%</span>
+    <section class="studies" aria-label="Research under way" aria-live="polite">
+      <div class="studies__head">
+        <Label>Under way</Label>
+        <span class="studies__count">
+          <span class="num">{running}</span> running
+          {paused ? (
+            <>
+              , <span class="num t-alert">{paused}</span> <span class="t-alert">paused</span>
+            </>
+          ) : null}
+        </span>
+        <span class="studies__tp" data-tip="Throughput the running projects reserve">
+          <Glyph name="throughput" size={11} /> <span class="num">{fmtInt(f.compute.research)}</span>
+        </span>
       </div>
-      <div class="project__name">
-        {track?.name ?? p.track} <span class="project__level">level {p.target_level}</span>
-      </div>
-      <Bar value={progress} tone={p.paused ? "alert" : "throughput"} />
-      {p.paused ? (
-        <p class="reason reason--alert">{why}</p>
-      ) : (
-        <p class="project__meta">
-          <span class="num">{fmtEta((p.required_ticks - p.progress_ticks - frac))}</span> productive time left · reserving{" "}
-          <span class="num t-throughput">{fmtInt(p.throughput)}</span>
-        </p>
-      )}
-      {track?.next ? <p class="project__effect">{track.next.effect}</p> : null}
-      <div class="project__abandon">
-        <HoldConfirm
-          id="abandon-research"
-          class="btn btn--quiet btn--small btn--danger"
-          note="Progress is lost and its materials are not refunded."
-          onGo={() => game.command({ type: "cancel_research" })}
-        >
-          Abandon
-        </HoldConfirm>
-        <span class="run__abandon-note">Progress is lost; materials are not refunded.</span>
-      </div>
-    </div>
+      <ul class="studies__list">
+        {projects.map((p, i) => {
+          const { value, left } = progressOf(p, f, t);
+          // the sim serves projects oldest first, and a younger one that fits runs past a paused one
+          const older = projects.slice(0, i).some((q) => !q.paused);
+          const younger = projects.slice(i + 1).some((q) => !q.paused);
+          let why = "";
+          if (p.paused) {
+            if (f.compute.free < p.throughput) {
+              why = `Needs ${fmtInt(p.throughput)}; ${fmtInt(f.compute.free)} is free.`;
+              if (younger) why += " Later projects that fit run meanwhile.";
+              else if (older) why += " Older projects are served first.";
+            } else if (ahead) why = `It waits behind ${ahead}, which come back first.`;
+            else why = "Paused until its site and compute are available.";
+          }
+          const id = `abandon-research-${p.track}`;
+          return (
+            <li key={p.track} class={`study${p.paused ? " is-paused" : ""}`}>
+              <div class="study__top">
+                <span class="study__name">
+                  {name(p.track)} <span class="study__level">level {p.target_level}</span>
+                </span>
+                <span class="study__pct num">{p.paused ? "paused" : `${Math.floor(value * 100)}%`}</span>
+                <HoldConfirm
+                  id={id}
+                  class="btn btn--quiet btn--small btn--danger study__abandon"
+                  note={`Abandon ${name(p.track)}. Its throughput is freed; its progress is lost and its materials are not refunded.`}
+                  onGo={() => game.command(projects.length > 1 ? { type: "cancel_research", track: p.track } : { type: "cancel_research" })}
+                >
+                  Abandon
+                </HoldConfirm>
+              </div>
+              <Bar value={value} tone={p.paused ? "alert" : "throughput"} />
+              {p.paused ? (
+                <p class="study__meta reason reason--alert">{why}</p>
+              ) : (
+                <p class="study__meta">
+                  <span class="num">{fmtEta(left)}</span> productive time left · reserving{" "}
+                  <span class="num t-throughput">{fmtInt(p.throughput)}</span>
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p class="run__abandon-note studies__note">Abandoning frees its throughput; the progress is lost and materials are not refunded.</p>
+    </section>
   );
 }
 
-function TrackRow({ game, f, t, open, active, onToggle }: { game: Game; f: Frame; t: ResearchTrack; open: boolean; active: boolean; onToggle: () => void }) {
+function TrackRow({ game, f, t, open, project, onToggle }: { game: Game; f: Frame; t: ResearchTrack; open: boolean; project: ResearchProject | null; onToggle: () => void }) {
   const action = findMindAction(f, "research", t.kind);
   const done = !t.next;
-  const status = active ? "researching" : done ? "complete" : t.next?.enabled ? `+${fmtInt(t.next.throughput)}` : "";
+  const active = !!project;
+  // the same eased figure as the list above, so the two never disagree by a point
+  const pct = project ? Math.floor(progressOf(project, f, game.clock.value).value * 100) : 0;
+  const status = project ? (project.paused ? "paused" : `${pct}%`) : done ? "complete" : t.next?.enabled ? `+${fmtInt(t.next.throughput)}` : "";
   const id = `track-${t.kind}`;
   return (
-    <li class={`track${open ? " is-open" : ""}${active ? " is-active" : ""}${done ? " is-done" : ""}`}>
+    <li class={`track${open ? " is-open" : ""}${active ? " is-active" : ""}${project?.paused ? " is-paused" : ""}${done ? " is-done" : ""}`}>
       <button type="button" class="track__row" aria-expanded={open} aria-controls={id} onClick={onToggle}>
         <span class="track__name">{t.name}</span>
         <Pips value={t.level} max={t.max_level} class="track__pips" />
@@ -282,7 +337,13 @@ function TrackRow({ game, f, t, open, active, onToggle }: { game: Game; f: Frame
                 </span>
                 <Cost cost={t.next.cost} have={f.stockpiles} />
               </p>
-              {action && !active ? (
+              {project ? (
+                <p class="track__meta">
+                  <span class={project.paused ? "t-alert" : "t-throughput"}>
+                    Level {project.target_level} {project.paused ? "paused" : "under way"}, <span class="num">{pct}%</span>
+                  </span>
+                </p>
+              ) : action ? (
                 <div class="track__go">
                   <PreviewButton frame={f} action={action} class="btn btn--small btn--mind" onGo={() => game.command({ type: "start_research", track: t.kind })}>
                     Start level {t.level + 1}

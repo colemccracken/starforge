@@ -82,6 +82,7 @@ import type {
   Owner,
   ProjectOption,
   RaidOption,
+  Research,
   Traits,
   Rival,
   RivalTraining,
@@ -211,13 +212,15 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
 };
 
 export type RawTransit = Optional<Transit, "owner" | "forces" | "strike" | "owner_id">;
-export type RawEvent = Optional<GameEvent, "actor" | "transit" | "agent" | "actor_id" | "target_id" | "strike">;
+export type RawEvent = Optional<GameEvent, "actor" | "transit" | "agent" | "actor_id" | "target_id" | "strike" | "track">;
 export type RawAgent = Optional<Agent, "deploy_order">;
 
 type Optional<T, K extends keyof T> = Omit<T, K> & { [P in K]?: Maybe<T[P]> };
 
 export type RawModel = Optional<Model, "benefits" | "next_benefits">;
 export type RawCompute = Optional<Compute, "agents" | "research">;
+/** Before stage 11 a module sends only `active` (one project at a time). */
+export type RawResearch = Optional<Research, "projects">;
 export type RawTrainingRun = Optional<TrainingRun, "kind" | "site" | "interruption">;
 export type RawTrainingOption = Optional<TrainingOption, "kind" | "site" | "cost">;
 export type RawRivalTraining = Optional<RivalTraining, "kind" | "site" | "interruption">;
@@ -264,7 +267,7 @@ export type RawFrame = Omit<
   training: Maybe<RawTrainingRun>;
   training_option: Maybe<RawTrainingOption>;
   agents?: Maybe<RawAgent[]>;
-  research?: Maybe<Frame["research"]>;
+  research?: Maybe<RawResearch>;
   path?: Maybe<RawStep[]>;
   you?: Maybe<number>;
   players?: Maybe<RawPlayer[]>;
@@ -507,6 +510,13 @@ function compute(c: RawCompute): Compute {
   return { ...c, agents: c.agents ?? 0, research: c.research ?? 0 };
 }
 
+/** Stage 11: every project, oldest first. An older module's single `active` project becomes a list of one. */
+function research(r: Maybe<RawResearch>): Research | null {
+  if (!r) return null;
+  const projects = r.projects ?? (r.active ? [r.active] : []);
+  return { ...r, projects, active: r.active ?? projects[0] ?? null };
+}
+
 function training(t: Maybe<RawTrainingRun>): TrainingRun | null {
   return t ? { ...t, kind: t.kind ?? "training", site: t.site ?? null, interruption: t.interruption ?? null } : null;
 }
@@ -596,13 +606,14 @@ export function normalizeFrame(raw: RawFrame | Frame): Frame {
       transit: e.transit ?? null,
       agent: e.agent ?? null,
       strike: e.strike ?? null,
+      track: e.track ?? null,
     })),
     incidents: f.incidents ? f.incidents.map(incident) : [],
     opening: f.opening ?? null,
     match: match(f.match, seats, !!f.rival, f),
     rival: r,
     agents: f.agents ? f.agents.map((a) => ({ ...a, deploy_order: a.deploy_order ?? null })) : [],
-    research: f.research ?? null,
+    research: research(f.research),
     path: f.path ? f.path.map(step) : [],
     you,
     players: f.players ? f.players.map((p) => ({ ...p, training: rivalTraining(p.training) })) : rosterOf(f, bodies, r, seats),

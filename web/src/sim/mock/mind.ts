@@ -161,7 +161,8 @@ export interface AllocationInput {
   training: { required: number; held: boolean } | null;
   /** Deployed agents in deployment order. */
   agents: readonly number[];
-  research: { throughput: number; site: boolean } | null;
+  /** Research projects' reservations, in the order they were started (stage 11: any number, one per track). */
+  research: { projects: readonly number[]; site: boolean };
 }
 
 export interface Allocation {
@@ -170,15 +171,19 @@ export interface Allocation {
   trainingStalled: boolean;
   agents: number;
   suspended: boolean[];
+  /** Throughput held by the projects that run. */
   research: number;
-  researchPaused: boolean;
+  /** Per project, in start order. */
+  researchPaused: boolean[];
   free: number;
 }
 
 /**
  * The engine's service order: training first, then agents in the order they
- * were deployed, then research. Once one load does not fit, everything after
- * it is shed too, so the last deployed agent and research go first.
+ * were deployed, then research projects in the order they were started. Once
+ * training or an agent does not fit, everything after it is shed too, so the
+ * last deployed agent and research go first. Each project is then served by
+ * itself: one that does not fit pauses, and a later, smaller one may still run.
  */
 export function allocate(input: AllocationInput): Allocation {
   let free = Math.max(0, input.budget);
@@ -205,13 +210,14 @@ export function allocate(input: AllocationInput): Allocation {
     suspended.push(blocked);
   }
   let research = 0;
-  let researchPaused = false;
-  if (input.research) {
-    researchPaused = blocked || !input.research.site || free < input.research.throughput;
-    if (!researchPaused) {
-      research = input.research.throughput;
-      free -= research;
+  const researchPaused: boolean[] = [];
+  for (const need of input.research.projects) {
+    const paused = blocked || !input.research.site || free < need;
+    if (!paused) {
+      free -= need;
+      research += need;
     }
+    researchPaused.push(paused);
   }
   return { training, trainingStalled, agents, suspended, research, researchPaused, free };
 }

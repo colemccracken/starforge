@@ -193,6 +193,7 @@ describe("the war in the log", () => {
     transit,
     agent: null,
     strike: null,
+    track: null,
   });
 
   it("folds the same craft reported again, and a queue's units at one world", () => {

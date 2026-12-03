@@ -228,7 +228,16 @@ interface MindState {
   /** Deployed agents, in deployment order (the order they are served). */
   agents: { kind: AgentKind; suspended: boolean }[];
   levels: Partial<Record<TrackKind, number>>;
-  project: MProject | null;
+  /** Research in progress, in the order it was started (the order it is served). At most one per track. */
+  projects: MProject[];
+}
+
+/** A save from before stage 11 held one project; it becomes a list of one (as the engine migrates its own). */
+function migrateMind(mind: MindState | undefined): void {
+  if (!mind || Array.isArray(mind.projects)) return;
+  const old = mind as MindState & { project?: MProject | null };
+  mind.projects = old.project ? [old.project] : [];
+  delete old.project;
 }
 
 interface MTransit extends Omit<Transit, "strike" | "owner_id"> {
@@ -311,7 +320,7 @@ interface EscState {
 }
 
 /** A stored event: ids are absent in saves from before more players; a salvo's numbers only on strike events (absent in older saves). */
-type MEvent = Omit<GameEvent, "actor_id" | "target_id" | "strike"> & { actor_id?: number | null; target_id?: number | null; strike?: GameEvent["strike"] };
+type MEvent = Omit<GameEvent, "actor_id" | "target_id" | "strike" | "track"> & { actor_id?: number | null; target_id?: number | null; strike?: GameEvent["strike"]; track?: TrackKind | null };
 
 /** Stage 10 changed the rules under every save: older ones are refused. */
 export const SAVE_VERSION = 10;
@@ -619,7 +628,7 @@ export class MockSim implements SimClient {
         sighted: [],
         defeated: null,
       },
-      mind: { agents: [], levels: {}, project: null },
+      mind: { agents: [], levels: {}, projects: [] },
       war: {},
     };
   }
@@ -646,6 +655,7 @@ export class MockSim implements SimClient {
     // stage 10 changed the rules under every save (the engine's own refusal, in its words)
     if (st.version !== SAVE_VERSION) throw new SimError("invalid_snapshot", "This save is from an earlier version of the game.");
     this.s = st as MockState;
+    migrateMind(this.s.mind);
     this.pinnedWindows.clear();
     this.positions.clear();
   }
@@ -872,16 +882,25 @@ export class MockSim implements SimClient {
         const why = this.researchBlocker(command.track, level, this.compute());
         if (why) return fail("not_available", why);
         this.pay(lv.cost);
-        mind.project = { track: command.track, target_level: level, progress: 0, required: lv.ticks, throughput: lv.throughput, paused: false, carry: 0 };
-        this.emit("research_started", "info", null, null, `${rule.name} level ${level} research began.`);
+        mind.projects.push({ track: command.track, target_level: level, progress: 0, required: lv.ticks, throughput: lv.throughput, paused: false, carry: 0 });
+        this.emit("research_started", "info", null, null, `${rule.name} level ${level} research began.`, null, null, null, { track: command.track });
         this.updateTrainingStall();
         break;
       }
       case "cancel_research": {
+        // the engine's rule and words: name the track, or leave it out only when one project runs
         const mind = s.mind;
-        if (!mind?.project) return fail("not_available", "No research project is under way.");
-        mind.project = null;
-        this.emit("research_cancelled", "info", null, null, "Research abandoned. Progress and setup materials are lost.");
+        if (!mind) return fail("unavailable", "This match does not offer that action.");
+        const track = command.track;
+        let at: number;
+        if (track) {
+          at = mind.projects.findIndex((p) => p.track === track);
+          if (at < 0) return fail("no_active_project", `${M.trackRule(track)?.name ?? track} has no research project to cancel.`);
+        } else if (mind.projects.length === 1) at = 0;
+        else if (!mind.projects.length) return fail("no_active_project", "There is no research project to cancel.");
+        else return fail("research_track_required", "Choose a track to cancel when multiple research projects are in progress.");
+        const [gone] = mind.projects.splice(at, 1);
+        this.emit("research_cancelled", "info", null, null, `${M.trackRule(gone!.track)?.name ?? "Research"} abandoned. Progress and setup materials are lost.`, null, null, null, { track: gone!.track });
         this.updateTrainingStall();
         break;
       }
@@ -1101,7 +1120,7 @@ export class MockSim implements SimClient {
     if (this.s.mind) this.s.mind.levels[track] = level;
   }
 
-  /** Presets: a research project under way at a given progress, without its cost. */
+  /** Presets: a research project under way at a given progress, without its cost or checks; started after any already running. */
   debugResearch(track: TrackKind, progress: number): void {
     const mind = this.s.mind;
     const rule = M.trackRule(track);
@@ -1109,7 +1128,8 @@ export class MockSim implements SimClient {
     const level = (mind.levels[track] ?? 0) + 1;
     const lv = M.LEVELS[level - 1];
     if (!lv) return;
-    mind.project = { track, target_level: level, progress, required: lv.ticks, throughput: lv.throughput, paused: false, carry: 0 };
+    mind.projects = mind.projects.filter((p) => p.track !== track);
+    mind.projects.push({ track, target_level: level, progress, required: lv.ticks, throughput: lv.throughput, paused: false, carry: 0 });
     this.updateTrainingStall();
   }
 
@@ -2139,7 +2159,7 @@ export class MockSim implements SimClient {
       budget: c.throughput - c.upkeep,
       training,
       agents: mind.agents.map((a) => M.agentRule(a.kind).throughput),
-      research: mind.project ? { throughput: mind.project.throughput, site: this.researchSite() } : null,
+      research: { projects: mind.projects.map((p) => p.throughput), site: this.researchSite() },
     });
   }
 
@@ -2174,11 +2194,15 @@ export class MockSim implements SimClient {
       if (now) shed.push(() => this.emit("agent_suspended", "warn", null, null, `${name} suspended until more compute is available.`));
       else resume.push(() => this.emit("agent_resumed", "good", null, null, `${name} is running again.`));
     });
-    if (mind.project && mind.project.paused !== a.researchPaused) {
-      mind.project.paused = a.researchPaused;
-      if (a.researchPaused) shed.push(() => this.emit("research_paused", "warn", null, null, "Research paused until its site and compute are available."));
-      else resume.push(() => this.emit("research_resumed", "good", null, null, "Research resumed."));
-    }
+    // each project by itself, in the engine's words (the track's name for the project)
+    mind.projects.forEach((p, i) => {
+      const now = a.researchPaused[i] ?? false;
+      if (p.paused === now) return;
+      p.paused = now;
+      const name = M.trackRule(p.track)?.name ?? "Research";
+      if (now) shed.push(() => this.emit("research_paused", "warn", null, null, `${name} paused until its site and compute are available.`, null, null, null, { track: p.track }));
+      else resume.push(() => this.emit("research_resumed", "good", null, null, `${name} resumed.`, null, null, null, { track: p.track }));
+    });
     for (const e of shed.reverse()) e();
     for (const e of resume) e();
   }
@@ -2206,20 +2230,26 @@ export class MockSim implements SimClient {
     const s = this.s;
     const mind = s.mind;
     if (!mind) return;
-    const p = mind.project;
-    if (p && !p.paused) {
+    // every project that has its compute progresses, and the Research Director helps each one
+    const director = this.agentStrength("research_director");
+    const done: MProject[] = [];
+    for (const p of mind.projects) {
+      if (p.paused) continue;
       p.progress += 1;
-      p.carry += this.agentStrength("research_director");
+      p.carry += director;
       while (p.carry >= 100) {
         p.carry -= 100;
         p.progress += 1;
       }
-      if (p.progress >= p.required) {
+      if (p.progress >= p.required) done.push(p);
+    }
+    if (done.length) {
+      mind.projects = mind.projects.filter((p) => !done.includes(p));
+      for (const p of done) {
         mind.levels[p.track] = p.target_level;
-        mind.project = null;
-        this.emit("research_completed", "good", null, null, `${M.trackRule(p.track)?.name ?? p.track} level ${p.target_level} is now in effect.`);
-        this.reallocate();
+        this.emit("research_completed", "good", null, null, `${M.trackRule(p.track)?.name ?? p.track} level ${p.target_level} is now in effect.`, null, null, null, { track: p.track });
       }
+      this.reallocate();
     }
     // the Maintenance Overseer orders repairs it can pay for, one at a time
     if (this.agentStrength("maintenance_overseer") > 0 && s.tick % 15 === 0) {
@@ -2273,7 +2303,8 @@ export class MockSim implements SimClient {
     const lv = M.LEVELS[level - 1];
     if (!lv || level > (M.trackRule(track)?.values.length ?? 0)) return "This research level is unavailable.";
     if (this.s.sk?.outcome) return ENDED;
-    if (this.s.mind?.project) return "Finish or cancel the current research project.";
+    // one project per track; other tracks' projects are no bar (stage 11)
+    if (this.s.mind?.projects.some((p) => p.track === track)) return `${M.trackRule(track)?.name ?? "This track"} already has a research project.`;
     if (track === "strategic_ordnance" && this.s.tier < E.ESC.ordnanceTier) return E.TEXT.ordnanceBlocked;
     if (this.s.tier < lv.tier) return `Reach model tier ${lv.tier} to research this level.`;
     if (this.waitingLoad(compute) || compute.free < lv.throughput) return `Needs ${lv.throughput} free throughput after higher-priority work.`;
@@ -2307,11 +2338,17 @@ export class MockSim implements SimClient {
   private researchView(compute: Compute): Research | null {
     const mind = this.s.mind;
     if (!mind) return null;
-    const p = mind.project;
+    const projects = mind.projects.map((p) => ({
+      track: p.track,
+      target_level: p.target_level,
+      progress_ticks: p.progress,
+      required_ticks: p.required,
+      throughput: p.throughput,
+      paused: p.paused,
+    }));
     return {
-      active: p
-        ? { track: p.track, target_level: p.target_level, progress_ticks: p.progress, required_ticks: p.required, throughput: p.throughput, paused: p.paused }
-        : null,
+      projects,
+      active: projects[0] ?? null,
       tracks: this.tracks().map((t) => {
         const level = mind.levels[t.kind] ?? 0;
         const lv = level < t.values.length ? M.LEVELS[level] : undefined;
@@ -3207,6 +3244,7 @@ export class MockSim implements SimClient {
       actor_id: e.actor_id ?? (actor === "you" ? YOU : actor === "rival" ? 2 : null),
       target_id: e.target_id ?? null,
       strike: e.strike ? { ...e.strike } : null,
+      track: e.track ?? null,
     };
   }
   private opening(): Opening {
@@ -4733,7 +4771,7 @@ export class MockSim implements SimClient {
     actor: Owner | number | null = null,
     transit: number | null = null,
     agent: AgentKind | null = null,
-    extra: { target?: number | null; duration?: number | null; tone?: "auto" | "against"; strike?: StrikeNumbers } = {},
+    extra: { target?: number | null; duration?: number | null; tone?: "auto" | "against"; strike?: StrikeNumbers; track?: TrackKind } = {},
   ): void {
     const s = this.s;
     const actorId = actor === null ? null : this.pid(actor);
@@ -4754,6 +4792,7 @@ export class MockSim implements SimClient {
       target_id: target,
       ...(extra.duration != null ? { duration_ticks: extra.duration } : {}),
       ...(extra.strike ? { strike: { ...extra.strike } } : {}),
+      ...(extra.track ? { track: extra.track } : {}),
     });
     if (s.events.length > MAX_EVENTS) s.events.splice(0, s.events.length - MAX_EVENTS);
   }

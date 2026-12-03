@@ -56,6 +56,7 @@ const MIND_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
   { name: "mind-suspended", label: "Agent suspended", note: "Five agents deployed; a cut relay suspends the last one" },
   { name: "mind-research", label: "Researching", note: "A research project in progress" },
   { name: "mind-paused", label: "Research paused", note: "Research paused by a throughput shortfall" },
+  { name: "mind-parallel", label: "Research in parallel", note: "Four projects started; three run, the newest paused for want of throughput" },
   { name: "mind-contest", label: "Training stalled", note: "Training, agents and research compete; a cut relay stalls training and everything behind it" },
   { name: "mind-tierup", label: "Tier-up beat", note: "The run to Strategic completes in 3 s" },
 ];
@@ -504,6 +505,17 @@ function applyMind(sim: MockSim, name: string, seed: number): PresetResult {
       sim.setCondition(m.home.id, "datacenter", "degraded");
       sim.step(2);
       return { select: m.colony.id, mind: "research" };
+    case "mind-parallel":
+      // stage 11: one project per track, throughput the only limit. A worn datacenter on the
+      // colony leaves room for three; the newest pauses by itself and the others carry on
+      sim.debugDeploy(["research_director", "battle_coordinator", "logistics_coordinator", "scout_director"]);
+      sim.debugResearch("datacenter_systems", 46);
+      sim.debugResearch("sensors_and_intelligence", 21);
+      sim.debugResearch("extraction_and_industry", 6);
+      sim.debugResearch("propulsion_and_logistics", 12);
+      sim.setCondition(m.colony.id, "datacenter", "degraded");
+      sim.step(2);
+      return { select: null, mind: "research" };
     case "mind-contest": {
       // the run to Strategic, two agents and a project share the compute; then a raid cuts the colony out
       sim.debugTier(2);
