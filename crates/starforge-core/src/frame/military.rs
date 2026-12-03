@@ -147,13 +147,26 @@ impl GameSession {
         if i.observed_tick.is_none() {
             return BattleForecast::unknown(f, self.strengths(id));
         }
+        if let Some(forecast) = self.join_forecast(id, l, f) {
+            return forecast;
+        }
         let f = l
             .military
             .siege
             .as_ref()
             .filter(|s| s.attacker == id)
             .map_or(f, |s| s.forces.plus(f));
-        self.battle(id, f, i.clone(), l, stale)
+        let mut plan = self.battle(id, f, i.clone(), l, stale);
+        if l.military
+            .siege
+            .as_ref()
+            .is_some_and(|s| s.attacker == id && s.landing_deferred)
+            && f.troops > 0
+        {
+            plan.summary
+                .push_str(" Troops wait aboard until you order a landing.");
+        }
+        plan
     }
     pub fn preview(
         &self,
@@ -340,6 +353,7 @@ impl GameSession {
                             let cut = o.cut_ticks.unwrap_or(0);
                             p.forecast = Some(Forecast::Battle(BattleForecast {
                                 orbit: (defence > 0).then_some(StageForecast {
+                                    ticks: 0,
                                     attack,
                                     defence_known: b.defence.is_some(),
                                     defence,
@@ -389,6 +403,34 @@ impl GameSession {
                 {
                     quote(&o.cost, o.ticks);
                 }
+            }
+            Command::Land { body: n } => {
+                if let Some(c) = body(*n).and_then(|b| b.contest.as_ref())
+                    && c.options.as_ref().is_some_and(|o| o.land.is_some())
+                    && let Some(f) = c.forces
+                    && let Ok(l) = self.location_state(*n)
+                {
+                    let plan = self.battle(id, f, self.military_intel(l), l, false);
+                    p.ticks = plan.surface.as_ref().map(|s| s.ticks);
+                    p.forecast = Some(Forecast::Battle(plan));
+                }
+            }
+            Command::Retreat { body: n } => {
+                p.ticks = body(*n).and_then(|b| {
+                    b.contest
+                        .as_ref()?
+                        .options
+                        .as_ref()?
+                        .retreat
+                        .as_ref()?
+                        .ticks
+                });
+            }
+            Command::SetMining { body: n, material } => {
+                p.ticks = body(*n)
+                    .and_then(|b| b.mining.as_ref())
+                    .and_then(|opts| opts.iter().find(|o| o.material == *material))
+                    .map(|o| o.retool_ticks);
             }
             Command::Recycle { body: n, infra } => {
                 if let Some(o) = body(*n)

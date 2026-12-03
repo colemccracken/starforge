@@ -7,7 +7,7 @@ use crate::{
     CommandEnvelope, EventRecord, GameConfig, GameState, ReplayLog, ScenarioConfig, SessionId,
 };
 
-pub const SNAPSHOT_VERSION: u32 = 5;
+pub const SNAPSHOT_VERSION: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -88,6 +88,8 @@ impl Snapshot {
         };
         if version == 4 {
             migrate_v4(&mut value);
+        } else if version == 5 {
+            value["version"] = SNAPSHOT_VERSION.into();
         } else if version != u64::from(SNAPSHOT_VERSION) {
             return Err(SnapshotError::UnsupportedVersion(version as u32));
         }

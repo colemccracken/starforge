@@ -21,6 +21,7 @@ fn notice(
     text: impl Into<String>,
 ) -> EventKind {
     EventKind::War {
+        battle: None,
         strike: None,
         action,
         body,
@@ -242,6 +243,7 @@ impl GameSession {
             .transits
             .sort_by_key(|t| (t.eta_tick, t.transit_id));
         Ok(vec![EventKind::War {
+            battle: None,
             action: WarEvent::StrikeLaunched,
             body: target,
             other: intended_owner,
@@ -296,6 +298,7 @@ impl GameSession {
             game.log_war(
                 t.player_id,
                 EventKind::War {
+                    battle: None,
                     action,
                     body,
                     other: owner,
@@ -364,8 +367,29 @@ impl GameSession {
                 i.condition = InfrastructureCondition::Offline;
                 i.wear = offline;
             }
-            l.military.forces.ships /= 2;
-            l.military.forces.troops /= 2;
+            let halve = |f: &mut crate::war::Forces| {
+                f.ships /= 2;
+                f.troops /= 2;
+            };
+            halve(&mut l.military.forces);
+            if let Some(b) = &mut l.military.battle {
+                halve(&mut b.fleet);
+                if let Some(s) = &mut l.military.siege {
+                    halve(&mut s.forces);
+                }
+                for (_, f) in &mut l.military.waiting {
+                    halve(f);
+                }
+                l.military.waiting.retain(|(_, f)| f.ships > 0);
+                if b.stage == crate::war::Stage::Surface
+                    && l.military
+                        .siege
+                        .as_ref()
+                        .is_some_and(|s| s.attacker == b.attacker && s.forces.ships == 0)
+                {
+                    l.military.siege.as_mut().unwrap().forces.troops = 0;
+                }
+            }
             l.infrastructure_projects.clear();
             l.friction.damaged_until = now + 120;
             log(

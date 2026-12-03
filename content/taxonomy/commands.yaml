@@ -199,3 +199,27 @@ entries:
     status: implemented
     implementation_keys:
       - command_kind.recycle
+  - id: commands.set_stance
+    title: Set stance
+    kind: command
+    parent_id: commands
+    summary: Changes battle stance for the next round.
+    status: implemented
+    implementation_keys:
+      - command_kind.set_stance
+  - id: commands.retreat
+    title: Retreat
+    kind: command
+    parent_id: commands
+    summary: Breaks off a battle or siege and returns surviving forces.
+    status: implemented
+    implementation_keys:
+      - command_kind.retreat
+  - id: commands.land
+    title: Land
+    kind: command
+    parent_id: commands
+    summary: Commits waiting troops to another landing.
+    status: implemented
+    implementation_keys:
+      - command_kind.land

@@ -64,7 +64,10 @@ impl GameSession {
         if let Some(reason) = self.mining_blocker(l, material) {
             return Err(ValidationError::new("mining_unavailable", reason));
         }
-        self.location_state_mut(body)?.mining_focus = Some(material);
+        let ticks = self.config.balance.retool_ticks;
+        let l = self.location_state_mut(body)?;
+        l.mining_focus = Some(material);
+        l.retooling_ticks = ticks;
         self.state.recompute_economy(&self.config.balance);
         Ok(vec![EventKind::MiningChanged {
             location_id: body,
@@ -87,6 +90,7 @@ impl GameSession {
         } else if l.territory == TerritoryState::Contested
             || !l.contesting_players.is_empty()
             || l.military.siege.is_some()
+            || l.military.battle.is_some()
         {
             Some("Secure this world before recycling an installation.")
         } else if *kind == AscensionComplex

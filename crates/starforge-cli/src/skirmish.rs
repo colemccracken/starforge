@@ -290,6 +290,10 @@ pub(super) fn bot_matches(
     // Connected per-tick income at minute fifteen, grouped by control of the specialist world.
     let mut source_income = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
     let mut friction = [0u32; 10];
+    let mut battle_durations = Vec::new();
+    let mut battles_started = 0;
+    let mut retreats = 0;
+    let mut stages_fought = 0;
     let mut war = [0u32; 5];
     let mut windows = [0u64; 2];
     let mut analytical = Vec::new();
@@ -417,6 +421,7 @@ pub(super) fn bot_matches(
         }
         let mut counts = vec![[0_u32; 4]; seats];
         let mut order = Vec::new();
+        let mut active_battles = std::collections::BTreeMap::new();
         let mut warnings = std::collections::BTreeMap::new();
         for event in game.event_log() {
             use starforge_core::war::WarEvent::*;
@@ -441,7 +446,24 @@ pub(super) fn bot_matches(
                     defeats[n] += 1;
                 }
             }
-            if let EventKind::War { action, .. } = event.kind {
+            if let EventKind::War { action, body, .. } = event.kind {
+                let key = (body, event.player_id);
+                if action == BattleStarted {
+                    battles_started += 1;
+                    active_battles.insert(key, event.tick_id.0);
+                }
+                retreats += u32::from(action == BattleRetreat);
+                if matches!(
+                    action,
+                    OrbitWon | OrbitLost | LandingWon | LandingLost | BattleRetreat
+                ) && let Some(start) = active_battles.remove(&key)
+                {
+                    battle_durations.push(event.tick_id.0 - start);
+                }
+                stages_fought += u32::from(matches!(
+                    action,
+                    OrbitWon | OrbitLost | LandingWon | LandingLost
+                ));
                 for (i, k) in [
                     StrikeLaunched,
                     StrikeIntercepted,
@@ -654,6 +676,17 @@ pub(super) fn bot_matches(
     println!(
         "Battles [attacks launched, orbit repulses, landing repulses, occupations broken, captures] {war:?}"
     );
+    battle_durations.sort_unstable();
+    let median = (!battle_durations.is_empty()).then(|| {
+        let n = battle_durations.len();
+        (battle_durations[n / 2] + battle_durations[(n - 1) / 2]) as f64 / 2.
+    });
+    println!(
+        "Contested battles {battles_started}, completed {}, median duration {median:?} ticks, retreats {retreats}, mining switches/game {:.2}",
+        battle_durations.len(),
+        f64::from(focus_changes.iter().sum::<u32>()) / f64::from(count)
+    );
+    println!("Resolved orbit and surface stages {stages_fought}");
     println!(
         "Launch windows {} of {} enabled options",
         windows[1], windows[0]

@@ -542,7 +542,7 @@ fn version_four_active_research_continues_through_the_abi() {
     wire(&mut sim, json!({"op":"step", "ticks":1}));
     let saved = wire(&mut sim, json!({"op":"save"}));
     let next: Value = serde_json::from_str(saved["snapshot"].as_str().unwrap()).unwrap();
-    assert_eq!(next["version"], 5);
+    assert_eq!(next["version"], 6);
     let projects = &next["state"]["players"][0]["research"]["projects"];
     assert_eq!(
         (

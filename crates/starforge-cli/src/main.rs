@@ -147,6 +147,17 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             args,
             starforge_core::frame::Command::Recycle { body, infra },
         ),
+        CliCommand::SetStance { args, body, stance } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::SetStance { body, stance },
+        ),
+        CliCommand::Land { args, body } => {
+            opening::command(None, args, starforge_core::frame::Command::Land { body })
+        }
+        CliCommand::Retreat { args, body } => {
+            opening::command(None, args, starforge_core::frame::Command::Retreat { body })
+        }
         CliCommand::SetMining {
             args,
             body,
@@ -394,6 +405,21 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
             Some(api_base),
             args,
             starforge_core::frame::Command::Recycle { body, infra },
+        ),
+        CliCommand::SetStance { args, body, stance } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::SetStance { body, stance },
+        ),
+        CliCommand::Land { args, body } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::Land { body },
+        ),
+        CliCommand::Retreat { args, body } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::Retreat { body },
         ),
         CliCommand::SetMining {
             args,

@@ -44,6 +44,10 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
 // During a saving interval, reassign a mine if it brings the next training bill closer.
 fn mining_order(f: &Frame) -> Option<Command> {
     use crate::session::exchange::Material;
+    // Let the last reassignment come online before quoting another mine.
+    if f.bodies.iter().any(|b| b.retooling_ticks.is_some()) {
+        return None;
+    }
     let cost = &f.training_option.as_ref()?.cost;
     let wait = |income: &Resources| {
         Material::ALL
@@ -73,8 +77,11 @@ fn mining_order(f: &Frame) -> Option<Command> {
                 rare: f.income.rare - active.income.rare + o.income.rare,
             };
             let ticks = wait(&income);
-            if ticks.saturating_add(3) < best {
-                best = ticks;
+            // Budget the full shutdown plus a margin for spending before training.
+            let saving_threshold = o.retool_ticks.saturating_mul(4).max(3);
+            let payback = ticks.saturating_add(o.retool_ticks);
+            if payback.saturating_add(saving_threshold) < wait(&f.income) && payback < best {
+                best = payback;
                 choice = Some(Command::SetMining {
                     body: b.id,
                     material: o.material,
@@ -781,6 +788,76 @@ fn campaign_target(f: &Frame, aggressive: bool) -> Option<Command> {
         })
         .min_by_key(|(b, a)| (Reverse(development(b)), a.expedition.ticks, a.defence, b.id))
         .map(|(b, _)| Command::Assault { target: b.id })
+        .or_else(|| regroup_for_landing(f))
+}
+
+// Against a sovereign's last known world a successful orbit fight can strand all
+// carriers away from their marines. Bring a reserve to the staging world first.
+fn regroup_for_landing(f: &Frame) -> Option<Command> {
+    use crate::{frame::Owner, war::ResultStage};
+    if f.transits
+        .iter()
+        .any(|t| t.owner == Owner::You && t.kind == "fleet")
+    {
+        return None;
+    }
+    let safe = |b: &Body| {
+        b.owner == Some(Owner::You)
+            && b.contest.is_none()
+            && !f
+                .transits
+                .iter()
+                .any(|t| t.owner == Owner::Rival && t.kind == "fleet" && t.destination == b.id)
+    };
+    for target in &f.bodies {
+        if target.contest.is_some()
+            || !f
+                .players
+                .iter()
+                .any(|p| Some(p.id) == target.owner_id && !p.you && p.worlds == 1)
+        {
+            continue;
+        }
+        let Some(a) = target.assault.as_ref().filter(|a| a.expedition.enabled) else {
+            continue;
+        };
+        let Some(plan) = a
+            .forecast
+            .as_ref()
+            .filter(|q| q.result == ResultStage::RepelledOnSurface)
+        else {
+            continue;
+        };
+        let Some(surface) = &plan.surface else {
+            continue;
+        };
+        let Some(troops) = a.forces.map(|f| f.troops).filter(|t| *t > 0) else {
+            continue;
+        };
+        let origin = a.expedition.origin;
+        if !f.bodies.iter().any(|b| b.id == origin && safe(b)) {
+            continue;
+        }
+        let unit = surface.attack / troops;
+        let needed = (surface.defence / unit.max(1))
+            .saturating_add(1)
+            .saturating_sub(troops);
+        if let Some(b) = f
+            .bodies
+            .iter()
+            .filter(|b| b.id != origin && safe(b))
+            .filter(|b| b.forces.is_some_and(|v| v.ships > 0 && v.troops >= needed))
+            .min_by_key(|b| b.id)
+        {
+            return Some(Command::SendFleet {
+                origin: b.id,
+                target: origin,
+                ships: 1,
+                troops: needed,
+            });
+        }
+    }
+    None
 }
 
 fn research_order(f: &Frame, tuning: BotTuning, track: crate::mind::Track) -> Option<Command> {

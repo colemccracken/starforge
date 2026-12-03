@@ -118,6 +118,8 @@ impl GameState {
 
     pub fn advance_resource_extraction(&mut self, balance: &crate::BalanceConfig) {
         for location in &mut self.locations {
+            // This tick pays the previously quoted income. Recompute the next quote below.
+            location.retooling_ticks = location.retooling_ticks.saturating_sub(1);
             if location.territory != TerritoryState::Owned || location.controller.is_none() {
                 continue;
             }
@@ -209,6 +211,7 @@ impl GameState {
             for project in &mut location.infrastructure_projects {
                 if matches!(project.kind, InfrastructureProjectKind::Recycle { .. })
                     && (location.military.siege.is_some()
+                        || location.military.battle.is_some()
                         || location.territory != TerritoryState::Owned
                         || !location.contesting_players.is_empty())
                 {
@@ -269,7 +272,10 @@ impl GameState {
                                 InfrastructureKind::StrategicArsenal => {
                                     location.friction.warheads = 0
                                 }
-                                InfrastructureKind::MiningSite => location.mining_focus = None,
+                                InfrastructureKind::MiningSite => {
+                                    location.mining_focus = None;
+                                    location.retooling_ticks = 0;
+                                }
                                 _ => {}
                             }
                             location.stockpiles.add_assign(refund);
@@ -306,6 +312,7 @@ impl GameState {
                                 });
                                 changed_families = balance.spatial;
                                 if infrastructure_kind == InfrastructureKind::MiningSite {
+                                    location.retooling_ticks = 0;
                                     location.mining_focus = Some(location.best_material());
                                 }
                             }
@@ -468,6 +475,8 @@ impl PlayerState {
 pub struct LocationState {
     pub deposits: crate::mining::Deposits,
     pub mining_focus: Option<crate::session::exchange::Material>,
+    #[serde(default)]
+    pub retooling_ticks: u32,
     /// Cumulative price of installed levels, including the original value of seeded installations.
     #[serde(default)]
     pub installed_cost: BTreeMap<InfrastructureKind, ResourceStockpiles>,
@@ -555,6 +564,7 @@ impl LocationState {
                 &location.energy_potential,
                 location.homeworld_of.is_some(),
             ),
+            retooling_ticks: 0,
             mining_focus: None,
             installed_cost: Default::default(),
             crippled_families: Vec::new(),
@@ -1493,6 +1503,9 @@ pub(crate) fn compute_location_economy(
         owner,
         connected_to_empire,
     );
+    if location.retooling_ticks > 0 {
+        extraction_output = Default::default();
+    }
     if let (Some(m), Some(p)) = (&balance.mind, owner) {
         use crate::{balance::percent, mind::Track};
         let network = connected_to_empire || balance.friction.is_none();

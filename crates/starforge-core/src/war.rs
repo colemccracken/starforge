@@ -1,8 +1,12 @@
 //! Shared deterministic battle arithmetic, saved military state and player-facing forecasts.
+pub use crate::war_rounds::*;
 use crate::{InfrastructureKind, PlayerId, ResourceStockpiles, TickId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+fn round_ticks() -> u32 {
+    5
+}
 fn fleet_signature() -> u32 {
     4
 }
@@ -11,6 +15,8 @@ fn attack_warning() -> u32 {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WarRules {
+    #[serde(default = "round_ticks")]
+    pub round_ticks: u32,
     #[serde(default = "fleet_signature")]
     pub fleet_signature: u32,
     #[serde(default = "attack_warning")]
@@ -97,7 +103,7 @@ impl Forces {
             troops: self.troops.saturating_sub(b.troops),
         }
     }
-    fn single(unit: UnitKind, n: u32) -> Self {
+    pub(crate) fn single(unit: UnitKind, n: u32) -> Self {
         match unit {
             UnitKind::Warship => Self {
                 ships: n,
@@ -116,9 +122,18 @@ pub struct Garrison {
     pub queue: Vec<UnitKind>,
     pub work: u32,
     pub siege: Option<Siege>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battle: Option<Battle>,
+    /// Surface fighting pauses when another sovereign challenges the supporting fleet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspended_landing: Option<(Battle, u64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<(PlayerId, Forces)>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Siege {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub landing_deferred: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold_ticks: Option<u32>,
     pub attacker: PlayerId,
@@ -127,6 +142,9 @@ pub struct Siege {
 }
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intel {
+    /// Snapshot of surface unit and site strengths after the relay falls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolated_surface: Option<(u32, u32)>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub crippled: bool,
     #[serde(default)]
@@ -154,6 +172,8 @@ pub struct Intel {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StageForecast {
+    #[serde(default)]
+    pub ticks: u32,
     pub defence_known: bool,
     pub attack: u32,
     pub defence: u32,
@@ -190,28 +210,40 @@ fn stage(
     attack_unit: u32,
     defence_unit: u32,
     fixed: u32,
+    round_ticks: u32,
 ) -> StageForecast {
     let attack = attackers.saturating_mul(attack_unit);
     let defence = defenders.saturating_mul(defence_unit).saturating_add(fixed);
-    let attacker_wins = attack > defence;
-    // The losing line breaks. The winner loses one unit per two unit-strengths of opposition.
-    let loss = if attacker_wins {
-        defence / attack_unit.saturating_mul(2).max(1)
-    } else {
-        attackers
-    };
-    let kills = if attacker_wins {
-        defenders
-    } else {
-        (attack / defence_unit.saturating_mul(2).max(1)).min(defenders)
-    };
+    let (attacker_wins, rounds, losses) = Exchange {
+        lines: [
+            Line {
+                units: attackers,
+                unit: attack_unit,
+                fixed: 0,
+                stance: Stance::Steady,
+            },
+            Line {
+                units: defenders,
+                unit: defence_unit,
+                fixed,
+                stance: Stance::Steady,
+            },
+        ],
+        remainder: [0; 2],
+    }
+    .resolve();
     StageForecast {
+        ticks: if defence == 0 {
+            0
+        } else {
+            rounds.saturating_mul(round_ticks)
+        },
         defence_known: true,
         attack,
         defence,
         attacker_wins,
-        attacker_losses: Forces::single(unit, loss.min(attackers)),
-        defender_losses: Forces::single(unit, kills),
+        attacker_losses: Forces::single(unit, losses.attacker_lost),
+        defender_losses: Forces::single(unit, losses.defender_lost),
     }
 }
 pub fn forecast(
@@ -221,6 +253,17 @@ pub fn forecast(
     hold: u32,
     stale: bool,
 ) -> BattleForecast {
+    forecast_with_round_ticks(f, strength, intel, hold, stale, round_ticks())
+}
+
+pub fn forecast_with_round_ticks(
+    f: Forces,
+    strength: Forces,
+    intel: &Intel,
+    hold: u32,
+    stale: bool,
+    round_ticks: u32,
+) -> BattleForecast {
     let mut orbit = stage(
         UnitKind::Warship,
         f.ships,
@@ -228,6 +271,7 @@ pub fn forecast(
         strength.ships,
         intel.strength.ships,
         intel.fixed.ships,
+        round_ticks,
     );
     if !orbit.attacker_wins {
         orbit.attacker_losses.troops = f.troops;
@@ -240,6 +284,7 @@ pub fn forecast(
             strength.troops,
             intel.strength.troops,
             intel.fixed.troops,
+            round_ticks,
         )
     });
     let result = match &surface {
@@ -264,7 +309,12 @@ pub fn forecast(
         ResultStage::Blockade => "The fleet will blockade the relay.",
         ResultStage::RepelledOnSurface => "The landing will fail. Surviving ships will blockade.",
     };
-    summary += " Flights cannot be recalled.";
+    summary += &format!(
+        " Expected fighting time {} ticks. Flights cannot be recalled.",
+        orbit
+            .ticks
+            .saturating_add(surface.as_ref().map_or(0, |s| s.ticks))
+    );
     BattleForecast {
         orbit: (orbit.defence > 0).then_some(orbit),
         surface,
@@ -278,6 +328,7 @@ pub fn forecast(
 impl BattleForecast {
     pub(crate) fn unknown(f: Forces, strength: Forces) -> Self {
         let stage = |attack| StageForecast {
+            ticks: 0,
             attack,
             defence_known: false,
             defence: 0,
@@ -308,6 +359,11 @@ impl InfrastructureKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum WarEvent {
+    BattleStarted,
+    BattleRound,
+    BattleReinforced,
+    BattleRetreat,
+    StanceChanged,
     ExchangeMade,
     WarheadBuilt,
     StrikeLaunched,
@@ -397,6 +453,8 @@ pub struct Slots {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contest {
+    pub engagement: Option<Engagement>,
+    pub options: Option<ContestOptions>,
     pub hold_ticks: Option<u32>,
     pub attacker_id: PlayerId,
     pub attacker: crate::frame::Owner,

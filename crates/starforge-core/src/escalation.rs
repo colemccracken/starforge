@@ -238,6 +238,7 @@ impl LocationState {
         self.infrastructure.clear();
         self.installed_cost.clear();
         self.mining_focus = None;
+        self.retooling_ticks = 0;
         self.crippled_families.clear();
         self.infrastructure_projects.clear();
         self.stockpiles = Default::default();

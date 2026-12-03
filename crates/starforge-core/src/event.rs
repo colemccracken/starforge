@@ -23,6 +23,8 @@ pub struct EventRecord {
 pub enum EventKind {
     War {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        battle: Option<crate::war::BattleData>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         strike: Option<crate::escalation::StrikeNotice>,
         action: crate::war::WarEvent,
         body: u32,

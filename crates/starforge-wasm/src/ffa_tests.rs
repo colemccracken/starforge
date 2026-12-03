@@ -14,7 +14,10 @@ fn game(mode: MatchMode, n: usize) -> GameSession {
 }
 
 fn tactical() -> GameSession {
-    let mut s = game(MatchMode::Full, 4).snapshot();
+    tactical_with_seats(4)
+}
+fn tactical_with_seats(seats: usize) -> GameSession {
+    let mut s = game(MatchMode::Full, seats).snapshot();
     let config = s.config.balance.skirmish.as_mut().unwrap();
     config.bot_players.clear();
     config.sensor_radius = 1;
@@ -160,6 +163,7 @@ fn competitive_nested_identity_keys_all_sizes() {
                 .unwrap()
                 .military
                 .siege = Some(Siege {
+                landing_deferred: false,
                 hold_ticks: None,
                 attacker: PlayerId(last),
                 forces: Forces {
@@ -179,7 +183,7 @@ fn competitive_nested_identity_keys_all_sizes() {
                 .unwrap();
             keys(
                 &c["contest"],
-                "attacker attacker_id stage forces remaining_ticks hold_ticks",
+                "options engagement attacker attacker_id stage forces remaining_ticks hold_ticks",
             );
             assert_eq!(c["contest"]["attacker_id"], last);
             assert_eq!(c["contest"]["attacker"], "rival");
@@ -222,6 +226,7 @@ fn last_survey_remembers_orbital_holder_until_observed_again() {
         .unwrap()
         .military
         .siege = Some(Siege {
+        landing_deferred: false,
         hold_ticks: None,
         attacker: PlayerId(3),
         forces: Forces {
@@ -338,14 +343,12 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
 
 #[test]
 fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
-    for (mode, hash) in [
-        (MatchMode::Skirmish, 0x710ec22d4e908417),
-        (MatchMode::Full, 0xce2c5053e336f2f3),
-    ] {
+    let hashes = [MatchMode::Skirmish, MatchMode::Full].map(|mode| {
         let mut g = game(mode, 2);
         g.advance_ticks(700);
-        assert_eq!(g.state_hash(), hash);
-    }
+        g.state_hash()
+    });
+    assert_eq!(hashes, [0x2cae776fa9e7ce64, 0x8346f9bc1a100deb]);
 }
 
 #[test]
@@ -410,6 +413,7 @@ fn survey_is_private_and_live_third_party_capture_requires_sensors() {
         l.territory = TerritoryState::Owned;
         l.controller = Some(PlayerId(2));
         l.military.siege = Some(Siege {
+            landing_deferred: false,
             hold_ticks: None,
             attacker: PLAYER,
             forces: Forces {
@@ -443,8 +447,8 @@ fn survey_is_private_and_live_third_party_capture_requires_sensors() {
 
 #[test]
 fn third_party_fights_orbital_holder_and_starts_a_fresh_surface_hold() {
-    for (ships, won) in [(1, false), (8, true)] {
-        let g = tactical();
+    for (seats, ships, won) in [(3, 1, false), (3, 8, true), (4, 1, false), (4, 8, true)] {
+        let g = tactical_with_seats(seats);
         let body = home(&g, 2);
         let mut s = g.snapshot();
         let t = flight(&g, 3, 2, ships, 30);
@@ -456,16 +460,35 @@ fn third_party_fights_orbital_holder_and_starts_a_fresh_surface_hold() {
             .find(|l| l.location_id == body)
             .unwrap();
         l.military.siege = Some(Siege {
+            landing_deferred: false,
             hold_ticks: None,
             attacker: PLAYER,
             forces: Forces {
                 ships: 3,
                 troops: 15,
             },
-            capture_at: Some(TickId(10)),
+            capture_at: Some(TickId(50)),
         });
         let mut g = GameSession::from_snapshot(s);
         g.advance_tick();
+        let battle = frame(&g, 3)
+            .bodies
+            .into_iter()
+            .find(|b| b.id == body)
+            .unwrap()
+            .contest
+            .unwrap()
+            .engagement
+            .unwrap();
+        assert_eq!(
+            (
+                battle.attacker.id,
+                battle.defender.id,
+                battle.defender.fixed
+            ),
+            (PlayerId(3), PLAYER, 0)
+        );
+        g.advance_ticks(battle.forecast.ticks);
         let f = frame(&g, 2);
         let contest = f
             .bodies
@@ -476,7 +499,10 @@ fn third_party_fights_orbital_holder_and_starts_a_fresh_surface_hold() {
             .as_ref()
             .unwrap();
         assert_eq!(contest.attacker_id, if won { PlayerId(3) } else { PLAYER });
-        assert_eq!(contest.remaining_ticks, Some(if won { 96 } else { 9 }));
+        assert_eq!(
+            contest.remaining_ticks,
+            Some(if won { 96 } else { 50 - g.current_tick().0 })
+        );
         let fight = frame(&g, 3)
             .events
             .into_iter()
@@ -681,6 +707,7 @@ fn last_world_changes_hands_before_other_arrivals_at_every_table_size() {
                 .transits
                 .extend([fleet(next), fleet(next.next())]);
             let siege = |attacker, capture_at| Siege {
+                landing_deferred: false,
                 attacker,
                 capture_at,
                 hold_ticks: Some(96),
@@ -843,4 +870,47 @@ fn every_seats_frames_stay_free_of_removed_rules_through_a_full_match() {
         assert!(g.current_tick().0 < 4800);
         g.advance_tick();
     }
+}
+
+#[test]
+fn third_sovereign_interrupts_a_landing_and_the_surviving_holder_resumes() {
+    let g = tactical_with_seats(3);
+    let target = home(&g, 2);
+    let mut s = g.snapshot();
+    let l = s
+        .state
+        .locations
+        .iter_mut()
+        .find(|l| l.location_id == target)
+        .unwrap();
+    l.military.forces = Forces {
+        ships: 0,
+        troops: 6,
+    };
+    s.state.transits.push(flight(&g, 1, 2, 6, 6));
+    let mut challenger = flight(&g, 3, 2, 1, 0);
+    challenger.transit_id += 1;
+    challenger.eta_tick = TickId(3);
+    s.state.transits.push(challenger);
+    let mut g = GameSession::from_snapshot(s);
+    g.advance_ticks(3);
+    let contest = |g: &GameSession| {
+        frame(g, 2)
+            .bodies
+            .into_iter()
+            .find(|b| b.id == target)
+            .unwrap()
+            .contest
+            .unwrap()
+    };
+    let c = contest(&g);
+    assert_eq!(c.stage, "orbit_battle");
+    assert!(c.options.is_none());
+    let b = c.engagement.unwrap();
+    assert_eq!(b.defender.id, PLAYER);
+    g.advance_ticks(b.forecast.ticks);
+    let c = contest(&g);
+    assert_eq!(c.stage, "surface_battle");
+    assert_eq!(c.attacker_id, PLAYER);
+    assert_eq!(c.engagement.unwrap().next_round_ticks, 3);
 }

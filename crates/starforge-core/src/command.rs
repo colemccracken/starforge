@@ -33,6 +33,16 @@ pub enum CommandKind {
         warheads: u32,
         r#yield: crate::escalation::StrikeYield,
     },
+    SetStance {
+        body: u32,
+        stance: crate::war::Stance,
+    },
+    Land {
+        body: u32,
+    },
+    Retreat {
+        body: u32,
+    },
     SetMining {
         body: u32,
         material: crate::session::exchange::Material,
@@ -158,6 +168,9 @@ pub enum CommandDiscriminant {
     BuildWarhead,
     CancelWarhead,
     LaunchStrike,
+    SetStance,
+    Land,
+    Retreat,
     SetMining,
     Recycle,
     RespondIncident,
@@ -203,6 +216,9 @@ impl From<&CommandKind> for CommandDiscriminant {
             CommandKind::BuildWarhead { .. } => Self::BuildWarhead,
             CommandKind::CancelWarhead { .. } => Self::CancelWarhead,
             CommandKind::LaunchStrike { .. } => Self::LaunchStrike,
+            CommandKind::SetStance { .. } => Self::SetStance,
+            CommandKind::Land { .. } => Self::Land,
+            CommandKind::Retreat { .. } => Self::Retreat,
             CommandKind::SetMining { .. } => Self::SetMining,
             CommandKind::Recycle { .. } => Self::Recycle,
             CommandKind::RespondIncident { .. } => Self::RespondIncident,

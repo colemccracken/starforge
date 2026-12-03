@@ -71,9 +71,26 @@ fn fleet(origin: u32, target: u32, ships: u32, troops: u32) -> Command {
     }
 }
 fn arrival(g: &mut GameSession, p: PlayerId, c: Command) {
+    let dest = if let Command::SendFleet { target, .. } = c {
+        Some(target)
+    } else {
+        None
+    };
     let eta = g.preview(p, c.clone()).unwrap().ticks.unwrap();
     issue(g, p, c);
     g.advance_ticks(eta);
+    if let Some(target) = dest {
+        while let Some(e) = g
+            .frame(p, usize::MAX)
+            .unwrap()
+            .bodies
+            .iter()
+            .find(|b| b.id == target)
+            .and_then(|b| b.contest.as_ref()?.engagement.as_ref())
+        {
+            g.advance_ticks(e.next_round_ticks);
+        }
+    }
 }
 fn roundtrip(g: &GameSession, ticks: u32) {
     let mut original = g.clone();
@@ -213,7 +230,7 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
             orbit.attacker_losses,
             orbit.defender_losses
         ),
-        (50, 42, forces(2, 0), forces(2, 0))
+        (50, 42, forces(1, 0), forces(2, 0))
     );
     assert_eq!(
         (
@@ -222,7 +239,7 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
             ground.attacker_losses,
             ground.defender_losses
         ),
-        (72, 24, forces(0, 1), forces(0, 2))
+        (72, 24, forces(0, 0), forces(0, 2))
     );
     arrival(&mut g, PLAYER, c);
     let f = g.frame(ENEMY, 0).unwrap();
@@ -230,11 +247,11 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
     assert_eq!(b.connected, Some(false));
     let contest = b.contest.as_ref().unwrap();
     assert_eq!(contest.remaining_ticks, Some(96));
-    assert_eq!(contest.forces, Some(forces(3, 5)));
+    assert_eq!(contest.forces, Some(forces(4, 6)));
     roundtrip(&g, 75);
     g.advance_ticks(96);
     let f = g.frame(PLAYER, 0).unwrap();
-    assert_eq!(f.bodies[1].forces, Some(forces(3, 5)));
+    assert_eq!(f.bodies[1].forces, Some(forces(4, 6)));
     assert_eq!(f.bodies[1].pacifying_ticks, Some(90));
     assert!(!f.players[1].defeated);
     for i in f.bodies[1]
@@ -500,6 +517,7 @@ fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
     );
     let mut s = armed.snapshot();
     s.state.locations[0].military.siege = Some(starforge_core::war::Siege {
+        landing_deferred: false,
         hold_ticks: None,
         attacker: ENEMY,
         forces: forces(1, 0),
@@ -546,14 +564,14 @@ fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() 
     );
     keys(
         &q["forecast"]["orbit"],
-        "defence_known attack defence attacker_wins attacker_losses defender_losses",
+        "ticks defence_known attack defence attacker_wins attacker_losses defender_losses",
     );
     keys(&q["forecast"]["surface"]["attacker_losses"], "ships troops");
     arrival(&mut g, PLAYER, c);
     let f = serde_json::to_value(g.frame(ENEMY, 0).unwrap()).unwrap();
     keys(
         &f["bodies"][1]["contest"],
-        "hold_ticks attacker_id attacker stage remaining_ticks forces",
+        "engagement options hold_ticks attacker_id attacker stage remaining_ticks forces",
     );
     keys(&f["bodies"][1]["orbital_slots"], "used total");
     keys(
@@ -748,5 +766,303 @@ fn battle_contacts_and_withdrawals_are_relative_to_each_participant() {
             (Some(PLAYER), Some(ENEMY), tone)
         );
         assert!(!f.events.iter().any(|e| e.kind == "occupation_broken"));
+    }
+}
+
+/// Arrive through an ordinary launch and stop before the first volley.
+fn engage(mut g: GameSession, ships: u32, troops: u32) -> GameSession {
+    issue(&mut g, PLAYER, fleet(1, 2, ships, troops));
+    let eta = g
+        .state()
+        .transits
+        .iter()
+        .find(|t| t.player_id == PLAYER)
+        .unwrap()
+        .eta_tick
+        .0;
+    g.advance_ticks((eta - g.current_tick().0) as u32);
+    g
+}
+fn engagement(g: &GameSession) -> starforge_core::war::Engagement {
+    g.frame(PLAYER, usize::MAX).unwrap().bodies[1]
+        .contest
+        .as_ref()
+        .unwrap()
+        .engagement
+        .clone()
+        .unwrap()
+}
+
+#[test]
+fn orbit_rounds_are_deterministic_and_both_sides_can_change_the_outcome() {
+    use starforge_core::war::Stance;
+    let mut g = engage(arm(arm(game(), 0, forces(6, 2)), 1, forces(6, 0)), 6, 2);
+    let first = engagement(&g);
+    assert_eq!(first.forecast.winner, "defender");
+    assert!((25..=40).contains(&first.forecast.ticks));
+    let defending = g.frame(ENEMY, 0).unwrap();
+    let b = &defending.bodies[1];
+    assert_eq!(b.connected, Some(true));
+    assert_eq!(b.contest.as_ref().unwrap().stage, "orbit_battle");
+    assert!(
+        !b.infrastructure
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|i| i.kind == "shipyard_ring")
+            .unwrap()
+            .recycle
+            .as_ref()
+            .unwrap()
+            .enabled
+    );
+    assert_eq!(first.last_round, None);
+    roundtrip(&g, first.forecast.ticks);
+    g.advance_ticks(first.next_round_ticks);
+    let steady = engagement(&g);
+    assert_eq!(steady.rounds, 1);
+    assert_eq!(steady.last_round.unwrap().attacker_lost, 1);
+    issue(
+        &mut g,
+        PLAYER,
+        Command::SetStance {
+            body: 2,
+            stance: Stance::Press,
+        },
+    );
+    assert_eq!(engagement(&g).rounds, 1);
+    assert_eq!(engagement(&g).forecast.winner, "attacker");
+    let mut counter = g.clone();
+    issue(
+        &mut counter,
+        ENEMY,
+        Command::SetStance {
+            body: 2,
+            stance: Stance::Press,
+        },
+    );
+    assert_eq!(engagement(&counter).forecast.winner, "defender");
+    counter.advance_ticks(engagement(&counter).forecast.ticks);
+    assert!(counter.state().locations[1].military.siege.is_none());
+    g.advance_ticks(engagement(&g).forecast.ticks);
+    assert_eq!(g.frame(ENEMY, 0).unwrap().bodies[1].connected, Some(false));
+    assert!(
+        g.frame(PLAYER, 0)
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.kind == "orbit_won")
+    );
+}
+
+#[test]
+fn retreat_and_defender_evacuation_pay_parting_fire_and_keep_their_survivors() {
+    let mut g = engage(arm(arm(game(), 0, forces(6, 3)), 1, forces(6, 2)), 6, 3);
+    let mut evac = g.clone();
+    issue(&mut evac, ENEMY, fleet(2, 5, 3, 1));
+    let outbound = evac.state().transits.last().unwrap();
+    assert_eq!(outbound.forces, Some(forces(2, 1)));
+    assert_eq!(engagement(&evac).defender.units, 3);
+    let cmd = Command::Retreat { body: 2 };
+    assert!(!g.preview(ENEMY, cmd.clone()).unwrap().enabled);
+    let option = g.frame(PLAYER, 0).unwrap().bodies[1]
+        .contest
+        .as_ref()
+        .unwrap()
+        .options
+        .as_ref()
+        .unwrap()
+        .retreat
+        .clone()
+        .unwrap();
+    issue(&mut g, PLAYER, cmd.clone());
+    assert!(!g.preview(PLAYER, cmd).unwrap().enabled);
+    let t = &g.state().transits[0];
+    assert_eq!(t.depart_tick, g.current_tick());
+    assert_eq!(Some(t.destination_id), option.destination);
+    assert_eq!(t.forces, Some(forces(5, 3)));
+    assert_eq!(g.state().locations[1].military.forces, forces(6, 2));
+    let dest = t.destination_id;
+    g.advance_ticks(option.ticks.unwrap());
+    assert_eq!(
+        g.state()
+            .locations
+            .iter()
+            .find(|b| b.location_id == dest)
+            .unwrap()
+            .military
+            .forces,
+        forces(5, 3)
+    );
+}
+
+#[test]
+fn reinforcements_and_a_completed_defender_queue_enter_the_next_round() {
+    let g = engage(arm(arm(game(), 0, forces(6, 0)), 1, forces(6, 0)), 6, 0);
+    let mut s = g.snapshot();
+    s.state.locations[1]
+        .infrastructure
+        .iter_mut()
+        .find(|i| i.kind == Kind::ShipyardRing)
+        .unwrap()
+        .tier = 3;
+    let now = s.state.tick_id.0;
+    // Two friendly transports were already approaching from other worlds.
+    for (id, origin, n) in [(PLAYER, 3, 3), (ENEMY, 5, 2)] {
+        s.state.transits.push(starforge_core::TransitState {
+            transit_id: 100 + u32::from(id.0),
+            player_id: id,
+            origin_id: origin,
+            destination_id: 2,
+            depart_tick: starforge_core::TickId(now - 1),
+            eta_tick: starforge_core::TickId(now + 2),
+            kind: starforge_core::TransitKind::Fleet,
+            forces: Some(forces(n, 0)),
+            force: None,
+            salvo: None,
+            contact_ids: Default::default(),
+            warned: vec![],
+        });
+    }
+    let mut g = GameSession::from_snapshot(s);
+    issue(
+        &mut g,
+        ENEMY,
+        Command::BuildUnit {
+            body: 2,
+            unit: Warship,
+            count: 1,
+        },
+    );
+    let mut s = g.snapshot();
+    s.state.locations[1].military.work = 26;
+    let mut g = GameSession::from_snapshot(s);
+    g.advance_ticks(2);
+    let e = engagement(&g);
+    assert_eq!(
+        (
+            e.rounds,
+            e.attacker.units,
+            e.defender.units,
+            e.next_round_ticks
+        ),
+        (0, 9, 9, 3)
+    );
+    assert_eq!(
+        g.frame(ENEMY, 0)
+            .unwrap()
+            .events
+            .iter()
+            .filter(|e| e.kind == "battle_reinforced")
+            .count(),
+        2
+    );
+    g.advance_ticks(3);
+    assert_eq!(engagement(&g).rounds, 1);
+}
+
+#[test]
+fn site_completion_changes_the_next_landing_round_and_the_site_survives() {
+    let g = engage(arm(arm(game(), 0, forces(2, 7)), 1, forces(0, 6)), 2, 7);
+    assert_eq!(engagement(&g).forecast.winner, "attacker");
+    let mut s = g.snapshot();
+    s.state.locations[1].stockpiles = ResourceStockpiles {
+        common_materials: 200,
+        volatiles: 100,
+        rare_materials: 100,
+    };
+    let mut g = GameSession::from_snapshot(s);
+    issue(
+        &mut g,
+        ENEMY,
+        Command::Upgrade {
+            body: 2,
+            infra: Kind::GroundDefenseSite,
+        },
+    );
+    g.advance_ticks(6);
+    let e = engagement(&g);
+    assert_eq!(e.rounds, 1);
+    assert_eq!(e.defender.fixed, 12);
+    let before = g.state().locations[1]
+        .infrastructure
+        .iter()
+        .find(|i| i.kind == Kind::GroundDefenseSite)
+        .unwrap()
+        .clone();
+    g.advance_ticks(e.forecast.ticks);
+    assert_eq!(
+        g.state().locations[1]
+            .infrastructure
+            .iter()
+            .find(|i| i.kind == Kind::GroundDefenseSite)
+            .unwrap()
+            .tier,
+        before.tier
+    );
+}
+
+#[test]
+fn failed_landing_waits_for_an_explicit_second_wave() {
+    let mut g = arm(arm(game(), 0, forces(4, 5)), 1, forces(0, 2));
+    arrival(&mut g, PLAYER, fleet(1, 2, 1, 1));
+    assert!(
+        g.frame(PLAYER, 0).unwrap().bodies[1]
+            .contest
+            .as_ref()
+            .unwrap()
+            .options
+            .as_ref()
+            .unwrap()
+            .land
+            .is_none()
+    );
+    arrival(&mut g, PLAYER, fleet(1, 2, 3, 4));
+    let land = Command::Land { body: 2 };
+    assert!(g.preview(PLAYER, land.clone()).unwrap().enabled);
+    assert!(!g.preview(ENEMY, land.clone()).unwrap().enabled);
+    issue(&mut g, PLAYER, land);
+    g.advance_ticks(engagement(&g).forecast.ticks);
+    assert_eq!(
+        g.frame(PLAYER, 0).unwrap().bodies[1]
+            .contest
+            .as_ref()
+            .unwrap()
+            .stage,
+        "hold"
+    );
+}
+
+#[test]
+fn bot_forecasts_press_reinforcement_and_breakoff_before_issuing_its_order() {
+    use starforge_core::{config::Personality::Standard, war::Stance};
+    for (ships, reserve) in [(6, 0), (5, 4), (5, 0)] {
+        let g = engage(
+            arm(arm(game(), 0, forces(ships, 2)), 1, forces(6, 0)),
+            ships,
+            2,
+        );
+        let mut s = g.snapshot();
+        let rules = s.config.balance.skirmish.as_mut().unwrap();
+        rules.bot_players = vec![PLAYER];
+        rules.personalities.insert(PLAYER, Standard);
+        rules.standard.reaction_ticks = 1.try_into().unwrap();
+        rules.standard.defend_contacts = true;
+        s.config.balance.travel.min = 2;
+        s.config.balance.travel.max = 2;
+        s.state.locations[2].military.forces = forces(reserve, 0);
+        let mut g = GameSession::from_snapshot(s);
+        g.advance_tick();
+        if ships == 6 {
+            assert_eq!(engagement(&g).attacker.stance, Stance::Press);
+        } else if reserve > 0 {
+            assert_eq!(g.state().transits[0].destination_id, 2);
+            assert_eq!(g.state().transits[0].depart_tick, g.current_tick());
+            g.advance_ticks(2);
+            assert_eq!(engagement(&g).attacker.units, 9);
+        } else {
+            assert!(g.state().locations[1].military.battle.is_none());
+            assert_eq!(g.state().transits[0].forces, Some(forces(4, 2)));
+        }
     }
 }

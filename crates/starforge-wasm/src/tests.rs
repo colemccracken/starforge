@@ -501,7 +501,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
     );
 }
 
-pub(super) const BODY_KEYS: &str = "crippled last_salvo intel_tick defence owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute mining forces units contest orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault";
+pub(super) const BODY_KEYS: &str = "crippled last_salvo intel_tick defence owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute retooling_ticks mining forces units contest orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault";
 
 pub(super) fn keys(v: &Value, names: &str) {
     let mut expected: Vec<_> = names.split_whitespace().collect();

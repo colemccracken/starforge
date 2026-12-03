@@ -269,7 +269,8 @@ impl GameSession {
         for (player, tuning) in reactions {
             if let Ok(frame) = self.frame(player, 0)
                 && let Some(command) = self
-                    .relief_order(player, &frame, tuning)
+                    .battle_order(player, &frame, tuning)
+                    .or_else(|| self.relief_order(player, &frame, tuning))
                     .or_else(|| crate::bot::decide_with(&frame, tuning))
             {
                 // All orders, including rejections, enter the ordinary event log.
@@ -717,6 +718,9 @@ impl GameSession {
             }
             CommandKind::BuildWarhead { body } => self.order_warhead(player_id, body, false),
             CommandKind::CancelWarhead { body } => self.order_warhead(player_id, body, true),
+            CommandKind::SetStance { body, stance } => self.set_stance(player_id, body, stance),
+            CommandKind::Land { body } => self.land(player_id, body),
+            CommandKind::Retreat { body } => self.retreat(player_id, body),
             CommandKind::SetMining { body, material } => self.set_mining(player_id, body, material),
             CommandKind::Recycle { body, infra } => self.recycle(player_id, body, infra),
             CommandKind::LaunchStrike {
@@ -1001,6 +1005,7 @@ impl GameSession {
                 &EnergyPotential::Low,
                 false,
             ),
+            retooling_ticks: 0,
             mining_focus: None,
             installed_cost: Default::default(),
             crippled_families: Vec::new(),
@@ -3111,7 +3116,29 @@ impl GameSession {
                 }
             }
         }
+        let mut resume = Vec::new();
         for location in &mut self.state.locations {
+            if location
+                .military
+                .suspended_landing
+                .as_ref()
+                .is_some_and(|(b, _)| b.attacker == player_id || b.defender == player_id)
+            {
+                location.military.suspended_landing = None;
+            }
+            location.military.waiting.retain(|(id, _)| *id != player_id);
+            if location
+                .military
+                .battle
+                .as_ref()
+                .is_some_and(|b| b.attacker == player_id || b.defender == player_id)
+            {
+                let b = location.military.battle.take().unwrap();
+                if b.defender == player_id && b.fleet.ships > 0 {
+                    location.military.waiting.insert(0, (b.attacker, b.fleet));
+                }
+                resume.push(location.location_id);
+            }
             location
                 .contesting_players
                 .retain(|candidate_id| *candidate_id != player_id);
@@ -3137,6 +3164,9 @@ impl GameSession {
                     TerritoryState::Neutral
                 };
             }
+        }
+        for body in resume {
+            self.release_waiting(body)
         }
     }
 

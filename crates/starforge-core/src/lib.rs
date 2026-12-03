@@ -15,6 +15,7 @@ pub mod session;
 pub mod snapshot;
 pub mod state;
 pub mod war;
+mod war_rounds;
 
 pub use balance::{
     ProjectPreview, ResearchPreview, TrainingPreview, buildable_infrastructure_kinds,

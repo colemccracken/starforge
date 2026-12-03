@@ -50,7 +50,7 @@ pub enum Owner {
 }
 
 impl Owner {
-    fn from_seat(viewer: PlayerId, actor: PlayerId) -> Self {
+    pub(crate) fn from_seat(viewer: PlayerId, actor: PlayerId) -> Self {
         if viewer == actor {
             Self::You
         } else {
@@ -237,6 +237,7 @@ pub struct Body {
     pub arsenal: Option<crate::escalation::Arsenal>,
     pub strike: Option<crate::escalation::StrikeOptions>,
     pub mining: Option<Vec<MiningOption>>,
+    pub retooling_ticks: Option<u32>,
     pub forces: Option<Forces>,
     pub orbital_slots: Option<Slots>,
     pub units: Option<Vec<UnitOption>>,
@@ -295,6 +296,7 @@ pub struct InfraEffect {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MiningOption {
+    pub retool_ticks: u32,
     pub material: crate::session::exchange::Material,
     pub income: Resources,
     pub active: bool,
@@ -354,6 +356,7 @@ pub struct Transit {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum IndustryEventData {
+    Battle(crate::war::BattleData),
     Mining {
         material: crate::session::exchange::Material,
     },
@@ -409,6 +412,16 @@ pub enum Command {
         target: u32,
         warheads: u32,
         r#yield: crate::escalation::StrikeYield,
+    },
+    SetStance {
+        body: u32,
+        stance: crate::war::Stance,
+    },
+    Land {
+        body: u32,
+    },
+    Retreat {
+        body: u32,
     },
     SetMining {
         body: u32,
@@ -627,6 +640,9 @@ impl GameSession {
                 warheads,
                 r#yield,
             },
+            Command::SetStance { body, stance } => CommandKind::SetStance { body, stance },
+            Command::Land { body } => CommandKind::Land { body },
+            Command::Retreat { body } => CommandKind::Retreat { body },
             Command::SetMining { body, material } => CommandKind::SetMining { body, material },
             Command::Recycle { body, infra } => CommandKind::Recycle { body, infra },
             Command::RespondIncident { incident, response } => {
@@ -943,7 +959,12 @@ impl GameSession {
                 .siege
                 .as_ref()
                 .filter(|s| in_sensor_range || s.attacker == id);
-            let live = in_sensor_range || siege.is_some();
+            let live = in_sensor_range
+                || siege.is_some()
+                || l.military
+                    .battle
+                    .as_ref()
+                    .is_some_and(|b| b.attacker == id || b.defender == id);
             let known_site = if !live && surveyed && !intel.as_ref().is_some_and(|i| i.destroyed) {
                 self.scenario()
                     .starting_locations
@@ -1008,6 +1029,7 @@ impl GameSession {
                             intel_tick != Some(self.current_tick().0),
                         )
                     }),
+                retooling_ticks: (owned && l.retooling_ticks > 0).then_some(l.retooling_ticks),
                 mining: (owned
                     && l.infrastructure
                         .iter()
@@ -1018,6 +1040,11 @@ impl GameSession {
                         .map(|material| {
                             let reason = self.mining_blocker(l, material);
                             MiningOption {
+                                retool_ticks: if l.mining_material() == material {
+                                    0
+                                } else {
+                                    self.config().balance.retool_ticks
+                                },
                                 material,
                                 active: l.mining_material() == material,
                                 enabled: reason.is_none(),
@@ -1051,23 +1078,7 @@ impl GameSession {
                         .map(|u| self.unit_option(id, l, u))
                         .collect()
                 }),
-                contest: siege.map(|s| Contest {
-                    hold_ticks: s
-                        .capture_at
-                        .and_then(|_| s.hold_ticks.or_else(|| war.map(|w| w.hold))),
-                    attacker_id: s.attacker,
-                    attacker: Owner::from_seat(id, s.attacker),
-                    stage: if s.capture_at.is_some() {
-                        "hold"
-                    } else {
-                        "blockade"
-                    }
-                    .into(),
-                    remaining_ticks: s
-                        .capture_at
-                        .map(|t| t.0.saturating_sub(self.current_tick().0)),
-                    forces: Some(s.forces),
-                }),
+                contest: self.contest_view(id, l, in_sensor_range),
                 pacifying_ticks: (live && l.pacification_ticks_remaining > 0)
                     .then_some(l.pacification_ticks_remaining),
                 owner,
@@ -1503,7 +1514,7 @@ impl GameSession {
         })
     }
 
-    fn player_name(&self, id: PlayerId) -> String {
+    pub(crate) fn player_name(&self, id: PlayerId) -> String {
         if self.is_solo_match() {
             return "You".into();
         }
@@ -1831,7 +1842,12 @@ impl GameSession {
                         } => defender_id == id || seen(location_id),
                         EventKind::War {
                             action:
-                                WarEvent::OrbitWon
+                                WarEvent::BattleStarted
+                                | WarEvent::BattleRound
+                                | WarEvent::BattleRetreat
+                                | WarEvent::BattleReinforced
+                                | WarEvent::StanceChanged
+                                | WarEvent::OrbitWon
                                 | WarEvent::OrbitLost
                                 | WarEvent::BlockadeStarted
                                 | WarEvent::BlockadeLifted
@@ -2584,6 +2600,9 @@ impl GameSession {
         Some(GameEvent {
             track,
             data: match &record.kind {
+                War {
+                    battle: Some(data), ..
+                } => Some(IndustryEventData::Battle(*data)),
                 MiningChanged { material, .. } => Some(IndustryEventData::Mining {
                     material: *material,
                 }),

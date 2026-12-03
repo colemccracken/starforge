@@ -120,6 +120,7 @@ entries:
       - ruleset.balance.home_stockpiles.rare_materials
       - ruleset.balance.buildable[]
       - ruleset.balance.level_scaling
+      - ruleset.balance.retool_ticks
       - ruleset.balance.recycle_ticks
       - ruleset.balance.recycle_refund_percent
       - ruleset.balance.build_cost_multiplier

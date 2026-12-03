@@ -49,6 +49,7 @@ balance:
       5: { common_materials: 2200, volatiles: 1500, rare_materials: 1650 }
   skirmish:
     war:
+      round_ticks: 5
       warship: { cost: { common_materials: 135, volatiles: 85, rare_materials: 85 }, ticks: 28, strength: 10, support: 4 }
       ground_force: { cost: { common_materials: 85, volatiles: 30, rare_materials: 45 }, ticks: 19, strength: 12, support: 6 }
       fleet_signature: 4
@@ -92,6 +93,7 @@ balance:
     3: { required_throughput: 510, required_ticks: 155, minimum_worlds: 5 }
   recycle_refund_percent: 50
   recycle_ticks: 5
+  retool_ticks: 10
   travel: { probe_divisor: 4, probe_min: 3, base: 14, claim_extra: 3, speed: 15, min: 15, max: 100 }
   home_stockpiles: { common_materials: 520, volatiles: 180, rare_materials: 390 }
   survey_cost: { common_materials: 30, volatiles: 5, rare_materials: 0 }

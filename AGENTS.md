@@ -107,7 +107,12 @@ lasts until the attacker withdraws or a relief fleet wins orbit.
 At Analytical, build a shipyard ring and military works, then use `build-unit` for
 warships and ground forces. `send-fleet --origin ID --target ID --ships N --troops N`
 reinforces a friendly world or attacks a surveyed rival. Use the besieged world's ID
-as the origin to withdraw a blockading fleet. `assault --target ID` selects a fleet.
+as the origin to withdraw some blockading forces. During a defended invasion,
+`set-stance --body ID --stance press` changes the next volley and
+`retreat --body ID` takes the attacking fleet back to its nearest world under parting fire.
+Rounds are five ticks apart. The owner keeps the relay until orbit falls. Troops land
+automatically after winning orbit. After a repelled landing, bring reinforcements and
+use `land --body ID` to send the next wave. `assault --target ID` selects a fleet.
 Use `preview --command '{"type":"assault","target":2}'` with the session and player flags
 to inspect the forecast. Capture follows an occupation. Losing the last world immediately eliminates its owner. The last player holding a world wins by conquest.
 Start a game with `skirmish --rival aggressor` or the ABI's `rival` field. For a complete
@@ -146,7 +151,8 @@ packaged module under `target/` without publishing the live browser asset.
 ## Mining and recycling
 
 Every mine starts on its best material, with common winning a tie. Use `set-mining --body ID --material rare`
-with the session and player flags to switch immediately. The JSON frame includes
+with the session and player flags to switch. The mine loses ten ticks of output while
+retooling. Another switch restarts the timer. A newly built mine produces immediately. The JSON frame includes
 each surveyed world's yields and all three income quotes for each owned mine.
 A harvest platform adds its own output alongside the mine.
 

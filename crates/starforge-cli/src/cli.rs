@@ -140,6 +140,26 @@ pub(crate) enum Command {
         #[arg(long, value_parser = parse_infrastructure_kind)]
         infra: InfrastructureKind,
     },
+    SetStance {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+        #[arg(long)]
+        stance: starforge_core::war::Stance,
+    },
+    Land {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+    },
+    Retreat {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+    },
     SetMining {
         #[command(flatten)]
         args: SessionPlayerArgs,

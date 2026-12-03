@@ -267,14 +267,23 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
         if let Some(f) = b.forces {
             print!("    {} ships, {} ground forces", f.ships, f.troops);
         }
+        if let Some(t) = b.retooling_ticks {
+            print!("    mine retooling for {t} ticks");
+        }
         if let Some(c) = &b.contest {
-            print!(
-                "    {:?} {} ({} ticks)",
-                c.attacker,
-                c.stage,
-                c.remaining_ticks
-                    .map_or_else(|| "indefinite".into(), |n| n.to_string())
-            );
+            print!("    {:?} {}", c.attacker, c.stage);
+            if let Some(e) = &c.engagement {
+                print!(
+                    " · {} vs {} · next round in {} ticks · {} expected to win in {} ticks",
+                    e.attacker.units,
+                    e.defender.units,
+                    e.next_round_ticks,
+                    e.forecast.winner,
+                    e.forecast.ticks
+                );
+            } else if let Some(t) = c.remaining_ticks {
+                print!(" · {t} ticks to capture");
+            }
         }
         if skirmish {
             if let Some(owner) = b.owner {

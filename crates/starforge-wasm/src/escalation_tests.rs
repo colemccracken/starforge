@@ -277,6 +277,7 @@ fn arrival_matches_forecast_and_destruction_erases_the_siege_and_eliminates_the_
             troops: 4,
         };
         l.military.siege = Some(Siege {
+            landing_deferred: false,
             hold_ticks: None,
             attacker: PLAYER,
             forces: Forces {
@@ -352,6 +353,7 @@ fn isolated_world_pays_locally_delivers_once_and_changes_hands_with_its_stock() 
     let l = &mut s.state.locations[0];
     l.infrastructure.push(installation(K::MilitaryWorks, 2));
     l.military.siege = Some(Siege {
+        landing_deferred: false,
         hold_ticks: None,
         attacker: RIVAL,
         forces: Forces {
@@ -918,6 +920,7 @@ fn incidents_cannot_open_under_blockade_or_occupation_without_ships() {
         let b = &mut snap.state.locations[0];
         b.friction.damaged_until = 5000;
         b.military.siege = Some(Siege {
+            landing_deferred: false,
             hold_ticks: None,
             attacker: RIVAL,
             forces: Forces { ships, troops: 1 },
@@ -1192,8 +1195,16 @@ fn mining_quotes_match_production_and_probe_quotes_match_flights_in_every_mode()
             let after = f(&g, PLAYER);
             assert_eq!(after.stockpiles, before.stockpiles);
             assert_eq!(after.tick, before.tick);
-            assert_eq!(after.income, quote.income);
-            assert_ne!(after.income, before.income);
+            assert_eq!(quote.retool_ticks, 10);
+            assert_eq!(after.bodies[0].retooling_ticks, Some(10));
+            assert_eq!(
+                (
+                    after.income.common,
+                    after.income.volatiles,
+                    after.income.rare
+                ),
+                (0, 0, 0)
+            );
             assert!(
                 after.bodies[0]
                     .mining
@@ -1206,6 +1217,20 @@ fn mining_quotes_match_production_and_probe_quotes_match_flights_in_every_mode()
                 serde_json::to_value(after.events.last().unwrap()).unwrap()["data"]["material"],
                 json!(material)
             );
+            g.advance_ticks(4);
+            assert_eq!(f(&g, PLAYER).bodies[0].retooling_ticks, Some(6));
+            if material == Common {
+                g.advance_ticks(6);
+                let ready = f(&g, PLAYER);
+                assert_eq!(ready.bodies[0].retooling_ticks, None);
+                assert_eq!(ready.income, quote.income);
+                assert_eq!(ready.stockpiles, after.stockpiles);
+                g.advance_tick();
+                assert_eq!(
+                    f(&g, PLAYER).stockpiles.common,
+                    ready.stockpiles.common + quote.income.common
+                );
+            }
         }
         let mut snap = g.snapshot();
         for world in &mut snap.state.locations {
@@ -1257,6 +1282,7 @@ fn recycle_refuses_protected_sites_sieges_and_unfinished_work() {
             }
             "siege" => {
                 l.military.siege = Some(Siege {
+                    landing_deferred: false,
                     attacker: RIVAL,
                     forces: Forces {
                         ships: 1,
@@ -1424,6 +1450,7 @@ fn a_siege_suspends_pending_teardown_and_protects_the_installation() {
     game.advance_ticks(4);
     let mut snap = game.snapshot();
     snap.state.locations[0].military.siege = Some(Siege {
+        landing_deferred: false,
         hold_ticks: None,
         attacker: RIVAL,
         forces: Forces {
@@ -1444,4 +1471,115 @@ fn a_siege_suspends_pending_teardown_and_protects_the_installation() {
     let mut game = GameSession::from_snapshot(snap);
     game.advance_tick();
     assert_eq!(infrastructure(&f(&game, PLAYER), 1, K::Datacenter).level, 0);
+}
+
+#[test]
+fn penetrating_salvo_hits_both_sides_present_during_a_round_interval() {
+    let mut s = armed().snapshot();
+    s.state.locations[0].military.forces = Forces {
+        ships: 6,
+        troops: 4,
+    };
+    s.state.locations[1].military.forces = Forces {
+        ships: 6,
+        troops: 2,
+    };
+    let mut g = GameSession::from_snapshot(s);
+    order(&mut g, PLAYER, shoot(5, Yield::Cripple));
+    order(
+        &mut g,
+        PLAYER,
+        Command::SendFleet {
+            origin: 1,
+            target: 2,
+            ships: 6,
+            troops: 4,
+        },
+    );
+    let mut s = g.snapshot();
+    for t in &mut s.state.transits {
+        t.depart_tick = TickId(0);
+        t.eta_tick = TickId(if t.salvo.is_some() { 2 } else { 1 });
+    }
+    let mut g = GameSession::from_snapshot(s);
+    g.advance_ticks(2);
+    let l = &g.state().locations[1];
+    assert_eq!(
+        l.military.forces,
+        Forces {
+            ships: 3,
+            troops: 1
+        }
+    );
+    let battle = l.military.battle.as_ref().unwrap();
+    assert_eq!(
+        battle.fleet,
+        Forces {
+            ships: 3,
+            troops: 2
+        }
+    );
+    assert_eq!(battle.rounds, 0);
+    same(&g, 30);
+}
+
+#[test]
+fn v5_loads_and_a_rebuilt_mine_starts_immediately_on_its_best_material() {
+    let mut old = serde_json::to_value(scene().snapshot()).unwrap();
+    old["version"] = 5.into();
+    old["config"]["balance"]
+        .as_object_mut()
+        .unwrap()
+        .remove("retool_ticks");
+    old["config"]["balance"]["skirmish"]["war"]
+        .as_object_mut()
+        .unwrap()
+        .remove("round_ticks");
+    for l in old["state"]["locations"].as_array_mut().unwrap() {
+        l.as_object_mut().unwrap().remove("retooling_ticks");
+    }
+    let mut g = GameSession::from_snapshot_json(&old.to_string()).unwrap();
+    assert_eq!(g.config().balance.retool_ticks, 10);
+    assert_eq!(g.config().balance.war().unwrap().round_ticks, 5);
+    order(
+        &mut g,
+        PLAYER,
+        Command::SetMining {
+            body: 1,
+            material: starforge_core::session::exchange::Material::Rare,
+        },
+    );
+    order(
+        &mut g,
+        PLAYER,
+        Command::Recycle {
+            body: 1,
+            infra: K::MiningSite,
+        },
+    );
+    g.advance_ticks(5);
+    let b = &f(&g, PLAYER).bodies[0];
+    assert!(b.mining.is_none() && b.retooling_ticks.is_none());
+    let build = Command::Upgrade {
+        body: 1,
+        infra: K::MiningSite,
+    };
+    let ticks = g.preview(PLAYER, build.clone()).unwrap().ticks.unwrap();
+    order(&mut g, PLAYER, build);
+    g.advance_ticks(ticks);
+    let b = &f(&g, PLAYER).bodies[0];
+    let active = b
+        .mining
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|o| o.active)
+        .unwrap();
+    assert_eq!(
+        active.material,
+        starforge_core::session::exchange::Material::Common
+    );
+    assert_eq!(active.retool_ticks, 0);
+    assert!(b.retooling_ticks.is_none());
+    assert_eq!(b.output.as_ref().unwrap().income, active.income);
 }

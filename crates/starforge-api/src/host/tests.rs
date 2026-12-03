@@ -389,6 +389,7 @@ async fn clock_drives_bot_and_both_human_seats_to_a_table_result() {
             .find(|l| l.controller == Some(starforge_core::PlayerId(2)))
             .unwrap();
         site.military.siege = Some(starforge_core::war::Siege {
+            landing_deferred: false,
             attacker: starforge_core::PlayerId(1),
             forces: starforge_core::war::Forces {
                 ships: 1,

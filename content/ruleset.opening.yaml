@@ -23,6 +23,7 @@ balance:
     2: { required_throughput: 60, required_ticks: 120, minimum_worlds: 2 }
   recycle_refund_percent: 50
   recycle_ticks: 5
+  retool_ticks: 10
   travel: { probe_divisor: 4, probe_min: 3, base: 14, claim_extra: 3, speed: 15, min: 15, max: 100 }
   home_stockpiles: { common_materials: 760, volatiles: 245, rare_materials: 350 }
   survey_cost: { common_materials: 30, volatiles: 10, rare_materials: 0 }
