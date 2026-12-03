@@ -3,11 +3,13 @@
  * installations, battles and capture. They follow the engine's war stage
  * (content/ruleset.skirmish.yaml and crates/starforge-core/src/war.rs as
  * reported by the engine): the same prices, strengths, support and hold
- * times, and the same loss rule. Stage 10: no capital, no collapse, no
- * relocation, and the relay is built in. Pure: no state, no randomness.
+ * times. Stage 10: no capital, no collapse, no relocation, and the relay is
+ * built in. Stage 12: forecasts run the round kernel (rounds.ts), the same
+ * one the mock's live battles use. Pure: no state, no randomness.
  * The UI never imports this file.
  */
 import type { BattleForecast, BodyKind, Forces, InfraKind, Resources, StageForecast, UnitKind } from "../contract";
+import * as K from "./rounds";
 
 export const WAR = {
   /** Orbital slots on a homeworld; other worlds roll one to four from their id. */
@@ -109,11 +111,6 @@ export function orbitalSlots(id: number, home: boolean): number {
   return 1 + (h % 4);
 }
 
-/** Units lost by the winner of a fight: one per two of its own unit-strengths of opposing power, rounded down, capped by the units present. */
-export function winnerLosses(opposing: number, unitStrength: number, present: number): number {
-  return Math.min(present, Math.floor(opposing / (2 * unitStrength)));
-}
-
 export interface Defenders {
   ships: number;
   troops: number;
@@ -133,11 +130,44 @@ export const BASE_STRENGTH: Strengths = { ship: WAR.unit.warship.strength, troop
 const none = (): Forces => ({ ships: 0, troops: 0 });
 
 /**
- * One attack, start to finish, deterministically: the fight for orbit (when
- * anything defends it), then the landing (when troops come and orbit is won).
- * The engine's arithmetic: the attacker must strictly exceed defence; the
- * losing line is destroyed (a fleet beaten in orbit loses its embarked
- * troops); the winner loses per `winnerLosses`.
+ * One stage of a fight, the engine's `stage`: the round kernel run to its end
+ * from these lines, both sides steady. `ticks` is whole rounds of fighting
+ * (0 when nothing defends).
+ */
+export function stage(
+  unit: "ships" | "troops",
+  attackers: number,
+  defenders: number,
+  attackUnit: number,
+  defenceUnit: number,
+  fixed: number,
+): StageForecast {
+  const attack = attackers * attackUnit;
+  const defence = defenders * defenceUnit + fixed;
+  const r = K.resolve({
+    lines: [
+      { units: attackers, unit: attackUnit, fixed: 0, stance: "steady" },
+      { units: defenders, unit: defenceUnit, fixed, stance: "steady" },
+    ],
+    remainder: [0, 0],
+  });
+  return {
+    attack,
+    defence,
+    attacker_wins: r.win,
+    attacker_losses: { ...none(), [unit]: r.losses.attacker_lost },
+    defender_losses: { ...none(), [unit]: r.losses.defender_lost },
+    defence_known: true,
+    ticks: defence === 0 ? 0 : r.rounds * K.ROUND_TICKS,
+  };
+}
+
+/**
+ * One attack, start to finish, deterministically, as the engine forecasts
+ * it (stage 12): the fight for orbit, then the landing when troops come and
+ * orbit is won, each in rounds of the kernel with both sides steady. A fleet
+ * beaten in orbit loses its embarked troops. The orbit stage is left out
+ * when nothing defends orbit.
  */
 export function battle(
   fleet: Forces,
@@ -146,38 +176,20 @@ export function battle(
   att: Strengths = BASE_STRENGTH,
   dfs: Strengths = BASE_STRENGTH,
 ): Omit<BattleForecast, "summary" | "stale"> {
-  const attack = fleet.ships * att.ship;
-  const defence = def.ships * dfs.ship + def.lattice;
-  let orbit: StageForecast | null = null;
-  if (defence > 0) {
-    const wins = attack > defence;
-    orbit = {
-      attack,
-      defence,
-      attacker_wins: wins,
-      attacker_losses: wins ? { ships: winnerLosses(defence, att.ship, fleet.ships), troops: 0 } : { ships: fleet.ships, troops: fleet.troops },
-      defender_losses: wins ? { ships: def.ships, troops: 0 } : { ships: winnerLosses(attack, dfs.ship, def.ships), troops: 0 },
-      defence_known: true,
-    };
-    if (!wins) return { orbit, surface: null, result: "repelled_in_orbit", hold_ticks: null, cut_ticks: null };
-  } else if (fleet.ships === 0) {
-    return { orbit: null, surface: null, result: "repelled_in_orbit", hold_ticks: null, cut_ticks: null };
-  }
-  if (fleet.troops === 0) return { orbit, surface: null, result: "blockade", hold_ticks: null, cut_ticks: null };
-  const landing = fleet.troops * att.troop;
-  const held = def.troops * dfs.troop + def.fixed;
-  const wins = landing > held;
-  const surface: StageForecast = {
-    attack: landing,
-    defence: held,
-    attacker_wins: wins,
-    attacker_losses: wins ? { ships: 0, troops: winnerLosses(held, att.troop, fleet.troops) } : { ships: 0, troops: fleet.troops },
-    defender_losses: wins ? { ships: 0, troops: def.troops } : { ships: 0, troops: winnerLosses(landing, dfs.troop, def.troops) },
-    defence_known: true,
-  };
-  return wins
-    ? { orbit, surface, result: "occupation", hold_ticks: holdTicks, cut_ticks: null }
-    : { orbit, surface, result: "repelled_on_surface", hold_ticks: null, cut_ticks: null };
+  const orbit = stage("ships", fleet.ships, def.ships, att.ship, dfs.ship, def.lattice);
+  if (!orbit.attacker_wins) orbit.attacker_losses.troops = fleet.troops;
+  const shown = orbit.defence > 0 ? orbit : null;
+  if (!orbit.attacker_wins) return { orbit: shown, surface: null, result: "repelled_in_orbit", hold_ticks: null, cut_ticks: null };
+  if (fleet.troops === 0) return { orbit: shown, surface: null, result: "blockade", hold_ticks: null, cut_ticks: null };
+  const surface = stage("troops", fleet.troops, def.troops, att.troop, dfs.troop, def.fixed);
+  return surface.attacker_wins
+    ? { orbit: shown, surface, result: "occupation", hold_ticks: holdTicks, cut_ticks: null }
+    : { orbit: shown, surface, result: "repelled_on_surface", hold_ticks: null, cut_ticks: null };
+}
+
+/** The engine's closing sentence on every forecast (stage 12): how long the fighting should last. */
+export function fightingTime(f: Pick<BattleForecast, "orbit" | "surface">): string {
+  return `Expected fighting time ${(f.orbit?.ticks ?? 0) + (f.surface?.ticks ?? 0)} ticks.`;
 }
 
 /** What survives a battle on the attacking side. */
@@ -191,7 +203,7 @@ export function survivors(fleet: Forces, f: Pick<BattleForecast, "orbit" | "surf
   return { ships: Math.max(0, fleet.ships - lost.ships), troops: Math.max(0, fleet.troops - lost.troops) };
 }
 
-/** The engine's forecast sentence: the numbers of each stage, then where it ends. No durations: the hold is in `hold_ticks`. */
+/** The engine's forecast sentence: the numbers of each stage, where it ends, and (stage 12) the expected fighting time. The hold is in `hold_ticks`. */
 export function summary(f: Omit<BattleForecast, "summary" | "stale">, fleet: Forces, att: Strengths = BASE_STRENGTH): string {
   const parts: string[] = [];
   parts.push(`Orbit ${f.orbit ? f.orbit.attack : fleet.ships * att.ship} against ${f.orbit ? f.orbit.defence : 0}.`);
@@ -204,6 +216,7 @@ export function summary(f: Omit<BattleForecast, "summary" | "stale">, fleet: For
   } else {
     parts.push("The fleet will blockade the relay.");
   }
+  parts.push(fightingTime(f));
   parts.push("Flights cannot be recalled.");
   return parts.join(" ");
 }
@@ -224,6 +237,7 @@ export function unknownForecast(fleet: Forces, att: Strengths = BASE_STRENGTH): 
     attacker_losses: none(),
     defender_losses: none(),
     defence_known: false,
+    ticks: 0,
   });
   return {
     orbit: stage(fleet.ships * att.ship),

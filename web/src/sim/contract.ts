@@ -185,6 +185,12 @@ export interface StageForecast {
    * `BattleForecast.stale` stays for "observed, but old").
    */
   defence_known: boolean;
+  /**
+   * Stage 12: how long the engine expects this stage's fighting to last, in
+   * ticks (whole rounds; 0 when there is nothing to fight). Older modules leave
+   * it out: normalize gives NaN ("not stated").
+   */
+  ticks: number;
 }
 
 export type Command =
@@ -243,8 +249,18 @@ export type Command =
    * site frees, and the refund lands, when the teardown ends.
    */
   | RecycleCommand
-  /** Stage 10: point a world's mine at a material. Immediate and free unless the engine says otherwise in `MiningOption.reason`. */
+  /**
+   * Stage 10: point a world's mine at a material. Free and decided at once,
+   * but (stage 12) the mine then retools and produces nothing for
+   * `MiningOption.retool_ticks`; switching again during a retool restarts it.
+   */
   | SetMiningCommand
+  /** Stage 12: either party to a battle at this world fights steady or presses from the next round. */
+  | { type: "set_stance"; body: number; stance: Stance }
+  /** Stage 12, attacker: break off the battle or siege at this world under one parting volley and fall back (`Contest.options.retreat`). */
+  | { type: "retreat"; body: number }
+  /** Stage 12, attacker holding orbit with troops aboard after a failed landing: commit them to the surface. */
+  | { type: "land"; body: number }
   /** Answer an open incident with one of its offered responses. */
   | { type: "respond_incident"; incident: number; response: string }
   /** Trade one material for another through the player's exchange, at the punitive rate in Frame.exchange. */
@@ -896,6 +912,11 @@ export interface Body {
    * the current focus.
    */
   mining: MiningOption[] | null;
+
+  // --- Stage 12 ---
+
+  /** Ticks of retooling left on this world's mine; null while it produces. `output.income` reads zero meanwhile (a harvest platform keeps producing). */
+  retooling_ticks: number | null;
 }
 
 export interface MiningOption {
@@ -906,6 +927,8 @@ export interface MiningOption {
   active: boolean;
   enabled: boolean;
   reason: string | null;
+  /** Stage 12: ticks the mine would produce nothing if switched to this now; 0 for the active material. A new mine does not retool. */
+  retool_ticks: number;
 }
 
 export interface SalvoResult {
@@ -940,15 +963,25 @@ export interface UnitOption {
 
 /**
  * A fight in progress at a world.
+ *  - "orbit_battle" (stage 12): arriving warships fight the world's stationed
+ *    warships and lattice in rounds. The world stays connected and its orbital
+ *    installations work until orbit falls.
+ *  - "surface_battle" (stage 12): orbit is won and troops are fighting the
+ *    ground forces and ground defence site in rounds.
  *  - "blockade": the attacker holds orbit. The relay is cut for as long as they do.
  *  - "hold": the attacker also holds the surface and is taking the world. When
  *    `remaining_ticks` reaches zero the world changes hands, damaged.
  * The defender ends a blockade by winning back orbit, and a hold by winning
  * back orbit and then the surface.
+ *
+ * Relief (stage 12): an owner's fleet arriving to break a blockade or hold
+ * fights an orbit battle as the engagement's ATTACKER, so during it
+ * `attacker_id` is the world's owner, `forces` the relief fleet, and the hold's
+ * `remaining_ticks` may keep running.
  */
 export interface Contest {
   attacker: Owner;
-  stage: "blockade" | "hold";
+  stage: "orbit_battle" | "surface_battle" | "blockade" | "hold";
   remaining_ticks: number | null;
   /** The attacker's forces at the world, as far as the player can see. */
   forces: Forces | null;
@@ -956,6 +989,58 @@ export interface Contest {
   attacker_id: number;
   /** The full length of the hold, so the UI can draw progress. Null in a blockade. */
   hold_ticks: number | null;
+  /** Stage 12: the battle being fought, during "orbit_battle" and "surface_battle"; null otherwise. */
+  engagement: Engagement | null;
+  /** Stage 12: the viewer's own orders here right now; null when the viewer is not a party. */
+  options: ContestOptions | null;
+}
+
+export type Stance = "steady" | "press";
+
+/**
+ * Stage 12: a battle fought in rounds (`round_ticks` apart). Each round both
+ * sides lose units in proportion to the other's strength; fixed defences fire
+ * every round and are never damaged; the defender holds ties. "press" deals
+ * more and takes more, from the next round. Reinforcements, finished units and
+ * finished defence levels count from the next round.
+ */
+export interface Engagement {
+  /** Where the fighting is. */
+  stage: "orbit" | "surface";
+  /** Ticks until the next round resolves, and the length of a round. */
+  next_round_ticks: number;
+  round_ticks: number;
+  /** Rounds fought so far in this stage. */
+  rounds: number;
+  attacker: EngagementSide;
+  defender: EngagementSide;
+  /** What the engine expects if nobody intervenes: who wins this stage and in how many ticks. */
+  forecast: { winner: "attacker" | "defender"; ticks: number };
+  /** What the last round cost each side, in units. Null before the first round. */
+  last_round: { attacker_lost: number; defender_lost: number } | null;
+}
+
+export interface EngagementSide {
+  /** Player id. */
+  id: number;
+  /** Units of the kind this stage is fought with (warships in orbit, ground forces on the surface) still fighting. */
+  units: number;
+  /** Units at the start of this stage, to draw losses against. */
+  units_at_start: number;
+  /** Total strength this round, including fixed defences and bonuses. */
+  strength: number;
+  /** Of that, fixed defences (lattice or ground site). 0 for the attacker. */
+  fixed: number;
+  stance: Stance;
+}
+
+export interface ContestOptions {
+  /** Attacker: leave under one parting volley. Names the world the fleet falls back to and the trip. Null for the defender. */
+  retreat: { enabled: boolean; reason: string | null; destination: number | null; ticks: number | null } | null;
+  /** Either party: the stance in force and whether it can be changed now. */
+  stance: { current: Stance; enabled: boolean; reason: string | null };
+  /** Attacker holding orbit with troops aboard after a failed landing: land them. Null otherwise. */
+  land: { enabled: boolean; reason: string | null } | null;
 }
 
 /**
@@ -1331,8 +1416,23 @@ export type EventKind =
   // Stage 10
   /** An installation was torn down: `body`, `infra`; the refund is in the sentence. */
   | "infra_recycled"
-  /** A world's mine changed material: `body`; the material is in the sentence. */
-  | "mining_changed";
+  /** A world's mine changed material: `body`; the material is in `data`. */
+  | "mining_changed"
+  // Stage 12: battles in rounds. `data` carries the stage, and on rounds the losses.
+  | "battle_started"
+  /** One per round, public to both parties and to anyone who can see the world. */
+  | "battle_round"
+  | "battle_reinforced"
+  /** The attacker broke off (after one parting volley, reported as a battle_round). */
+  | "battle_retreat"
+  | "stance_changed";
+
+/**
+ * Structured detail on some events (engine addition): the material on
+ * `mining_changed`; the stage, and the round's losses on `battle_round`, on
+ * battle events.
+ */
+export type EventData = { material: Material } | { stage: "orbit" | "surface"; attacker_lost?: number; defender_lost?: number };
 
 /**
  * Event hygiene (replaces behaviour):
@@ -1373,6 +1473,8 @@ export interface GameEvent {
   strike: { yield: "cripple" | "destroy"; launched: number; intercepted: number | null; landed: number | null } | null;
   /** The research track a research_* event concerns (stage 11: projects run in parallel, one per track); null otherwise. */
   track: TrackKind | null;
+  /** Structured detail (see EventData); null when the event has none. */
+  data: EventData | null;
 }
 
 /** The opening's guided thread. Steps complete in order; `current` is the first incomplete one. */

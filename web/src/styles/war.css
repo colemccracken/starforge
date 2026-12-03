@@ -406,12 +406,28 @@
   background: var(--empire-soft);
   color: var(--empire);
 }
+.chip--battle .glyph {
+  animation: fight-beat-glyph 1.6s var(--ease-in-out) infinite;
+}
+@keyframes fight-beat-glyph {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chip--battle .glyph {
+    animation: none;
+  }
+}
 
-/* ---- a siege at a world -------------------------------------------------------- */
+/* ---- a fight at a world: the siege, and the battle inside it ---------------------- */
+/* One compact block (stage 12): head (title, round clock, hold ring), the
+   stages on one line, then the battle (sides, strength bar, last round and
+   forecast, orders) or the siege (who holds what, one sentence, orders). */
 
 .siege {
   margin: var(--sp-3) 0;
-  padding: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
   border: var(--hair) solid var(--alert-line);
   border-radius: var(--radius);
   background: var(--alert-soft);
@@ -423,10 +439,12 @@
 .siege__head {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
+  min-height: 34px;
 }
 .siege__head .section-label {
   flex: 1;
+  min-width: 0;
   margin: 0;
   color: var(--alert);
 }
@@ -434,42 +452,43 @@
   color: var(--empire);
 }
 .siege__clock {
-  font-size: var(--fs-num-s);
+  font-size: 10px;
   color: var(--ivory-0);
 }
+.siege__hold {
+  display: inline-flex;
+}
+/* the stages on one line: a dot each, joined; the one being fought for crossed */
 .siege__steps {
   list-style: none;
-  margin: var(--sp-2) 0;
+  margin: 2px 0 var(--sp-2);
   padding: 0;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  display: flex;
+  align-items: center;
+  gap: 0;
 }
 .siege__step {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 12px;
-  font-size: var(--fs-small);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 var(--fs-label) / 1.3 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--ivory-3);
 }
-.siege__step::before {
+.siege__step + .siege__step::before {
   content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 4px;
+  width: 18px;
   height: 1px;
+  margin: 0 6px;
   background: var(--line-2);
 }
 .siege__dot {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 9px;
-  height: 9px;
+  flex: none;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  border: 1.5px solid var(--ivory-3);
+  border: 1.5px solid var(--ivory-4);
   background: var(--ink-1);
 }
 .siege__step--taken .siege__dot {
@@ -480,34 +499,41 @@
   border-color: currentColor;
   border-style: dashed;
 }
+/* fought for: two halves, the two sides meeting */
+.siege__step--fight .siege__dot {
+  border-color: currentColor;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+  animation: fight-beat 1.6s var(--ease-in-out) infinite;
+}
+@keyframes fight-beat {
+  50% {
+    box-shadow: 0 0 0 3px var(--line-1);
+  }
+}
 .siege--theirs .siege__step--taken,
-.siege--theirs .siege__step--running {
+.siege--theirs .siege__step--running,
+.siege--theirs .siege__step--fight {
   color: var(--alert);
 }
 .siege--yours .siege__step--taken,
-.siege--yours .siege__step--running {
+.siege--yours .siege__step--running,
+.siege--yours .siege__step--fight {
   color: var(--empire);
 }
 .siege__name {
-  font: 500 var(--fs-label) / 1.3 var(--font-sans);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
+  color: inherit;
 }
-.siege__who {
-  color: var(--ivory-2);
-}
+/* who holds what: one row each, orbit then surface */
 .siege__sides {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--sp-3);
-}
-.siege__side {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.siege__side:last-child {
-  align-items: flex-end;
+.siege__side {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
 }
 .siege__line {
   margin: var(--sp-2) 0 0;
@@ -517,8 +543,264 @@
 .siege__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-2);
+  gap: 6px;
   margin-top: var(--sp-2);
+}
+
+/* ---- the battle -------------------------------------------------------------- */
+
+.battle__round {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ivory-2);
+}
+.battle__round .label {
+  color: var(--ivory-2);
+}
+.battle__next {
+  font-size: 9.5px;
+  color: var(--ivory-1);
+}
+.battle__sides {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: space-between;
+  align-items: end;
+  gap: var(--sp-2);
+}
+.battle__side {
+  --side: var(--pc-hi, var(--rival-hi));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 6px;
+  min-width: 0;
+}
+.battle__side.is-you {
+  --side: var(--empire);
+}
+.battle__side--r {
+  justify-content: flex-end;
+  text-align: right;
+}
+.battle__who {
+  flex-basis: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 var(--fs-label) / 1.3 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--side);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.battle__side--r .battle__who {
+  justify-content: flex-end;
+}
+.battle__press {
+  padding: 0 4px;
+  border: var(--hair) solid currentColor;
+  border-radius: var(--radius);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+/* what the last round cost this side */
+.battle__lost {
+  font-size: var(--fs-num-s);
+  color: var(--alert);
+}
+.battle__lost.is-none {
+  color: var(--ivory-4);
+}
+.battle__fixed {
+  font-size: 11px;
+  color: var(--ivory-3);
+  white-space: nowrap;
+}
+/* units: lit pips while they fight, struck when lost */
+.pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--side);
+}
+.pips__row {
+  display: inline-flex;
+  gap: 2px;
+}
+.pip {
+  width: 4px;
+  height: 9px;
+  border-radius: 1px;
+  background: var(--side);
+}
+.pip--lost {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-3);
+}
+.pips__n {
+  font-size: var(--fs-num);
+  color: var(--ivory-1);
+}
+.pips__of {
+  color: var(--ivory-3);
+}
+/* strength this round: two fills meeting; fixed defences hatched at the holder's end */
+.battle__bar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+.battle__n {
+  font-size: var(--fs-num-s);
+  color: var(--ivory-2);
+}
+.battle__track {
+  display: flex;
+  height: 6px;
+  background: var(--ink-3);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.battle__fill {
+  position: relative;
+  display: block;
+  height: 100%;
+  background: var(--pc, var(--rival));
+  transition: width var(--dur-3) var(--ease-out);
+}
+.battle__fill.is-you {
+  background: var(--empire);
+}
+.battle__fill--l {
+  border-right: 2px solid var(--ink-0);
+}
+.battle__hatch {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(135deg, var(--ink-0) 0 1.5px, transparent 1.5px 4px);
+  opacity: 0.7;
+}
+.battle__fill--l .battle__hatch {
+  left: 0;
+}
+.battle__fill--r .battle__hatch {
+  right: 0;
+}
+.battle__line {
+  margin: 5px 0 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+}
+.battle__verdict {
+  font-weight: 500;
+  color: var(--ivory-1);
+}
+.battle__verdict.is-win {
+  color: var(--success);
+}
+.battle__verdict.is-loss {
+  color: var(--alert);
+}
+/* orders: stance with its cost in words, then the moves */
+.battle__orders {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px var(--sp-2);
+  margin-top: var(--sp-2);
+}
+.battle__acts {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.battle__acts:empty {
+  display: none;
+}
+.stance {
+  display: inline-flex;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.stance__opt {
+  padding: 3px 10px;
+  background: var(--ink-1);
+  color: var(--ivory-3);
+  font: 500 var(--fs-label) / 1.6 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+}
+.stance__opt + .stance__opt {
+  border-left: var(--hair) solid var(--line-2);
+}
+.stance__opt:hover {
+  color: var(--ivory-1);
+}
+.stance__opt.is-on {
+  background: var(--ink-3);
+  color: var(--ivory-0);
+  box-shadow: inset 0 -2px 0 var(--empire);
+  cursor: default;
+}
+.siege--theirs .stance__opt.is-on {
+  box-shadow: inset 0 -2px 0 var(--alert);
+}
+.stance__opt[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.stance__note {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ivory-3);
+}
+/* the one confirming step before a retreat, in place of the orders */
+.battle__confirm {
+  margin-top: var(--sp-2);
+  padding: 6px 8px;
+  border: var(--hair) dashed var(--alert-line);
+  border-radius: var(--radius);
+  background: var(--ink-1);
+}
+.battle__confirm-line {
+  margin: 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+}
+.battle__confirm-line strong {
+  color: var(--ivory-1);
+  font-weight: 500;
+}
+.battle__confirm-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: 6px;
+}
+/* troops waiting aboard: the landing's forecast in the siege line */
+.battle__preview.is-win {
+  color: var(--success);
+}
+.battle__preview.is-loss {
+  color: var(--alert);
+}
+@media (prefers-reduced-motion: reduce) {
+  .siege__step--fight .siege__dot {
+    animation: none;
+  }
 }
 
 /* ---- forces and units at your world -------------------------------------------- */

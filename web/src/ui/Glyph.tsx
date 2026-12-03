@@ -9,6 +9,7 @@ import type { BodyKind, InfraKind } from "../sim/contract";
 export type GlyphName =
   | InfraKind
   | BodyKind
+  | "battle"
   | "energy"
   | "capacity"
   | "throughput"
@@ -474,6 +475,15 @@ const P: Record<GlyphName, JSX.Element> = {
     <g>
       <circle cx="8" cy="8" r="2.8" />
       <circle cx="8" cy="8" r="6" stroke-dasharray="1.6 1.6" />
+    </g>
+  ),
+  /** A battle (stage 12): a world between two arcs that meet at two fronts. */
+  battle: (
+    <g>
+      <circle cx="8" cy="8" r="2.4" />
+      <path d="M6.2 2.3a6 6 0 0 0 0 11.4" />
+      <path d="M9.8 2.3a6 6 0 0 1 0 11.4" />
+      <path d="M8 0.8v2.6M8 12.6v2.6" />
     </g>
   ),
   /** A hold: a world with a pennant on it. */

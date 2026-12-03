@@ -607,6 +607,110 @@ export function drawSiege(
   ctx.restore();
 }
 
+/**
+ * A battle at a world (stage 12): not a cordon but two solid arcs meeting,
+ * the attacker's from the left and the defender's from the right, each as
+ * long as its share of the strength this round, with a bright front where
+ * they meet and short spark strokes across it. The defender's fixed
+ * defences are the inner, dashed part of its arc. Each round lands as one
+ * ring flashing out (`since` is the share of the round gone, 0 just after
+ * one). `hold`, when a hold's clock runs on under a relief, is the hold's
+ * outer arc as in drawSiege. `front` is the ivory of the fronts and flash.
+ */
+export function drawBattle(
+  ctx: Ctx,
+  at: Vec,
+  r: number,
+  attacker: { colour: string; strength: number },
+  defender: { colour: string; strength: number; fixed: number },
+  since: number | null,
+  hold: { colour: string; left: number | null } | null,
+  front: string,
+  now: number,
+  reduced: boolean,
+): void {
+  ctx.save();
+  const rr = r + 10;
+  const total = Math.max(1, attacker.strength + defender.strength);
+  const share = clamp(attacker.strength / total, 0.06, 0.94);
+  // the fronts sway a little while the fight runs; reduced motion keeps them still
+  const sway = reduced ? 0 : Math.sin(now / 700) * 0.05;
+  // the attacker's arc is centred on the left (π), the defender's on the right (0)
+  const half = Math.PI * share + sway;
+  const a0 = Math.PI - half;
+  const a1 = Math.PI + half;
+  ctx.lineCap = "round";
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = rgba(attacker.colour, 0.95);
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, rr, a0, a1);
+  ctx.stroke();
+  // the defender's arc: units solid, fixed defences dashed on the inside of the same span
+  const fixedShare = defender.strength > 0 ? clamp(defender.fixed / defender.strength, 0, 1) : 0;
+  ctx.strokeStyle = rgba(defender.colour, 0.95);
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, rr, a1, a0 + TAU);
+  ctx.stroke();
+  if (fixedShare > 0) {
+    const span = TAU - (a1 - a0);
+    const mid = a1 + span / 2;
+    const w = (span * fixedShare) / 2;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([2, 2.5]);
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, rr - 4, mid - w, mid + w);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // the two fronts: a bright bar across the ring, and sparks
+  for (const a of [a0, a1]) {
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    ctx.strokeStyle = rgba(front, 0.9);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(at.x + c * (rr - 5), at.y + s * (rr - 5));
+    ctx.lineTo(at.x + c * (rr + 5), at.y + s * (rr + 5));
+    ctx.stroke();
+    if (!reduced) {
+      const k = (now / 160 + a * 3) % 1;
+      ctx.globalAlpha = 1 - k;
+      ctx.lineWidth = 1;
+      for (const d of [-1, 1]) {
+        const sa = a + d * 0.12;
+        ctx.beginPath();
+        ctx.moveTo(at.x + Math.cos(sa) * (rr + 3 + 4 * k), at.y + Math.sin(sa) * (rr + 3 + 4 * k));
+        ctx.lineTo(at.x + Math.cos(sa) * (rr + 6 + 5 * k), at.y + Math.sin(sa) * (rr + 6 + 5 * k));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+  // a round just fought: one ring flashing out
+  if (since !== null && since < 0.35) {
+    const k = since / 0.35;
+    ctx.strokeStyle = rgba(front, (1 - k) * 0.55);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, rr + 4 + (reduced ? 0 : 10 * easeOutCubic(k)), 0, TAU);
+    ctx.stroke();
+  }
+  if (hold) {
+    const left = hold.left === null ? 1 : clamp(hold.left, 0, 1);
+    ctx.lineCap = "butt";
+    ctx.strokeStyle = rgba(hold.colour, 0.22);
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, rr + 8, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(hold.colour, 0.95);
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, rr + 8, -Math.PI / 2, -Math.PI / 2 + TAU * left);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /** A tag in the instrument's mono caps, haloed so it reads over anything. Returns its box. */
 export function drawTag(ctx: Ctx, text: string, x: number, y: number, colour: string, ink: string, font: string, align: CanvasTextAlign = "left"): { x: number; y: number; w: number; h: number } {
   ctx.save();

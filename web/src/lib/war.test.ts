@@ -122,7 +122,7 @@ describe("what an order is for", () => {
   it("lays a forecast out by stage", () => {
     const won = forecast({
       orbit: null,
-      surface: { attack: 72, defence: 26, attacker_wins: true, attacker_losses: { ships: 0, troops: 1 }, defender_losses: { ships: 0, troops: 0 }, defence_known: true },
+      surface: { attack: 72, defence: 26, attacker_wins: true, attacker_losses: { ships: 0, troops: 1 }, defender_losses: { ships: 0, troops: 0 }, defence_known: true, ticks: 10 },
       result: "occupation",
       hold_ticks: 36,
     });
@@ -130,7 +130,7 @@ describe("what an order is for", () => {
       ["orbit", true, true],
       ["landing", false, true],
     ]);
-    const lost = forecast({ orbit: { attack: 40, defence: 72, attacker_wins: false, attacker_losses: { ships: 4, troops: 6 }, defender_losses: { ships: 2, troops: 0 }, defence_known: true }, result: "repelled_in_orbit" });
+    const lost = forecast({ orbit: { attack: 40, defence: 72, attacker_wins: false, attacker_losses: { ships: 4, troops: 6 }, defender_losses: { ships: 2, troops: 0 }, defence_known: true, ticks: 20 }, result: "repelled_in_orbit" });
     expect(stagesOf(lost, 6).map((s) => s.reached)).toEqual([true, false]);
     expect(stagesOf(forecast({ result: "blockade" }), 0)[1]!.reached).toBe(false);
   });
@@ -169,7 +169,7 @@ describe("fleets", () => {
 
 describe("sieges", () => {
   it("measures a hold against the longest remaining seen", () => {
-    const c = { attacker: "you" as const, attacker_id: 1, stage: "hold" as const, remaining_ticks: 9, forces: null, hold_ticks: null };
+    const c = { attacker: "you" as const, attacker_id: 1, stage: "hold" as const, remaining_ticks: 9, forces: null, hold_ticks: null, engagement: null, options: null };
     expect(holdLength(c, 36)).toBe(36);
     expect(holdLength(c, undefined)).toBe(9);
     expect(holdProgress(c, 36)).toBeCloseTo(0.75);
@@ -194,6 +194,7 @@ describe("the war in the log", () => {
     agent: null,
     strike: null,
     track: null,
+    data: null,
   });
 
   it("folds the same craft reported again, and a queue's units at one world", () => {

@@ -1117,37 +1117,71 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
 
 /**
  * The mine's material: three choices, each with what it would bring in (the
- * worked material in full, the other two as a trickle). Switching is
- * immediate and free unless the sim says otherwise.
+ * worked material in full, the other two as a trickle). Switching is a
+ * decision at once, but (stage 12) the mine then retools and makes nothing
+ * for `retool_ticks`: each other choice says so before the click, and while
+ * it retools the row counts down and says why its income reads zero.
  */
 function MiningChoice({ game, body, options }: { game: Game; body: Body; options: MiningOption[] }) {
   const y = body.traits?.yields ?? null;
+  const f = game.frame.value;
+  const retool = body.retooling_ticks !== null && f ? Math.max(0, body.retooling_ticks - (game.clock.value - f.tick)) : null;
+  const harvest = (body.infrastructure ?? []).some((i) => i.kind === "harvest_platform" && i.level > 0);
+  const working = options.find((o) => o.active)?.material ?? null;
   return (
-    <div class="mine" role="radiogroup" aria-label={`What ${body.name}'s mine works`}>
-      {options.map((o) => {
-        const m = o.material;
-        const rest = MATERIALS.filter((k) => k !== m && o.income[k] > 0).map((k) => `${MATERIAL_WORD[k]} +${fmtInt(o.income[k])}`);
-        const tip = o.reason ?? `${o.active ? "Working" : "Work"} ${MATERIAL_WORD[m]}: +${fmtInt(o.income[m])}/s${rest.length ? `, with ${rest.join(" and ")}` : ""}.${y ? ` ${yieldMeaning(m, y[m])}` : ""}`;
-        return (
-          <button
-            key={m}
-            type="button"
-            role="radio"
-            aria-checked={o.active}
-            aria-disabled={!o.active && !o.enabled}
-            class={`mine__opt mine__opt--${m}${o.active ? " is-on" : ""}`}
-            data-tip={tip}
-            onClick={() => {
-              if (!o.active && o.enabled) game.command({ type: "set_mining", body: body.id, material: m });
-            }}
-          >
-            <Glyph name={m} size={12} />
-            <span class="mine__name">{MATERIAL_NAME[m]}</span>
-            <span class="num mine__rate">+{fmtInt(o.income[m])}/s</span>
-          </button>
-        );
-      })}
-    </div>
+    <>
+      <div class="mine" role="radiogroup" aria-label={`What ${body.name}'s mine works`}>
+        {options.map((o) => {
+          const m = o.material;
+          const rest = MATERIALS.filter((k) => k !== m && o.income[k] > 0).map((k) => `${MATERIAL_WORD[k]} +${fmtInt(o.income[k])}`);
+          const cost = !o.active && o.retool_ticks > 0 ? o.retool_ticks : null;
+          const tip =
+            o.reason && !o.active
+              ? o.reason
+              : `${o.active ? "Working" : "Work"} ${MATERIAL_WORD[m]}: +${fmtInt(o.income[m])}/s${rest.length ? `, with ${rest.join(" and ")}` : ""}.${
+                  cost !== null ? ` Switching retools the mine: ${fmtDuration(cost)} without output.` : ""
+                }${y ? ` ${yieldMeaning(m, y[m])}` : ""}`;
+          return (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={o.active}
+              aria-disabled={!o.active && !o.enabled}
+              class={`mine__opt mine__opt--${m}${o.active ? " is-on" : ""}${o.active && retool !== null ? " is-retooling" : ""}`}
+              data-tip={tip}
+              onClick={() => {
+                if (!o.active && o.enabled) game.command({ type: "set_mining", body: body.id, material: m });
+              }}
+            >
+              <Glyph name={m} size={12} />
+              <span class="mine__name">{MATERIAL_NAME[m]}</span>
+              <span class="num mine__rate">+{fmtInt(o.income[m])}/s</span>
+              {cost !== null ? (
+                <span class="mine__cost" aria-label={`${fmtDuration(cost)} without output`}>
+                  <Glyph name="clock" size={9} />
+                  <span class="num">{fmtDuration(cost)}</span> idle
+                </span>
+              ) : o.active && retool !== null ? (
+                <span class="mine__cost mine__cost--now">
+                  retooling <span class="num">{fmtEta(retool)}</span>
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+      {retool !== null ? (
+        <p class="mine__retool" role="status">
+          <Glyph name="clock" size={11} />
+          <span>
+            <Term k="retool">Retooling</Term>
+            {working ? ` for ${MATERIAL_WORD[working]}` : ""}: <span class="num">{fmtEta(retool)}</span> left. The mine makes nothing meanwhile, so its income
+            reads zero{harvest ? "; the harvest platform keeps producing" : ""}. Switching again starts the retool over.
+          </span>
+        </p>
+      ) : null}
+    </>
   );
 }
 

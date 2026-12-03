@@ -1,7 +1,7 @@
 import type { Game } from "../game/game";
 import type { GameEvent } from "../sim/contract";
 import { fmtClock } from "../lib/format";
-import { eventLine, eventTone } from "../lib/text";
+import { eventLine, eventTone, roundsLine } from "../lib/text";
 import { agentOf, foldedLine, logEntries } from "../lib/log";
 import { actorOf, asSlot, isTable } from "../lib/players";
 import { Glyph } from "./Glyph";
@@ -50,7 +50,8 @@ export function EventLog({ game }: { game: Game }) {
             const who = theirs ? actorOf(f, e) : null;
             const whoName = who?.name ?? f.rival?.name ?? "the rival";
             const line = eventLine(e, f.bodies, f);
-            const folded = foldedLine(entry, line);
+            // a battle's rounds read as one running line once there are several
+            const folded = entry.rounds && entry.rounds.count > 1 ? roundsLine(e, entry.rounds, f.bodies, f) : foldedLine(entry, line);
             const tone = eventTone(e, f.bodies);
             const by = theirs ? null : agentOf(e, f.agents);
             // a strike line leads to its salvo while it is still in the air (a rival's at your world opens its plate), else to the world
@@ -83,7 +84,7 @@ export function EventLog({ game }: { game: Game }) {
                   ) : (
                     folded ?? line
                   )}
-                  {folded ? <span class="log__span num"> since {fmtClock(entry.since)}</span> : null}
+                  {folded && !entry.rounds ? <span class="log__span num"> since {fmtClock(entry.since)}</span> : null}
                 </span>
                 {go && (!folded || entry.key !== "sighted") ? <Glyph name={salvo ? "salvo" : "eye"} size={12} class="log__go" /> : null}
               </>
@@ -91,7 +92,7 @@ export function EventLog({ game }: { game: Game }) {
             return (
               <li
                 key={e.index}
-                class={`log__item log__item--${tone}${theirs ? " log__item--rival" : ""}${by ? " log__item--agent" : ""}${folded ? " log__item--folded" : ""}`}
+                class={`log__item log__item--${tone}${theirs ? " log__item--rival" : ""}${by ? " log__item--agent" : ""}${folded ? " log__item--folded" : ""}${entry.rounds || e.kind === "stance_changed" ? " log__item--quiet" : ""}`}
               >
                 {go && (!folded || entry.key !== "sighted") ? (
                   <button class="log__row" onClick={go} data-tip={salvo ? (atYou ? "Show this salvo" : "Show where this salvo is going") : undefined}>

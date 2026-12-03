@@ -530,7 +530,19 @@ export function relabel(f: Frame, seat: (id: number) => number): Frame {
     bodies: f.bodies.map((b) => ({
       ...b,
       owner_id: id(b.owner_id),
-      contest: b.contest ? { ...b.contest, attacker_id: seat(b.contest.attacker_id) } : null,
+      contest: b.contest
+        ? {
+            ...b.contest,
+            attacker_id: seat(b.contest.attacker_id),
+            engagement: b.contest.engagement
+              ? {
+                  ...b.contest.engagement,
+                  attacker: { ...b.contest.engagement.attacker, id: seat(b.contest.engagement.attacker.id) },
+                  defender: { ...b.contest.engagement.defender, id: seat(b.contest.engagement.defender.id) },
+                }
+              : null,
+          }
+        : null,
       last_salvo: b.last_salvo ? { ...b.last_salvo, by_id: seat(b.last_salvo.by_id) } : null,
     })),
     transits: f.transits.map((t) => ({ ...t, owner_id: seat(t.owner_id) })),

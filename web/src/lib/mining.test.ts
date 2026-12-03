@@ -12,6 +12,7 @@ function options(active: Material, income: Record<Material, number>): MiningOpti
     active: m === active,
     enabled: true,
     reason: null,
+    retool_ticks: m === active ? 0 : 10,
   }));
 }
 

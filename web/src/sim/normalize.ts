@@ -75,6 +75,7 @@ import type {
   IncidentResponse,
   Infra,
   LaunchWindow,
+  MiningOption,
   Match,
   Model,
   Outcome,
@@ -112,7 +113,7 @@ type RawAssault = Omit<AssaultOption, "window" | "forces" | "forecast"> & {
   forces?: Maybe<Forces>;
   forecast?: Maybe<RawForecast>;
 };
-type RawStage = Optional<StageForecast, "attacker_losses" | "defender_losses" | "defence_known">;
+type RawStage = Optional<StageForecast, "attacker_losses" | "defender_losses" | "defence_known" | "ticks">;
 export type RawForecast = Omit<BattleForecast, "orbit" | "surface" | "hold_ticks" | "summary" | "stale" | "cut_ticks"> & {
   orbit?: Maybe<RawStage>;
   surface?: Maybe<RawStage>;
@@ -138,7 +139,10 @@ export type RawIncident = Omit<Incident, "infra" | "agent_note" | "responses"> &
   responses?: Maybe<RawResponse[]>;
 };
 type RawUnit = Optional<UnitOption, "remaining_ticks" | "supported" | "queued" | "reason">;
-type RawContest = Optional<Contest, "remaining_ticks" | "forces" | "attacker_id" | "hold_ticks">;
+/** Before stage 12 a contest had no battle (stage only "blockade" or "hold") and no orders. */
+type RawContest = Optional<Contest, "remaining_ticks" | "forces" | "attacker_id" | "hold_ticks" | "engagement" | "options">;
+/** Before stage 12 a mining option had no retool cost (switching was instant). */
+type RawMiningOption = Optional<MiningOption, "retool_ticks">;
 type RawInfra = Omit<Optional<Infra, "orbital" | "recycle">, "kind"> & { kind: Infra["kind"] | RemovedFamily };
 /** Families stage 10 removed; an older build still lists them. */
 type RemovedFamily = "command_nexus" | "relay_uplink";
@@ -160,6 +164,7 @@ type SkirmishBodyKeys =
   | "infrastructure"
   | "traits"
   | "mining"
+  | "retooling_ticks"
   | WarBodyKeys
   | FrictionBodyKeys
   | TableBodyKeys;
@@ -190,7 +195,8 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
   assault?: Maybe<RawAssault>;
   infrastructure: RawInfra[] | null;
   traits: Maybe<RawTraits>;
-  mining?: Maybe<Body["mining"]>;
+  mining?: Maybe<RawMiningOption[]>;
+  retooling_ticks?: Maybe<number>;
   forces?: Maybe<Forces>;
   orbital_slots?: Maybe<Body["orbital_slots"]>;
   units?: Maybe<RawUnit[]>;
@@ -212,7 +218,7 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
 };
 
 export type RawTransit = Optional<Transit, "owner" | "forces" | "strike" | "owner_id">;
-export type RawEvent = Optional<GameEvent, "actor" | "transit" | "agent" | "actor_id" | "target_id" | "strike" | "track">;
+export type RawEvent = Optional<GameEvent, "actor" | "transit" | "agent" | "actor_id" | "target_id" | "strike" | "track" | "data">;
 export type RawAgent = Optional<Agent, "deploy_order">;
 
 type Optional<T, K extends keyof T> = Omit<T, K> & { [P in K]?: Maybe<T[P]> };
@@ -303,6 +309,8 @@ function stage(s: Maybe<RawStage>): StageForecast | null {
     attacker_losses: s.attacker_losses ?? NO_LOSSES,
     defender_losses: s.defender_losses ?? NO_LOSSES,
     defence_known: s.defence_known ?? true,
+    // stage 12: whole rounds of fighting; an older module does not say
+    ticks: s.ticks ?? UNSTATED,
   };
 }
 
@@ -402,6 +410,9 @@ function contest(c: Maybe<RawContest>, seats: Seats): Contest | null {
     forces: c.forces ?? null,
     attacker_id: c.attacker_id ?? seatOf(c.attacker, seats),
     hold_ticks: c.hold_ticks ?? null,
+    // stage 12: battles in rounds; an older module resolves fights at once and offers no orders
+    engagement: c.engagement ?? null,
+    options: c.options ?? null,
   };
 }
 
@@ -428,7 +439,8 @@ export function normalizeBody(b: RawBody, seats: Seats = TWO_SEATS): Body {
     assault: assault(b.assault),
     infrastructure: b.infrastructure ? b.infrastructure.filter(current).map((i) => ({ ...i, orbital: i.orbital ?? false, recycle: i.recycle ?? null })) : null,
     traits: traits(b.traits),
-    mining: b.mining ?? null,
+    mining: b.mining ? b.mining.map((o) => ({ ...o, retool_ticks: o.retool_ticks ?? 0 })) : null,
+    retooling_ticks: b.retooling_ticks ?? null,
     forces: b.forces ?? null,
     orbital_slots: b.orbital_slots ?? null,
     units: b.units ? b.units.map(unit) : null,
@@ -607,6 +619,7 @@ export function normalizeFrame(raw: RawFrame | Frame): Frame {
       agent: e.agent ?? null,
       strike: e.strike ?? null,
       track: e.track ?? null,
+      data: e.data ?? null,
     })),
     incidents: f.incidents ? f.incidents.map(incident) : [],
     opening: f.opening ?? null,

@@ -10,7 +10,7 @@
  * save, load or start asks first.
  */
 import { batch, computed, effect, signal } from "@preact/signals";
-import type { Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Material, Outcome, Owner, Personality, Player, StrikeYield } from "../sim/contract";
+import type { Body, Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Material, Outcome, Owner, Personality, Player, StrikeYield } from "../sim/contract";
 import { SimError, type PreviewResult, type SimClient } from "../sim/client";
 import { normalizeFrame } from "../sim/normalize";
 import { isMatch } from "../lib/mode";
@@ -76,6 +76,12 @@ export interface Announcement {
   player?: number;
   /** "impact": what happened, in the sim's words and counts. */
   impact?: Impact;
+  /**
+   * "incoming": the fleet arrived and a battle for the world began. The plate
+   * turns into the battle's (the state, the forecast, "Show the battle") and
+   * stays while that player fights there.
+   */
+  battle?: boolean;
 }
 
 /** A salvo's arrival, read from the events that report it. */
@@ -968,9 +974,18 @@ export class Game {
     } else if (prev && this.newIncoming(prev, f)) {
       // announced inside newIncoming
     } else {
-      // what the plate announced is over (the run ended, the fleet landed): the plate goes
       const a = this.announcement.peek();
-      if (a && !this.stillTrue(a, f)) this.announcement.value = null;
+      const fight = prev ? newBattleAtYours(prev, f) : null;
+      if (a?.kind === "incoming" && !a.battle && a.transit !== undefined && !f.transits.some((t) => t.id === a.transit) && a.body !== undefined && attackAt(f, a.body, a.player)) {
+        // the fleet landed and the fight began: the plate becomes the battle's, for a fresh stay
+        this.announcement.value = { ...a, id: a.id + 1, at: performance.now(), battle: true };
+      } else if (!a && fight) {
+        // a battle began at a world of yours with no plate up (the inbound one was dismissed, or never seen)
+        this.announceBattle(f, fight.body, fight.player);
+      } else if (a && !this.stillTrue(a, f)) {
+        // what the plate announced is over (the run ended, the fleet landed, the battle ended): the plate goes
+        this.announcement.value = null;
+      }
     }
     const advanced = fresh.find((e) => e.kind === "training_completed");
     const tierUp = !!advanced && !!prev && f.model.tier > prev.model.tier;
@@ -1004,6 +1019,7 @@ export class Game {
 
   /** Whether an announcement still describes the frame. */
   private stillTrue(a: Announcement, f: Frame): boolean {
+    if (a.kind === "incoming" && a.battle) return a.body !== undefined && !!attackAt(f, a.body, a.player);
     if (a.kind === "incoming" || a.kind === "salvo") return f.transits.some((t) => t.id === a.transit);
     if (a.kind === "impact" || a.kind === "defeat") return true; // a beat: it leaves by itself
     const them = a.side === "rival" ? opponentOf(f, a.player) : null;
@@ -1144,10 +1160,32 @@ export class Game {
     if (salvo) this.announceSalvo(salvo.transit.id, salvo.transit.destination);
     else {
       const first = incoming(f)[0];
-      if (!first) return false;
-      this.announceIncoming(f, first);
+      const fight = first ? null : battlesAtYours(f)[0];
+      if (first) this.announceIncoming(f, first);
+      else if (fight) this.announceBattle(f, fight.body, fight.player);
+      else return false;
     }
     return true;
+  }
+
+  /** A battle for a world of yours, with no inbound plate to turn into it: the same plate, already fighting. */
+  private announceBattle(f: Frame, body: number, player: number): void {
+    const a = this.announcement.peek();
+    this.announcement.value = {
+      id: (a?.id ?? 0) + 1,
+      side: "rival",
+      kind: "incoming",
+      targetTier: 0,
+      targetName: "",
+      wins: isLastWorld(f, body),
+      home: f.rival?.home ?? null,
+      site: null,
+      line: null,
+      at: performance.now(),
+      body,
+      player,
+      battle: true,
+    };
   }
 
   private announceIncoming(f: Frame, fresh: ReturnType<typeof incoming>[number]): void {
@@ -1441,6 +1479,27 @@ function opponentOf(f: Frame, id: number | undefined | null): Player | null {
 export function isLastWorld(f: Pick<Frame, "bodies">, body: number): boolean {
   const mine = f.bodies.filter((b) => b.owner === "you" && !b.destroyed);
   return mine.length === 1 && mine[0]!.id === body;
+}
+
+/**
+ * A world of yours with a battle on it that someone else started (not your
+ * own relief): the world, when `player` (if given) is the one attacking.
+ */
+export function attackAt(f: Pick<Frame, "bodies" | "you">, body: number, player?: number): Body | null {
+  const b = f.bodies.find((x) => x.id === body);
+  const c = b?.contest;
+  if (!b || !c?.engagement || b.owner !== "you" || c.attacker_id === f.you) return null;
+  return player === undefined || c.attacker_id === player ? b : null;
+}
+
+/** Every battle being fought for a world of yours, with who attacks. */
+export function battlesAtYours(f: Pick<Frame, "bodies" | "you">): { body: number; player: number }[] {
+  return f.bodies.filter((b) => attackAt(f, b.id)).map((b) => ({ body: b.id, player: b.contest!.attacker_id }));
+}
+
+/** A battle for a world of yours that began since the last frame. */
+export function newBattleAtYours(prev: Pick<Frame, "bodies" | "you">, f: Pick<Frame, "bodies" | "you">): { body: number; player: number } | null {
+  return battlesAtYours(f).find((x) => !attackAt(prev, x.body)) ?? null;
 }
 
 /**

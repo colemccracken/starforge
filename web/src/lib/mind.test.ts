@@ -198,6 +198,7 @@ describe("the log", () => {
     target_id: null,
     transit: null,
     agent: null,
+    data: null,
     strike: null,
     track: null,
     text,

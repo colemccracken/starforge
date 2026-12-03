@@ -15,7 +15,7 @@
 import type { ComponentChildren } from "preact";
 import type { Game } from "../game/game";
 import type { Body, Frame, InfraKind } from "../sim/contract";
-import { hasForces, manifest, origins } from "../lib/war";
+import { aboutTime, battleOutlook, hasForces, lowerYou, manifest, origins } from "../lib/war";
 import { asSlot, isSolo, isTable, playerOf, standing } from "../lib/players";
 import { Mark } from "./Mark";
 import { Advisor as Picker, type Observation } from "../lib/advisor";
@@ -86,6 +86,56 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         action: { label: "Defend…", run: () => game.showSalvo(o.transit.id) },
       };
     }
+    case "battle": {
+      const c = o.body.contest;
+      const e = c?.engagement;
+      if (!c || !e) return { text: <>{o.body.name}</>, action: show(o.body.id, "Show the battle") };
+      const names = { attacker: playerOf(f, e.attacker.id)?.name ?? "the rival", defender: playerOf(f, e.defender.id)?.name ?? "the rival" };
+      const look = battleOutlook(e, o.role, o.relief, names);
+      const when = Number.isFinite(look.ticks) ? <> {aboutTime(look.ticks)}</> : null;
+      const verdict = (
+        <>
+          {lowerYou(look.text)}
+          {when}
+        </>
+      );
+      const fight = e.stage === "orbit" ? "orbit" : "the surface";
+      const hold = c.remaining_ticks !== null ? Math.max(0, c.remaining_ticks) : null;
+      const yours = o.body.owner === "you";
+      return {
+        tone: look.win === false || (yours && o.role === "defender") ? "alert" : undefined,
+        text:
+          o.role === "defender" ? (
+            <>
+              {yours ? (
+                <>
+                  <strong>{o.body.name}</strong> is under attack
+                </>
+              ) : (
+                <>
+                  Your siege of <strong>{o.body.name}</strong> is under attack
+                </>
+              )}
+              , a battle for {fight}: {verdict}.
+            </>
+          ) : o.relief ? (
+            <>
+              Your relief fights for {fight} at <strong>{o.body.name}</strong>: {verdict}
+              {hold !== null ? (
+                <>
+                  ; the hold runs out in <span class="num">{fmtEta(hold)}</span>
+                </>
+              ) : null}
+              .
+            </>
+          ) : (
+            <>
+              Your {e.stage === "orbit" ? "fleet fights" : "troops fight"} for {fight} at <strong>{o.body.name}</strong>: {verdict}.
+            </>
+          ),
+        action: show(o.body.id, "Show the battle"),
+      };
+    }
     case "besieged": {
       // a free reserve first; failing that, a fleet that would have to lift its own siege to come
       const able = origins(f).filter((x) => x.body.id !== o.body.id && x.forces.ships > 0);
@@ -143,9 +193,15 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
               . Keep orbit.
             </>
           ) : (
-            <>
-              Your fleet blockades <strong>{o.body.name}</strong>. Land ground forces to begin the hold.
-            </>
+            o.body.contest?.options?.land ? (
+              <>
+                Your troops wait aboard at <strong>{o.body.name}</strong> after a failed landing: land them when you choose.
+              </>
+            ) : (
+              <>
+                Your fleet blockades <strong>{o.body.name}</strong>. Land ground forces to begin the hold.
+              </>
+            )
           ),
         action: show(o.body.id, `Show ${o.body.name}`),
       };
@@ -286,7 +342,14 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
           <>
             {cap(stuck.what)} needs <span class="num">{fmtInt(stuck.short)}</span> more {MATERIAL_LONG[o.material].toLowerCase()}, and none is coming in.
             Switch <strong>{sw.body.name}</strong>&rsquo;s mine from {MATERIAL_WORD[sw.from]} to {MATERIAL_WORD[o.material]}:{" "}
-            <span class="num">+{fmtInt(sw.gain)}</span>/s.
+            <span class="num">+{fmtInt(sw.gain)}</span>/s
+            {sw.option.retool_ticks > 0 ? (
+              <>
+                {" "}
+                after <span class="num">{fmtDuration(sw.option.retool_ticks)}</span> retooling
+              </>
+            ) : null}
+            .
           </>
         ),
         action: show(sw.body.id, `Show ${sw.body.name}`, "mining_site"),

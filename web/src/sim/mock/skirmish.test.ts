@@ -176,6 +176,16 @@ describe("skirmish presets", () => {
           expect(f.events.some((e) => e.kind === "player_defeated" && e.actor_id === 1 && e.target_id === 2)).toBe(true);
           expect(f.bodies.some((b) => b.owner === "you")).toBe(false);
           break;
+        case "war-battle-orbit":
+        case "war-battle-surface":
+        case "war-battle-defend":
+        case "war-battle-relief":
+          // stage 12: battles in rounds (their states in detail: stage12.test.ts)
+          expect(sel?.contest?.engagement).not.toBeNull();
+          break;
+        case "war-landing-wait":
+          expect(sel?.contest?.options?.land).toEqual({ enabled: true, reason: null });
+          break;
         default:
           throw new Error(`no expectations for ${p.name}`);
       }

@@ -55,6 +55,7 @@ function body(id: number, o: Partial<Orbit>): Body {
     last_salvo: null,
     crippled: false,
     mining: null,
+    retooling_ticks: null,
   };
 }
 

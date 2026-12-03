@@ -78,6 +78,12 @@ const WAR_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
   { name: "war-captured", label: "Just captured", note: "A rival colony just taken: damaged and settling" },
   { name: "war-won-conquest", label: "Won: conquest", note: "Result card: you took the rival's last world" },
   { name: "war-lost-conquest", label: "Lost: conquest", note: "Result card: the rival took your last world" },
+  // stage 12: battles in rounds
+  { name: "war-battle-orbit", label: "Battle: orbit", note: "Your 7 warships against a rival colony's 5 and its lattice (70 against 72), two rounds in: steady loses, press would win" },
+  { name: "war-battle-surface", label: "Battle: surface", note: "Orbit won at a rival colony; your 5 ground forces against 4 and a ground defence site (60 against 60), a round in" },
+  { name: "war-battle-defend", label: "Battle: defend", note: "A rival fleet of 6 against your colony's 4 warships and lattice (60 against 62), two rounds in: you hold unless it presses" },
+  { name: "war-battle-relief", label: "Battle: relief", note: "The rival holds your colony and its hold runs; your relief of 5 fights its 4 escorts in orbit, a round in" },
+  { name: "war-landing-wait", label: "Landing waits", note: "You hold orbit at a rival colony after a failed landing; 5 fresh ground forces wait aboard for your order to land (60 against 48)" },
 ];
 
 const FULL_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
@@ -147,6 +153,7 @@ const STAGE10_PRESETS: readonly Omit<PresetInfo, "group">[] = [
   { name: "card-home", label: "Card: homeworld", note: "A built-up homeworld: every berth, arsenal, factories, forces and a queue", mode: "full" },
   { name: "card-contested", label: "Card: contested", note: "Your colony under a rival hold", mode: "full" },
   { name: "card-neutral", label: "Card: neutral", note: "A surveyed neutral world, claim offered", mode: "full" },
+  { name: "mine-retooling", label: "Mine retooling", note: "The selected volcanic mine just switched to rare: it retools, producing nothing, for seven more ticks; every other mine's choices show the retool", mode: "full" },
 ];
 const STAGE10_NAMES: ReadonlySet<string> = new Set(STAGE10_PRESETS.map((p) => p.name));
 
@@ -596,6 +603,16 @@ function applyWar(sim: MockSim, name: string, seed: number): PresetResult {
     sim.debugContest(id, attacker, "hold", { ships: 3, troops: 3 }, 1);
     sim.step(2);
   };
+  /** Stage 12: a fleet launched long ago that arrives on the next tick (its battle begins then). */
+  const arriveNow = (origin: number, target: number, f: { ships: number; troops: number }, owner: "you" | "rival") => {
+    sim.debugFleet(origin, target, f, 40, owner, 39);
+    sim.step(1);
+  };
+  /** Rounds fought in the surface battle at a world; 0 while none is fought there. */
+  const surfaceRounds = (id: number) => {
+    const bt = m.st().bodies.find((b) => b.id === id)!.battle;
+    return bt?.stage === "surface" ? bt.rounds : 0;
+  };
   switch (preset) {
     case "war-slots-full":
       // stage 10C: the relay takes no berth, so a sensor array fills the third
@@ -670,6 +687,58 @@ function applyWar(sim: MockSim, name: string, seed: number): PresetResult {
       sim.debugForces(m.home.id, { ships: 0, troops: 0 });
       fall(m.home.id, "rival");
       return { select: m.home.id, showEndCard: true };
+    case "war-battle-orbit":
+      // stage 12: a near-even fight for orbit; pressing from the next round turns it
+      sim.debugHoldFire();
+      sim.debugLevel(m.home.id, "shipyard_ring", 2);
+      sim.debugLevel(m.target.id, "defense_lattice", 1);
+      sim.debugForces(m.target.id, { ships: 5, troops: 3 });
+      sim.debugForces(m.home.id, { ships: 0, troops: 2 });
+      arriveNow(m.home.id, m.target.id, { ships: 7, troops: 4 }, "you");
+      sim.debugRounds(m.target.id, 2);
+      return { select: m.target.id };
+    case "war-battle-surface":
+      // orbit fell in one round; the landing is even, so the defender holds unless you press
+      sim.debugHoldFire();
+      sim.debugLevel(m.home.id, "shipyard_ring", 2);
+      sim.debugLevel(m.target.id, "ground_defense_site", 1);
+      sim.debugForces(m.target.id, { ships: 1, troops: 4 });
+      sim.debugForces(m.home.id, { ships: 0, troops: 1 });
+      arriveNow(m.home.id, m.target.id, { ships: 5, troops: 5 }, "you");
+      sim.runUntil(() => surfaceRounds(m.target.id) >= 1, 100);
+      return { select: m.target.id };
+    case "war-battle-defend":
+      // a rival fleet fighting your colony's warships and lattice; the colony stays connected until orbit falls
+      sim.debugHoldFire();
+      sim.debugLevel(m.colony.id, "defense_lattice", 1);
+      sim.debugForces(m.home.id, { ships: 0, troops: 4 });
+      sim.debugForces(m.colony.id, { ships: 4, troops: 2 });
+      arriveNow(nearestRival(m.colony.id).id, m.colony.id, { ships: 6, troops: 3 }, "rival");
+      sim.debugRounds(m.colony.id, 2);
+      return { select: m.colony.id };
+    case "war-battle-relief":
+      // the rival's hold runs on while your relief fights its escorts: the relief is the attacker here
+      sim.debugHoldFire();
+      sim.debugLevel(m.home.id, "shipyard_ring", 2);
+      sim.debugContest(m.colony.id, "rival", "hold", { ships: 4, troops: 3 }, 70);
+      sim.debugForces(m.home.id, { ships: 0, troops: 3 });
+      arriveNow(m.home.id, m.colony.id, { ships: 5, troops: 3 }, "you");
+      sim.debugRounds(m.colony.id, 1);
+      return { select: m.colony.id };
+    case "war-landing-wait": {
+      // the first landing failed against the garrison; fresh troops came up and wait aboard for your order
+      sim.debugHoldFire();
+      sim.debugLevel(m.home.id, "shipyard_ring", 2);
+      sim.debugLevel(m.home.id, "military_works", 2);
+      sim.debugForces(m.target.id, { ships: 1, troops: 4 });
+      sim.debugForces(m.home.id, { ships: 1, troops: 4 });
+      arriveNow(m.home.id, m.target.id, { ships: 4, troops: 2 }, "you");
+      const failed = () => m.st().bodies.find((b) => b.id === m.target.id)!.contest?.deferred === true;
+      sim.runUntil(failed, 200);
+      arriveNow(m.home.id, m.target.id, { ships: 1, troops: 5 }, "you");
+      sim.step(1);
+      return { select: m.target.id };
+    }
     default:
       return { select: null };
   }
@@ -1242,6 +1311,15 @@ function applyStage10(sim: MockSim, name: string, seed: number): PresetResult {
       sim.debugContest(m.colony.id, "rival", "hold", { ships: 2, troops: 3 }, 70);
       sim.step(1);
       return { select: m.colony.id };
+    }
+    case "mine-retooling": {
+      // stage 12: the forge's mine switched from common to rare three ticks ago; it produces nothing until the retool ends
+      const m = mindgame(sim);
+      for (const b of m.st().bodies) if (b.owner === "you") sim.debugMine(b.id, "common");
+      sim.step(1);
+      sim.command({ type: "set_mining", body: m.forge.id, material: "rare" });
+      sim.step(3);
+      return { select: m.forge.id };
     }
     case "card-neutral": {
       const m = lategame(sim);

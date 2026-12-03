@@ -6,6 +6,7 @@
 import { signal } from "@preact/signals";
 import type { Body, EventTone, Frame, GameEvent, Level3, Material, SiteKind, Traits, Transit } from "../sim/contract";
 import { INFRA_NAME, fmtDuration } from "./format";
+import { PRESS_EFFECT } from "./war";
 
 export type GlossaryKey =
   | "throughput"
@@ -41,7 +42,11 @@ export type GlossaryKey =
   | "exchange"
   | "yields"
   | "recycle"
-  | "berth";
+  | "berth"
+  | "battle"
+  | "stance"
+  | "retreat"
+  | "retool";
 
 export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   throughput: {
@@ -138,7 +143,23 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   assault: {
     term: "Assault",
-    text: "Takes a rival world when your strength exceeds its defence. A player who loses their last world is out.",
+    text: "Takes a rival world in stages: a battle for orbit, then one for the surface, then a hold the defender can break. A player who loses their last world is out.",
+  },
+  battle: {
+    term: "Battle",
+    text: "Fought in rounds a few seconds apart. Each round both sides lose units in proportion to the other's strength; fixed defences fire every round and are never damaged, and the defender holds ties. Units that join count from the next round.",
+  },
+  stance: {
+    term: "Stance",
+    text: `How a side fights from the next round. Steady is the default; press ${PRESS_EFFECT}. Either side can change it at any time.`,
+  },
+  retreat: {
+    term: "Retreat",
+    text: "An attacker leaves a battle at once for a world of its own, taking one parting volley as it goes. A defender's units sent away under fire take the same volley.",
+  },
+  retool: {
+    term: "Retooling",
+    text: "A mine that switches material makes nothing while it retools; switching again starts it over. The frame says how long.",
   },
   rival: {
     term: "The rival",
@@ -367,6 +388,8 @@ export function eventTone(
   e: Pick<GameEvent, "kind" | "actor" | "tone" | "body"> & Partial<Pick<GameEvent, "actor_id" | "target_id">>,
   bodies: readonly Pick<Body, "id" | "owner">[] = [],
 ): EventTone {
+  // a battle's rounds and stance orders are quiet: the card and the fold carry them
+  if (e.kind === "battle_round" || e.kind === "stance_changed") return "info";
   const named = (e.actor_id !== null && e.actor_id !== undefined) || (e.target_id !== null && e.target_id !== undefined);
   if (named) return e.tone;
   const mine = e.actor === "you";
@@ -441,6 +464,128 @@ function named(frame: Named | null | undefined, id: number | null | undefined): 
   return frame.players.find((p) => p.id === id)?.name ?? null;
 }
 
+/** The engine's battle notices (stage 12), and the stage outcomes that now come in the same form. */
+const BATTLE_KINDS: ReadonlySet<string> = new Set(["battle_started", "battle_round", "battle_reinforced", "battle_retreat", "stance_changed"]);
+const STAGE_KINDS: ReadonlySet<string> = new Set(["orbit_won", "orbit_lost", "landing_won", "landing_lost", "blockade_started", "blockade_lifted", "occupation_started"]);
+
+/** The detail of a battle notice: the sentence without the world's name and "{A} facing {B}." in front. */
+export function battleDetail(text: string, name: string | null, a?: string | null, b?: string | null): string {
+  let t = afterName(text, name);
+  if (a && b && t.startsWith(`${a} facing ${b}.`)) return t.slice(`${a} facing ${b}.`.length).trim();
+  const m = /^.*? facing .*?\.\s+(.*)$/.exec(t);
+  if (m) t = m[1]!;
+  return t.trim();
+}
+
+function stageOf(e: Pick<GameEvent, "data">): "orbit" | "surface" | null {
+  const d = e.data;
+  return d && "stage" in d ? d.stage : null;
+}
+
+/** A battle's losses from the event's data, by side: the actor is the attacker on rounds and outcomes. */
+export function lossesOf(e: Pick<GameEvent, "data">): { attacker: number; defender: number } | null {
+  const d = e.data;
+  if (!d || !("stage" in d) || d.attacker_lost === undefined || d.defender_lost === undefined) return null;
+  return { attacker: d.attacker_lost, defender: d.defender_lost };
+}
+
+function unitsWord(stage: "orbit" | "surface" | null, n: number): string {
+  if (stage === "surface") return n === 1 ? "ground force" : "ground forces";
+  if (stage === "orbit") return n === 1 ? "warship" : "warships";
+  return n === 1 ? "unit" : "units";
+}
+
+/**
+ * One line per battle notice, from the viewer's side: who attacks whom
+ * where, what a round cost, who withdrew where. `null` falls back to the
+ * sim's sentence.
+ */
+function battleLine(e: GameEvent, name: string, body: Pick<Body, "owner_id">, frame: (Named & Partial<Pick<Frame, "rival">>) | null | undefined): string | null {
+  const who = (id: number | null | undefined, fallback: string) => named(frame, id) ?? fallback;
+  const A = who(e.actor_id, e.actor === "you" ? "you" : "the rival");
+  const B = who(e.target_id, e.actor === "you" ? "the rival" : "you");
+  const rawA = e.actor_id !== null && e.actor_id !== undefined ? frame?.players?.find((p) => p.id === e.actor_id)?.name ?? null : null;
+  const rawB = e.target_id !== null && e.target_id !== undefined ? frame?.players?.find((p) => p.id === e.target_id)?.name ?? null : null;
+  const detail = battleDetail(e.text, name, rawA, rawB);
+  const stage = stageOf(e);
+  const where = stage === "surface" ? "ground" : "orbit";
+  const relief = e.actor_id !== null && e.actor_id !== undefined && body.owner_id === e.actor_id;
+  const youA = A === "you";
+  const poss = (x: string) => (x === "you" ? "your" : `${x}'s`);
+  switch (e.kind) {
+    case "battle_started":
+      if (relief) return `${upFirst(where)} battle at ${name}: ${youA ? "your relief fights" : `${A}'s relief fights`} ${B}.`;
+      return `${upFirst(where)} battle at ${name}: ${A} ${youA ? "attack" : "attacks"} ${B}.`;
+    case "battle_round": {
+      const l = lossesOf(e);
+      if (/parting fire/i.test(detail)) {
+        const n = l?.attacker ?? null;
+        return `Parting fire at ${name}: ${A} lost ${n === null ? "some" : n === 0 ? "nothing" : `${n} ${unitsWord(stage, n)}`} withdrawing.`;
+      }
+      const round = /Round (\d+)/.exec(detail)?.[1] ?? null;
+      if (!l) return null;
+      return `${round ? `Round ${round}` : "A round"} at ${name}: ${A} lost ${l.attacker}, ${B} lost ${l.defender}.`;
+    }
+    case "battle_reinforced": {
+      const joined = /^(.*?) joined the battle/i.exec(detail)?.[1] ?? null;
+      if (!joined) return null;
+      return `${joined} joined ${youA ? "your side" : `${A}'s side`} in the ${where} battle at ${name}.`;
+    }
+    case "battle_retreat": {
+      const w = /^Withdrew (.+) to (.+?)\.?$/.exec(detail);
+      if (w) return `${upFirst(A)} withdrew ${w[1]} from ${name} to ${w[2]}.`;
+      const ev = /Evacuated under fire, losing (\d+)/.exec(detail);
+      if (ev) {
+        const n = Number(ev[1]);
+        return `${upFirst(A)} sent units away from ${name} under fire${n > 0 ? `, losing ${n} ${unitsWord(stage, n)}` : ""}.`;
+      }
+      if (/last escort/i.test(detail)) return `${upFirst(poss(A))} fleet at ${name} was lost to parting fire as it withdrew.`;
+      return `${upFirst(A)} withdrew from ${name}.`;
+    }
+    case "stance_changed": {
+      const st = /Ordered (\w+)/.exec(detail)?.[1]?.toLowerCase() ?? null;
+      if (!st) return null;
+      return `${upFirst(A)} ordered ${st === "press" ? "press" : "steady"} at ${name}, from the next round.`;
+    }
+    case "orbit_won":
+      return relief ? `${upFirst(A)} won back orbit over ${name}.` : `${upFirst(A)} took orbit over ${name}.`;
+    case "orbit_lost":
+      return relief ? `${upFirst(poss(A))} relief was beaten off at ${name}.` : `${upFirst(poss(A))} fleet was beaten off at ${name}.`;
+    case "landing_won":
+      return relief ? `${upFirst(poss(A))} troops drove the occupiers off ${name}.` : `${upFirst(poss(A))} troops took the surface of ${name}.`;
+    case "landing_lost":
+      if (/surrendered/i.test(detail)) return `${upFirst(poss(A))} troops on ${name} surrendered when their escorts were lost.`;
+      return `${upFirst(poss(A))} landing on ${name} was repelled.`;
+    case "blockade_started":
+      return `${upFirst(A)} ${youA ? "blockade" : "blockades"} ${name}: its relay and orbital installations are down.`;
+    case "blockade_lifted":
+      return `Orbit over ${name} is open again.`;
+    case "occupation_started":
+      return `${upFirst(A)} ${youA ? "occupy" : "occupies"} ${name}: the hold has begun.`;
+  }
+  return null;
+}
+
+/**
+ * A battle's folded rounds as one running line: "Orbit battle at Kepler,
+ * rounds 1–4: you lost 3, Sovereign 2 lost 5." `e` is the newest round.
+ */
+export function roundsLine(
+  e: GameEvent,
+  sum: { count: number; attacker: number; defender: number },
+  bodies: readonly Body[],
+  frame?: (Named & Partial<Pick<Frame, "rival">>) | null,
+): string | null {
+  const body = e.body === null ? null : bodies.find((b) => b.id === e.body) ?? null;
+  if (!body) return null;
+  const A = named(frame, e.actor_id) ?? (e.actor === "you" ? "you" : "the attackers");
+  const B = named(frame, e.target_id) ?? (e.actor === "you" ? "the defenders" : "you");
+  const last = Number(/Round (\d+)/.exec(e.text)?.[1] ?? Number.NaN);
+  const span = Number.isFinite(last) && last >= sum.count ? `rounds ${last - sum.count + 1}–${last}` : `${sum.count} rounds`;
+  const where = stageOf(e) === "surface" ? "Ground" : "Orbit";
+  return `${where} battle at ${body.name}, ${span}: ${A} lost ${sum.attacker}, ${B} lost ${sum.defender}.`;
+}
+
 function upFirst(s: string): string {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
@@ -465,6 +610,11 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
   const theRival = actor ?? "the rival";
   const holder = table && body?.owner === "rival" ? named(frame, body.owner_id) : null;
   const dur = e.duration_ticks !== null && e.duration_ticks !== undefined ? fmtDuration(e.duration_ticks) : null;
+  // stage 12: the engine's battle notices ("{A} facing {B}. {detail}") are rewritten from the viewer's side
+  if (name && body && (BATTLE_KINDS.has(e.kind) || (STAGE_KINDS.has(e.kind) && / facing /.test(e.text)))) {
+    const line = battleLine(e, name, body, frame);
+    if (line) return line;
+  }
   switch (e.kind) {
     case "survey_launched":
       return name ? `Probe launched toward ${name}.` : fallback;

@@ -44,6 +44,7 @@ function event(over: Partial<GameEvent>): GameEvent {
     target_id: null,
     strike: null,
     track: null,
+    data: null,
     ...over,
   };
 }
@@ -182,7 +183,7 @@ describe("war at a table", () => {
     const base = { orbit: null, surface: null, result: "occupation" as const, hold_ticks: 60, cut_ticks: null, summary: "", stale: false };
     expect(unknownDefence(base)).toBe(false);
     expect(unknownDefence({ ...base, result: "unknown" })).toBe(true);
-    const stage = { attack: 10, defence: 0, attacker_wins: true, attacker_losses: { ships: 0, troops: 0 }, defender_losses: { ships: 0, troops: 0 }, defence_known: false };
+    const stage = { attack: 10, defence: 0, attacker_wins: true, attacker_losses: { ships: 0, troops: 0 }, defender_losses: { ships: 0, troops: 0 }, defence_known: false, ticks: Number.NaN };
     expect(unknownDefence({ ...base, orbit: stage })).toBe(true);
   });
 

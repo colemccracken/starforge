@@ -1129,6 +1129,13 @@
 .log__item--folded .log__text {
   color: var(--ivory-3);
 }
+/* a battle's running rounds and stance orders: quiet, the card carries them */
+.log__item--quiet .log__text {
+  color: var(--ivory-3);
+}
+.log__item--quiet .log__dot {
+  opacity: 0.5;
+}
 
 /* ---- path to win, long (full match): stations wear their sigils ------------------------ */
 

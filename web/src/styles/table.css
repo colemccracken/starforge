@@ -498,7 +498,8 @@
   color: var(--rival-hi);
 }
 .siege--others .siege__step--taken,
-.siege--others .siege__step--running {
+.siege--others .siege__step--running,
+.siege--others .siege__step--fight {
   color: var(--rival-hi);
 }
 .siege__side .label .mark {
@@ -506,9 +507,6 @@
 }
 .siege__where {
   color: var(--ivory-3);
-}
-.siege__line--third {
-  color: var(--ivory-2);
 }
 .ring--player .ring__fill {
   stroke: var(--pc, var(--rival));

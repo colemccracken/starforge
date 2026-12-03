@@ -12,8 +12,14 @@
  * The war repeats itself too: the same craft is reported again as it closes
  * (events carry its transit id), and a queue finishes units one by one at the
  * same world. Those fold by craft, and by world and unit.
+ *
+ * A battle (stage 12) reports every round. Rounds at one world and stage fold
+ * into one entry that keeps the newest round and adds up what every round
+ * cost each side; a battle's start, its end and any retreat stand alone. A
+ * new battle at the same world and stage starts a new fold.
  */
 import type { Agent, Body, GameEvent } from "../sim/contract";
+import { lossesOf } from "./text";
 
 export interface LogEntry {
   /** The newest event of the entry; its line and marker are used. */
@@ -24,6 +30,8 @@ export interface LogEntry {
   count: number;
   /** Tick of the oldest event folded in. */
   since: number;
+  /** A battle's folded rounds: how many, and what they cost the attacker and the defender in all. */
+  rounds?: { count: number; attacker: number; defender: number };
 }
 
 /** Sightings this close together (ticks) fold into one entry. */
@@ -42,6 +50,8 @@ export function foldable(e: GameEvent, bodies: readonly Body[], first: number | 
 /** The fold an event joins, or null when it stands alone. */
 export function foldKey(e: GameEvent, bodies: readonly Body[], first: number | null): string | null {
   if (e.kind === "rival_sighted") return foldable(e, bodies, first) ? "sighted" : null;
+  // a battle's rounds, by world and stage; a parting volley at a retreat stands alone
+  if (e.kind === "battle_round" && e.body !== null && lossesOf(e) && !/parting fire/i.test(e.text)) return roundKey(e.body, e.data);
   if (e.kind === "unit_built" && e.body !== null) return `unit:${e.body}:${e.text}`;
   // the same craft, reported again: one entry per kind of report
   if (e.transit !== null && e.transit !== undefined && (e.kind === "rival_incoming" || e.kind === "rival_fleet_sighted")) return `${e.kind}:${e.transit}`;
@@ -61,19 +71,31 @@ export function logEntries(events: readonly GameEvent[], bodies: readonly Body[]
     const key = foldKey(e, bodies, firstSighting);
     if (key !== null) {
       const run = runs.get(key);
+      const l = e.kind === "battle_round" ? lossesOf(e) : null;
       if (run && run.since - e.tick <= FOLD_WINDOW) {
         run.count++;
         run.since = e.tick;
+        if (run.rounds && l) {
+          run.rounds.count++;
+          run.rounds.attacker += l.attacker;
+          run.rounds.defender += l.defender;
+        }
         continue;
       }
-      const fresh: LogEntry = { event: e, key, count: 1, since: e.tick };
+      const fresh: LogEntry = { event: e, key, count: 1, since: e.tick, ...(l ? { rounds: { count: 1, attacker: l.attacker, defender: l.defender } } : {}) };
       runs.set(key, fresh);
       out.push(fresh);
       continue;
     }
+    // reading back in time, a battle's start closes the fold of its rounds: an earlier battle there is another entry
+    if (e.kind === "battle_started" && e.body !== null) runs.delete(roundKey(e.body, e.data));
     out.push({ event: e, key: null, count: 1, since: e.tick });
   }
   return out.slice(0, limit);
+}
+
+function roundKey(body: number, data: GameEvent["data"]): string {
+  return `round:${body}:${data && "stage" in data ? data.stage : "?"}`;
 }
 
 /**
@@ -81,6 +103,8 @@ export function logEntries(events: readonly GameEvent[], bodies: readonly Body[]
  * `line` is the newest event's own line, for folds that keep it.
  */
 export function foldedLine(entry: LogEntry, line?: string): string | null {
+  // a battle's rounds have their own running line (text.ts roundsLine)
+  if (entry.rounds) return null;
   if (entry.count <= 1) return null;
   if (entry.key === "sighted" || !line) return `Rival expeditions sighted ×${entry.count}.`;
   return `${line.replace(/\.$/, "")} ×${entry.count}.`;

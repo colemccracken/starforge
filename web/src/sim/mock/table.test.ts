@@ -306,18 +306,26 @@ describe("three-party contests", () => {
     expect(fc.result).toBe("occupation");
     expect(sim.command(order).ok).toBe(true);
     const from = sim.debugState.next_event;
-    sim.runUntil(() => !sim.debugState.transits.some((t) => t.owner_id === 1 && t.destination === target), 200);
+    // stage 12: the siege's escorts in rounds, then the holder's surface in rounds
+    const won = () => {
+      const x = sim.debugState.bodies.find((b) => b.id === target)!.contest;
+      return x?.attacker_id === 1 && x.stage === "hold";
+    };
+    sim.runUntil(won, 400);
     const evs = since(sim, from).filter((e) => e.body === target);
+    const arrived = evs.find((e) => e.kind === "fleet_arrived")!;
+    const started = evs.find((e) => e.kind === "battle_started")!;
+    expect([started.target_id, started.data, started.transit]).toEqual([c.attacker_id, { stage: "orbit" }, arrived.transit]);
     const orbit = evs.find((e) => e.kind === "orbit_won")!;
-    expect(orbit.target_id).toBe(c.attacker_id);
-    expect(orbit.text).toContain(`Orbital strength ${fc.orbit!.attack} against ${fc.orbit!.defence}`);
-    expect(orbit.transit).not.toBeNull();
+    expect([orbit.target_id, orbit.data]).toEqual([c.attacker_id, { stage: "orbit" }]);
+    expect(orbit.text).toContain("Orbit secured.");
     const landing = evs.find((e) => e.kind === "landing_won")!;
-    expect(landing.target_id).toBe(holder);
-    expect(landing.text).toContain(`Landing strength ${fc.surface!.attack} against ${fc.surface!.defence}`);
+    expect([landing.target_id, landing.data]).toEqual([holder, { stage: "surface" }]);
     const b = sim.debugState.bodies.find((x) => x.id === target)!;
     expect(b.owner_id).toBe(holder);
     expect(b.contest).toMatchObject({ attacker_id: 1, stage: "hold" });
+    // the fight went as forecast
+    expect(b.contest).toMatchObject({ ships: 5 - fc.orbit!.attacker_losses.ships, troops: 6 - fc.surface!.attacker_losses.troops });
     checkFrame(sim.frame(0), "three-party won");
   });
 
@@ -326,11 +334,13 @@ describe("three-party contests", () => {
     const res = applyPreset(sim, "tb-three-party-compose");
     const target = res.composer!.target!;
     const before = { ...sim.debugState.bodies.find((b) => b.id === target)!.contest! };
-    const order = { type: "send_fleet" as const, origin: res.composer!.origin!, target, ships: 2, troops: 0 };
+    // stage 12: an even fight goes to the defender, but rounds cost both sides
+    const order = { type: "send_fleet" as const, origin: res.composer!.origin!, target, ships: before.ships, troops: 0 };
     const p = sim.preview(order);
     expect(p.ok ? (p.preview.forecast as BattleForecast).result : null).toBe("repelled_in_orbit");
     sim.command(order);
-    sim.runUntil(() => !sim.debugState.transits.some((t) => t.owner_id === 1 && t.destination === target), 200);
+    const from = sim.debugState.next_event;
+    sim.runUntil(() => since(sim, from).some((e) => e.kind === "orbit_lost" && e.body === target), 400);
     const c = sim.debugState.bodies.find((b) => b.id === target)!.contest!;
     expect(c.attacker_id).toBe(before.attacker_id);
     expect(c.ships).toBeLessThan(before.ships);
@@ -519,7 +529,8 @@ describe("sieges: holds, withdrawals and relief", () => {
     expect(kinds).not.toContain("siege_withdrawn");
     const broken = evs.find((e) => e.kind === "occupation_broken")!;
     expect([broken.actor_id, broken.target_id, broken.tone]).toEqual([1, 4, "good"]);
-    expect(evs.find((e) => e.kind === "blockade_lifted")?.text).toBe(`${colony.name}. Relief forces reopened the relay. Isolated occupiers cannot complete a takeover.`);
+    // stage 12: the relief wins orbit first, in the engine's words
+    expect(evs.find((e) => e.kind === "blockade_lifted")?.text).toBe(`${colony.name}. Sovereign 1 facing Sovereign 4. Relief reopened orbit.`);
   });
 });
 

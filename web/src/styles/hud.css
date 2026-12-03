@@ -1356,6 +1356,14 @@ button.log__row:focus-visible .log__go {
 .fix__go {
   flex: none;
 }
+.fix__cost {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--ivory-3);
+}
 
 /* the mine's material: three segments in the material colours, the worked one lit */
 .mine {
@@ -1419,6 +1427,41 @@ button.log__row:focus-visible .log__go {
 .mine__opt[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
+}
+/* what a switch costs: the mine retools and makes nothing for a while (stage 12) */
+.mine__cost {
+  flex-basis: 100%;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--ivory-3);
+}
+.mine__cost .num {
+  font-size: 10px;
+}
+.mine__cost--now {
+  color: var(--ivory-1);
+}
+.mine__opt.is-retooling {
+  box-shadow: inset 0 -2px 0 var(--ink-3);
+  border-style: dashed;
+}
+.mine__retool {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 4px 0 0;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+}
+.mine__retool .glyph {
+  flex: none;
+  transform: translateY(1px);
+  color: var(--ivory-3);
 }
 
 /* the one confirming step before a teardown */

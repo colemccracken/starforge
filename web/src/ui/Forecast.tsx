@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import type { BattleForecast, Forces, Player, StageForecast } from "../sim/contract";
 import { fmtDuration, fmtInt } from "../lib/format";
 import { asSlot } from "../lib/players";
-import { lossLine, stagesOf, unknownDefence, verdictOf, type Purpose, type StageRow } from "../lib/war";
+import { aboutTime, known, lossLine, stagesOf, unknownDefence, verdictOf, type Purpose, type StageRow } from "../lib/war";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
 
@@ -29,6 +29,7 @@ export function ForecastView({
   compact,
   sides,
   steer,
+  joining,
 }: {
   forecast: BattleForecast;
   purpose: Purpose | "raid";
@@ -38,9 +39,11 @@ export function ForecastView({
   sides?: ForecastSides | null;
   /** Shown when a defence is unknown: how to learn it (a survey). */
   steer?: ComponentChildren;
+  /** Joining a battle in progress (stage 12): the engine forecasts only the stage being fought, from the next round. */
+  joining?: boolean;
 }) {
-  const v = verdictOf(forecast, purpose);
-  const rows = stagesOf(forecast, fleet.troops);
+  const v = joining ? joinVerdict(forecast) : verdictOf(forecast, purpose);
+  const rows = joining ? stagesOf(forecast, fleet.troops).filter((r) => !!r.stage) : stagesOf(forecast, fleet.troops);
   const unknown = unknownDefence(forecast);
   const hold = purpose === "attack" && forecast.result === "occupation" ? forecast.hold_ticks : null;
   return (
@@ -53,7 +56,7 @@ export function ForecastView({
         {rows.map((r) => (
           <Stage key={r.key} row={r} stale={forecast.stale} fleet={fleet} against={sides ? (r.key === "orbit" ? sides.orbit : sides.surface) : null} />
         ))}
-        {purpose !== "raid" ? (
+        {joining ? null : purpose !== "raid" ? (
           <li class={`stage stage--hold${hold === null ? " stage--off" : ""}`}>
             <span class="stage__name">Hold</span>
             <span class="stage__nums">
@@ -95,6 +98,14 @@ export function ForecastView({
       {unknown && steer ? <div class="forecast__steer">{steer}</div> : null}
     </div>
   );
+}
+
+/** Joining a battle: does the viewer's side win the stage being fought once these units are in it. */
+function joinVerdict(f: BattleForecast): { tone: "win" | "partial" | "loss"; title: string } {
+  const s = f.orbit ?? f.surface;
+  const where = f.orbit ? "orbit" : "the surface";
+  if (!s) return { tone: "partial", title: "Joins the battle" };
+  return s.attacker_wins ? { tone: "win", title: `Joins the battle: your side wins ${where}` } : { tone: "loss", title: `Joins the battle: your side still loses ${where}` };
 }
 
 function Stage({ row, stale, fleet, against }: { row: StageRow; stale: boolean; fleet: Forces; against: Player | null }) {
@@ -166,13 +177,26 @@ function Track({ s }: { s: StageForecast }) {
   );
 }
 
+/**
+ * How the stage goes, in rounds and time from the engine's `ticks` (stage
+ * 12): "Wins in about 15 s, losing 2 warships. They lose 5." An older module
+ * states no time; then only the losses, as before.
+ */
 function Losses({ s, them }: { s: StageForecast; them: string | null }) {
   const mine = lossLine(s.attacker_losses);
   const theirs = lossLine(s.defender_losses);
-  if (!mine && !theirs) return <span class="stage__loss muted">No losses</span>;
+  const time = known(s.ticks) ? `${s.attacker_wins ? "Wins" : "Lost"} ${aboutTime(s.ticks)}` : null;
+  if (!mine && !theirs) return <span class="stage__loss muted">{time ? `${time}, with no losses` : "No losses"}</span>;
   return (
     <span class="stage__loss">
-      {mine ? <span class="stage__loss-you">You lose {mine}.</span> : <span class="muted">You lose nothing.</span>}{" "}
+      {time ? <span class="stage__time">{time}, </span> : null}
+      {mine ? (
+        <span class="stage__loss-you">
+          {time ? "losing" : "You lose"} {mine}.
+        </span>
+      ) : (
+        <span class="muted">{time ? "losing nothing." : "You lose nothing."}</span>
+      )}{" "}
       {theirs ? (
         <span class="stage__loss-them">
           {them ?? "They"} {them ? "loses" : "lose"} {theirs}.

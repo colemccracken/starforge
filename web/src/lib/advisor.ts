@@ -27,10 +27,13 @@ import { ascensionOf, counters, type Counter } from "./ascension";
 import { incomingSalvos, oddsAt, type Odds } from "./strike";
 import { stuckFor, type Stuck } from "./exchange";
 import { bestSwitch, yieldRank, type MineSwitch } from "./mining";
+import { isRelief, roleIn } from "./war";
 
 export type Observation =
   | { kind: "salvo"; key: string; transit: Transit; target: Body; odds: Odds }
   | { kind: "inbound"; key: string; transit: Transit; target: Body }
+  /** A battle being fought at a world the viewer is party to (stage 12): the card holds its orders. */
+  | { kind: "battle"; key: string; body: Body; role: "attacker" | "defender"; relief: boolean }
   | { kind: "besieged"; key: string; body: Body; stage: "blockade" | "hold"; remaining: number | null }
   | { kind: "siege"; key: string; body: Body; stage: "blockade" | "hold"; remaining: number | null }
   | { kind: "rival_ascension"; key: string; site: Body | null; stalled: boolean; counters: Counter[]; player?: number }
@@ -51,6 +54,7 @@ export type WindowAction = "survey" | "claim" | "pacify";
 const PRIORITY: Record<Observation["kind"], number> = {
   salvo: -1,
   inbound: 1,
+  battle: 2,
   besieged: 2,
   rival_ascension: 3,
   relay_cut: 4,
@@ -69,7 +73,7 @@ const PRIORITY: Record<Observation["kind"], number> = {
  * A rival run is urgent only when finishing it wins the match: an earlier
  * run is announced, said once, and then left to the rival strip.
  */
-const URGENT: ReadonlySet<Observation["kind"]> = new Set(["salvo", "inbound", "besieged", "rival_ascension", "relay_cut", "stalled"]);
+const URGENT: ReadonlySet<Observation["kind"]> = new Set(["salvo", "inbound", "battle", "besieged", "rival_ascension", "relay_cut", "stalled"]);
 
 /** Ticks advice is shown before it retires, and ticks it then stays quiet. */
 export const ADVICE_HOLD = 30;
@@ -106,6 +110,12 @@ export function observations(f: Frame, hide: ReadonlySet<Observation["kind"]> = 
   for (const b of f.bodies) {
     const c = b.contest;
     if (!c) continue;
+    const role = roleIn(c, b, f.you);
+    // a battle the viewer fights in, either side (a relief of a world of yours included): it leads to the card's orders
+    if (c.stage === "orbit_battle" || c.stage === "surface_battle") {
+      if (c.engagement && role !== "observer") out.push({ kind: "battle", key: `battle:${b.id}:${c.stage}`, body: b, role, relief: isRelief(c, b) });
+      continue;
+    }
     if (c.attacker !== "you" && b.owner === "you") out.push({ kind: "besieged", key: `besieged:${b.id}:${c.stage}`, body: b, stage: c.stage, remaining: c.remaining_ticks });
     else if (c.attacker === "you") out.push({ kind: "siege", key: `siege:${b.id}:${c.stage}`, body: b, stage: c.stage, remaining: c.remaining_ticks });
   }

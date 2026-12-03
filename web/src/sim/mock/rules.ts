@@ -79,6 +79,9 @@ export const MINE_PER_LEVEL: Record<Material, Record<Level3, number>> = {
 /** A deep vein triples rare from mining there. */
 export const DEEP_VEIN = 3;
 
+/** Stage 12 (the ruleset's retool_ticks): a mine switched to another material produces nothing for this long. A new mine starts at once. */
+export const RETOOL_TICKS = 10;
+
 export function minePerLevel(m: Material, y: Level3): number {
   return MINE_PER_LEVEL[m][y];
 }

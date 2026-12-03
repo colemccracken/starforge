@@ -10,8 +10,12 @@
  *
  *  - A rival fleet bound for one of your worlds came into sight: when it
  *    lands, what it carries against what you have there, and a way to
- *    reinforce. It leaves when the fleet lands or after a while. Bound for
- *    your last world, it is the gravest of these: lose it and you are out.
+ *    reinforce. Bound for your last world, it is the gravest of these: lose
+ *    it and you are out. When the fleet arrives and a battle begins, the
+ *    plate becomes the battle's: units against their start, the round, the
+ *    engine's forecast, and "Show the battle", which opens the world's card
+ *    where the orders are. A battle that begins at your world with no plate
+ *    up gets the same plate. It leaves when the battle ends or after a while.
  *
  *  - The rival launched a strategic strike at one of your worlds: the
  *    heaviest plate. What is coming, what the world stops now, and each
@@ -32,12 +36,12 @@
  * repeat each other.
  */
 import { useEffect } from "preact/hooks";
-import type { Announcement as A, Game } from "../game/game";
+import { attackAt, isLastWorld, type Announcement as A, type Game } from "../game/game";
 import type { Frame, Player } from "../sim/contract";
 import { fmtClock, fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { ascensions, latestAscensionNote, runInterruption, type Ascension } from "../lib/ascension";
 import { asSlot, isTable, playerOf } from "../lib/players";
-import { hasForces, origins } from "../lib/war";
+import { aboutTime, battleOutlook, hasForces, origins, unitWord } from "../lib/war";
 import { lastWorldOf } from "../lib/outcome";
 import { ForcesInline } from "./Forecast";
 import { SalvoPlate, SalvoTrack } from "./Strike";
@@ -207,8 +211,9 @@ function Dismiss({ game }: { game: Game }) {
   );
 }
 
-/** A rival fleet in sight, bound for one of your worlds. */
+/** A rival fleet in sight, bound for one of your worlds; once it arrives, the battle it began. */
 function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
+  if (a.battle) return <BattlePlate game={game} f={f} a={a} />;
   const t = f.transits.find((x) => x.id === a.transit);
   const body = f.bodies.find((b) => b.id === a.body);
   if (!t || !body) return null;
@@ -267,6 +272,87 @@ function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
           }}
         >
           Show
+          <Glyph name="arrow" size={12} />
+        </button>
+        <Dismiss game={game} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The attack arrived and a battle for your world began: the same plate,
+ * now about the fight. Units on each side against their start, the round,
+ * the engine's forecast, and the way to the battle on the world's card,
+ * where the orders are. It goes when the battle ends.
+ */
+function BattlePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
+  const body = a.body === undefined ? null : attackAt(f, a.body, a.player);
+  const c = body?.contest;
+  const e = c?.engagement;
+  if (!body || !c || !e) return null;
+  const last = isLastWorld(f, body.id);
+  const them = themOf(f, { player: c.attacker_id });
+  const table = isTable(f);
+  const orbit = e.stage === "orbit";
+  const look = battleOutlook(e, "defender", false, { attacker: theirName(them), defender: "You" });
+  const ticks = Number.isFinite(look.ticks) ? Math.max(0, look.ticks - (game.clock.value - f.tick)) : null;
+  const from = origins(f).filter((o) => !o.besieging && o.body.id !== body.id && o.forces.ships > 0);
+  const count = (s: typeof e.attacker) => `${fmtInt(s.units)} of ${fmtInt(s.units_at_start)}`;
+  return (
+    <div class={`announce announce--incoming announce--battle${last ? " announce--wins" : ""}${plOf(them)}`} role="alert" key={a.id}>
+      <span class="announce__mark" aria-hidden="true">
+        <Glyph name="battle" size={22} />
+      </span>
+      <div class="announce__body">
+        <div class="announce__kicker label">
+          {table && them ? <Mark slot={asSlot(them.colour)} size={9} /> : null} {theirName(them)} attacks · {orbit ? "orbit battle" : "ground battle"}
+        </div>
+        <div class="announce__title">
+          {body.name}
+          {last ? <span class="announce__sub">, your last world</span> : null}
+          <span class="announce__eta">
+            {" "}
+            round <span class="num">{fmtInt(e.rounds + 1)}</span>
+          </span>
+        </div>
+        <p class="announce__line announce__versus">
+          <span>
+            They have <span class="num">{count(e.attacker)}</span> {unitWord(e.stage, e.attacker.units_at_start)}
+          </span>
+          <span>
+            You have <span class="num">{count(e.defender)}</span>
+            {e.defender.fixed > 0 ? ` + ${orbit ? "lattice" : "ground site"}` : ""}
+          </span>
+        </p>
+        <p class="announce__line">
+          <strong class={`battle__verdict${look.win === true ? " is-win" : look.win === false ? " is-loss" : ""}`}>
+            {look.text}
+            {ticks !== null ? ` ${aboutTime(ticks)}` : ""}.
+          </strong>
+        </p>
+      </div>
+      <div class="announce__actions">
+        {from.length && !f.match.outcome ? (
+          <button
+            class="btn btn--empire btn--small"
+            onClick={() => {
+              game.openComposer({ target: body.id, origin: from[0]!.body.id });
+              game.dismissAnnouncement();
+            }}
+          >
+            <Glyph name="fleet" size={12} />
+            Reinforce…
+          </button>
+        ) : null}
+        <button
+          class="btn btn--quiet btn--small"
+          onClick={() => {
+            game.focus(body.id);
+            game.dismissAnnouncement();
+          }}
+        >
+          Show the battle
           <Glyph name="arrow" size={12} />
         </button>
         <Dismiss game={game} />

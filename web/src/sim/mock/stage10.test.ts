@@ -96,7 +96,7 @@ describe("mining focus", () => {
     expect(R.MINE_PER_LEVEL).toEqual({ common: { low: 2, medium: 4, high: 7 }, volatiles: { low: 1, medium: 3, high: 5 }, rare: { low: 1, medium: 2, high: 4 } });
   });
 
-  it("set_mining is immediate and free, says so in an event, and the income follows", () => {
+  it("set_mining is decided at once and free, says so in an event, and (stage 12) the income follows once the mine retools", () => {
     const { sim, res } = preset("mine-choice");
     let f = frame(sim);
     checkFrame(f, "mine-choice", "full");
@@ -119,12 +119,19 @@ describe("mining focus", () => {
     f = frame(sim);
     const after = view(f, forge.id);
     expect(after.mining!.filter((o) => o.active).map((o) => o.material)).toEqual(["rare"]);
-    expect(after.output!.income).toMatchObject({ rare: rare.income.rare, common: 0 });
-    expect(f.income.rare).toBe(rare.income.rare);
+    // stage 12: the mine retools first, producing nothing
+    expect(rare.retool_ticks).toBe(R.RETOOL_TICKS);
+    expect(after.retooling_ticks).toBe(R.RETOOL_TICKS);
+    expect(after.output!.income).toMatchObject({ rare: 0, common: 0 });
+    expect(f.income.rare).toBe(0);
     expect(infra(after, "mining_site").effect!.stat).toBe("rare");
     const e = since(sim, from).find((x) => x.kind === "mining_changed")!;
-    expect([e.body, e.infra, e.tone, e.text]).toEqual([forge.id, "mining_site", "info", `${forge.name}'s mine now works rare materials.`]);
-    // the next tick brings it in
+    expect([e.body, e.infra, e.tone, e.text, e.data]).toEqual([forge.id, "mining_site", "info", `${forge.name}'s mine now works rare materials.`, { material: "rare" }]);
+    // the retool runs its course, then the next tick brings the rare in
+    sim.step(R.RETOOL_TICKS);
+    expect(sim.debugState.stockpiles.rare).toBe(stock.rare);
+    expect(view(frame(sim), forge.id).retooling_ticks).toBeNull();
+    expect(view(frame(sim), forge.id).output!.income).toMatchObject({ rare: rare.income.rare, common: 0 });
     sim.step(1);
     expect(sim.debugState.stockpiles.rare).toBe(stock.rare + rare.income.rare);
     // the active choice again is a no-op, with no event
@@ -433,6 +440,8 @@ describe("every preset, through the stage 10 checks", () => {
       "card-home",
       "card-contested",
       "card-neutral",
+      // stage 12
+      "mine-retooling",
     ]);
     const names = new Set(PRESETS.map((p) => p.name));
     for (const gone of ["fr-overdrive", "war-collapse", "war-rival-collapse", "war-relocating", "tb-capital-fell", "tb-relocating"]) expect(names.has(gone), gone).toBe(false);

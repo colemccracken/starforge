@@ -32,6 +32,7 @@ import {
   drawRipple,
   drawSalvoHead,
   drawSensors,
+  drawBattle,
   drawSiege,
   drawTag,
   drawThreatRing,
@@ -41,7 +42,7 @@ import {
   transitLook,
 } from "./skirmish";
 import { ascensions } from "../lib/ascension";
-import { hasForces } from "../lib/war";
+import { besiegerOf, hasForces } from "../lib/war";
 import { bodySlot, isTable, nameOf, slotOf, type Slot } from "../lib/players";
 
 type Ctx = CanvasRenderingContext2D;
@@ -845,13 +846,47 @@ export class MapRenderer {
     const ctx = this.ctx;
     const pal = this.pal;
     const c = b.contest;
-    if (c) {
+    const e = c?.engagement ?? null;
+    if (c && e) {
+      // a battle: two arcs meeting, each side in its own colour; the tag names the stage and the units fighting
+      const f = input.frame;
+      const side = (id: number) => this.playerColour(f, id === f.you ? "you" : "rival", id);
+      const t = input.t - f.tick;
+      const next = Math.max(0, e.next_round_ticks - t);
+      const since = e.rounds > 0 && e.round_ticks > 0 ? clamp(1 - next / e.round_ticks, 0, 1) : null;
+      const len = c.hold_ticks ?? input.holds?.get(b.id) ?? null;
+      const holdLeft = c.remaining_ticks !== null ? Math.max(0, c.remaining_ticks - t) : null;
+      const hold = holdLeft !== null ? { colour: side(besiegerOf(c, b) ?? e.defender.id), left: len ? holdLeft / len : null } : null;
+      drawBattle(
+        ctx,
+        p,
+        p.r + gap,
+        { colour: side(e.attacker.id), strength: e.attacker.strength },
+        { colour: side(e.defender.id), strength: e.defender.strength, fixed: e.defender.fixed },
+        since,
+        hold,
+        pal.ivory1,
+        input.now,
+        input.reducedMotion,
+      );
+      // your side is named first: "ORBIT BATTLE 4 v 6" reads as yours against theirs
+      const defending = e.defender.id === f.you;
+      const [mine, theirs] = defending ? [e.defender.units, e.attacker.units] : [e.attacker.units, e.defender.units];
+      const word = e.stage === "orbit" ? "ORBIT BATTLE" : "GROUND BATTLE";
+      const clock = holdLeft !== null ? `  ${fmtEta(holdLeft)}` : "";
+      const y = p.y - p.r - gap - 24;
+      const party = e.attacker.id === f.you || defending;
+      // a fight at a world of yours is the alert; one you are in elsewhere wears your colour; others', the attacker's
+      const col = b.owner === "you" ? pal.alert : party ? side(f.you) : side(e.attacker.id);
+      const box = drawTag(ctx, `${word} ${mine} v ${theirs}${clock}`, p.x, y, col, pal.ink0, pal.fontMono, "center");
+      this.tagBoxes.push(box);
+    } else if (c) {
       const defending = b.owner === "you";
       const col = this.playerColour(input.frame, c.attacker, c.attacker_id);
       // the sim's hold length when it sends one; otherwise the longest seen
       const len = c.hold_ticks ?? input.holds?.get(b.id) ?? null;
       const left = c.stage === "hold" && c.remaining_ticks !== null && len ? Math.max(0, c.remaining_ticks - (input.t - input.frame.tick)) / len : null;
-      drawSiege(ctx, p, p.r + gap, col, c.stage, left, input.now, input.reducedMotion);
+      drawSiege(ctx, p, p.r + gap, col, c.stage === "hold" ? "hold" : "blockade", left, input.now, input.reducedMotion);
       const clock = c.stage === "hold" && c.remaining_ticks !== null ? `  ${fmtEta(Math.max(0, c.remaining_ticks - (input.t - input.frame.tick)))}` : "";
       // between two other players the tag names neither side in words: the attacker's mark leads it, in its colour
       const third = c.attacker !== "you" && !defending;
@@ -1076,13 +1111,17 @@ function subline(b: Body, f: Frame): string {
     const whose = isTable(f) ? `${nameOf(f, b.owner_id, "rival").toUpperCase()} ASCENSION` : "RIVAL ASCENSION";
     return asc.side === "you" ? `ASCENDING${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}` : `${whose}${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}`;
   }
+  // a battle under way says so first, whoever's world it is
+  const fight = b.contest?.engagement ? (b.contest.engagement.stage === "orbit" ? "ORBIT BATTLE" : "GROUND BATTLE") : null;
   if (owner === "you") {
+    if (fight) return `${fight} · ${b.contest!.remaining_ticks !== null ? "OCCUPIED · " : ""}${cls}`;
     if (b.contest) return `${b.contest.stage === "hold" ? "OCCUPIED" : "BLOCKADED"} · ${cls}`;
     if (b.pacifying_ticks !== null) return `SETTLING · ${cls}`;
     if (b.disconnected && b.local_stock) return `CUT OFF · ${cls}`;
     return relayCut(b) ? `RELAY CUT · ${cls}` : b.is_home ? `HOMEWORLD · ${cls}` : `YOURS · ${cls}`;
   }
   if (owner === "rival") {
+    if (fight) return `${fight} · ${isTable(f) ? nameOf(f, b.owner_id, "rival").toUpperCase() : "RIVAL"} · ${cls}`;
     if (b.contest?.attacker === "you") return `${b.contest.stage === "hold" ? "YOUR HOLD" : "YOUR BLOCKADE"} · ${cls}`;
     if (isTable(f)) {
       // at a table the holder is named; a siege between two others says who is at the gate

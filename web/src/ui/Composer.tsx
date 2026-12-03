@@ -2,13 +2,13 @@ import { useEffect, useRef } from "preact/hooks";
 import type { Body, Command, Frame } from "../sim/contract";
 import type { Composer as ComposerState, Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
-import { availableAt, forecastOf, forecastSides, incoming, origins, purposeOf, type Purpose } from "../lib/war";
+import { availableAt, forecastOf, forecastSides, incoming, leavesUnderFire, origins, partyToBattle, purposeOf, type Purpose } from "../lib/war";
 import { asSlot, isTable, ownerName, playerOf } from "../lib/players";
 import { HoldConfirm } from "./PreviewButton";
 import { ForcesInline, ForecastView } from "./Forecast";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
-import { Cost, Label } from "./bits";
+import { Cost, Label, Term } from "./bits";
 import { StrikeComposer } from "./Strike";
 
 const TITLE: Record<Purpose, (o: Body | null, t: Body) => string> = {
@@ -196,8 +196,14 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
   const p = res.preview;
   const forecast = p.enabled ? forecastOf(p.forecast) : null;
   const fights = !!purpose && FIGHTS.has(purpose);
+  const target0 = frame.bodies.find((b) => b.id === c.target) ?? null;
+  const origin0 = frame.bodies.find((b) => b.id === c.origin) ?? null;
+  // joining a battle the viewer fights in (stage 12): the engine forecasts that stage from the next round
+  const joining = !!target0 && partyToBattle(target0, frame.you);
   // a fight has a forecast, and the sim's sentence under it says the rest; a plain move has the sim's detail
-  const shown = forecast && fights ? forecast : null;
+  const shown = forecast && (fights || joining) ? forecast : null;
+  // leaving a battle you defend: the attackers fire one parting volley at what leaves
+  const underFire = !!origin0 && leavesUnderFire(origin0, frame.you);
   const label = purpose ? SEND[purpose] : "Send";
   const t = game.clock.value - frame.tick;
   const id = `composer-${c.origin}-${c.target}`;
@@ -241,6 +247,7 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
       {shown ? (
         <ForecastView
           forecast={shown}
+          joining={joining}
           purpose={purpose!}
           fleet={c}
           sides={sides}
@@ -248,6 +255,12 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
         />
       ) : null}
       {p.detail && !shown ? <p class="composer__detail">{p.detail}</p> : null}
+      {underFire ? (
+        <p class="composer__detail composer__detail--fire">
+          <Glyph name="battle" size={12} /> Leaving the battle at {origin0!.name}: what leaves takes one <Term k="retreat">parting volley</Term> from{" "}
+          {playerOf(frame, origin0!.contest?.engagement?.attacker.id)?.name ?? "the attackers"}.
+        </p>
+      ) : null}
       {!p.enabled && p.reason ? (
         <p class="reason" id={`${id}-reason`}>
           {p.reason}

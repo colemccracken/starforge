@@ -6,7 +6,8 @@
  * Unknown stays unknown: NaN (normalize's "not stated") and null read as
  * nothing to say, never as zero.
  */
-import type { BattleForecast, Body, Contest, Forces, Frame, StageForecast, StrikeForecast, Transit } from "../sim/contract";
+import { fmtDuration } from "./format";
+import type { BattleForecast, Body, Contest, Engagement, EngagementSide, Forces, Frame, StageForecast, StrikeForecast, Transit } from "../sim/contract";
 
 export const known = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
 
@@ -52,7 +53,8 @@ export function purposeOf(f: Pick<Frame, "bodies">, origin: number | null, targe
   if (!t) return null;
   const leaving = !!o && o.contest?.attacker === "you";
   if (t.owner === "you") {
-    if (t.contest && t.contest.attacker !== "you") return "relief";
+    // a battle at your world that you defend: what you send joins it (stage 12); a siege already set is relieved
+    if (t.contest && t.contest.attacker !== "you") return t.contest.engagement && t.contest.stage === "orbit_battle" && t.contest.remaining_ticks === null ? "reinforce" : "relief";
     return leaving ? "withdraw" : "reinforce";
   }
   if (t.owner === "rival") return "attack";
@@ -301,4 +303,120 @@ export function totalForces(f: Pick<Frame, "bodies" | "transits">): Forces {
 export function supportRoom(u: { supported: { used: number; total: number } }): number | null {
   if (!known(u.supported.used) || !known(u.supported.total)) return null;
   return Math.max(0, u.supported.total - u.supported.used);
+}
+
+// ------------------------------------------------------------------ battles (stage 12)
+
+/**
+ * The viewer's part in a contest: its attacker (an assault, a siege, or a
+ * relief of a world of theirs), its defender (the world's holder, or a
+ * besieger holding orbit against a relief or a newcomer), or neither.
+ * Without a battle the defender is the world's holder (the engine's
+ * contest_view).
+ */
+export type ContestRole = "attacker" | "defender" | "observer";
+
+export function roleIn(c: Pick<Contest, "attacker_id" | "engagement">, b: Pick<Body, "owner_id">, you: number): ContestRole {
+  if (c.attacker_id === you) return "attacker";
+  const defender = c.engagement?.defender.id ?? b.owner_id;
+  return defender === you ? "defender" : "observer";
+}
+
+/** A relief: the world's own holder is the attacker, fighting to win back orbit (and then the surface) from a besieger. */
+export function isRelief(c: Pick<Contest, "attacker_id">, b: Pick<Body, "owner_id">): boolean {
+  return b.owner_id !== null && c.attacker_id === b.owner_id;
+}
+
+/** Who besieges the world: the attacker, or during a relief the engagement's defender. Null when that is not stated. */
+export function besiegerOf(c: Pick<Contest, "attacker_id" | "engagement">, b: Pick<Body, "owner_id">): number | null {
+  if (!isRelief(c, b)) return c.attacker_id;
+  return c.engagement?.defender.id ?? null;
+}
+
+/** The units a battle stage is fought with, in words: warships in orbit, ground forces on the surface. */
+export function unitWord(stage: Engagement["stage"], n: number): string {
+  if (stage === "orbit") return n === 1 ? "warship" : "warships";
+  return n === 1 ? "ground force" : "ground forces";
+}
+
+/** A side's share of its strength that is fixed defences (the lattice in orbit, the ground site on the surface), 0..1. */
+export function fixedShare(s: Pick<EngagementSide, "strength" | "fixed">): number {
+  if (!known(s.strength) || !known(s.fixed) || s.strength <= 0) return 0;
+  return Math.max(0, Math.min(1, s.fixed / s.strength));
+}
+
+/** What the stance rule does, in plain words: the one place the numbers are said. */
+export const PRESS_EFFECT = "deals 35% more and takes 25% more";
+export const PRESS_WORDS = `Press ${PRESS_EFFECT}, from the next round.`;
+export const STEADY_WORDS = "Steady: the default. Each side loses units in proportion to the other's strength.";
+
+/**
+ * The engine's forecast for a battle stage, from the viewer's side: who
+ * takes or keeps the stage, and when, as a short clause ("You take orbit",
+ * "Sovereign 2 holds the surface"). `win` is null for an onlooker.
+ */
+export interface BattleOutlook {
+  win: boolean | null;
+  /** The clause, capitalised, without the time. */
+  text: string;
+  /** Ticks until the stage is expected to end, from the frame; NaN when not stated. */
+  ticks: number;
+}
+
+export function battleOutlook(
+  e: Pick<Engagement, "stage" | "forecast">,
+  role: ContestRole,
+  relief: boolean,
+  names: { attacker: string; defender: string },
+): BattleOutlook {
+  const attackerWins = e.forecast.winner === "attacker";
+  const orbit = e.stage === "orbit";
+  const where = orbit ? "orbit" : "the surface";
+  const ticks = known(e.forecast.ticks) ? e.forecast.ticks : Number.NaN;
+  if (role === "observer") {
+    const who = attackerWins ? names.attacker : names.defender;
+    return { win: null, text: `${who} ${attackerWins ? (relief ? "wins back" : "takes") : "holds"} ${where}`, ticks };
+  }
+  const mine = (role === "attacker") === attackerWins;
+  if (mine) {
+    if (role === "attacker") return { win: true, text: relief ? (orbit ? "You win back orbit" : "You drive the occupiers out") : `You take ${where}`, ticks };
+    return { win: true, text: `You hold ${where}`, ticks };
+  }
+  const them = role === "attacker" ? names.defender : names.attacker;
+  if (role === "attacker") return { win: false, text: `${them} holds ${where}`, ticks };
+  return { win: false, text: relief ? `${them} wins back ${where}` : `${them} takes ${where}`, ticks };
+}
+
+/** Whether the viewer fights in the battle at a world (the composer then shows a reinforcement as joining it). */
+export function partyToBattle(b: Pick<Body, "contest" | "owner_id">, you: number): boolean {
+  const c = b.contest;
+  return !!c?.engagement && roleIn(c, b, you) !== "observer";
+}
+
+/** Whether units leaving this world take the attackers' parting volley: the viewer defends a battle here. */
+export function leavesUnderFire(b: Pick<Body, "contest" | "owner_id">, you: number): boolean {
+  const c = b.contest;
+  return !!c?.engagement && roleIn(c, b, you) === "defender";
+}
+
+/** "in about 15 s"; "at once" for a fight that ends this tick. */
+export function aboutTime(ticks: number): string {
+  return ticks <= 0 ? "at once" : `in about ${fmtDuration(ticks)}`;
+}
+
+/** A clause that starts a sentence ("You take orbit") put after a colon: "you take orbit". Names keep their capital. */
+export function lowerYou(s: string): string {
+  return s.startsWith("You ") ? `y${s.slice(1)}` : s;
+}
+
+/**
+ * A stage forecast as a clause, in rounds and time from the engine's
+ * `ticks`: "wins orbit in about 15 s, losing 2 warships". Older modules do
+ * not state the time; then only who wins and the cost.
+ */
+export function stageOutcome(s: StageForecast, where: string): string {
+  const lost = lossLine(s.attacker_losses);
+  const time = known(s.ticks) ? ` ${aboutTime(s.ticks)}` : "";
+  const verb = s.attacker_wins ? `wins ${where}` : `loses ${where}`;
+  return `${verb}${time}, ${lost ? `losing ${lost}` : "losing nothing"}`;
 }

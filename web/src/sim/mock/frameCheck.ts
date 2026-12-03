@@ -5,7 +5,7 @@
  * overdrive, the nexus and the relay family).
  */
 import { expect } from "vitest";
-import type { Body, EventKind, ExpeditionOption, Frame, Infra, Level3, Material, SalvoResult } from "../contract";
+import type { Body, Contest, EventKind, ExpeditionOption, Frame, Infra, Level3, Material, SalvoResult } from "../contract";
 import { normalizeFrame } from "../normalize";
 
 const LEVELS: readonly Level3[] = ["low", "medium", "high"];
@@ -194,7 +194,17 @@ const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "siege_withdrawn",
   "infra_recycled",
   "mining_changed",
+  // stage 12
+  "battle_started",
+  "battle_round",
+  "battle_reinforced",
+  "battle_retreat",
+  "stance_changed",
 ]);
+
+/** Stage 12: battle notices that always name their stage in `data`. */
+const BATTLE_NOTICES: ReadonlySet<EventKind> = new Set<EventKind>(["battle_started", "battle_round", "battle_reinforced", "stance_changed"]);
+const STANCES: ReadonlySet<string> = new Set(["steady", "press"]);
 
 const BODY_KEYS: ReadonlyArray<keyof Body> = [
   "id",
@@ -236,7 +246,66 @@ const BODY_KEYS: ReadonlyArray<keyof Body> = [
   "last_salvo",
   "crippled",
   "mining",
+  "retooling_ticks",
 ];
+
+/**
+ * Stage 12: a contest as the contract states it. A battle (and only a battle)
+ * has its engagement; the hold's clock and length come together (a relief
+ * battle may run alongside a hold); the holder attacks only in a battle to
+ * relieve its world; orders only for a party, the retreat only for the
+ * attacker, the stance changeable only while a battle runs, a landing order
+ * only after one failed with the escorts still in orbit.
+ */
+function checkContest(c: Contest, b: Body, f: Frame, ids: ReadonlySet<number>, where: string): void {
+  expect(["orbit_battle", "surface_battle", "blockade", "hold"]).toContain(c.stage);
+  const battle = c.stage === "orbit_battle" || c.stage === "surface_battle";
+  expect(c.engagement !== null, `${where}: an engagement iff a battle`).toBe(battle);
+  expect(c.remaining_ticks === null, `${where}: the hold's clock and its length together`).toBe(c.hold_ticks === null);
+  if (c.stage === "hold") expect(c.remaining_ticks, `${where}: a hold has its clock`).not.toBeNull();
+  if (c.stage === "blockade") expect(c.hold_ticks, `${where}: no hold in a blockade`).toBeNull();
+  if (c.hold_ticks !== null) expect(c.remaining_ticks!).toBeLessThanOrEqual(c.hold_ticks);
+  if (c.attacker_id === b.owner_id) expect(battle, `${where}: the holder attacks only to relieve its world`).toBe(true);
+  expect(c.attacker === "you", `${where}: attacker_id 1 iff you`).toBe(c.attacker_id === 1);
+  if (c.forces) expect(c.forces.ships >= 0 && c.forces.troops >= 0, `${where}: attacking forces`).toBe(true);
+  const e = c.engagement;
+  if (e) {
+    expect(e.stage, `${where}: the engagement's stage`).toBe(c.stage === "orbit_battle" ? "orbit" : "surface");
+    expect(e.round_ticks, `${where}: rounds take time`).toBeGreaterThan(0);
+    expect(e.next_round_ticks >= 0 && e.next_round_ticks <= e.round_ticks, `${where}: the next round within one round`).toBe(true);
+    expect([e.attacker.id, e.defender.id === c.attacker_id], `${where}: the sides`).toEqual([c.attacker_id, false]);
+    expect(e.attacker.fixed, `${where}: an attacker brings no fixed defences`).toBe(0);
+    if (e.defender.id !== b.owner_id) expect(e.defender.fixed, `${where}: fixed defences fire only for the holder`).toBe(0);
+    for (const side of [e.attacker, e.defender]) {
+      expect(side.units >= 0 && side.units_at_start >= 0 && side.fixed >= 0, `${where}: side numbers`).toBe(true);
+      expect(side.strength, `${where}: strength includes fixed`).toBeGreaterThanOrEqual(side.fixed);
+      expect(STANCES.has(side.stance), `${where}: stance`).toBe(true);
+    }
+    expect(e.rounds, `${where}: rounds`).toBeGreaterThanOrEqual(0);
+    expect(e.last_round === null, `${where}: a last round once one is fought`).toBe(e.rounds === 0);
+    expect(["attacker", "defender"]).toContain(e.forecast.winner);
+    expect(e.forecast.ticks, `${where}: the forecast counts from the next round`).toBeGreaterThanOrEqual(e.next_round_ticks);
+    expect((e.forecast.ticks - e.next_round_ticks) % e.round_ticks, `${where}: the forecast in whole rounds`).toBe(0);
+    if (c.forces) expect(e.attacker.units, `${where}: the attacking line is the attacking forces`).toBe(e.stage === "orbit" ? c.forces.ships : c.forces.troops);
+  }
+  const party = c.attacker_id === 1 || (e ? e.defender.id === 1 : b.owner === "you");
+  expect(c.options !== null, `${where}: orders iff a party`).toBe(party);
+  const o = c.options;
+  if (!o) return;
+  expect(o.retreat !== null, `${where}: retreat for the attacker only`).toBe(c.attacker_id === 1);
+  if (o.retreat) {
+    if (o.retreat.enabled) {
+      expect(o.retreat.reason, `${where}: an enabled retreat carries no reason`).toBeNull();
+      expect(ids.has(o.retreat.destination!) && o.retreat.destination !== b.id, `${where}: the retreat goes to another world`).toBe(true);
+      expect(o.retreat.ticks, `${where}: the retreat takes time`).toBeGreaterThan(0);
+    } else expect(typeof o.retreat.reason, `${where}: a disabled retreat says why`).toBe("string");
+  }
+  expect(o.stance.enabled, `${where}: the stance changes only in a battle`).toBe(!!e && !f.match.outcome);
+  if (o.stance.enabled) expect(o.stance.reason, where).toBeNull();
+  else expect(typeof o.stance.reason, `${where}: a fixed stance says why`).toBe("string");
+  if (e) expect(o.stance.current, `${where}: the stance in force`).toBe(c.attacker_id === 1 ? e.attacker.stance : e.defender.stance);
+  if (o.land) expect([e, c.attacker_id, c.stage], `${where}: a landing order after a failed landing, escorts in orbit`).toEqual([null, 1, "blockade"]);
+}
 
 /** A public salvo result: numbers that add up, and a result they bear out. */
 function checkSalvo(s: SalvoResult, f: Frame, where: string): void {
@@ -390,14 +459,15 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
         expect(u.remaining_ticks === null || u.queued > 0, `${where}: building implies queued`).toBe(true);
       }
     }
-    if (b.contest) {
-      expect(["blockade", "hold"]).toContain(b.contest.stage);
-      expect(b.contest.stage === "hold", `${where}: a hold has its clock`).toBe(b.contest.remaining_ticks !== null);
-      expect(b.contest.attacker_id, `${where}: the attacker is not the holder`).not.toBe(b.owner_id);
-      expect(b.contest.attacker === "you", `${where}: attacker_id 1 iff you`).toBe(b.contest.attacker_id === 1);
-      expect(b.contest.hold_ticks === null, `${where}: hold length only in a hold`).toBe(b.contest.stage !== "hold");
-      if (b.contest.hold_ticks !== null) expect(b.contest.remaining_ticks!).toBeLessThanOrEqual(b.contest.hold_ticks);
+    if (b.contest) checkContest(b.contest, b, f, ids, where);
+    // stage 12: a mine retooling produces nothing (its world's mining income reads zero)
+    if (b.retooling_ticks !== null) {
+      expect(b.owner, `${where}: retooling only on your worlds`).toBe("you");
+      expect(b.retooling_ticks, `${where}: retooling counts down`).toBeGreaterThan(0);
+      const mine = b.infrastructure?.find((i) => i.kind === "mining_site");
+      expect(mine?.effect?.current ?? 0, `${where}: a retooling mine yields nothing`).toBe(0);
     }
+    for (const m of b.mining ?? []) expect(m.retool_ticks === 0, `${where}: no retool for the active material`).toBe(m.active);
     if (b.pacifying_ticks !== null) expect(b.pacifying_ticks).toBeGreaterThan(0);
     // escalation and friction: where strikes do not exist, no interception, arsenal, strike or salvo; local stock only on your worlds cut off
     if (!f.match.strikes) {
@@ -415,7 +485,9 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
   }
   for (const i of f.incidents) {
     expect(f.bodies.find((b) => b.id === i.body)?.owner, `${label}: incidents on your worlds`).toBe("you");
-    expect(f.bodies.find((b) => b.id === i.body)?.contest, `${label}: no incident on a besieged world`).toBeNull();
+    // stage 12: an orbit battle is not a siege (the world stays connected until orbit falls)
+    const c = f.bodies.find((b) => b.id === i.body)?.contest ?? null;
+    expect(c === null || c.stage === "orbit_battle", `${label}: no incident on a besieged world`).toBe(true);
     expect(i.responses.some((r) => r.id === i.default_response), `${label}: the default is offered`).toBe(true);
     expect(i.remaining_ticks).toBeGreaterThanOrEqual(0);
   }
@@ -445,6 +517,16 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
       expect(e.target_id, `${label}: the taker is not the defeated`).not.toBe(e.actor_id);
     }
     if (e.kind === "infra_recycled") expect(e.text, `${label}: a recycle names its refund`).toMatch(/Recovered /);
+    // stage 12: structured detail. Battle notices name their stage (a round its losses); a mine its material; a retreat may carry neither
+    const d = e.data;
+    if (BATTLE_NOTICES.has(e.kind)) {
+      expect(d !== null && "stage" in d, `${label}: ${e.kind} names its stage`).toBe(true);
+      expect(e.text, `${label}: ${e.kind} names both sides`).toMatch(/ facing /);
+    }
+    if (e.kind === "battle_round") expect(d && "stage" in d ? [typeof d.attacker_lost, typeof d.defender_lost] : null, `${label}: a round's losses`).toEqual(["number", "number"]);
+    if (e.kind === "mining_changed") expect(d !== null && "material" in d, `${label}: mining_changed names its material`).toBe(true);
+    if (d && "stage" in d && e.kind !== "battle_round" && e.kind !== "battle_retreat") expect([d.attacker_lost, d.defender_lost], `${label}: losses only on rounds`).toEqual([undefined, undefined]);
+    if (d && "material" in d) expect(e.kind, `${label}: a material only on mining_changed`).toBe("mining_changed");
     expect(OWNERS.has(e.actor), `${label}: actor`).toBe(true);
     expect(e.actor_id === null, `${label}: actor_id null iff actor null`).toBe(e.actor === null);
     if (e.actor !== null) expect(e.actor === "you", `${label}: actor_id 1 iff you`).toBe(e.actor_id === 1);

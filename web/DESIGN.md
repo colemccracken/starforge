@@ -169,7 +169,8 @@ free berth is a dashed ring. The materials are a cube, a droplet and a
 crystal. Each body class has its own
 glyph. No emoji, no icon font. The ascension complex is a spire on an
 ellipse with a halo; an agent is a dashed ring round a core; research is a
-stair.
+stair. A battle is a world between two facing arcs with a spark at each
+front: distinct from the blockade's cordon and the hold's filling ring.
 
 ### The tier sigil (`src/ui/Sigil.tsx`)
 
@@ -256,6 +257,18 @@ guessed.
   `OCCUPIED  1:10`). A world you just took and that is still settling wears
   a dotted ring and `SETTLING · 1:23`. A homeworld keeps its second ring:
   it is a quiet label, not a seat of power (stage 10: there is no capital).
+- **A battle** (stage 12) is not a cordon: two solid arcs meet round the
+  world, the attacker's centred on the left and the defender's on the right,
+  each as long as its share of the strength this round, so the line moves
+  as the fight turns. The defender's fixed defences are the inner, dashed
+  part of its arc. Where they meet are ivory fronts with short spark
+  strokes, and each round lands as one ring flashing out. Under a relief
+  the hold's outer arc keeps running. The tag reads `ORBIT BATTLE 4 v 6`
+  (or `GROUND BATTLE`), your side first, with the hold clock when one runs;
+  it is alert at a world of yours, your colour when you fight, the
+  attacker's between others. A world's sub-line says `ORBIT BATTLE` too, so
+  the map reads without the card. Reduced motion keeps the arcs and drops
+  the flash and the sparks.
 - **The composer on the map.** While the composer is open the order is drawn
   as a dashed route from origin to target with a ring on each end (hostile
   red for an attack on a rival world, brass for anything to your own). While it is picking an end, the map shows a
@@ -625,12 +638,17 @@ are drawn as unknowns, and anything hostile is held to send.
   world of yours has a three-way choice on its row: three segments in the
   material colours, each with what it would bring in ("+4/s"; the trickle
   of the other two and the yield on hover), the worked one lit with an
-  underline in its colour. One click switches (`set_mining`).
+  underline in its colour. One click switches (`set_mining`). A switch
+  retools the mine: each option says what it costs before you press it
+  ("⏱ 10 s idle", from `retool_ticks`), and while it retools the lit option
+  reads "retooling 0:07" and one line under the row says why the income is
+  zero ("The mine makes nothing meanwhile… Switching again starts the
+  retool over."; a harvest platform keeps producing, and the line says so).
 - **Where to get a material.** An order refused for want of a material
   points at the fix in the sim's terms (`src/ui/MaterialFix.tsx`, from
   `src/lib/mining.ts`). Best is a mine of yours that could work it: "No mine
-  of yours works rare. Cinder's would bring in +4/s." with **Switch**, one
-  click. Next is the exchange ("…or trade for it at the exchange." with
+  of yours works rare. Cinder's would bring in +4/s." with **Switch ⏱ 10 s
+  idle**, one click that says its retool. Next is the exchange ("…or trade for it at the exchange." with
   **Exchange…**), then the known world that yields it best. A cut-off world
   can only switch its own mine. The system list shows three small yield
   bars per known world (the worked one underlined) and orders each group by
@@ -662,28 +680,67 @@ are drawn as unknowns, and anything hostile is held to send.
   for a relief, "Relieves the world" or "Wins back orbit"), then one row per
   stage. Orbit and
   Landing each get a versus track (your strength from the left in your
-  colour, their defence as a tick, the sim's numbers) and a loss line ("You
-  lose 1 warship. They lose 2 ground forces."). A stage the fleet never
+  colour, their defence as a tick, the sim's numbers) and a loss line in
+  time, since battles are fought in rounds ("Wins in about 15 s, losing 2
+  warships. They lose 5."; the time is `StageForecast.ticks`, left out when
+  an older module does not state it). Joining a battle already under way
+  (reinforcing a world you defend, or a fight between others) the verdict
+  says what your arrival changes: "Joins the battle: your side wins orbit"
+  or "…still loses". Sending units away from a world you are defending
+  says that they take one parting volley. A stage the fleet never
   reaches says "Not reached"; no troops aboard says "No ground forces
   aboard"; the Hold row gives the time to capture. A **stale** forecast
   (from an old survey) is marked as such under the stages, and a zero
   defence from an old survey reads "No defence known", never 0. The sim's
   summary sentence closes it.
-- **Contest, both directions.** A world under siege gets a contest block
-  above everything else in its panel: a ring with the hold clock filling,
-  three steps (Orbit, Surface, Capture) saying who holds each, both sides'
-  forces, one sentence on what happens next, and the actions that apply:
-  Withdraw… and Reinforce the siege… for yours; Relieve… for the rival's at
-  your world (or why nothing can). The world's header chips say
+- **Contest, both directions.** A fought-over world gets one contest block
+  above everything else in its panel, the same frame for a battle and a
+  siege so it never grows when a fight starts. The head is one line: the
+  title (`Orbit battle`, `Ground battle`, `Your relief`, `Your blockade`,
+  `Occupied`…), a small ring counting down to the next round with "Round
+  3", and the hold ring when a hold runs. Then the three steps (Orbit,
+  Surface, Capture) on one line: taken, fighting (a half dot that beats),
+  running or open.
+  - **A battle** (stage 12, `contest.engagement`) is fought in rounds. One
+    row puts the sides against each other, yours on the left when you
+    fight: name, a PRESS badge when pressing, units against the stage's
+    start as pips (struck when lost) or "4/6", the last round's cost
+    ("−1"), and "+ lattice" or "+ ground site" for fixed defences. Under it
+    one strength bar, each side's share in its colour, the fixed share
+    hatched. Then the engine's forecast in one strong line ("You hold orbit
+    in about 20 s.", win or loss toned; the last round's cost is read out to
+    screen readers). Last, the orders: a two-way **Steady / Press** switch
+    ("Press deals 35% more and takes 25% more", from the next round) and,
+    as they apply, **Retreat…** (the attacker), **Reinforce…** and **Send
+    away…** (the defender at a world of yours). Retreat opens one confirming
+    step in place: "Your fleet and the troops aboard fall back to Helios,
+    17 s away, taking one parting volley as they go. No muster: they fly at
+    once." with Keep fighting and **Retreat**. An onlooker sees the same
+    battle and Attack….
+  - **A siege** (blockade or hold) keeps its rows: each side's forces,
+    one sentence on what happens next, and the actions: Withdraw… and
+    Reinforce… for yours, Relieve… for one at your world, Attack… between
+    others. After a failed landing the troops wait aboard: "Your landing
+    failed; 5 ground forces wait aboard. Landing now wins the surface in
+    about 20 s, losing 2 ground forces." with **Land 5** on hold.
+
+  The world's header chips say `ORBIT BATTLE`, `GROUND BATTLE`,
   `YOUR BLOCKADE`, `YOUR HOLD`, `BLOCKADED`, `OCCUPIED`.
 - **Incoming.** When a rival fleet comes into sight bound for one of your
   worlds, a plate drops in: "Sovereign 2 fleet inbound", "Helios in 0:37"
   (", your last world" when it is), what it carries against what you have there, and
-  Reinforce…, Show, Dismiss. It stays 20 s or until the fleet lands. The
-  advisor names the one thing that can still land in time, in order: a
+  Reinforce…, Show, Dismiss. When the fleet arrives and the battle begins
+  the plate becomes the battle's: "Sovereign 2 attacks · orbit battle",
+  "Helios round 1", units on each side against their start, the engine's
+  forecast, and Reinforce…, **Show the battle**, Dismiss. It follows the
+  fight to the surface and goes when the battle ends or after 20 s. A
+  battle that begins at your world with no plate up gets the same plate.
+  The advisor names the one thing that can still land in time, in order: a
   reinforcement that lands first, a unit built there, a lattice or ground
   defence level raised there; otherwise "Nothing of yours can reach it or be
-  raised there before it lands."
+  raised there before it lands." During a battle it says how it is going
+  ("Rime is under attack, a battle for orbit: you hold orbit in about
+  20 s.") with Show the battle.
 - **After capture** a world is damaged (orbital defences offline, the rest
   degraded) and settling: a dotted ring on the map and `SETTLING · 1:23` in
   its header (what settling means on hover).
@@ -700,7 +757,13 @@ are drawn as unknowns, and anything hostile is held to send.
 - **Log.** War events read as the acting side's (the engine's actor),
   coloured by kind and actor, not the sim's tone. Repeats fold: sightings,
   the same unit finishing at the same world, and the alerts about one rival
-  fleet fold into one line with a count.
+  fleet fold into one line with a count. A battle is one line when it
+  starts ("Orbit battle at Spark: you attack Sovereign 2."), one when a
+  stage ends ("You took orbit over Spark.") and one per retreat or
+  evacuation; its rounds fold into one quiet line that sums them ("Orbit
+  battle at Spark, rounds 1–4: you lost 2, Sovereign 2 lost 4."), and a
+  stance change is quiet too. The engine's "Sovereign 1" for the viewer
+  reads "you".
 
 ## Escalation (`src/ui/Strike.tsx`, `src/lib/strike.ts`)
 
@@ -880,8 +943,9 @@ A duel looks exactly as it did. Everything below appears only when
   you, and between others ("Occupied by Sovereign 4"). The last shows the
   sides as the fight will meet them (the attacker in orbit, the holder on
   the surface, each with mark and name), the ring from the sim's
-  `hold_ticks`, and two plain lines: who takes the world when the hold runs
-  out, and what a fleet you send fights first. The forecast names who each
+  `hold_ticks`, and one plain line: who takes the world when the hold runs
+  out, or, in a blockade, what a fleet you send fights first. A battle
+  between others shows both sides in their own colours. The forecast names who each
   stage is against: orbit is the besieger (or the holder), the surface is
   the holder; on a relief only the besieger, and the surface only during a
   hold. Losses say whose ("Sovereign 4 loses").

@@ -28,11 +28,10 @@ const events = (sim: MockSim) => sim.frame(0).events;
 
 describe("battle arithmetic", () => {
   it("matches the engine's reports", () => {
-    // "Orbital strength 30 against 22. Warships lost on attack 1, on defence 0."
+    // stage 12: in rounds, fixed defences alone cost an attacker that outguns them nothing (they break in one round)
     const a = W.battle({ ships: 3, troops: 6 }, { ships: 0, troops: 0, lattice: 22, fixed: 26 }, 72);
-    expect(a.orbit).toMatchObject({ attack: 30, defence: 22, attacker_wins: true, attacker_losses: { ships: 1, troops: 0 } });
-    // "Landing strength 72 against 26. Ground forces lost on attack 1, on defence 0."
-    expect(a.surface).toMatchObject({ attack: 72, defence: 26, attacker_wins: true, attacker_losses: { ships: 0, troops: 1 } });
+    expect(a.orbit).toMatchObject({ attack: 30, defence: 22, attacker_wins: true, attacker_losses: { ships: 0, troops: 0 }, ticks: 5 });
+    expect(a.surface).toMatchObject({ attack: 72, defence: 26, attacker_wins: true, attacker_losses: { ships: 0, troops: 0 }, ticks: 5 });
     expect(a.result).toBe("occupation");
     expect(a.hold_ticks).toBe(72);
   });
@@ -67,7 +66,8 @@ describe("a fleet order", () => {
     expect(sim.command(cmd).ok).toBe(true);
     // the forces leave at once; flights cannot be recalled
     expect(body(sim, h.id).forces).toEqual({ ships: 0, troops: 0 });
-    sim.runUntil(() => !sim.debugState.transits.some((t) => t.kind === "fleet" && t.owner === "you"), 600);
+    // stage 12: the fleet fights for orbit and then the surface in rounds
+    sim.runUntil(() => body(sim, target.id).contest?.stage === "hold", 900);
     const c = body(sim, target.id).contest!;
     expect(c.attacker).toBe("you");
     expect(c.stage).toBe("hold");
@@ -87,7 +87,7 @@ describe("a fleet order", () => {
     if (!p.ok) throw new Error(p.message);
     expect(forecastOf(p.preview.forecast)!.result).toBe("repelled_in_orbit");
     sim.command(cmd);
-    sim.runUntil(() => !sim.debugState.transits.some((t) => t.kind === "fleet" && t.owner === "you"), 600);
+    sim.runUntil(() => events(sim).some((e) => e.kind === "orbit_lost"), 900);
     expect(body(sim, target.id).contest).toBeNull();
     expect(events(sim).some((e) => e.kind === "orbit_lost")).toBe(true);
   });
