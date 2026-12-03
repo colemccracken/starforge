@@ -1,0 +1,485 @@
+<title>Starforge Conquest Guide</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column of rules, broken by three wide instruments
+   (the sequence strip, the tier tree, the two calculators). Orrery tokens from the game. */
+:root {
+  color-scheme: dark;
+  --ink-0: #07090d; --ink-1: #0c0f15; --ink-2: #12161f; --ink-3: #1a1f2b; --ink-4: #252b39;
+  --ivory-1: #eee7d6; --ivory-2: #bdb6a6; --ivory-3: #8a8477; --ivory-4: #5c584f;
+  --line-1: rgba(238,231,214,.07); --line-2: rgba(238,231,214,.14); --line-3: rgba(238,231,214,.3);
+  --empire: #e8d7a8; --empire-soft: rgba(232,215,168,.14); --empire-line: rgba(232,215,168,.4);
+  --hostile: #ef675c; --hostile-soft: rgba(239,103,92,.13); --hostile-line: rgba(239,103,92,.5);
+  --success: #7acb9b; --success-soft: rgba(122,203,155,.13);
+  --iris: #b9a4ff; --iris-soft: rgba(185,164,255,.14);
+  --strike: #ffb59c;
+  --common: #afa797; --volatiles: #86bdb6; --rare: #d39cc0;
+  --serif: "Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --sans: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { background: var(--ink-0); color: var(--ivory-2); font: 400 15px/1.6 var(--sans); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-block: 40px 96px;
+  padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+h1 { font: 500 clamp(40px, 6vw, 64px)/1 var(--serif); color: var(--ivory-1); margin: 0; letter-spacing: .01em; text-wrap: balance; }
+h2 { font: 500 30px/1.15 var(--serif); color: var(--ivory-1); margin: 0 0 6px; text-wrap: balance; }
+h3 { font: 600 11px/1.3 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--ivory-3); margin: 0 0 10px; }
+p { margin: 0 0 12px; max-width: 68ch; }
+strong { color: var(--ivory-1); font-weight: 500; }
+.num, .cost, td.n, .stat b { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.lede { font: italic 500 22px/1.35 var(--serif); color: var(--ivory-1); max-width: 40ch; margin: 14px 0 18px; }
+.meta { font: 400 12px/1.5 var(--mono); color: var(--ivory-3); }
+header { padding-bottom: 28px; border-bottom: 1px solid var(--line-2); }
+nav { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 20px; }
+nav a { color: var(--ivory-2); text-decoration: none; font: 500 13px/1 var(--sans); padding: 6px 0; border-bottom: 1px solid var(--line-3); }
+nav a:hover, nav a:focus-visible { color: var(--empire); border-color: var(--empire); outline: none; }
+section { padding-top: 56px; }
+.sub { color: var(--ivory-3); margin-bottom: 22px; }
+
+/* materials */
+.cost { display: inline-flex; gap: 10px; white-space: nowrap; font-size: 13px; color: var(--ivory-1); }
+.cost i { font-style: normal; display: inline-flex; align-items: center; gap: 4px; }
+.cost i::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.c { --c: var(--common); } .v { --c: var(--volatiles); } .r { --c: var(--rare); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--ivory-3); margin-top: 14px; }
+.legend .cost { color: var(--ivory-3); font-family: var(--sans); font-size: 12px; }
+
+/* 1. the sequence */
+.seq { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 1px solid var(--line-2); background: var(--ink-1); }
+.seq li { list-style: none; padding: 16px 14px 18px; border-left: 1px solid var(--line-2); min-width: 0; }
+.seq li:first-child { border-left: 0; }
+.seq { margin: 0; padding: 0; }
+.seq .k { font: 500 12px/1 var(--mono); color: var(--empire); }
+.seq .t { font: 500 20px/1.15 var(--serif); color: var(--ivory-1); margin: 8px 0 6px; }
+.seq .d { font-size: 13px; line-height: 1.5; }
+.seq .w { display: block; margin-top: 8px; font: 500 12px/1.4 var(--mono); color: var(--ivory-1); }
+@media (max-width: 900px) { .seq { grid-template-columns: repeat(2, minmax(0, 1fr)); } .seq li { border-left: 0; border-top: 1px solid var(--line-2); } .seq li:nth-child(-n+2) { border-top: 0; } .seq li:nth-child(even) { border-left: 1px solid var(--line-2); } }
+@media (max-width: 480px) { .seq { grid-template-columns: 1fr; } .seq li { border-left: 0 !important; } .seq li:nth-child(2) { border-top: 1px solid var(--line-2); } }
+
+/* 2. the tree */
+.tree { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line-2); background: var(--ink-1); }
+.tier { padding: 14px 12px 18px; border-left: 1px solid var(--line-2); min-width: 0; position: relative; z-index: 1; }
+.tier:first-child { border-left: 0; }
+.tier header { border: 0; padding: 0 0 12px; }
+.tier .tn { font: 500 12px/1 var(--mono); color: var(--iris); }
+.tier .tt { font: 500 22px/1.1 var(--serif); color: var(--ivory-1); margin-top: 6px; }
+.tier .tr { font-size: 12px; line-height: 1.45; color: var(--ivory-3); margin-top: 6px; }
+.grp { margin-top: 14px; }
+.grp > span { display: block; font: 600 10px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--ivory-4); margin-bottom: 6px; }
+.node { display: block; width: 100%; text-align: left; margin-top: 5px; padding: 7px 9px; background: var(--ink-2); border: 1px solid var(--line-2); color: var(--ivory-1); font: 500 13px/1.25 var(--sans); cursor: pointer; border-radius: 2px; }
+.node small { display: block; font: 400 11px/1.3 var(--mono); color: var(--ivory-3); margin-top: 2px; }
+.node:hover { border-color: var(--line-3); background: var(--ink-3); }
+.node:focus-visible { outline: 1px solid var(--empire); outline-offset: 1px; }
+.node[aria-pressed="true"] { border-color: var(--empire); background: var(--empire-soft); }
+.node.pre { border-color: var(--empire-line); }
+.node.post { border-color: var(--iris); border-style: dashed; }
+.node.dim { opacity: .62; }
+#links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+#links path { fill: none; stroke: var(--line-3); stroke-width: 1; }
+#links path.on { stroke: var(--empire); stroke-width: 1.4; }
+.detail { border: 1px solid var(--line-2); border-top: 0; background: var(--ink-2); padding: 18px 18px 20px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px 32px; }
+.detail .name { font: 500 26px/1.1 var(--serif); color: var(--ivory-1); }
+.detail .where { font: 500 12px/1.4 var(--mono); color: var(--iris); margin-top: 4px; }
+.detail p { font-size: 14px; margin: 10px 0 0; }
+.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 14px; font-size: 13px; align-content: start; margin: 0; }
+.facts dt { color: var(--ivory-3); }
+.facts dd { margin: 0; color: var(--ivory-1); min-width: 0; }
+.treekey { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--ivory-3); margin-top: 10px; }
+.treekey b { display: inline-block; width: 18px; height: 10px; vertical-align: -1px; margin-right: 6px; border: 1px solid var(--empire-line); border-radius: 2px; }
+.treekey b.p2 { border: 1px dashed var(--iris); }
+@media (max-width: 900px) { .tree { grid-template-columns: 1fr; } .tier { border-left: 0; border-top: 1px solid var(--line-2); } .tier:first-child { border-top: 0; } #links { display: none; } .detail { grid-template-columns: 1fr; } }
+
+/* 3. instruments */
+.inst { border: 1px solid var(--line-2); background: var(--ink-1); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr); }
+.side { padding: 16px 16px 18px; min-width: 0; border-left: 1px solid var(--line-2); }
+.side:first-child { border-left: 0; }
+.side.you h3 { color: var(--empire); } .side.them h3 { color: var(--hostile); }
+.f { display: grid; grid-template-columns: minmax(0, 1fr) minmax(92px, 46%); align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
+.f label { color: var(--ivory-2); min-width: 0; }
+.f input[type=number], .f select { width: 100%; background: var(--ink-2); color: var(--ivory-1); border: 1px solid var(--line-2); border-radius: 2px; padding: 6px 8px; font: 500 13px/1.2 var(--mono); }
+.f input:focus-visible, .f select:focus-visible, .chk input:focus-visible { outline: 1px solid var(--empire); outline-offset: 1px; }
+.chk { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 13px; }
+.chk input { margin-top: 3px; accent-color: var(--empire); }
+.out { background: var(--ink-2); }
+.verdict { font: 500 26px/1.15 var(--serif); color: var(--ivory-1); text-wrap: balance; }
+.verdict.win { color: var(--success); } .verdict.lose { color: var(--hostile); } .verdict.part { color: var(--empire); }
+.stage { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-2); font-size: 13px; }
+.stage .h { display: flex; justify-content: space-between; gap: 10px; color: var(--ivory-1); font-weight: 500; }
+.bar { position: relative; height: 8px; background: var(--ink-4); margin: 8px 0 6px; border-radius: 1px; overflow: hidden; }
+.bar span { position: absolute; inset: 0 auto 0 0; background: var(--empire); }
+.bar em { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--hostile); }
+.stat { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ivory-3); }
+.stat b { color: var(--ivory-1); font-weight: 500; }
+.after { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-2); font-size: 13px; }
+@media (max-width: 900px) { .inst { grid-template-columns: 1fr; } .side { border-left: 0; border-top: 1px solid var(--line-2); } .side:first-child { border-top: 0; } }
+
+/* 4. rules */
+.rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 48px; }
+.rules article { min-width: 0; }
+.rules ul { margin: 0; padding: 0 0 0 16px; }
+.rules li { margin-bottom: 7px; font-size: 14px; line-height: 1.55; }
+.rules li::marker { color: var(--ivory-4); }
+@media (max-width: 760px) { .rules { grid-template-columns: 1fr; } }
+.tablewrap { overflow-x: auto; border: 1px solid var(--line-2); background: var(--ink-1); }
+table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: 13px; }
+th, td { text-align: left; padding: 9px 12px; border-top: 1px solid var(--line-1); vertical-align: top; }
+thead th { border-top: 0; font: 600 10px/1.3 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--ivory-3); }
+td:first-child { color: var(--ivory-1); white-space: nowrap; }
+footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line-2); }
+@media (prefers-reduced-motion: no-preference) { .node, .bar span { transition: background .15s, border-color .15s, width .2s; } }
+</style>
+
+<div class="wrap">
+<header>
+  <div class="meta">STARFORGE · FIELD MANUAL · THE FULL GAME</div>
+  <h1>Conquest</h1>
+  <p class="lede">A rival is out the moment they hold no worlds. The last player holding one wins.</p>
+  <p>There is no capital and no countdown. Every world is taken by the same two fights, orbit then surface, followed by a hold. This page is the whole military side of the game: what unlocks when, what each thing costs, and two calculators that use the game's own formulas so you can try an attack before you build it.</p>
+  <p class="meta">One tick is one second at 1× speed. Costs are common · volatiles · rare.</p>
+  <nav aria-label="Sections">
+    <a href="#sequence">Taking a world</a><a href="#tree">Tech tree</a><a href="#battle">Battle calculator</a><a href="#strikes">Strike calculator</a><a href="#rules">Rules in full</a><a href="#bots">What the bots do</a>
+  </nav>
+</header>
+
+<section id="sequence">
+  <h2>Taking a world</h2>
+  <p class="sub">Six steps, always in this order. Each fight is decided once, at the moment of arrival.</p>
+  <ol class="seq">
+    <li><span class="k">1</span><div class="t">Survey</div><div class="d">You cannot send a fleet, raid or strike at a world you have not surveyed or do not have in sensor range.<span class="w">probe 30 · 5 · 0</span></div></li>
+    <li><span class="k">2</span><div class="t">Muster</div><div class="d">Send at least one warship; troops ride with it. The fleet cannot be recalled, and the defender sees it coming.<span class="w">40 s warning, minimum</span></div></li>
+    <li><span class="k">3</span><div class="t">Orbit</div><div class="d">Your warships against their warships plus the defence lattice. Lose and everything aboard dies.<span class="w">attack must exceed defence</span></div></li>
+    <li><span class="k">4</span><div class="t">Landing</div><div class="d">Your ground forces against theirs plus the ground defence site. Win orbit only and you hold a blockade.<span class="w">ties go to the defender</span></div></li>
+    <li><span class="k">5</span><div class="t">Hold</div><div class="d">Keep ships in orbit and troops on the surface. A relief fleet can break the occupation or freeze its clock.<span class="w">96 s</span></div></li>
+    <li><span class="k">6</span><div class="t">Capture</div><div class="d">The world is yours with its buildings degraded and its defences offline. It runs at half output while it settles.<span class="w">90 s at half strength</span></div></li>
+  </ol>
+</section>
+
+<section id="tree">
+  <h2>Tech tree</h2>
+  <p class="sub">Everything military, placed under the model tier that unlocks it. Select anything to see its cost, what it needs and what it leads to.</p>
+  <div class="tree" id="treeEl"><svg id="links" aria-hidden="true"></svg></div>
+  <div class="detail" id="detail" aria-live="polite"></div>
+  <div class="treekey"><span><b></b>needed first</span><span><b class="p2"></b>leads to</span><span class="cost" style="font-family:var(--sans);font-size:12px;color:var(--ivory-3)"><i class="c">common</i><i class="v">volatiles</i><i class="r">rare</i></span></div>
+</section>
+
+<section id="battle">
+  <h2>Battle calculator</h2>
+  <p class="sub">Set both sides and read the result the game would give. Losses use the game's rule: the winner loses half the loser's total, measured in the winner's own units.</p>
+  <div class="inst">
+    <div class="side you">
+      <h3>Your fleet</h3>
+      <div class="f"><label for="aS">Warships</label><input id="aS" type="number" min="0" max="60" value="6"></div>
+      <div class="f"><label for="aT">Ground forces</label><input id="aT" type="number" min="0" max="80" value="6"></div>
+      <div class="f"><label for="aOW">Orbital Warfare</label><select id="aOW"><option value="0">none</option><option value="1">level 1 · +25%</option><option value="2">level 2 · +50%</option></select></div>
+      <div class="f"><label for="aPW">Planetary Warfare</label><select id="aPW"><option value="0">none</option><option value="1">level 1 · +25%</option><option value="2">level 2 · +50%</option></select></div>
+      <div class="f"><label for="aBC">Battle Coordinator</label><select id="aBC"><option value="0">not deployed</option><option value="20">Analytical · +20%</option><option value="35">Strategic · +35%</option><option value="50">Transcendent · +50%</option></select></div>
+      <div class="after" id="bill"></div>
+    </div>
+    <div class="side them">
+      <h3>Their world</h3>
+      <div class="f"><label for="dS">Stationed warships</label><input id="dS" type="number" min="0" max="60" value="2"></div>
+      <div class="f"><label for="dT">Stationed ground forces</label><input id="dT" type="number" min="0" max="80" value="2"></div>
+      <div class="f"><label for="dL">Defence lattice level</label><input id="dL" type="number" min="0" max="5" value="1"></div>
+      <div class="f"><label for="dG">Ground defence site level</label><input id="dG" type="number" min="0" max="5" value="2"></div>
+      <div class="f"><label for="dOW">Orbital Warfare</label><select id="dOW"><option value="0">none</option><option value="1">level 1 · +25%</option><option value="2">level 2 · +50%</option></select></div>
+      <div class="f"><label for="dPW">Planetary Warfare</label><select id="dPW"><option value="0">none</option><option value="1">level 1 · +25%</option><option value="2">level 2 · +50%</option></select></div>
+      <div class="f"><label for="dBC">Battle Coordinator</label><select id="dBC"><option value="0">not deployed</option><option value="20">Analytical · +20%</option><option value="35">Strategic · +35%</option><option value="50">Transcendent · +50%</option></select></div>
+      <label class="chk" for="dCut"><input id="dCut" type="checkbox"><span>Cut off by a raid or blockade. Its units and defences lose every research and agent bonus.</span></label>
+    </div>
+    <div class="side out" id="battleOut" aria-live="polite"></div>
+  </div>
+  <p class="meta" style="margin-top:10px">The game works in whole numbers, so a fight within a point of a tie can fall either way. Fixed defences are never damaged by a battle.</p>
+</section>
+
+<section id="strikes">
+  <h2>Strike calculator</h2>
+  <p class="sub">Warheads fly in the open: every player sees a salvo for its whole flight, and interception is counted at impact, so the defender can build while it is in the air.</p>
+  <div class="inst">
+    <div class="side you">
+      <h3>Your salvo</h3>
+      <div class="f"><label for="sW">Warheads launched</label><input id="sW" type="number" min="1" max="8" value="3"></div>
+      <div class="f"><label for="sY">Yield</label><select id="sY"><option value="cripple">cripple</option><option value="destroy">destroy</option></select></div>
+      <div class="after" id="sBill"></div>
+    </div>
+    <div class="side them">
+      <h3>Their world</h3>
+      <div class="f"><label for="sL">Defence lattice level</label><input id="sL" type="number" min="0" max="5" value="1"></div>
+      <div class="f"><label for="sG">Ground defence site level</label><input id="sG" type="number" min="0" max="5" value="1"></div>
+      <div class="f"><label for="sS">Stationed warships</label><input id="sS" type="number" min="0" max="60" value="2"></div>
+      <label class="chk" for="sB"><input id="sB" type="checkbox"><span>Blockaded. A blockaded world's lattice intercepts nothing.</span></label>
+    </div>
+    <div class="side out" id="strikeOut" aria-live="polite"></div>
+  </div>
+</section>
+
+<section id="rules">
+  <h2>Rules in full</h2>
+  <p class="sub">Read from the engine as it stands. Where a rule is a number, the number is here.</p>
+  <div class="rules">
+    <article><h3>Raising forces</h3><ul>
+      <li>Both factories and both units need <strong>Analytical</strong>. No research is required.</li>
+      <li>A <strong>Shipyard Ring</strong> takes an orbital berth and builds warships. <strong>Military Works</strong> sits on the surface and trains ground forces.</li>
+      <li>Factory level sets an army-wide cap, not speed: <strong>4 warships</strong> per shipyard level and <strong>6 ground forces</strong> per works level, summed across your worlds. Units in flight, in sieges and in the queue all count. There is no upkeep.</li>
+      <li>Each world builds one unit at a time. A warship takes 28 s, a ground force 19 s. A second factory on another world is how you build faster.</li>
+      <li>Units are paid for up front and live on the world that built them until you send them.</li>
+      <li>Garrisons never regenerate. Every loss is rebuilt from scratch.</li>
+    </ul></article>
+    <article><h3>Sending a fleet</h3><ul>
+      <li>A fleet needs at least <strong>one warship</strong>; ground forces cannot fly alone. Sending costs nothing.</li>
+      <li>Flight time is 14 s plus distance, between 15 and 100 s. Worlds move, so the same trip is shorter at some moments; the game offers to wait when waiting saves at least 9%.</li>
+      <li>Any attack takes at least <strong>40 s</strong> in total. If the trip is shorter, the fleet musters first, and the units have already left their world's defence.</li>
+      <li>The target's owner always sees an attack for its last 40 s. Anyone else sees a fleet inside four times their sensor range.</li>
+      <li><strong>Flights cannot be recalled.</strong> A fleet sent to your own world joins its garrison with no muster. A fleet sent to a neutral world surveys it and flies home.</li>
+    </ul></article>
+    <article><h3>Blockade</h3><ul>
+      <li>Win orbit without landing, or with a landing that fails, and your surviving ships hold a blockade.</li>
+      <li>A blockaded world leaves its owner's pool: its compute stops counting, its materials pile up locally, and it no longer counts toward the worlds a training run needs.</li>
+      <li>Its orbital installations stop working: shipyard, lattice, sensor array, compute platform, harvest platform.</li>
+      <li>Its units and defences lose every research and agent bonus, so the second wave fights a weaker world.</li>
+      <li>A blockade can only withdraw to a world you own.</li>
+    </ul></article>
+    <article><h3>Occupation and relief</h3><ul>
+      <li>A won landing starts a <strong>96 s</strong> hold. The world changes hands when it ends, if you still have ships in orbit.</li>
+      <li>The owner's relief fleet fights your ships with no lattice to help it, then your troops with no ground site. If it clears both, the occupation is broken.</li>
+      <li>If relief wins orbit but your troops survive, the clock freezes until you bring ships back.</li>
+      <li>Reinforcing a hold keeps the original deadline. Withdrawing all your troops cancels it.</li>
+      <li>The defender can keep training units on a besieged world, but they do not fight on their own, and they are lost at capture unless flown out.</li>
+      <li>At a table of three or four, a newcomer must beat the current besieger's ships; win and it takes over the siege.</li>
+    </ul></article>
+    <article><h3>Capture</h3><ul>
+      <li>Your surviving ships and troops become the garrison. The loser's build queues and projects are cleared without refund.</li>
+      <li>The lattice and ground defence site come back <strong>offline</strong>; every other installation is <strong>degraded</strong>. Repair them.</li>
+      <li>For <strong>90 s</strong> the world gives half its energy, capacity and materials, its units fight at half strength and its ground site counts for nothing. A fresh capture is the easiest world on the map to take back.</li>
+      <li>A captured world counts toward your connected worlds at once.</li>
+    </ul></article>
+    <article><h3>Raids</h3><ul>
+      <li>A raid needs no units and no tier: <span class="cost"><i class="c">95</i><i class="v">35</i><i class="r">5</i></span>, sent from your fastest world, with no muster warning.</li>
+      <li>It has strength <strong>6</strong> and succeeds only if that beats the world's orbital defence. One stationed warship (10) or one lattice level (22) stops it.</li>
+      <li>Success cuts the world off for <strong>54 s</strong>. It kills nothing, but a cut world fights without bonuses, and a training run that needed it stalls.</li>
+      <li>The first raid on a rival's ascension site hits at strength <strong>52</strong>. That takes more than two lattice levels, or six warships, to stop. It works once per site.</li>
+    </ul></article>
+    <article><h3>Strategic strikes</h3><ul>
+      <li>Research <strong>Strategic Ordnance</strong> at Strategic, then build an arsenal on a world with a working level 3 datacenter.</li>
+      <li>An arsenal holds 4 warheads per level, up to level 2. Warheads are built one at a time: <span class="cost"><i class="c">360</i><i class="v">235</i><i class="r">440</i></span>, 90 s each.</li>
+      <li>A salvo flies for 48 s plus twice the normal trip. Every player sees it.</li>
+      <li>Each lattice level stops one warhead. Ground site levels 1, 3 and 5 each stop one. Every two stationed warships stop one.</li>
+      <li><strong>Cripple</strong> (one warhead lands): every installation goes offline and needs repair at half its build cost; the garrison is halved.</li>
+      <li><strong>Destroy</strong> (Ordnance level 2, two warheads land): the world is gone for the rest of the game. Nobody can claim it.</li>
+      <li>Crippling, destroying or capturing an ascension site ends the run outright.</li>
+    </ul></article>
+    <article><h3>Seeing and being seen</h3><ul>
+      <li>Each of your worlds sees 260 units around it. A sensor array adds 95 per level; Sensors and Intelligence adds 65 or 130; the Scout Director adds 50 to 100.</li>
+      <li>Inside your sensor range you see a world's owner, forces, defences and arsenal live. Outside it you see your last survey, marked as old.</li>
+      <li>Probes take a quarter of a convoy's time. Every fleet arrival also records a survey.</li>
+      <li>With no survey and no sensor cover, the forecast reads "Defences are unknown" and no attack can be sent.</li>
+    </ul></article>
+    <article><h3>Defeat and victory</h3><ul>
+      <li>A player is defeated the moment they own no world. Fleets in flight and sieges do not keep them alive.</li>
+      <li>Their flights, salvos and sieges vanish, and their training, research and agents end.</li>
+      <li>The match ends by conquest when one player is left holding a world. At three or four players it carries on until then.</li>
+      <li>Completing the ascension still wins at once, for anyone. A long war gives the others time to finish theirs.</li>
+    </ul></article>
+    <article><h3>Stopping an ascension</h3><ul>
+      <li>An ascension is public and names its site. The run takes <strong>365 s</strong> at 775 throughput.</li>
+      <li>Cheapest: the one strong raid (52). It stalls the run for 54 s without losing its progress.</li>
+      <li>Surest: blockade the site. The run stalls for as long as you hold orbit.</li>
+      <li>Final: capture, cripple or destroy the site. The run is lost and must be started again.</li>
+    </ul></article>
+  </div>
+
+  <h3 style="margin-top:44px">What each level costs</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Installation</th><th>Level 1</th><th>Later levels</th><th>Build time</th><th>Per working level</th></tr></thead>
+    <tbody id="costRows"></tbody>
+  </table></div>
+</section>
+
+<section id="bots">
+  <h2>What the bots do</h2>
+  <p class="sub">Three temperaments, so you can pick the war you want to practise.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Rival</th><th>Builds</th><th>Attacks</th><th>Defends</th></tr></thead>
+    <tbody>
+      <tr><td>Easy</td><td>A level 1 lattice at home; from about 16 minutes, one warship and one ground force.</td><td>Never raids or invades.</td><td>Sends relief to its besieged worlds and reacts to incoming salvos.</td></tr>
+      <tr><td>Standard</td><td>Lattice and ground sites when threatened, Orbital Warfare, the Battle Coordinator.</td><td>Raids a rival's final run. Invades only when the forecast says the world will fall, with about the smallest fleet that does it. Builds warheads mainly to cripple an ascension site.</td><td>Protects its most developed worlds.</td></tr>
+      <tr><td>Aggressor</td><td>4 warships and 6 ground forces early, up to 12 and 14 if that is not enough.</td><td>Assaults any world it forecasts it can take, starting with the most developed. Blockades a rival who is training. Uses destroying strikes on fortified compute worlds.</td><td>As Standard.</td></tr>
+    </tbody>
+  </table></div>
+  <p style="margin-top:18px">How long it takes: a scripted player taking every world from an Easy rival finishes at about <strong>58 minutes</strong> at 1× speed. In bot games, an Aggressor beats an Easy rival by conquest in 9 duels out of 10, and no three- or four-player bot game has ended by conquest. Conquest is a campaign, and the ascension is usually faster.</p>
+</section>
+
+<footer class="meta">Numbers from the full ruleset and engine at commit 04a638b (2 December 2026). The calculators reproduce the engine's battle and interception rules with real-number arithmetic.</footer>
+</div>
+
+<script>
+(() => {
+const $ = (id) => document.getElementById(id);
+const cost = (c, v, r) => `<span class="cost"><i class="c">${c}</i><i class="v">${v}</i><i class="r">${r}</i></span>`;
+const esc = (s) => String(s).replace(/[&<>]/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[m]));
+
+const TIERS = [
+  { n: 1, name: "Foundation", req: "Where everyone starts." },
+  { n: 2, name: "Analytical", req: "Hold 90 throughput for 240 s with 3 connected worlds." },
+  { n: 3, name: "Strategic", req: "Hold 620 for 65 s with 5 worlds and a level 5 datacenter." },
+  { n: 4, name: "Transcendent", req: "Hold 690 for 270 s with 5 worlds." },
+  { n: 5, name: "Superintelligence", req: "Hold 775 for 365 s at an ascension complex." },
+];
+const R1 = { cost: [240, 90, 175], time: "75 s, holding 55 throughput" };
+const R2 = { cost: [520, 195, 340], time: "135 s, holding 105 throughput" };
+const N = [
+  // tier 1
+  { id: "probe", t: 1, g: "Intel", name: "Survey probe", tag: "30 · 5 · 0", cost: [30, 5, 0], time: "a quarter of a convoy's trip, 3 s at least", does: "Reveals a world's traits, owner, forces and defences as they are on arrival.", fight: "Nothing can be sent at a world you have not surveyed or do not have in sensor range. Rival worlds can be surveyed again for fresh numbers.", needs: [] },
+  { id: "sensor", t: 1, g: "Intel", name: "Sensor array", tag: "orbital · +95 range", cost: [110, 36, 65], time: "16 s", does: "Adds 95 to this world's sensor range per working level, on top of the base 260.", fight: "Worlds inside your range show their defences live, so your forecasts are never out of date. Stops working under blockade.", needs: [] },
+  { id: "lattice", t: 1, g: "Defence", name: "Defence lattice", tag: "orbital · 22 per level", cost: [180, 38, 48], time: "16 s", does: "Adds 22 fixed orbital defence per working level, and each level stops one warhead per salvo.", fight: "Counts in the orbit fight and against raids. One level stops every ordinary raid. Never damaged by battle; offline after a capture; counts for nothing under blockade.", needs: [] },
+  { id: "ground", t: 1, g: "Defence", name: "Ground defence site", tag: "surface · 12 per level", cost: [165, 14, 76], time: "6 s per level", does: "Adds 12 fixed landing defence per working level. Levels 1, 3 and 5 each stop one warhead per salvo.", fight: "Counts in the landing fight. The quickest thing to build when a fleet is 40 s out.", needs: [] },
+  { id: "raid", t: 1, g: "Orders", name: "Raid", tag: "95 · 35 · 5", cost: [95, 35, 5], time: "one trip, no muster", does: "Cuts a rival world off from its owner's pool for 54 s if strength 6 beats its orbital defence.", fight: "Uses no units. A cut world fights without research or agent bonuses and stops counting for training. The first raid on an ascension site hits at 52.", needs: ["probe"] },
+  { id: "pacify", t: 1, g: "Orders", name: "Pacify", tag: "100 · 20 · 0", cost: [100, 20, 0], time: "one trip", does: "Clears the hostile remnant from a neutral world so that it can be claimed.", fight: "No fight: the remnant is removed on arrival. You still send the colony package afterwards.", needs: ["probe"] },
+  // tier 2
+  { id: "shipyard", t: 2, g: "Production", name: "Shipyard ring", tag: "orbital · 4 ships per level", cost: [330, 120, 170], time: "24 s", does: "Builds warships, one at a time. Each working level lets you field 4 more warships across your empire.", fight: "Takes an orbital berth. Stops working under blockade. Every two warships stationed at a world also stop one warhead.", needs: [] },
+  { id: "works", t: 2, g: "Production", name: "Military works", tag: "surface · 6 troops per level", cost: [520, 135, 115], time: "20 s", does: "Trains ground forces, one at a time. Each working level lets you field 6 more.", fight: "No berth needed. Keeps training even while the world is cut off.", needs: [] },
+  { id: "warship", t: 2, g: "Units", name: "Warship", tag: "strength 10", cost: [135, 85, 85], time: "28 s", does: "Fights in orbit, escorts troops, holds blockades.", fight: "Strength 10, raised by Orbital Warfare and the Battle Coordinator. Every fleet needs at least one.", needs: ["shipyard"] },
+  { id: "troops", t: 2, g: "Units", name: "Ground force", tag: "strength 12", cost: [85, 30, 45], time: "19 s", does: "Lands once orbit is won, then holds the surface for the 96 s occupation.", fight: "Strength 12, raised by Planetary Warfare and the Battle Coordinator. Dies with the fleet if orbit is lost.", needs: ["works"] },
+  { id: "fleet", t: 2, g: "Orders", name: "Send a fleet", tag: "free · no recall", cost: null, time: "14 s plus distance; 40 s at least for an attack", does: "Moves warships, with or without troops, from one of your worlds to any surveyed world.", fight: "Orbit, then landing, then a 96 s hold. Try it in the battle calculator below.", needs: ["warship", "probe"] },
+  { id: "ow1", t: 2, g: "Research", name: "Orbital Warfare I", tag: "+25% ships and lattice", ...R1, does: "Warships and the defence lattice are 25% stronger.", fight: "Applies to attack and defence alike, and to how well your worlds resist raids.", needs: [] },
+  { id: "pw1", t: 2, g: "Research", name: "Planetary Warfare I", tag: "+25% troops and sites", ...R1, does: "Ground forces and ground defence sites are 25% stronger.", fight: "Applies to landings on both sides.", needs: [] },
+  { id: "pl1", t: 2, g: "Research", name: "Propulsion and Logistics I", tag: "−12% flight time", ...R1, does: "Every flight takes 12% less time: fleets, raids, probes, convoys and salvos.", fight: "Shorter trips, though an attack still gives 40 s of warning.", needs: [] },
+  { id: "si1", t: 2, g: "Research", name: "Sensors and Intelligence I", tag: "+65 range", ...R1, does: "Adds 65 to the sensor range of every connected world.", fight: "More of the map shown live.", needs: [] },
+  { id: "bc", t: 2, g: "Agents", name: "Battle Coordinator", tag: "holds 82 throughput", cost: null, time: "active while its throughput is free", does: "Adds 20% to unit strength and to fixed defences on connected worlds. 35% at Strategic, 50% at Transcendent.", fight: "Stacks with the warfare tracks. Costs compute, not materials: 82 throughput that training cannot use.", needs: [] },
+  { id: "lc", t: 2, g: "Agents", name: "Logistics Coordinator", tag: "holds 54 throughput", cost: null, time: "active while its throughput is free", does: "Shortens flights by 15%, and shortens raid cuts on your worlds by the same. 25% at Strategic, 35% at Transcendent.", fight: "Stacks with Propulsion and Logistics.", needs: [] },
+  { id: "sd", t: 2, g: "Agents", name: "Scout Director", tag: "holds 24 throughput", cost: null, time: "active while its throughput is free", does: "Adds 50 sensor range and sends a paid probe to the nearest unsurveyed world every 24 s. 75 and 100 range at later tiers.", fight: "Keeps your surveys fresh without the clicks.", needs: [] },
+  // tier 3
+  { id: "ow2", t: 3, g: "Research", name: "Orbital Warfare II", tag: "+50% ships and lattice", ...R2, does: "Warships and the defence lattice are 50% stronger (replaces level 1).", fight: "With a Transcendent Battle Coordinator a warship fights at strength 20.", needs: ["ow1"] },
+  { id: "pw2", t: 3, g: "Research", name: "Planetary Warfare II", tag: "+50% troops and sites", ...R2, does: "Ground forces and ground defence sites are 50% stronger (replaces level 1).", fight: "Applies to landings on both sides.", needs: ["pw1"] },
+  { id: "pl2", t: 3, g: "Research", name: "Propulsion and Logistics II", tag: "−22% flight time", ...R2, does: "Every flight takes 22% less time (replaces level 1).", fight: "", needs: ["pl1"] },
+  { id: "si2", t: 3, g: "Research", name: "Sensors and Intelligence II", tag: "+130 range", ...R2, does: "Adds 130 to the sensor range of every connected world (replaces level 1).", fight: "", needs: ["si1"] },
+  { id: "ord1", t: 3, g: "Strategic", name: "Strategic Ordnance I", tag: "arsenals and crippling salvos", ...R1, does: "Lets you build strategic arsenals and launch salvos that cripple.", fight: "Not available in a solo game.", needs: [] },
+  { id: "arsenal", t: 3, g: "Strategic", name: "Strategic arsenal", tag: "surface · 4 warheads per level", cost: [650, 320, 480], time: "16 s", does: "Stores 4 warheads per level, up to level 2, and builds them one at a time.", fight: "Needs a working level 3 datacenter on the same world. Recycling it scraps the warheads inside.", needs: ["ord1"] },
+  { id: "warhead", t: 3, g: "Strategic", name: "Warhead", tag: "360 · 235 · 440", cost: [360, 235, 440], time: "90 s each", does: "One shot. Spent at launch.", fight: "Each one must get past the target's interception. Try it in the strike calculator.", needs: ["arsenal"] },
+  { id: "cripple", t: 3, g: "Strategic", name: "Crippling strike", tag: "one must land", cost: null, time: "48 s plus twice the trip", does: "Every installation on the target goes offline and its garrison is halved.", fight: "Repairs cost half the build price. Ends an ascension run at that site.", needs: ["warhead", "probe"] },
+  { id: "ord2", t: 3, g: "Strategic", name: "Strategic Ordnance II", tag: "destroying salvos", ...R2, does: "Lets a salvo be set to destroy.", fight: "", needs: ["ord1"] },
+  { id: "destroy", t: 3, g: "Strategic", name: "Destroying strike", tag: "two must land", cost: null, time: "48 s plus twice the trip", does: "Removes the world from the game: no owner, no buildings, nothing to claim, ever.", fight: "If it was their last world, they are defeated with no captor. If only one warhead lands, the world is crippled instead.", needs: ["ord2", "warhead"] },
+  // tier 4, 5
+  { id: "bcfull", t: 4, g: "Agents", name: "Agents at full strength", tag: "+50% in battle", cost: null, time: "on reaching the tier", does: "The Battle Coordinator reaches 50%, the Logistics Coordinator 35%, the Scout Director 100 range.", fight: "The strongest your units get.", needs: ["bc"] },
+  { id: "complex", t: 4, g: "The other win", name: "Ascension complex", tag: "1 200 · 420 · 500", cost: [1200, 420, 500], time: "16 s", does: "The site of the final run. Needs a level 4 datacenter on the same world.", fight: "The run is announced to everyone and names this world. It is what every rival will raid, blockade or strike.", needs: [] },
+  { id: "ascend", t: 5, g: "The other win", name: "Complete the ascension", tag: "wins at once", cost: [2200, 1700, 1920], time: "365 s at 775 throughput", does: "Wins the game for whoever finishes it, whatever the state of the war.", fight: "Stalls while its site is cut off; lost if the site is captured, crippled or destroyed.", needs: ["complex"] },
+];
+const byId = Object.fromEntries(N.map((n) => [n.id, n]));
+const leads = (id) => N.filter((n) => n.needs.includes(id));
+
+// tree
+const treeEl = $("treeEl");
+TIERS.forEach((t) => {
+  const col = document.createElement("div"); col.className = "tier";
+  col.innerHTML = `<header><div class="tn">TIER ${t.n}</div><div class="tt">${t.name}</div><div class="tr">${t.req}</div></header>`;
+  const groups = [...new Set(N.filter((n) => n.t === t.n).map((n) => n.g))];
+  groups.forEach((g) => {
+    const box = document.createElement("div"); box.className = "grp"; box.innerHTML = `<span>${g}</span>`;
+    N.filter((n) => n.t === t.n && n.g === g).forEach((n) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "node"; b.id = "n-" + n.id; b.setAttribute("aria-pressed", "false");
+      b.innerHTML = `${esc(n.name)}<small>${esc(n.tag)}</small>`;
+      b.addEventListener("click", () => select(n.id));
+      box.appendChild(b);
+    });
+    col.appendChild(box);
+  });
+  treeEl.appendChild(col);
+});
+let current = "warship";
+function chain(id, seen = new Set()) { byId[id].needs.forEach((p) => { if (!seen.has(p)) { seen.add(p); chain(p, seen); } }); return seen; }
+function select(id) {
+  current = id; const n = byId[id]; const pre = chain(id); const post = new Set(leads(id).map((x) => x.id));
+  N.forEach((x) => { const el = $("n-" + x.id); el.setAttribute("aria-pressed", String(x.id === id)); el.classList.toggle("pre", pre.has(x.id)); el.classList.toggle("post", post.has(x.id)); el.classList.toggle("dim", x.id !== id && !pre.has(x.id) && !post.has(x.id)); });
+  const tier = TIERS[n.t - 1]; const names = (ids) => ids.map((i) => byId[i].name).join(", ");
+  $("detail").innerHTML = `<div><div class="name">${esc(n.name)}</div><div class="where">Tier ${n.t} · ${tier.name} · ${esc(n.g)}</div><p>${esc(n.does)}</p>${n.fight ? `<p>${esc(n.fight)}</p>` : ""}</div>
+  <dl class="facts"><dt>Cost</dt><dd>${n.cost ? cost(...n.cost) : "no materials"}</dd><dt>Time</dt><dd>${esc(n.time)}</dd><dt>Needs first</dt><dd>${n.needs.length ? esc(names(n.needs)) : "only the tier"}</dd><dt>Leads to</dt><dd>${leads(id).length ? esc(names(leads(id).map((x) => x.id))) : "nothing further"}</dd></dl>`;
+  draw();
+}
+function draw() {
+  const svg = $("links"); const box = treeEl.getBoundingClientRect(); if (!box.width) return;
+  svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`); let d = ""; const pre = chain(current);
+  N.forEach((n) => n.needs.forEach((p) => {
+    const a = $("n-" + p).getBoundingClientRect(), b = $("n-" + n.id).getBoundingClientRect();
+    const on = (n.id === current || pre.has(n.id)) || p === current;
+    if (!on) return; // only the selected chain is drawn, so lines never cross unrelated nodes
+    let path;
+    if (Math.abs(a.left - b.left) < 4) { const x = a.left - box.left; const y1 = a.top + a.height / 2 - box.top, y2 = b.top + b.height / 2 - box.top; path = `M${x},${y1} h-6 V${y2} h6`; }
+    else { const x1 = a.right - box.left, y1 = a.top + a.height / 2 - box.top, x2 = b.left - box.left, y2 = b.top + b.height / 2 - box.top; const m = (x1 + x2) / 2; path = `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`; }
+    d += `<path d="${path}"${on ? ' class="on"' : ""}/>`;
+  }));
+  svg.innerHTML = d;
+}
+addEventListener("resize", draw);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw);
+
+// cost table
+const MULT = [1, 3, 5, 7, 9], WORKS = [1, 2, 4, 6, 8];
+const FAM = [
+  ["Shipyard ring", [330, 120, 170], MULT, "24 s × level", "4 warships supported"],
+  ["Military works", [520, 135, 115], WORKS, "20 s × level", "6 ground forces supported"],
+  ["Defence lattice", [180, 38, 48], MULT, "16 s × level", "22 orbital defence, 1 warhead stopped"],
+  ["Ground defence site", [165, 14, 76], MULT, "6 s × level", "12 landing defence; levels 1, 3, 5 stop a warhead"],
+  ["Sensor array", [110, 36, 65], MULT, "16 s × level", "+95 sensor range"],
+  ["Strategic arsenal", [650, 320, 480], MULT.slice(0, 2), "16 s × level", "4 warheads stored (2 levels)"],
+];
+$("costRows").innerHTML = FAM.map(([n, c, m, t, per]) => `<tr><td>${n}</td><td>${cost(...c)}</td><td class="n">×${m.slice(1).join(", ×")}</td><td class="n">${t}</td><td>${per}</td></tr>`).join("");
+
+// battle
+const TRACK = [0, 25, 50];
+const val = (id) => Math.max(0, Number($(id).value) || 0);
+const f1 = (x) => (Math.round(x * 10) / 10).toLocaleString("en-US");
+function stage(title, atk, def, note) {
+  const max = Math.max(atk, def, 1) * 1.15; const win = atk > def;
+  return `<div class="stage"><div class="h"><span>${title}</span><span style="color:var(${win ? "--success" : "--hostile"})">${win ? "won" : "lost"}</span></div><div class="bar"><span style="width:${(atk / max) * 100}%"></span><em style="left:${(def / max) * 100}%"></em></div><div class="stat"><span>your attack <b>${f1(atk)}</b></span><span>their defence <b>${f1(def)}</b></span></div><div class="stat" style="margin-top:4px">${note}</div></div>`;
+}
+function battle() {
+  const aS = val("aS"), aT = val("aT"), dS = val("dS"), dT = val("dT"), dL = Math.min(5, val("dL")), dG = Math.min(5, val("dG"));
+  const aBC = val("aBC"), cut = $("dCut").checked, dBC = cut ? 0 : val("dBC");
+  const dOW = cut ? 0 : TRACK[val("dOW")], dPW = cut ? 0 : TRACK[val("dPW")];
+  const sA = 10 * (100 + TRACK[val("aOW")] + aBC) / 100, gA = 12 * (100 + TRACK[val("aPW")] + aBC) / 100;
+  const sD = 10 * (100 + dOW + dBC) / 100, gD = 12 * (100 + dPW + dBC) / 100;
+  const oAtk = aS * sA, oDef = dS * sD + dL * 22 * (100 + dOW + dBC) / 100;
+  const lAtk = aT * gA, lDef = dT * gD + dG * 12 * (100 + dPW + dBC) / 100;
+  $("bill").innerHTML = `<div class="stat"><span>To build</span></div><div style="margin-top:6px">${cost(aS * 135 + aT * 85, aS * 85 + aT * 30, aS * 85 + aT * 45)}</div><div class="stat" style="margin-top:8px"><span>shipyard levels <b>${Math.ceil(aS / 4)}</b></span><span>works levels <b>${Math.ceil(aT / 6)}</b></span></div><div class="stat" style="margin-top:4px"><span>from one world <b>${aS * 28 + aT * 19} s</b></span></div>`;
+  let h = "", v, cls, after;
+  if (aS < 1) { v = "No fleet"; cls = "lose"; after = "A fleet needs at least one warship. Ground forces cannot fly alone."; }
+  else if (!(oAtk > oDef)) {
+    const k = Math.min(dS, Math.floor(oAtk / (2 * sD)));
+    v = "Repelled in orbit"; cls = "lose";
+    h = stage("Orbit", oAtk, oDef, `<span>you lose <b>all ${aS} warships${aT ? ` and ${aT} ground forces` : ""}</b></span><span>they lose <b>${k}</b> warships</span>`);
+    after = `You need more than <b class="num">${f1(oDef)}</b> in orbit: ${Math.floor(oDef / sA) + 1} warships at your current strength of ${f1(sA)} each.`;
+  } else {
+    const lostS = Math.floor(oDef / (2 * sA));
+    h = stage("Orbit", oAtk, oDef, `<span>you lose <b>${lostS}</b> of ${aS} warships</span><span>they lose <b>all ${dS}</b></span>`);
+    if (aT < 1) { v = "Blockade"; cls = "part"; after = `Your ${aS - lostS} surviving warships hold orbit. The world is cut from its owner's pool and its orbital installations stop. Bring ground forces to take it.`; }
+    else if (!(lAtk > lDef)) {
+      const k = Math.min(dT, Math.floor(lAtk / (2 * gD)));
+      v = "Landing repelled, blockade holds"; cls = "part";
+      h += stage("Landing", lAtk, lDef, `<span>you lose <b>all ${aT} ground forces</b></span><span>they lose <b>${k}</b></span>`);
+      after = `Your ${aS - lostS} surviving warships keep the blockade, which strips the world's bonuses for the next wave. You need more than <b class="num">${f1(lDef)}</b> on the surface: ${Math.floor(lDef / gA) + 1} ground forces at ${f1(gA)} each.`;
+    } else {
+      const lostT = Math.floor(lDef / (2 * gA));
+      v = "Occupation"; cls = "win";
+      h += stage("Landing", lAtk, lDef, `<span>you lose <b>${lostT}</b> of ${aT} ground forces</span><span>they lose <b>all ${dT}</b></span>`);
+      after = `Hold for <b class="num">96 s</b> with ${aS - lostS} warships and ${aT - lostT} ground forces and the world is yours. A relief fleet would need more than <b class="num">${f1((aS - lostS) * sA)}</b> in orbit to break it.`;
+    }
+  }
+  $("battleOut").innerHTML = `<h3>Result</h3><div class="verdict ${cls}">${v}</div>${h}<div class="after">${after}</div>`;
+}
+function strike() {
+  const w = Math.max(1, Math.min(8, val("sW"))), y = $("sY").value, L = $("sB").checked ? 0 : Math.min(5, val("sL")), G = Math.min(5, val("sG")), S = val("sS");
+  const inter = L + Math.ceil(G / 2) + Math.floor(S / 2), landed = Math.max(0, w - inter);
+  let v, cls, after;
+  if (landed === 0) { v = "Stopped"; cls = "lose"; after = `All ${w} intercepted. You need <b class="num">${inter + 1}</b> to cripple and <b class="num">${inter + 2}</b> to destroy.`; }
+  else if (y === "destroy" && landed >= 2) { v = "World destroyed"; cls = "win"; after = "Gone for the rest of the game, with everything on it. If it was their last world, they are defeated."; }
+  else { v = "World crippled"; cls = y === "destroy" ? "part" : "win"; after = (y === "destroy" ? "Only one warhead landed, so the world is crippled instead of destroyed. " : "") + "Every installation offline, garrison halved, any ascension run there ended. Repairs cost half the build price."; }
+  $("sBill").innerHTML = `<div class="stat"><span>To build</span></div><div style="margin-top:6px">${cost(w * 360, w * 235, w * 440)}</div><div class="stat" style="margin-top:8px"><span>arsenal levels <b>${Math.ceil(w / 4)}</b></span><span>building time <b>${w * 90} s</b></span></div>${y === "destroy" ? '<div class="stat" style="margin-top:4px"><span>needs Strategic Ordnance II</span></div>' : ""}`;
+  const max = Math.max(w, inter, 1) * 1.15;
+  $("strikeOut").innerHTML = `<h3>Result</h3><div class="verdict ${cls}">${v}</div><div class="stage"><div class="h"><span>Interception</span><span class="num">${landed} landed</span></div><div class="bar"><span style="width:${(w / max) * 100}%"></span><em style="left:${(inter / max) * 100}%"></em></div><div class="stat"><span>launched <b>${w}</b></span><span>intercepted <b>${Math.min(w, inter)}</b></span></div><div class="stat" style="margin-top:4px"><span>lattice <b>${L}</b></span><span>ground site <b>${Math.ceil(G / 2)}</b></span><span>warships <b>${Math.floor(S / 2)}</b></span></div></div><div class="after">${after}</div>`;
+}
+document.querySelectorAll("#battle input, #battle select").forEach((el) => el.addEventListener("input", battle));
+document.querySelectorAll("#strikes input, #strikes select").forEach((el) => el.addEventListener("input", strike));
+battle(); strike(); select(current);
+})();
+</script>
