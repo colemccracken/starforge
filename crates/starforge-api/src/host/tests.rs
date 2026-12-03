@@ -220,6 +220,67 @@ async fn joined_display_names_are_visible_in_the_lobby_to_every_seat() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn hosted_guest_can_run_and_cancel_parallel_research() {
+    let a = app(2, vec![], false);
+    {
+        let mut table = a.table.lock().await;
+        let mut snap = table.game.snapshot();
+        snap.state.players[1].model_tier = 2;
+        snap.state.players[1].treasury = starforge_core::ResourceStockpiles {
+            common_materials: 1000,
+            rare_materials: 1000,
+            volatiles: 1000,
+        };
+        let home = snap
+            .state
+            .locations
+            .iter_mut()
+            .find(|b| b.controller == Some(PlayerId(2)))
+            .unwrap();
+        for infra in &mut home.infrastructure {
+            if matches!(
+                infra.kind,
+                starforge_core::InfrastructureKind::EnergyProducer
+                    | starforge_core::InfrastructureKind::Datacenter
+            ) {
+                infra.tier = 5;
+            }
+        }
+        table.game = GameSession::from_snapshot(snap);
+    }
+    let r = a.router();
+    let host = join(&r, "Host").await;
+    let guest = join(&r, "Guest").await;
+    control(&r, &host, "start").await;
+    for track in ["reliability_systems", "power_systems"] {
+        let start = json!({"op":"command","command":{"type":"start_research","track":track}});
+        assert_eq!(call(&r, &guest, start).await["ok"], true);
+    }
+    advance(Duration::from_secs(1)).await;
+    let state = frame(&r, &guest).await;
+    let research = &state["frame"]["research"];
+    let projects = research["projects"].as_array().unwrap();
+    assert_eq!(projects.len(), 2);
+    assert!(projects.iter().all(|p| p["progress_ticks"] == 1));
+    assert_eq!(research["active"], projects[0]);
+    assert_eq!(
+        frame(&r, &host).await["frame"]["research"]["projects"],
+        json!([])
+    );
+    let mut cancel = json!({"op":"command","command":{"type":"cancel_research"}});
+    assert_eq!(
+        call(&r, &guest, cancel.clone()).await["code"],
+        "research_track_required"
+    );
+    cancel["command"]["track"] = "reliability_systems".into();
+    assert_eq!(call(&r, &guest, cancel).await["ok"], true);
+    assert_eq!(
+        frame(&r, &guest).await["frame"]["research"]["active"],
+        projects[1]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn private_commands_frames_previews_and_races() {
     let a = app(2, vec![], false);
     let r = a.router();

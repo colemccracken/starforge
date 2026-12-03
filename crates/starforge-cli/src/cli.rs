@@ -204,7 +204,13 @@ pub(crate) enum Command {
         #[arg(long)]
         track: starforge_core::mind::Track,
     },
-    CancelResearch(SessionPlayerArgs),
+    CancelResearch {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        /// Required when more than one project is in progress.
+        #[arg(long)]
+        track: Option<starforge_core::mind::Track>,
+    },
     CancelTraining(SessionPlayerArgs),
     Map(SessionPlayerArgs),
     Events(EventsArgs),

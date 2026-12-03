@@ -50,16 +50,19 @@ pub(crate) fn render_status_lines(
         ),
     ];
 
-    match &view.research.active_project {
-        Some(project) => lines.push(format!(
-            "Research project: {} level {} progress {}/{} requiring {} research throughput",
+    if view.research.projects.is_empty() {
+        lines.push("Research project: none".to_owned());
+    }
+    for project in &view.research.projects {
+        lines.push(format!(
+            "Research project: {} level {} progress {}/{} requiring {} research throughput{}",
             render_research_branch(project.branch),
             project.target_level,
             project.progress_ticks,
             project.required_ticks,
-            project.required_research_throughput
-        )),
-        None => lines.push("Research project: none".to_owned()),
+            project.required_research_throughput,
+            if project.paused { " (paused)" } else { "" }
+        ));
     }
 
     match &view.training {
@@ -243,9 +246,15 @@ pub(crate) fn render_event(event: &EventKind) -> String {
             action,
             location_id,
         } => format!("{} {action} at #{location_id}", agent.name()),
-        EventKind::ResearchPaused => "research paused".into(),
-        EventKind::ResearchResumed => "research resumed".into(),
-        EventKind::ResearchCancelled => "research cancelled".into(),
+        EventKind::ResearchPaused { track } => {
+            format!("{} paused", track.map_or("research", |t| t.name()))
+        }
+        EventKind::ResearchResumed { track } => {
+            format!("{} resumed", track.map_or("research", |t| t.name()))
+        }
+        EventKind::ResearchCancelled { track } => {
+            format!("{} cancelled", track.map_or("research", |t| t.name()))
+        }
         EventKind::TrainingCancelled => "run cancelled".into(),
         EventKind::AscensionResumed { location_id } => {
             format!("ascension resumed at #{location_id}")
@@ -664,14 +673,14 @@ mod tests {
             models_level: 2,
             warfare_level: 0,
             resilience_level: 3,
-            active_project: Some(starforge_core::ResearchProjectState {
+            projects: vec![starforge_core::ResearchProjectState {
                 paused: false,
                 branch: starforge_core::ResearchBranch::Models,
                 target_level: 3,
                 progress_ticks: 4,
                 required_ticks: 12,
                 required_research_throughput: 16,
-            }),
+            }],
         };
 
         let lines = render_status_lines(

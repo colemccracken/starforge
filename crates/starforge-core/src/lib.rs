@@ -2955,7 +2955,7 @@ mod tests {
             .player_view(PlayerId::new(1))
             .expect("player view should load");
         assert_eq!(player.research.industry_level, 1);
-        assert!(player.research.active_project.is_none());
+        assert!(player.research.projects.is_empty());
         assert!(session.event_log().iter().any(|event| matches!(
             &event.kind,
             EventKind::ResearchProjectStarted {

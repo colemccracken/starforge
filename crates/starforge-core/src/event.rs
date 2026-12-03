@@ -54,9 +54,15 @@ pub enum EventKind {
         location_id: u32,
         action: String,
     },
-    ResearchPaused,
-    ResearchResumed,
-    ResearchCancelled,
+    ResearchPaused {
+        track: Option<crate::mind::Track>,
+    },
+    ResearchResumed {
+        track: Option<crate::mind::Track>,
+    },
+    ResearchCancelled {
+        track: Option<crate::mind::Track>,
+    },
     TrainingCancelled,
     AscensionResumed {
         location_id: u32,
@@ -274,6 +280,19 @@ pub enum EventKind {
     },
 }
 
+impl EventKind {
+    pub(crate) fn research_track(&self) -> Option<crate::mind::Track> {
+        match *self {
+            Self::ResearchProjectStarted { branch, .. }
+            | Self::ResearchProjectCompleted { branch, .. } => branch.track(),
+            Self::ResearchPaused { track }
+            | Self::ResearchResumed { track }
+            | Self::ResearchCancelled { track } => track,
+            _ => None,
+        }
+    }
+}
+
 #[derive(
     Clone,
     Copy,
@@ -369,9 +388,9 @@ impl From<&EventKind> for EventDiscriminant {
             EventKind::AgentSuspended { .. } => Self::AgentSuspended,
             EventKind::AgentResumed { .. } => Self::AgentResumed,
             EventKind::AgentActed { .. } => Self::AgentActed,
-            EventKind::ResearchPaused => Self::ResearchPaused,
-            EventKind::ResearchResumed => Self::ResearchResumed,
-            EventKind::ResearchCancelled => Self::ResearchCancelled,
+            EventKind::ResearchPaused { .. } => Self::ResearchPaused,
+            EventKind::ResearchResumed { .. } => Self::ResearchResumed,
+            EventKind::ResearchCancelled { .. } => Self::ResearchCancelled,
             EventKind::TrainingCancelled => Self::TrainingCancelled,
             EventKind::AscensionResumed { .. } => Self::AscensionResumed,
 

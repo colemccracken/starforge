@@ -832,10 +832,15 @@ pub struct PlayerResearchState {
     pub models_level: u8,
     pub warfare_level: u8,
     pub resilience_level: u8,
-    pub active_project: Option<ResearchProjectState>,
+    /// In start order, including paused projects.
+    pub projects: Vec<ResearchProjectState>,
 }
 
 impl PlayerResearchState {
+    pub(crate) fn has_project(&self, branch: ResearchBranch) -> bool {
+        self.projects.iter().any(|p| p.branch == branch)
+    }
+
     pub fn level_for(&self, branch: ResearchBranch) -> u8 {
         match branch {
             ResearchBranch::Technology(track) => self.levels.get(&track).copied().unwrap_or(0),
@@ -890,6 +895,15 @@ pub enum ResearchBranch {
     Models,
     Warfare,
     Resilience,
+}
+
+impl ResearchBranch {
+    pub(crate) fn track(self) -> Option<crate::mind::Track> {
+        match self {
+            Self::Technology(track) => Some(track),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

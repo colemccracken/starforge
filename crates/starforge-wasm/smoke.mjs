@@ -132,12 +132,19 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     const solo = rivals?.length === 0;
     const multiRival = rivals?.length > 1;
     let deployed = false, researched = false, ascended = false;
+    let parallelResearch = false;
     let eventIndex = 0;
     let result;
     while (true) {
         const f = frame(eventIndex);
         if (solo) {
             checkSoloFrame(f);
+        }
+        if (solo && f.research.projects.length === 2) {
+            const [first, second] = f.research.projects;
+            assert.deepEqual(f.research.active, first);
+            assert.deepEqual([first.track, second.track], ['datacenter_systems', 'reliability_systems']);
+            parallelResearch ||= f.research.projects.every(p => p.progress_ticks > 0 && !p.paused);
         }
         eventIndex = f.next_event_index;
         assert.equal(f.opening, null);
@@ -195,6 +202,9 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
         }
         else if (mind && !researched && f.research?.tracks.find(t => t.kind === 'datacenter_systems')?.next?.enabled)
             command({type:'start_research',track:'datacenter_systems'});
+        else if (solo && f.research.projects.some(p => p.track === 'datacenter_systems')
+            && f.research.tracks.find(t => t.kind === 'reliability_systems')?.next?.enabled)
+            command({type:'start_research',track:'reliability_systems'});
         else if (f.training_option?.enabled && (!counterAscension || f.model.tier < 4 || crippled)) command({type:'start_training'});
         else if (f.model.tier >= 2 && owned.find(b => b.is_home)?.infrastructure.some(i => i.kind === 'datacenter' && (i.level < 4 || mind && !multiRival) && i.upgrade?.enabled))
             command({type:'upgrade',body:owned.find(b => b.is_home).id, infra:'datacenter'});
@@ -224,7 +234,7 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     if (counterAscension) {
         assert.ok(launched && crippled && frame().events.some(e=>e.kind==='rival_ascension_interrupted'), 'cripple the announced ascension site');
         const impact = frame().events.find(e=>e.kind==='world_crippled');
-        assert.equal(impact.tick, 2664);
+        assert.equal(impact.tick, 2680);
         console.log(`ABI crippled the rival ascension site at tick ${impact.tick}.`);
     }
     if (multiRival) {
@@ -236,10 +246,11 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     }
     assert.equal(result.winner, 'you');
     assert.equal(result.path, 'model');
+    if (solo) assert.ok(parallelResearch, 'both research tracks must progress together');
     if (multiRival) assert.equal(result.tick, 1399);
-    else if (counterAscension) assert.equal(result.tick, 3213);
+    else if (counterAscension) assert.equal(result.tick, 3221);
     else if (solo) {
-        assert.equal(result.tick, 2005);
+        assert.equal(result.tick, 2021);
     }
     else if (mode === 'full') assert.equal(result.tick, 2391);
     else assert.equal(result.tick, mind ? 1360 : 1384);
@@ -457,7 +468,7 @@ function exerciseSalvos(f, order) {
     step(transit.arrive_tick-f.tick);
     const events=frame(f.next_event_index).events;
     assert.ok(events.some(e=>e.kind==='strike_intercepted'), 'defender must intercept a previously penetrating salvo');
-    assert.equal(transit.arrive_tick, 2664);
+    assert.equal(transit.arrive_tick, 2680);
     console.log(`ABI announced salvo against ${target.name}: ${defence} intercepts at launch, all ${defence+1} stopped at tick ${transit.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
     const soft=f.bodies.filter(b=>b.owner==='rival' && b.strike?.destroy.enabled)
@@ -468,7 +479,7 @@ function exerciseSalvos(f, order) {
     step(flight.arrive_tick-f.tick);
     const dead=frame().bodies.find(b=>b.id===soft.id);
     assert.ok(dead.destroyed && !dead.claim && !dead.infrastructure);
-    assert.equal(flight.arrive_tick, 2664);
+    assert.equal(flight.arrive_tick, 2680);
     console.log(`ABI destroyed ${soft.name} at tick ${flight.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
 }
@@ -582,6 +593,6 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
         step(12);
     }
 }
-watchRivals('skirmish', ['easy', 'standard'], 1205);
+watchRivals('skirmish', ['easy', 'standard'], 1220);
 watchRivals('full', ['easy', 'aggressor', 'easy'], 2566, 2);
 modelMatch('skirmish', true, false, ['aggressor', 'aggressor', 'aggressor'], 3);

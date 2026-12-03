@@ -132,7 +132,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
             "deploy_order kind name active suspended throughput effect next_effect deploy",
         );
         keys(&f["agents"][0]["deploy"], "enabled reason");
-        keys(&f["research"], "active tracks");
+        keys(&f["research"], "projects active tracks");
         keys(
             &f["research"]["tracks"][0],
             "kind name level max_level effect next",
@@ -276,6 +276,284 @@ fn shed_and_resume_in_priority_order_without_losing_work() {
 }
 
 #[test]
+fn projects_share_compute_and_cancel_independently() {
+    use Track::{DatacenterSystems, PowerSystems, ReliabilitySystems};
+    let mut game = fixture(2);
+    let tracks = [ReliabilitySystems, PowerSystems, DatacenterSystems];
+    for (i, &track) in tracks.iter().enumerate() {
+        let start = Command::StartResearch { track };
+        assert!(game.preview(PLAYER, start.clone()).unwrap().enabled);
+        issue(&mut game, start.clone());
+        let f = frame(&game);
+        let research = f.research.unwrap();
+        assert_eq!(
+            research
+                .projects
+                .iter()
+                .map(|p| p.track)
+                .collect::<Vec<_>>(),
+            tracks[..=i]
+        );
+        assert_eq!(research.active.as_ref(), research.projects.first());
+        assert_eq!(
+            f.compute.research,
+            research.projects.iter().map(|p| p.throughput).sum::<u32>()
+        );
+        let option = research
+            .tracks
+            .iter()
+            .find(|t| t.kind == track)
+            .unwrap()
+            .next
+            .as_ref()
+            .unwrap();
+        assert!(!option.enabled);
+        let err = game.issue_frame_command(PLAYER, start).unwrap_err();
+        assert_eq!(option.reason.as_ref(), Some(&err.message));
+        assert!(err.message.contains(track.name()));
+    }
+    game.advance_ticks(4);
+    let before = frame(&game);
+    let research = before.research.unwrap();
+    assert!(research.projects.iter().all(|p| p.progress_ticks == 4));
+    let mut game = GameSession::from_snapshot_json(&game.snapshot_json().unwrap()).unwrap();
+    assert_eq!(frame(&game).research.as_ref(), Some(&research));
+    for track in [None, Some(Track::OrbitalWarfare)] {
+        let cancel = Command::CancelResearch { track };
+        let preview = game.preview(PLAYER, cancel.clone()).unwrap();
+        assert!(!preview.enabled);
+        let err = game.issue_frame_command(PLAYER, cancel).unwrap_err();
+        assert_eq!(preview.reason.as_ref(), Some(&err.message));
+        if track.is_none() {
+            assert_eq!(err.code, "research_track_required");
+        }
+        assert_eq!(frame(&game).research.as_ref(), Some(&research));
+    }
+    issue(
+        &mut game,
+        Command::CancelResearch {
+            track: Some(PowerSystems),
+        },
+    );
+    let current = frame(&game);
+    let r = current.research.unwrap();
+    assert_eq!(
+        r.projects,
+        [research.projects[0].clone(), research.projects[2].clone()]
+    );
+    assert_eq!(r.active.as_ref(), r.projects.first());
+    assert_eq!(
+        current.compute.free,
+        before.compute.free + research.projects[1].throughput
+    );
+    assert_eq!(current.stockpiles, before.stockpiles);
+    assert!(
+        r.tracks
+            .iter()
+            .find(|t| t.kind == PowerSystems)
+            .unwrap()
+            .next
+            .as_ref()
+            .unwrap()
+            .enabled
+    );
+    issue(
+        &mut game,
+        Command::CancelResearch {
+            track: Some(ReliabilitySystems),
+        },
+    );
+    assert_eq!(
+        frame(&game).research.unwrap().active,
+        Some(research.projects[2].clone())
+    );
+    issue(&mut game, Command::CancelResearch { track: None });
+    let f = frame(&game);
+    let r = f.research.unwrap();
+    assert!(r.projects.is_empty() && r.active.is_none());
+    assert_eq!(f.compute.research, 0);
+    assert_eq!(f.stockpiles, before.stockpiles);
+    assert_eq!(
+        f.events
+            .iter()
+            .filter(|e| e.kind == "research_cancelled")
+            .map(|e| e.track.unwrap())
+            .collect::<Vec<_>>(),
+        [PowerSystems, ReliabilitySystems, DatacenterSystems]
+    );
+}
+
+#[test]
+fn director_accelerates_each_served_project_and_newest_resumes_with_its_progress() {
+    let mut game = fixture(2);
+    issue(
+        &mut game,
+        Command::DeployAgent {
+            agent: Agent::ResearchDirector,
+        },
+    );
+    let tracks = [
+        Track::DatacenterSystems,
+        Track::PowerSystems,
+        Track::ReliabilitySystems,
+    ];
+    for track in tracks {
+        issue(&mut game, Command::StartResearch { track });
+    }
+    game.advance_ticks(2);
+    assert!(
+        frame(&game)
+            .research
+            .unwrap()
+            .projects
+            .iter()
+            .all(|p| p.progress_ticks == 3)
+    );
+    relay(&mut game, 4, RelayStatus::Disconnected);
+    game.advance_ticks(6);
+    let f = frame(&game);
+    let projects = f.research.unwrap().projects;
+    assert_eq!(
+        projects
+            .iter()
+            .map(|p| (p.progress_ticks, p.paused))
+            .collect::<Vec<_>>(),
+        [(12, false), (12, false), (3, true)]
+    );
+    assert_eq!(
+        f.compute.research,
+        projects[0].throughput + projects[1].throughput
+    );
+    let start = Command::StartResearch {
+        track: Track::SensorsAndIntelligence,
+    };
+    assert_eq!(
+        game.issue_frame_command(PLAYER, start).unwrap_err().code,
+        "insufficient_throughput"
+    );
+    relay(&mut game, 4, RelayStatus::Connected);
+    game.advance_ticks(2);
+    let f = frame(&game);
+    assert_eq!(
+        f.research
+            .unwrap()
+            .projects
+            .iter()
+            .map(|p| (p.progress_ticks, p.paused))
+            .collect::<Vec<_>>(),
+        [(15, false), (15, false), (6, false)]
+    );
+    assert_eq!(
+        f.events
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "research_paused" | "research_resumed"))
+            .map(|e| (e.kind.as_str(), e.track))
+            .collect::<Vec<_>>(),
+        [
+            ("research_paused", Some(tracks[2])),
+            ("research_resumed", Some(tracks[2]))
+        ]
+    );
+    game.advance_ticks(40);
+    let f = frame(&game);
+    let research = f.research.unwrap();
+    assert_eq!(research.projects.len(), 1);
+    assert_eq!(research.active.as_ref().unwrap().track, tracks[2]);
+    assert_eq!(research.projects[0].progress_ticks, 66);
+    assert_eq!(
+        f.events
+            .iter()
+            .filter(|e| e.kind == "research_completed")
+            .map(|e| e.track.unwrap())
+            .collect::<Vec<_>>(),
+        tracks[..2]
+    );
+}
+
+#[test]
+fn a_paused_larger_project_leaves_usable_compute_for_a_younger_track() {
+    let mut snap = fixture(3).snapshot();
+    let older = Track::ReliabilitySystems;
+    let younger = Track::SensorsAndIntelligence;
+    snap.state.players[0].research.levels.insert(older, 1);
+    let mut game = GameSession::from_snapshot(snap);
+    issue(&mut game, Command::StartTraining);
+    issue(&mut game, Command::StartResearch { track: older });
+    game.advance_tick();
+    relay(&mut game, 4, RelayStatus::Disconnected);
+    // The remaining site can serve a level-one project while the level-two project waits.
+    let r = frame(&game).research.unwrap();
+    assert!(r.active.unwrap().paused);
+    issue(&mut game, Command::StartResearch { track: younger });
+    game.advance_tick();
+    let f = frame(&game);
+    let r = f.research.unwrap();
+    assert_eq!(r.active.as_ref(), r.projects.first());
+    assert!(r.projects[0].paused && !r.projects[1].paused);
+    assert_eq!(r.projects[0].progress_ticks, 1);
+    assert_eq!(r.projects[1].progress_ticks, 1);
+    assert_eq!(f.compute.research, r.projects[1].throughput);
+}
+
+#[test]
+fn version_four_active_research_continues_through_the_abi() {
+    let mut game = fixture(2);
+    let track = Track::PowerSystems;
+    issue(&mut game, Command::StartResearch { track });
+    game.advance_ticks(7);
+    let mut old = serde_json::to_value(game.snapshot()).unwrap();
+    old["version"] = 4.into();
+    old["config"]["balance"]["skirmish"]["bot_players"] = json!([2]);
+    for player in old["state"]["players"].as_array_mut().unwrap() {
+        let research = player["research"].as_object_mut().unwrap();
+        let projects = research.remove("projects").unwrap();
+        research.insert(
+            "active_project".into(),
+            projects.get(0).cloned().unwrap_or(Value::Null),
+        );
+    }
+    let log = old["event_log"].as_array_mut().unwrap();
+    for kind in [
+        json!("ResearchPaused"),
+        json!("ResearchResumed"),
+        json!("ResearchCancelled"),
+        json!({"CommandApplied":{"command":"CancelResearch"}}),
+    ] {
+        log.push(json!({"tick_id": 0, "player_id":1, "kind":kind}));
+    }
+    let session_id = old["session_id"].clone();
+    old["replay_log"]["accepted_commands"].as_array_mut().unwrap().push(json!({
+        "session_id": session_id, "player_id":1, "issued_at_tick":0, "apply_at_tick":0, "command":"CancelResearch"
+    }));
+    let mut sim = Simulator::default();
+    wire(&mut sim, json!({"op":"load", "snapshot":old.to_string()}));
+    let f = frame(sim.session.as_ref().unwrap());
+    let r = f.research.unwrap();
+    assert_eq!(r.projects.len(), 1);
+    assert_eq!(r.active.as_ref(), r.projects.first());
+    assert_eq!(
+        (r.projects[0].track, r.projects[0].progress_ticks),
+        (track, 7)
+    );
+    wire(
+        &mut sim,
+        json!({"op":"command","command":{"type":"start_research","track":"datacenter_systems"}}),
+    );
+    wire(&mut sim, json!({"op":"step", "ticks":1}));
+    let saved = wire(&mut sim, json!({"op":"save"}));
+    let next: Value = serde_json::from_str(saved["snapshot"].as_str().unwrap()).unwrap();
+    assert_eq!(next["version"], 5);
+    let projects = &next["state"]["players"][0]["research"]["projects"];
+    assert_eq!(
+        (
+            projects[0]["progress_ticks"].as_u64(),
+            projects[1]["progress_ticks"].as_u64()
+        ),
+        (Some(8), Some(1))
+    );
+}
+
+#[test]
 fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
     let mut s = fixture(3);
     s.issue_frame_command(PLAYER, Command::Survey { target: 2 })
@@ -305,12 +583,7 @@ fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
             issue(&mut s, Command::StartResearch { track: t.kind });
             // Keep the experiment short enough to exclude unrelated wear transitions.
             let mut snap = s.snapshot();
-            snap.state.players[0]
-                .research
-                .active_project
-                .as_mut()
-                .unwrap()
-                .progress_ticks = quote.ticks - 1;
+            snap.state.players[0].research.projects[0].progress_ticks = quote.ticks - 1;
             s = GameSession::from_snapshot(snap);
             s.advance_tick();
             let f = frame(&s);
@@ -1211,7 +1484,7 @@ fn a_connected_colony_can_host_training_and_research_after_the_home_is_lost() {
             .iter()
             .any(|reason| reason.contains("level 5 connected datacenter"))
     );
-    issue(&mut session, Command::CancelResearch);
+    issue(&mut session, Command::CancelResearch { track: None });
     assert!(
         session
             .issue_frame_command(

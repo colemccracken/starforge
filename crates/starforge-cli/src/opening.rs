@@ -13,7 +13,7 @@ fn command_message(order: &Command) -> &'static str {
         Command::StartTraining => "training run started",
         Command::StartResearch { .. } => "research started",
         Command::CancelTraining => "run cancelled",
-        Command::CancelResearch => "research cancelled",
+        Command::CancelResearch { .. } => "research cancelled",
         Command::DeployAgent { .. } => "agent deployed",
         Command::RetireAgent { .. } => "agent retired",
         _ => "order accepted",
@@ -199,7 +199,7 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
                 )
             );
         }
-        if let Some(p) = r.active {
+        for p in r.projects {
             println!(
                 "Research {} {}/{} {}",
                 p.track.name(),

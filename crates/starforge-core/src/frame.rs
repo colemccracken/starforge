@@ -364,6 +364,8 @@ pub enum IndustryEventData {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<crate::mind::Track>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<IndustryEventData>,
     pub strike: Option<crate::escalation::StrikeEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -443,7 +445,10 @@ pub enum Command {
     RetireAgent {
         agent: crate::mind::AgentKind,
     },
-    CancelResearch,
+    CancelResearch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<crate::mind::Track>,
+    },
     CancelTraining,
     StartResearch {
         track: crate::mind::Track,
@@ -708,7 +713,7 @@ impl GameSession {
             },
             Command::DeployAgent { agent } => CommandKind::DeployAgent { agent },
             Command::RetireAgent { agent } => CommandKind::RetireAgent { agent },
-            Command::CancelResearch => CommandKind::CancelResearch,
+            Command::CancelResearch { track } => CommandKind::CancelResearch { track },
             Command::CancelTraining => CommandKind::CancelTraining,
             Command::StartResearch { track } => {
                 let branch = ResearchBranch::Technology(track);
@@ -1961,6 +1966,8 @@ impl GameSession {
         let mut actor =
             skirmish.then(|| Owner::from_seat(viewer, record.player_id.unwrap_or(viewer)));
         let rival = actor == Some(Owner::Rival);
+        let track = record.kind.research_track();
+        let project_name = track.map_or("Research", |t| t.name());
         let (kind, tone, text) = match &record.kind {
             PlayerDefeated { player_id, .. } => (
                 "player_defeated",
@@ -2042,16 +2049,20 @@ impl GameSession {
                 "info",
                 format!("{} {action} at {}.", agent.name(), world(*location_id)),
             ),
-            ResearchPaused => (
+            ResearchPaused { .. } => (
                 "research_paused",
                 "warn",
-                "Research paused until its site and compute are available.".into(),
+                format!("{project_name} paused until its site and compute are available."),
             ),
-            ResearchResumed => ("research_resumed", "good", "Research resumed.".into()),
-            ResearchCancelled => (
+            ResearchResumed { .. } => (
+                "research_resumed",
+                "good",
+                format!("{project_name} resumed."),
+            ),
+            ResearchCancelled { .. } => (
                 "research_cancelled",
                 "info",
-                "Research abandoned. Progress and setup materials are lost.".into(),
+                format!("{project_name} abandoned. Progress and setup materials are lost."),
             ),
             TrainingCancelled => (
                 "training_cancelled",
@@ -2571,6 +2582,7 @@ impl GameSession {
             text
         };
         Some(GameEvent {
+            track,
             data: match &record.kind {
                 MiningChanged { material, .. } => Some(IndustryEventData::Mining {
                     material: *material,

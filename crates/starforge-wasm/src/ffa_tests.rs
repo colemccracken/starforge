@@ -339,8 +339,8 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
 #[test]
 fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
     for (mode, hash) in [
-        (MatchMode::Skirmish, 0xf4f63faed320c5d9),
-        (MatchMode::Full, 0x19ed31c902384b2e),
+        (MatchMode::Skirmish, 0x710ec22d4e908417),
+        (MatchMode::Full, 0xce2c5053e336f2f3),
     ] {
         let mut g = game(mode, 2);
         g.advance_ticks(700);

@@ -107,8 +107,10 @@ impl GameSession {
         for body in besieged {
             session.default_besieged_incident(body);
         }
-        if session.config.balance.mind.is_some() {
+        if session.config.balance.automatic_priority && session.config.balance.mind.is_some() {
             session.allocate_mind();
+        } else {
+            session.allocate_manual_research();
         }
         session.refresh_contacts();
         session.refresh_frame_events();
@@ -733,8 +735,8 @@ impl GameSession {
             }
             CommandKind::DeployAgent { agent } => self.deploy_agent(player_id, agent),
             CommandKind::RetireAgent { agent } => self.retire_agent(player_id, agent),
-            CommandKind::CancelResearch => self.cancel_project(player_id, false),
-            CommandKind::CancelTraining => self.cancel_project(player_id, true),
+            CommandKind::CancelResearch { track } => self.cancel_research(player_id, track),
+            CommandKind::CancelTraining => self.cancel_training(player_id),
             CommandKind::NoOp | CommandKind::AdvanceTick => Ok(Vec::new()),
             CommandKind::SetThroughputBudget {
                 reserved_for_model_upkeep,
@@ -1724,13 +1726,6 @@ impl GameSession {
         }
 
         let player = self.player_state(player_id)?;
-        if player.research.active_project.is_some() {
-            return Err(ValidationError {
-                code: "research_already_active".to_owned(),
-                message: "a research project is already active for this player".to_owned(),
-            });
-        }
-
         let current_level = player.research.level_for(branch);
         if target_level != current_level.saturating_add(1) {
             return Err(ValidationError {
@@ -1755,20 +1750,33 @@ impl GameSession {
                     "Choose a research track offered in this match",
                 ));
             }
+            if player.research.has_project(branch) {
+                return Err(ValidationError::new(
+                    "research_already_active",
+                    "This branch already has a research project.",
+                ));
+            }
             research_preview(target_level)
         };
         let required_research_throughput = preview.required_throughput;
-        if self.config.balance.mind.is_none()
-            && player.throughput.reserved_for_research < required_research_throughput
-        {
-            return Err(ValidationError {
-                code: "insufficient_research_budget".to_owned(),
-                message: format_reserved_throughput_shortfall(
-                    "research",
-                    player.throughput.reserved_for_research,
-                    required_research_throughput,
-                ),
-            });
+        if self.config.balance.mind.is_none() {
+            let free = player.research.projects.iter().filter(|p| !p.paused).fold(
+                player
+                    .throughput
+                    .reserved_for_research
+                    .min(player.throughput.available),
+                |remaining, project| remaining.saturating_sub(project.required_research_throughput),
+            );
+            if free < required_research_throughput {
+                return Err(ValidationError {
+                    code: "insufficient_research_budget".to_owned(),
+                    message: format_reserved_throughput_shortfall(
+                        "research",
+                        free,
+                        required_research_throughput,
+                    ),
+                });
+            }
         }
 
         if !self.player_has_research_site(player_id) {
@@ -1786,7 +1794,7 @@ impl GameSession {
         }
         let required_ticks = preview.required_ticks;
         let player = self.player_state_mut(player_id)?;
-        player.research.active_project = Some(crate::ResearchProjectState {
+        player.research.projects.push(crate::ResearchProjectState {
             paused: false,
             branch,
             target_level,
@@ -2780,11 +2788,12 @@ impl GameSession {
     }
 
     fn update_training_priority(&mut self) {
-        if !self.config.balance.automatic_priority {
+        if self.config.balance.automatic_priority && self.config.balance.mind.is_some() {
+            self.allocate_mind();
             return;
         }
-        if self.config.balance.mind.is_some() {
-            self.allocate_mind();
+        self.allocate_manual_research();
+        if !self.config.balance.automatic_priority {
             return;
         }
         for i in 0..self.state.players.len() {
@@ -2977,56 +2986,40 @@ impl GameSession {
     fn advance_research_projects(&mut self) -> Vec<EventRecord> {
         let mut events = Vec::new();
 
-        for index in 0..self.state.players.len() {
-            let player_id = self.state.players[index].player_id;
-            let Some(project_snapshot) = self.state.players[index].research.active_project.clone()
-            else {
-                continue;
-            };
-
-            let insufficient_research_budget =
-                self.state.players[index].throughput.reserved_for_research
-                    < project_snapshot.required_research_throughput;
-            let insufficient_available_throughput = self.state.players[index].throughput.available
-                < project_snapshot.required_research_throughput;
-
-            if insufficient_research_budget
-                || insufficient_available_throughput
-                || !self.player_has_research_site(player_id)
-            {
+        let tick = self.state.tick_id;
+        for player in &mut self.state.players {
+            if player.research.projects.is_empty() {
                 continue;
             }
-
-            let bonus = self.state.players[index].agent_bonus(
+            let director = player.agent_bonus(
                 self.config.balance.mind.as_ref(),
                 crate::mind::AgentKind::ResearchDirector,
             );
-            let player = &mut self.state.players[index];
-            let Some(project) = player.research.active_project.as_mut() else {
-                continue;
-            };
-            project.progress_ticks = project.progress_ticks.saturating_add(crate::mind::work(
-                self.state.tick_id.0,
-                1,
-                100 + bonus,
-            ));
-            if project.progress_ticks < project.required_ticks {
-                continue;
-            }
-
-            let branch = project.branch;
-            let achieved_level = project.target_level;
-            player.research.set_level(branch, achieved_level);
-            player.research.active_project = None;
-
-            events.push(EventRecord {
-                tick_id: self.state.tick_id,
-                player_id: Some(player_id),
-                kind: EventKind::ResearchProjectCompleted {
-                    branch,
-                    achieved_level,
-                },
+            let work = crate::mind::work(tick.0, 1, 100 + director);
+            let research = &mut player.research;
+            let mut completed = Vec::new();
+            research.projects.retain_mut(|project| {
+                if project.paused {
+                    return true;
+                }
+                project.progress_ticks = project.progress_ticks.saturating_add(work);
+                if project.progress_ticks < project.required_ticks {
+                    return true;
+                }
+                completed.push((project.branch, project.target_level));
+                false
             });
+            for (branch, achieved_level) in completed {
+                research.set_level(branch, achieved_level);
+                events.push(EventRecord {
+                    tick_id: tick,
+                    player_id: Some(player.player_id),
+                    kind: EventKind::ResearchProjectCompleted {
+                        branch,
+                        achieved_level,
+                    },
+                });
+            }
         }
 
         events
@@ -3045,7 +3038,7 @@ impl GameSession {
         player.defeated = true;
         player.elimination_worlds = counts;
         player.training = None;
-        player.research.active_project = None;
+        player.research.projects.clear();
         player.agents.clear();
         player.throughput = Default::default();
         self.neutralize_defeated_player_assets(player_id);
@@ -3441,9 +3434,9 @@ impl GameSession {
             | EventKind::AgentSuspended { .. }
             | EventKind::AgentResumed { .. }
             | EventKind::AgentActed { .. }
-            | EventKind::ResearchPaused
-            | EventKind::ResearchResumed
-            | EventKind::ResearchCancelled
+            | EventKind::ResearchPaused { .. }
+            | EventKind::ResearchResumed { .. }
+            | EventKind::ResearchCancelled { .. }
             | EventKind::TrainingCancelled
             | EventKind::TrainingRelayLocated { .. }
             | EventKind::RivalIncoming { .. }

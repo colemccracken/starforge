@@ -783,6 +783,23 @@ fn campaign_target(f: &Frame, aggressive: bool) -> Option<Command> {
         .map(|(b, _)| Command::Assault { target: b.id })
 }
 
+fn research_order(f: &Frame, tuning: BotTuning, track: crate::mind::Track) -> Option<Command> {
+    let research = f.research.as_ref()?;
+    let next = research
+        .tracks
+        .iter()
+        .find(|t| t.kind == track)?
+        .next
+        .as_ref()?;
+    let buffer = if research.projects.is_empty() {
+        0
+    } else {
+        tuning.training_buffer
+    };
+    (next.enabled && f.compute.free.saturating_sub(next.throughput) >= buffer)
+        .then_some(Command::StartResearch { track })
+}
+
 fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
     use crate::{
         config::Allocation,
@@ -841,11 +858,7 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
         if tuning.allocation == Allocation::NoResearch {
             return None;
         }
-        research
-            .tracks
-            .iter()
-            .find(|t| t.kind == track && t.next.as_ref().is_some_and(|o| o.enabled))
-            .map(|t| Command::StartResearch { track: t.kind })
+        research_order(f, tuning, track)
     };
     match tuning.allocation {
         Allocation::TrainingOnly => return None,
@@ -855,12 +868,8 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
             }
         }
         Allocation::ResearchFirst => {
-            if let Some(t) = research
-                .tracks
-                .iter()
-                .find(|t| t.next.as_ref().is_some_and(|o| o.enabled))
-            {
-                return start(t.kind);
+            if let Some(order) = research.tracks.iter().find_map(|t| start(t.kind)) {
+                return Some(order);
             }
         }
         _ => {}
@@ -933,7 +942,7 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
             if threat && let Some(order) = deploy(BattleCoordinator) {
                 return Some(order);
             }
-            if research.active.is_some()
+            if !research.projects.is_empty()
                 && f.training.as_ref().is_some_and(|r| r.target_tier >= 4)
                 && let Some(order) = deploy(ResearchDirector)
             {
@@ -1515,11 +1524,8 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
         return None;
     }
     if !aggressive && t.defend_contacts && (threat || at_war) {
-        if let Some(track) = f.research.iter().flat_map(|r| &r.tracks).find(|r| {
-            r.kind == crate::mind::Track::OrbitalWarfare
-                && r.next.as_ref().is_some_and(|o| o.enabled)
-        }) {
-            return Some(Command::StartResearch { track: track.kind });
+        if let Some(order) = research_order(f, t, crate::mind::Track::OrbitalWarfare) {
+            return Some(order);
         }
         if let Some(agent) = f
             .agents
@@ -2046,11 +2052,8 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
     if site.is_none() && f.income.rare < 7 && f.stockpiles.rare < 900 {
         return None;
     }
-    if tech.level == 0 && tech.next.as_ref().is_some_and(|n| n.enabled) {
-        return Some(Command::StartResearch { track: tech.kind });
-    }
     if tech.level == 0 {
-        return None;
+        return research_order(f, t, tech.kind);
     }
     let arsenal = owned().find(|b| b.arsenal.is_some());
     let Some(b) = arsenal else {
@@ -2060,9 +2063,9 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
     if a.warheads >= 2
         && t.aggressive
         && tech.level == 1
-        && tech.next.as_ref().is_some_and(|o| o.enabled)
+        && let Some(order) = research_order(f, t, tech.kind)
     {
-        return Some(Command::StartResearch { track: tech.kind });
+        return Some(order);
     }
     if a.build.enabled {
         return Some(Command::BuildWarhead { body: b.id });

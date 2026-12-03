@@ -202,10 +202,10 @@ impl GameSession {
                 "The match has ended.",
             ));
         }
-        if p.research.active_project.is_some() {
+        if p.research.has_project(ResearchBranch::Technology(track)) {
             return Some(ValidationError::new(
                 "research_active",
-                "Finish or cancel the current research project.",
+                format!("{} already has a research project.", track.name()),
             ));
         }
         if track == Track::StrategicOrdnance && p.model_tier < 3 {
@@ -238,31 +238,63 @@ impl GameSession {
         p.economy.connected_stockpiles.shortfall(&rule.cost)
     }
 
-    pub(super) fn cancel_project(
+    pub(super) fn cancel_research(
         &mut self,
         id: PlayerId,
-        training: bool,
+        track: Option<Track>,
     ) -> Result<Vec<EventKind>, ValidationError> {
         self.require_mind()?;
-        let p = self.player_state_mut(id)?;
-        if training && let Some(run) = p.training.take() {
-            let mut events = vec![EventKind::TrainingCancelled];
-            if let Some(location_id) = run.ascension_site_location_id {
-                events.push(EventKind::AscensionInterrupted {
-                    player_id: id,
-                    location_id,
-                    reason: "The sequence was abandoned.".into(),
-                });
+        let projects = &mut self.player_state_mut(id)?.research.projects;
+        let index = match track {
+            Some(track) => projects
+                .iter()
+                .position(|p| p.branch == ResearchBranch::Technology(track))
+                .ok_or_else(|| {
+                    ValidationError::new(
+                        "no_active_project",
+                        format!("{} has no research project to cancel.", track.name()),
+                    )
+                })?,
+            None if projects.len() == 1 => 0,
+            None if projects.is_empty() => {
+                return Err(ValidationError::new(
+                    "no_active_project",
+                    "There is no research project to cancel.",
+                ));
             }
-            Ok(events)
-        } else if !training && p.research.active_project.take().is_some() {
-            Ok(vec![EventKind::ResearchCancelled])
-        } else {
-            Err(ValidationError::new(
+            None => {
+                return Err(ValidationError::new(
+                    "research_track_required",
+                    "Choose a track to cancel when multiple research projects are in progress.",
+                ));
+            }
+        };
+        let project = projects.remove(index);
+        Ok(vec![EventKind::ResearchCancelled {
+            track: project.branch.track(),
+        }])
+    }
+
+    pub(super) fn cancel_training(
+        &mut self,
+        id: PlayerId,
+    ) -> Result<Vec<EventKind>, ValidationError> {
+        self.require_mind()?;
+        let run = self.player_state_mut(id)?.training.take().ok_or_else(|| {
+            ValidationError::new(
                 "no_active_project",
                 "There is no active project of this kind.",
-            ))
+            )
+        })?;
+        let mut events = vec![EventKind::TrainingCancelled];
+        if let Some(location_id) = run.ascension_site_location_id {
+            events.push(EventKind::AscensionInterrupted {
+                player_id: id,
+                location_id,
+                reason: "The sequence was abandoned.".into(),
+            });
         }
+        Ok(events)
     }
 
     pub(crate) fn complex_gate(
@@ -393,29 +425,55 @@ impl GameSession {
                     }
                 }
             }
-            budget.reserved_for_research = 0;
-            if let Some(project) = &mut p.research.active_project {
-                let paused =
-                    blocked || !research_site || free < project.required_research_throughput;
-                if !paused {
-                    budget.reserved_for_research = project.required_research_throughput;
-                }
-                if project.paused != paused {
-                    project.paused = paused;
-                    if paused {
-                        shed.push(EventKind::ResearchPaused);
-                    } else {
-                        resume.push(EventKind::ResearchResumed);
-                    }
-                }
+            budget.reserved_for_research = allocate_projects(
+                &mut p.research.projects,
+                free,
+                !blocked && research_site,
+                &mut shed,
+                &mut resume,
+            );
+            self.record_compute_transitions(id, shed, resume);
+        }
+    }
+
+    // Headless rulesets with manual budgets reserve a pool for all research branches.
+    pub(super) fn allocate_manual_research(&mut self) {
+        for index in 0..self.state.players.len() {
+            let p = &self.state.players[index];
+            if p.research.projects.is_empty() {
+                continue;
             }
-            for kind in shed.into_iter().rev().chain(resume) {
-                self.event_log.push(EventRecord {
-                    tick_id: self.state.tick_id,
-                    player_id: Some(id),
-                    kind,
-                });
-            }
+            let id = p.player_id;
+            let site = self.player_has_research_site(id);
+            let free = p
+                .throughput
+                .reserved_for_research
+                .min(p.throughput.available);
+            let mut shed = Vec::new();
+            let mut resume = Vec::new();
+            allocate_projects(
+                &mut self.state.players[index].research.projects,
+                free,
+                site,
+                &mut shed,
+                &mut resume,
+            );
+            self.record_compute_transitions(id, shed, resume);
+        }
+    }
+
+    fn record_compute_transitions(
+        &mut self,
+        id: PlayerId,
+        shed: Vec<EventKind>,
+        resume: Vec<EventKind>,
+    ) {
+        for kind in shed.into_iter().rev().chain(resume) {
+            self.event_log.push(EventRecord {
+                tick_id: self.state.tick_id,
+                player_id: Some(id),
+                kind,
+            });
         }
     }
 
@@ -556,4 +614,30 @@ impl GameSession {
             }
         }
     }
+}
+
+fn allocate_projects(
+    projects: &mut [crate::ResearchProjectState],
+    available: u32,
+    can_work: bool,
+    shed: &mut Vec<EventKind>,
+    resume: &mut Vec<EventKind>,
+) -> u32 {
+    let mut free = available;
+    for project in projects {
+        let paused = !can_work || free < project.required_research_throughput;
+        if !paused {
+            free -= project.required_research_throughput;
+        }
+        if project.paused != paused {
+            project.paused = paused;
+            let track = project.branch.track();
+            if paused {
+                shed.push(EventKind::ResearchPaused { track });
+            } else {
+                resume.push(EventKind::ResearchResumed { track });
+            }
+        }
+    }
+    available - free
 }

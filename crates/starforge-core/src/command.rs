@@ -67,7 +67,10 @@ pub enum CommandKind {
     RetireAgent {
         agent: crate::mind::AgentKind,
     },
-    CancelResearch,
+    CancelResearch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<crate::mind::Track>,
+    },
     CancelTraining,
 
     NoOp,
@@ -209,7 +212,7 @@ impl From<&CommandKind> for CommandDiscriminant {
 
             CommandKind::DeployAgent { .. } => Self::DeployAgent,
             CommandKind::RetireAgent { .. } => Self::RetireAgent,
-            CommandKind::CancelResearch => Self::CancelResearch,
+            CommandKind::CancelResearch { .. } => Self::CancelResearch,
             CommandKind::CancelTraining => Self::CancelTraining,
 
             CommandKind::NoOp => Self::NoOp,

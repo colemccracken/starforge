@@ -20,6 +20,7 @@ pub struct Availability {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Research {
+    pub projects: Vec<ResearchProject>,
     pub active: Option<ResearchProject>,
     pub tracks: Vec<ResearchTrack>,
 }
@@ -140,19 +141,21 @@ impl GameSession {
 
     pub(super) fn research_catalog(&self, p: &PlayerState) -> Option<Research> {
         let rules = self.config().balance.mind.as_ref()?;
-        let active = p.research.active_project.as_ref().and_then(|r| {
-            let ResearchBranch::Technology(track) = r.branch else {
-                return None;
-            };
-            Some(ResearchProject {
-                track,
-                target_level: r.target_level,
-                progress_ticks: r.progress_ticks,
-                required_ticks: r.required_ticks,
-                throughput: r.required_research_throughput,
-                paused: r.paused,
+        let projects: Vec<_> = p
+            .research
+            .projects
+            .iter()
+            .filter_map(|r| {
+                Some(ResearchProject {
+                    track: r.branch.track()?,
+                    target_level: r.target_level,
+                    progress_ticks: r.progress_ticks,
+                    required_ticks: r.required_ticks,
+                    throughput: r.required_research_throughput,
+                    paused: r.paused,
+                })
             })
-        });
+            .collect();
         let tracks = rules
             .tracks
             .iter()
@@ -179,6 +182,10 @@ impl GameSession {
                 }
             })
             .collect();
-        Some(Research { tracks, active })
+        Some(Research {
+            tracks,
+            active: projects.first().cloned(),
+            projects,
+        })
     }
 }

@@ -1376,7 +1376,7 @@ fn recycling_changes_income_compute_training_and_relay_accounting_on_completion(
 fn older_saves_and_removed_orders_are_refused_at_the_abi() {
     let mut sim = Simulator::default();
     request(&mut sim, json!({"op":"new_game","mode":"full","seed":42}));
-    for version in 1..starforge_core::snapshot::SNAPSHOT_VERSION {
+    for version in 1..4 {
         let old = request(
             &mut sim,
             json!({"op":"load","snapshot":json!({"version":version}).to_string()}),

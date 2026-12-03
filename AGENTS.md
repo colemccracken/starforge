@@ -126,7 +126,7 @@ rules in the CLI and browser. For example:
 cli=target/release/starforge-cli
 "$cli" deploy-agent -s full.json -p 1 --agent economic_optimizer
 "$cli" start-research -s full.json -p 1 --track datacenter_systems
-"$cli" cancel-research -s full.json -p 1
+"$cli" cancel-research -s full.json -p 1 --track datacenter_systems
 "$cli" retire-agent -s full.json -p 1 --agent economic_optimizer
 "$cli" upgrade -s full.json -p 1 --body 1 --infra ascension_complex
 "$cli" start-training -s full.json -p 1
@@ -134,9 +134,12 @@ cli=target/release/starforge-cli
 "$cli" bot-match --mode full --p1 standard --p2 research-first --seeds 50
 ```
 
-Training reserves compute before deployed agents (oldest first), then research.
-Cancelled work loses its setup materials. In full mode the fourth run channels
-through a working ascension complex and wins at tier five. Raids can hit the uplink on any surveyed rival world. Harness comparisons also
+After upkeep, training reserves compute first, followed by agents in deployment
+order and research projects in start order. Each track can have one project.
+A project that cannot get its throughput pauses and keeps its progress.
+Use `cancel-research --track TRACK` to abandon a project. The track is optional
+when only one project exists. Cancelled work loses its setup materials. In full
+mode the fourth run channels through a working ascension complex and wins at tier five. Raids can hit the uplink on any surveyed rival world. Harness comparisons also
 accept `training-only`, `no-agents`, `no-research` and `agents-first`. Use `make wasm-smoke` to test the
 packaged module under `target/` without publishing the live browser asset.
 

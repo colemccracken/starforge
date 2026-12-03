@@ -218,14 +218,11 @@ fn measure(
         .is_some();
     let tick = game.current_tick().0;
     let work = work
-        || game.state().players.iter().any(|p| {
-            p.player_id == side
-                && (p
-                    .research
-                    .active_project
-                    .as_ref()
-                    .is_some_and(|r| !r.paused))
-        });
+        || game
+            .state()
+            .players
+            .iter()
+            .any(|p| p.player_id == side && p.research.projects.iter().any(|r| !r.paused));
     for player in &game.state().players {
         let b = &player.throughput;
         if b.reserved_for_model_upkeep

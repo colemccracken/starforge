@@ -7,7 +7,7 @@ use crate::{
     CommandEnvelope, EventRecord, GameConfig, GameState, ReplayLog, ScenarioConfig, SessionId,
 };
 
-pub const SNAPSHOT_VERSION: u32 = 4;
+pub const SNAPSHOT_VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -82,14 +82,64 @@ impl Snapshot {
     }
 
     pub fn from_json(json: &str) -> Result<Self, SnapshotError> {
-        let value: Value = serde_json::from_str(json)?;
+        let mut value: Value = serde_json::from_str(json)?;
         let Some(version) = value.get("version").and_then(Value::as_u64) else {
             return Err(SnapshotError::MissingVersion);
         };
-        if version != u64::from(SNAPSHOT_VERSION) {
+        if version == 4 {
+            migrate_v4(&mut value);
+        } else if version != u64::from(SNAPSHOT_VERSION) {
             return Err(SnapshotError::UnsupportedVersion(version as u32));
         }
 
         serde_json::from_value(value).map_err(SnapshotError::from)
+    }
+}
+
+fn migrate_v4(save: &mut Value) {
+    save["version"] = SNAPSHOT_VERSION.into();
+    if let Some(players) = save
+        .pointer_mut("/state/players")
+        .and_then(Value::as_array_mut)
+    {
+        for player in players {
+            if let Some(research) = player.get_mut("research").and_then(Value::as_object_mut) {
+                let project = research.remove("active_project").filter(|p| !p.is_null());
+                research.insert(
+                    "projects".into(),
+                    Value::Array(project.into_iter().collect()),
+                );
+            }
+        }
+    }
+
+    // Version 4 encoded unqualified cancels and research transitions as unit variants.
+    fn migrate_command(envelope: &mut Value) {
+        if envelope.get("command").and_then(Value::as_str) == Some("CancelResearch") {
+            envelope["command"] = serde_json::json!({"CancelResearch": {}});
+        }
+    }
+    for path in ["/pending_commands", "/replay_log/accepted_commands"] {
+        if let Some(commands) = save.pointer_mut(path).and_then(Value::as_array_mut) {
+            commands.iter_mut().for_each(migrate_command);
+        }
+    }
+    if let Some(log) = save.get_mut("event_log").and_then(Value::as_array_mut) {
+        for event in log {
+            let Some(kind) = event.get_mut("kind") else {
+                continue;
+            };
+            match kind.as_str() {
+                Some(name @ ("ResearchPaused" | "ResearchResumed" | "ResearchCancelled")) => {
+                    *kind = serde_json::json!({name: {}});
+                }
+                _ => {
+                    if let Some(payload) = kind.as_object_mut().and_then(|v| v.values_mut().next())
+                    {
+                        migrate_command(payload);
+                    }
+                }
+            }
+        }
     }
 }
