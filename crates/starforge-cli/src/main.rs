@@ -196,11 +196,6 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
                 troops,
             },
         ),
-        CliCommand::RelocateCapital { args, body } => opening::command(
-            None,
-            args,
-            starforge_core::frame::Command::RelocateCapital { body },
-        ),
         CliCommand::DeployAgent { args, agent } => opening::command(
             None,
             args,
@@ -446,11 +441,6 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
                 ships,
                 troops,
             },
-        ),
-        CliCommand::RelocateCapital { args, body } => opening::command(
-            Some(api_base),
-            args,
-            starforge_core::frame::Command::RelocateCapital { body },
         ),
         CliCommand::DeployAgent { args, agent } => opening::command(
             Some(api_base),

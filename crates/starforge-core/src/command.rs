@@ -60,9 +60,6 @@ pub enum CommandKind {
         ships: u32,
         troops: u32,
     },
-    RelocateCapital {
-        body: u32,
-    },
 
     DeployAgent {
         agent: crate::mind::AgentKind,
@@ -164,7 +161,6 @@ pub enum CommandDiscriminant {
     BuildUnit,
     CancelUnits,
     SendFleet,
-    RelocateCapital,
 
     DeployAgent,
     RetireAgent,
@@ -210,7 +206,6 @@ impl From<&CommandKind> for CommandDiscriminant {
             CommandKind::BuildUnit { .. } => Self::BuildUnit,
             CommandKind::CancelUnits { .. } => Self::CancelUnits,
             CommandKind::SendFleet { .. } => Self::SendFleet,
-            CommandKind::RelocateCapital { .. } => Self::RelocateCapital,
 
             CommandKind::DeployAgent { .. } => Self::DeployAgent,
             CommandKind::RetireAgent { .. } => Self::RetireAgent,

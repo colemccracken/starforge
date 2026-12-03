@@ -72,7 +72,6 @@ pub enum PlayerAlertKind {
     Research,
     Training,
     Ascension,
-    Collapse,
     Defeat,
     Victory,
 }
@@ -978,24 +977,6 @@ fn classify_alerts(events: &[IndexedEventRecord]) -> Vec<PlayerAlert> {
                 ),
                 tick_id: event.record.tick_id,
                 location_id: Some(*location_id),
-            }),
-            EventKind::CommandCollapseStarted {
-                player_id,
-                ticks_remaining,
-            } => Some(PlayerAlert {
-                kind: PlayerAlertKind::Collapse,
-                title: format!(
-                    "P{} command collapse started ({} ticks remaining)",
-                    player_id.0, ticks_remaining
-                ),
-                tick_id: event.record.tick_id,
-                location_id: None,
-            }),
-            EventKind::CommandCollapseRecovered { player_id } => Some(PlayerAlert {
-                kind: PlayerAlertKind::Collapse,
-                title: format!("P{} recovered from command collapse", player_id.0),
-                tick_id: event.record.tick_id,
-                location_id: None,
             }),
             EventKind::PlayerDefeated {
                 player_id, reason, ..

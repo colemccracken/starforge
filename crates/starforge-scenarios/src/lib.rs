@@ -144,7 +144,7 @@ mod tests {
                     location
                         .starting_infrastructure
                         .iter()
-                        .any(|seed| seed.kind == InfrastructureKind::CommandNexus)
+                        .any(|seed| seed.kind == InfrastructureKind::MiningSite)
                 })
         );
         assert!(

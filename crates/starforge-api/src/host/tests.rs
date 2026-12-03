@@ -321,9 +321,21 @@ async fn clock_drives_bot_and_both_human_seats_to_a_table_result() {
     {
         let mut t = a.table.lock().await;
         let mut snap = t.game.snapshot();
-        let victim = &mut snap.state.players[1];
-        victim.capital = Some(9999);
-        victim.collapse = starforge_core::CommandCollapseState::Collapsing { ticks_remaining: 1 };
+        let site = snap
+            .state
+            .locations
+            .iter_mut()
+            .find(|l| l.controller == Some(starforge_core::PlayerId(2)))
+            .unwrap();
+        site.military.siege = Some(starforge_core::war::Siege {
+            attacker: starforge_core::PlayerId(1),
+            forces: starforge_core::war::Forces {
+                ships: 1,
+                troops: 1,
+            },
+            hold_ticks: Some(1),
+            capture_at: Some(snap.state.tick_id),
+        });
         t.game = GameSession::from_snapshot(snap);
     }
     advance(Duration::from_secs(1)).await;

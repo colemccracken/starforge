@@ -73,8 +73,7 @@ impl GameSession {
         session
     }
 
-    pub fn from_snapshot(mut snapshot: Snapshot) -> Self {
-        snapshot.restore_elimination_results();
+    pub fn from_snapshot(snapshot: Snapshot) -> Self {
         let mut state = snapshot.state;
         for transit in state
             .transits
@@ -249,10 +248,7 @@ impl GameSession {
         let mut reactions: Vec<_> = skirmish
             .bot_players
             .iter()
-            .filter(|&&id| {
-                self.player_state(id)
-                    .is_ok_and(|p| p.collapse != crate::CommandCollapseState::Defeated)
-            })
+            .filter(|&&id| self.player_state(id).is_ok_and(|p| !p.defeated))
             .filter_map(|&player| {
                 let tuning = skirmish.tuning(player);
                 self.current_tick()
@@ -409,17 +405,21 @@ impl GameSession {
 
         self.advance_friction();
         self.advance_war();
-        for event in self.advance_takeover_resolution() {
-            self.event_log.push(event);
-        }
+        self.advance_takeover_resolution();
 
         self.refresh_visibility();
 
         self.restore_due_relays();
         let arrived_transits = self.state.resolve_arrived_transits();
         for transit in arrived_transits {
-            if self.skirmish_finished() {
+            if self.state.victory != crate::VictoryState::Ongoing && self.state.players.len() > 1 {
                 break;
+            }
+            if self
+                .player_state(transit.player_id)
+                .is_ok_and(|p| p.defeated)
+            {
+                continue;
             }
             let first = self.event_log.len();
             let contacts = transit.contact_ids.clone();
@@ -434,11 +434,6 @@ impl GameSession {
             }
         }
 
-        if self.config.balance.skirmish.is_none() || self.config.balance.war().is_some() {
-            for event in self.advance_command_collapse() {
-                self.event_log.push(event);
-            }
-        }
         if self.config.balance.mind.is_some() {
             self.state.recompute_economy(&self.config.balance);
         }
@@ -492,10 +487,7 @@ impl GameSession {
             return Err(error);
         }
 
-        if matches!(
-            self.player_state(command.player_id)?.collapse,
-            crate::CommandCollapseState::Defeated
-        ) {
+        if self.player_state(command.player_id)?.defeated {
             let error = ValidationError {
                 code: "player_defeated".to_owned(),
                 message: "defeated players can no longer issue commands".to_owned(),
@@ -653,7 +645,7 @@ impl GameSession {
             throughput: player.throughput.clone(),
             research: player.research.clone(),
             training: player.training.clone(),
-            collapse: player.collapse.clone(),
+            defeated: player.defeated,
             visibility: player.visibility.clone(),
             locations,
             routes,
@@ -797,7 +789,6 @@ impl GameSession {
                 target,
                 crate::war::Forces { ships, troops },
             ),
-            CommandKind::RelocateCapital { body } => self.relocate(player_id, body),
             CommandKind::DispatchSurveyTransit {
                 origin_location_id,
                 destination_location_id,
@@ -1002,6 +993,12 @@ impl GameSession {
         }
 
         self.state.locations.push(LocationState {
+            deposits: crate::mining::Deposits::generate(
+                &LocationKind::BarrenWorld,
+                &ResourceRichness::Sparse,
+                &EnergyPotential::Low,
+                false,
+            ),
             mining_focus: None,
             installed_cost: Default::default(),
             crippled_families: Vec::new(),
@@ -1052,7 +1049,7 @@ impl GameSession {
         if location.relay_restore_at.is_some() {
             return Err(ValidationError::new(
                 "relay_cut",
-                "Repair the cut relay to reconnect this world",
+                "The uplink will reconnect automatically when the raid cut ends",
             ));
         }
         location.relay_status = relay_status.clone();
@@ -1081,24 +1078,6 @@ impl GameSession {
                 "recycle_underway",
                 "Work is already underway on this family",
             ));
-        }
-        if infrastructure_kind == InfrastructureKind::RelayUplink
-            && self
-                .controlled_location_state(player_id, location_id)?
-                .relay_restore_at
-                .is_some()
-            && let Some(rules) = self.config.balance.conflict()
-        {
-            let cost = rules.restore_cost.clone();
-            self.pay_project_cost(
-                player_id,
-                location_id,
-                self.config.balance.friction.is_none(),
-                &cost,
-                "relay repair",
-            )?;
-            self.restore_relay(location_id);
-            return Ok(vec![EventKind::RelayRestored { location_id }]);
         }
         let (
             connected_to_empire,
@@ -1265,14 +1244,6 @@ impl GameSession {
             }
             let current_level =
                 infrastructure_family_level(&location.infrastructure, infrastructure_kind.clone());
-            if infrastructure_kind == InfrastructureKind::CommandNexus && current_level == 0 {
-                return Err(ValidationError {
-                    code: "manual_nexus_not_allowed".to_owned(),
-                    message:
-                        "command nexus progression must start from seeded colony or homeworld infrastructure"
-                            .to_owned(),
-                });
-            }
             let max_level = self
                 .config
                 .balance
@@ -1560,9 +1531,13 @@ impl GameSession {
         None
     }
 
-    pub(crate) fn training_home_gate(&self, player: PlayerId, tier: u8) -> Option<ValidationError> {
+    pub(crate) fn training_datacenter_gate(
+        &self,
+        player: PlayerId,
+        tier: u8,
+    ) -> Option<ValidationError> {
         let config = self.config.balance.skirmish.as_ref()?;
-        let need = config.strategic_home_datacenter;
+        let need = config.strategic_datacenter;
         let gated = if self.config.balance.mind.is_some() {
             3
         } else {
@@ -1575,20 +1550,19 @@ impl GameSession {
             .state
             .locations
             .iter()
-            .find(|b| {
-                (if self.config.balance.war().is_some() {
-                    self.player_state(player).ok().and_then(|p| p.capital) == Some(b.location_id)
-                } else {
-                    b.homeworld_of == Some(player)
-                }) && b.controller == Some(player)
+            .filter(|l| {
+                l.controller == Some(player)
+                    && l.territory == TerritoryState::Owned
+                    && l.economy.connected_to_empire
+                    && !l.friction.outage(&InfrastructureKind::Datacenter)
             })
-            .map_or(0, |b| {
-                infrastructure_family_level(&b.infrastructure, InfrastructureKind::Datacenter)
-            });
-        (built < need).then(|| {
+            .map(|l| l.working_level(InfrastructureKind::Datacenter))
+            .max()
+            .unwrap_or(0);
+        (built < u32::from(need)).then(|| {
             ValidationError::new(
-                "home_datacenter_level",
-                format!("Strategic needs a level {need} capital datacenter (have {built})"),
+                "datacenter_level",
+                format!("Strategic needs a level {need} connected datacenter (have {built})"),
             )
         })
     }
@@ -1628,7 +1602,7 @@ impl GameSession {
             .config
             .balance
             .training(target_tier, player.research.models_level);
-        if let Some(error) = self.training_home_gate(player_id, target_tier) {
+        if let Some(error) = self.training_datacenter_gate(player_id, target_tier) {
             return Err(error);
         }
         let required_training_throughput = preview.required_throughput;
@@ -1674,20 +1648,23 @@ impl GameSession {
         {
             return Err(ValidationError {
                 code: "missing_training_site".to_owned(),
-                message: "training requires at least one owned world with an operational command nexus and datacenter"
-                    .to_owned(),
+                message:
+                    "training requires at least one owned world with a working connected datacenter"
+                        .to_owned(),
             });
         }
 
         let ascension_site_location_id = if target_tier >= 5 {
-            Some(self.select_ascension_site(player_id).ok_or_else(|| ValidationError::new(
-                "missing_ascension_site",
-                if self.config.balance.mind.is_some() {
-                    "Connect a world with a working ascension complex."
-                } else {
-                    "Tier 5 needs a connected world with a working command nexus and datacenter."
-                },
-            ))?)
+            Some(self.select_ascension_site(player_id).ok_or_else(|| {
+                ValidationError::new(
+                    "missing_ascension_site",
+                    if self.config.balance.mind.is_some() {
+                        "Connect a world with a working ascension complex."
+                    } else {
+                        "Tier 5 needs a connected world with a working datacenter."
+                    },
+                )
+            })?)
         } else {
             None
         };
@@ -1797,8 +1774,9 @@ impl GameSession {
         if !self.player_has_research_site(player_id) {
             return Err(ValidationError {
                 code: "missing_research_site".to_owned(),
-                message: "research requires at least one owned world with an operational command nexus and datacenter"
-                    .to_owned(),
+                message:
+                    "research requires at least one owned world with a working connected datacenter"
+                        .to_owned(),
             });
         }
 
@@ -1982,11 +1960,18 @@ impl GameSession {
                     transit.destination_id,
                 ) {
                     for kind in events {
+                        let defeated = match kind {
+                            EventKind::LocationDestroyed { defender_id, .. } => Some(defender_id),
+                            _ => None,
+                        };
                         self.event_log.push(EventRecord {
                             tick_id: self.state.tick_id,
                             player_id: Some(transit.player_id),
                             kind,
                         });
+                        if let Some(id) = defeated {
+                            self.check_defeat(id, None);
+                        }
                     }
                 }
             }
@@ -2081,15 +2066,6 @@ impl GameSession {
                     ));
                 }
                 if *kind == TransitKind::Raid {
-                    if self.config.balance.war().is_none()
-                        && target.homeworld_of.is_some()
-                        && !self.public_sequence_site(destination_location_id)
-                    {
-                        return Err(ValidationError::new(
-                            "homeworld_hub",
-                            "The homeworld is the relay hub and cannot be raided",
-                        ));
-                    }
                     if self.config.balance.war().is_none() && target.relay_restore_at.is_some() {
                         return Err(ValidationError::new(
                             "already_cut",
@@ -2538,14 +2514,6 @@ impl GameSession {
         }];
         events.extend(self.economy_updated_events());
 
-        if let Some(winner) = self.military_conquest_winner() {
-            self.state.victory = crate::VictoryState::Won { winner };
-            events.push(EventKind::VictoryDeclared {
-                winner,
-                reason: "military_conquest".to_owned(),
-            });
-        }
-
         Ok(events)
     }
 
@@ -2728,11 +2696,7 @@ impl GameSession {
                             location_id: transit.destination_id,
                             kind: transit.kind.clone(),
                             strength,
-                            defence: if transit.kind == TransitKind::Raid {
-                                self.garrison(rules, target)
-                            } else {
-                                self.defence(rules, target)
-                            },
+                            defence: self.garrison(rules, target),
                         }
                     } else {
                         EventKind::RivalSighted {
@@ -2795,10 +2759,7 @@ impl GameSession {
                 && location.controller == Some(player_id)
                 && location.territory == TerritoryState::Owned
                 && location.economy.connected_to_empire
-                && location.infrastructure.iter().any(|infrastructure| {
-                    infrastructure.kind == InfrastructureKind::CommandNexus
-                        && infrastructure.condition != InfrastructureCondition::Offline
-                })
+                && !location.friction.outage(&InfrastructureKind::Datacenter)
                 && location.infrastructure.iter().any(|infrastructure| {
                     infrastructure.kind == InfrastructureKind::Datacenter
                         && infrastructure.condition != InfrastructureCondition::Offline
@@ -2813,7 +2774,7 @@ impl GameSession {
             .filter(|l| {
                 l.controller == Some(player_id)
                     && l.territory == TerritoryState::Owned
-                    && (!self.config.balance.automatic_priority || l.economy.connected_to_empire)
+                    && l.economy.connected_to_empire
             })
             .count()
     }
@@ -3071,159 +3032,44 @@ impl GameSession {
         events
     }
 
-    fn advance_command_collapse(&mut self) -> Vec<EventRecord> {
-        if self.state.victory != crate::VictoryState::Ongoing || self.is_solo_match() {
-            return Vec::new();
+    fn check_defeat(&mut self, player_id: PlayerId, captor: Option<PlayerId>) {
+        if self.state.players.len() < 2
+            || self.state.victory != crate::VictoryState::Ongoing
+            || self.player_has_owned_presence(player_id)
+            || self.player_state(player_id).unwrap().defeated
+        {
+            return;
         }
-
-        let active_nexus_by_player: Vec<(PlayerId, bool)> = self
-            .state
-            .players
-            .iter()
-            .map(|player| {
-                (
-                    player.player_id,
-                    self.player_has_active_command_nexus(player.player_id),
-                )
-            })
-            .collect();
-
-        let mut events = Vec::new();
-        let mut defeated_players = Vec::new();
-        let mut collapse_winner = None;
-
-        for index in 0..self.state.players.len() {
-            let player_id = self.state.players[index].player_id;
-            if !self.player_has_owned_presence(player_id) {
-                if self.config.balance.war().is_none() {
-                    continue;
-                }
-                if self.state.players[index].collapse != crate::CommandCollapseState::Defeated {
-                    self.state.players[index].collapse =
-                        crate::CommandCollapseState::Collapsing { ticks_remaining: 0 };
-                }
-            }
-            let has_active_nexus = active_nexus_by_player
-                .iter()
-                .find(|(candidate_id, _)| *candidate_id == player_id)
-                .map(|(_, has_active_nexus)| *has_active_nexus)
-                .unwrap_or(false);
-
-            match self.state.players[index].collapse.clone() {
-                crate::CommandCollapseState::Stable => {
-                    if !has_active_nexus {
-                        let ticks_remaining = self.config.balance.war().map_or_else(
-                            || {
-                                collapse_countdown_ticks(
-                                    self.state.players[index].research.resilience_level,
-                                )
-                            },
-                            |w| u64::from(w.collapse),
-                        );
-                        self.state.players[index].collapse =
-                            crate::CommandCollapseState::Collapsing { ticks_remaining };
-                        events.push(EventRecord {
-                            tick_id: self.state.tick_id,
-                            player_id: Some(player_id),
-                            kind: EventKind::CommandCollapseStarted {
-                                player_id,
-                                ticks_remaining,
-                            },
-                        });
-                    }
-                }
-                crate::CommandCollapseState::Collapsing { ticks_remaining } => {
-                    if has_active_nexus {
-                        self.state.players[index].collapse = crate::CommandCollapseState::Stable;
-                        events.push(EventRecord {
-                            tick_id: self.state.tick_id,
-                            player_id: Some(player_id),
-                            kind: EventKind::CommandCollapseRecovered { player_id },
-                        });
-                    } else if ticks_remaining <= 1 {
-                        let captor = self.state.players[index]
-                            .capital
-                            .and_then(|id| self.location_state(id).ok())
-                            .and_then(|l| l.controller)
-                            .filter(|&id| id != player_id);
-                        self.state.players[index].collapse = crate::CommandCollapseState::Defeated;
-                        self.state.players[index].training = None;
-                        self.state.players[index].research.active_project = None;
-                        self.state.players[index].agents.clear();
-                        self.state.players[index].throughput.reserved_for_agents = 0;
-                        self.state.players[index].throughput.reserved_for_training = 0;
-                        self.state.players[index].throughput.reserved_for_research = 0;
-                        defeated_players.push(player_id);
-                        events.push(EventRecord {
-                            tick_id: self.state.tick_id,
-                            player_id: Some(player_id),
-                            kind: EventKind::PlayerDefeated {
-                                player_id,
-                                captor,
-                                reason: "command_collapse".to_owned(),
-                            },
-                        });
-                        if let Some(winner) = self.remaining_non_defeated_player() {
-                            collapse_winner = Some(winner);
-                            break;
-                        }
-                    } else {
-                        self.state.players[index].collapse =
-                            crate::CommandCollapseState::Collapsing {
-                                ticks_remaining: ticks_remaining - 1,
-                            };
-                    }
-                }
-                crate::CommandCollapseState::Defeated => {}
-            }
-        }
-
-        if !defeated_players.is_empty() {
-            for &id in &defeated_players {
-                self.neutralize_defeated_player_assets(id);
-            }
-            let worlds = self.held_world_counts();
-            for id in defeated_players {
-                self.player_state_mut(id)
-                    .unwrap()
-                    .elimination_worlds
-                    .clone_from(&worlds);
-            }
-
-            self.state.recompute_economy(&self.config.balance);
-            for kind in self.economy_updated_events() {
-                events.push(EventRecord {
-                    tick_id: self.state.tick_id,
-                    player_id: None,
-                    kind,
-                });
-            }
-        }
-
-        if let Some(winner) = collapse_winner.or_else(|| {
-            if self
-                .state
-                .players
-                .iter()
-                .any(|player| matches!(player.collapse, crate::CommandCollapseState::Defeated))
-            {
-                self.remaining_non_defeated_player()
-            } else {
-                None
-            }
-        }) {
+        let counts = self.held_world_counts();
+        let player = self.player_state_mut(player_id).unwrap();
+        player.defeated = true;
+        player.elimination_worlds = counts;
+        player.training = None;
+        player.research.active_project = None;
+        player.agents.clear();
+        player.throughput = Default::default();
+        self.neutralize_defeated_player_assets(player_id);
+        self.event_log.push(EventRecord {
+            tick_id: self.current_tick(),
+            player_id: Some(player_id),
+            kind: EventKind::PlayerDefeated {
+                player_id,
+                captor,
+                reason: "no_worlds".into(),
+            },
+        });
+        if let Some(winner) = self.military_conquest_winner() {
             self.state.victory = crate::VictoryState::Won { winner };
-            events.push(EventRecord {
-                tick_id: self.state.tick_id,
+            self.event_log.push(EventRecord {
+                tick_id: self.current_tick(),
                 player_id: Some(winner),
                 kind: EventKind::VictoryDeclared {
                     winner,
-                    reason: "command_collapse".to_owned(),
+                    reason: "military_conquest".into(),
                 },
             });
         }
-
-        events
+        self.state.recompute_economy(&self.config.balance);
     }
 
     pub(crate) fn held_world_counts(&self) -> Vec<usize> {
@@ -3235,30 +3081,12 @@ impl GameSession {
                     .locations
                     .iter()
                     .filter(|l| {
-                        l.controller == Some(p.player_id) && l.territory == TerritoryState::Owned
+                        l.controller == Some(p.player_id)
+                            && l.territory != TerritoryState::Destroyed
                     })
                     .count()
             })
             .collect()
-    }
-
-    fn player_has_active_command_nexus(&self, player_id: PlayerId) -> bool {
-        if self.config.balance.war().is_some() {
-            return self
-                .player_state(player_id)
-                .ok()
-                .and_then(|p| p.capital)
-                .and_then(|id| self.location_state(id).ok())
-                .is_some_and(|l| l.controller == Some(player_id));
-        }
-        self.state.locations.iter().any(|location| {
-            location.controller == Some(player_id)
-                && location.territory == TerritoryState::Owned
-                && location.infrastructure.iter().any(|infrastructure| {
-                    infrastructure.kind == InfrastructureKind::CommandNexus
-                        && infrastructure.condition != InfrastructureCondition::Offline
-                })
-        })
     }
 
     fn player_has_owned_presence(&self, player_id: PlayerId) -> bool {
@@ -3275,28 +3103,20 @@ impl GameSession {
             .transits
             .retain(|transit| transit.player_id != player_id);
 
-        let competitive = self.config.balance.war().is_some();
-        if self.private_intel() {
-            self.evacuate_blockades(player_id);
-            for p in &mut self.state.players {
-                for intel in p
-                    .visibility
-                    .surveys
-                    .values_mut()
-                    .filter(|i| i.owner == Some(player_id))
-                {
+        for observer in &mut self.state.players {
+            for intel in observer.visibility.surveys.values_mut() {
+                if intel.owner == Some(player_id) {
                     intel.owner = None;
-                    intel.capital = false;
-                    intel.orbital_holder = None;
-                    intel.remnant = Some(true);
-                    intel.forces = Default::default();
                     intel.connected = false;
                 }
+                if intel
+                    .orbital_holder
+                    .as_ref()
+                    .is_some_and(|holder| holder.player == player_id)
+                {
+                    intel.orbital_holder = None;
+                }
             }
-        }
-        if competitive {
-            let p = self.player_state_mut(player_id).unwrap();
-            p.relocating = None;
         }
         for location in &mut self.state.locations {
             location
@@ -3315,36 +3135,6 @@ impl GameSession {
                 location.takeover_ticks_remaining = 0;
             }
 
-            if location.controller == Some(player_id)
-                && location.territory != TerritoryState::Destroyed
-            {
-                if competitive {
-                    location.hostile_remnant = Some(crate::HostileRemnantSeed {
-                        kind: crate::HostileRemnantKind::DormantMilitaryRuin,
-                        threat_level: crate::ThreatLevel::Low,
-                        holds_orbital_defenses: false,
-                        holds_surface_defenses: true,
-                    });
-                    location.friction = Default::default();
-                    location.relay_restore_at = None;
-                }
-                location.military = Default::default();
-                location.territory = TerritoryState::Neutral;
-                location.controller = None;
-                location.relay_status = RelayStatus::Disconnected;
-                location.contesting_players.clear();
-                location.takeover_attacker = None;
-                location.takeover_ticks_remaining = 0;
-                location.infrastructure_projects.clear();
-                location.pacification_ticks_remaining = 0;
-                for infrastructure in &mut location.infrastructure {
-                    if infrastructure.condition != InfrastructureCondition::Offline {
-                        infrastructure.condition = InfrastructureCondition::Degraded;
-                        infrastructure.wear = self.config.balance.wear.degraded;
-                    }
-                }
-            }
-
             if location.territory == TerritoryState::Contested
                 && location.takeover_attacker.is_none()
             {
@@ -3357,32 +3147,13 @@ impl GameSession {
         }
     }
 
-    fn remaining_non_defeated_player(&self) -> Option<PlayerId> {
-        let remaining_players: Vec<PlayerId> = self
-            .state
-            .players
-            .iter()
-            .filter(|player| {
-                !matches!(player.collapse, crate::CommandCollapseState::Defeated)
-                    && (self.state.players.len() > 2 && self.config.balance.war().is_some()
-                        || self.player_has_owned_presence(player.player_id))
-            })
-            .map(|player| player.player_id)
-            .collect();
-
-        match remaining_players.as_slice() {
-            [winner] => Some(*winner),
-            _ => None,
-        }
-    }
-
-    fn advance_takeover_resolution(&mut self) -> Vec<EventRecord> {
+    fn advance_takeover_resolution(&mut self) {
         if self.state.victory != crate::VictoryState::Ongoing {
-            return Vec::new();
+            return;
         }
 
-        let mut captures = Vec::new();
-        for location in &mut self.state.locations {
+        for index in 0..self.state.locations.len() {
+            let location = &mut self.state.locations[index];
             if location.territory != TerritoryState::Contested {
                 location.takeover_attacker = None;
                 location.takeover_ticks_remaining = 0;
@@ -3408,6 +3179,7 @@ impl GameSession {
             location.territory = TerritoryState::Owned;
             location.controller = Some(attacker_id);
             location.relay_status = RelayStatus::Connected;
+            location.relay_restore_at = None;
             location.contesting_players.clear();
             location.takeover_attacker = None;
             location.infrastructure_projects.clear();
@@ -3420,20 +3192,10 @@ impl GameSession {
                 }
             }
 
-            captures.push((location.location_id, attacker_id, defender_id));
-        }
-
-        if captures.is_empty() {
-            return Vec::new();
-        }
-
-        self.state.recompute_economy(&self.config.balance);
-
-        let mut events = Vec::new();
-        for (location_id, attacker_id, defender_id) in captures {
-            events.push(EventRecord {
+            let location_id = location.location_id;
+            self.event_log.push(EventRecord {
                 tick_id: self.state.tick_id,
-                player_id: None,
+                player_id: Some(attacker_id),
                 kind: EventKind::LocationCaptured {
                     location_id,
                     attacker_id,
@@ -3441,29 +3203,19 @@ impl GameSession {
                     pacification_ticks: pacification_duration_ticks(),
                 },
             });
+            self.state.recompute_economy(&self.config.balance);
+            for kind in self.economy_updated_events() {
+                self.event_log.push(EventRecord {
+                    tick_id: self.state.tick_id,
+                    player_id: None,
+                    kind,
+                });
+            }
+            self.check_defeat(defender_id, Some(attacker_id));
+            if self.state.victory != crate::VictoryState::Ongoing {
+                break;
+            }
         }
-
-        for kind in self.economy_updated_events() {
-            events.push(EventRecord {
-                tick_id: self.state.tick_id,
-                player_id: None,
-                kind,
-            });
-        }
-
-        if let Some(winner) = self.military_conquest_winner() {
-            self.state.victory = crate::VictoryState::Won { winner };
-            events.push(EventRecord {
-                tick_id: self.state.tick_id,
-                player_id: Some(winner),
-                kind: EventKind::VictoryDeclared {
-                    winner,
-                    reason: "military_conquest".to_owned(),
-                },
-            });
-        }
-
-        events
     }
 
     fn advance_pacification(&mut self) -> Vec<EventRecord> {
@@ -3514,34 +3266,21 @@ impl GameSession {
         if self.is_solo_match() {
             return None;
         }
-        let surviving_players: Vec<PlayerId> = self
+        let mut survivors = self
             .state
             .players
             .iter()
-            .filter(|player| {
-                self.state.locations.iter().any(|location| {
-                    location.controller == Some(player.player_id)
-                        && location.territory == TerritoryState::Owned
-                })
-            })
-            .map(|player| player.player_id)
-            .collect();
-
-        match surviving_players.as_slice() {
-            [winner] => Some(*winner),
-            _ => None,
-        }
+            .map(|p| p.player_id)
+            .filter(|id| self.player_has_owned_presence(*id));
+        let first = survivors.next()?;
+        survivors.next().is_none().then_some(first)
     }
 
     pub(crate) fn player_has_research_site(&self, player_id: PlayerId) -> bool {
         self.state.locations.iter().any(|location| {
-            (self.config.balance.mind.is_none() || location.economy.connected_to_empire)
+            location.economy.connected_to_empire
                 && location.controller == Some(player_id)
                 && location.territory == TerritoryState::Owned
-                && location.infrastructure.iter().any(|infrastructure| {
-                    infrastructure.kind == InfrastructureKind::CommandNexus
-                        && infrastructure.condition != InfrastructureCondition::Offline
-                })
                 && !location.friction.outage(&InfrastructureKind::Datacenter)
                 && location.infrastructure.iter().any(|infrastructure| {
                     infrastructure.kind == InfrastructureKind::Datacenter
@@ -3571,12 +3310,7 @@ impl GameSession {
             .map(|player| player.research.resilience_level)
             .unwrap_or(0);
 
-        operational_infrastructure_count(location, InfrastructureKind::CommandNexus)
-            .saturating_mul(2)
-            .saturating_add(operational_infrastructure_count(
-                location,
-                InfrastructureKind::MilitaryWorks,
-            ))
+        operational_infrastructure_count(location, InfrastructureKind::MilitaryWorks)
             .saturating_add(
                 operational_infrastructure_count(location, InfrastructureKind::GroundDefenseSite)
                     .saturating_mul(4),
@@ -3789,8 +3523,6 @@ impl GameSession {
             EventKind::AscensionStarted { .. }
             | EventKind::AscensionResumed { .. }
             | EventKind::AscensionInterrupted { .. }
-            | EventKind::CommandCollapseStarted { .. }
-            | EventKind::CommandCollapseRecovered { .. }
             | EventKind::PlayerDefeated { .. } => true,
             EventKind::VictoryDeclared { .. } => true,
         }
@@ -4374,10 +4106,8 @@ fn sanitize_contested_infrastructure(
 const fn is_major_visibility_infrastructure(kind: &InfrastructureKind) -> bool {
     matches!(
         kind,
-        InfrastructureKind::CommandNexus
-            | InfrastructureKind::EnergyProducer
+        InfrastructureKind::EnergyProducer
             | InfrastructureKind::Datacenter
-            | InfrastructureKind::RelayUplink
             | InfrastructureKind::ShipyardRing
             | InfrastructureKind::MilitaryWorks
             | InfrastructureKind::GroundDefenseSite
@@ -4385,26 +4115,19 @@ const fn is_major_visibility_infrastructure(kind: &InfrastructureKind) -> bool {
 }
 
 fn ensure_colony_infrastructure(location: &mut LocationState, wear: &crate::WearConfig) {
-    for kind in [
-        InfrastructureKind::CommandNexus,
-        InfrastructureKind::MiningSite,
-        InfrastructureKind::RelayUplink,
-    ] {
-        if location
-            .infrastructure
-            .iter()
-            .all(|infrastructure| infrastructure.kind != kind)
-        {
-            if kind == InfrastructureKind::MiningSite && location.homeworld_of.is_some() {
-                location.mining_focus = Some(location.best_material());
-            }
-            location.infrastructure.push(crate::InfrastructureState {
-                kind,
-                tier: 1,
-                condition: InfrastructureCondition::Operational,
-                wear: 0,
-            });
-        }
+    let kind = InfrastructureKind::MiningSite;
+    if location
+        .infrastructure
+        .iter()
+        .all(|infrastructure| infrastructure.kind != kind)
+    {
+        location.mining_focus = Some(location.best_material());
+        location.infrastructure.push(crate::InfrastructureState {
+            kind,
+            tier: 1,
+            condition: InfrastructureCondition::Operational,
+            wear: 0,
+        });
     }
 
     crate::state::normalize_location_infrastructure(location, wear);
@@ -4431,10 +4154,6 @@ fn takeover_duration_ticks(
 
 const fn pacification_duration_ticks() -> u32 {
     12
-}
-
-const fn collapse_countdown_ticks(resilience_level: u8) -> u64 {
-    8 + (resilience_level as u64) * 2
 }
 
 fn player_research_level_in_state(

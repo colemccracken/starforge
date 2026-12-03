@@ -18,17 +18,6 @@ impl ConflictConfig {
             InfrastructureKind::GroundDefenseSite,
         ))
     }
-
-    pub(crate) fn defence(&self, location: &LocationState) -> u32 {
-        let nexus = active_levels(location, InfrastructureKind::CommandNexus);
-        self.garrison(location)
-            .saturating_add(self.nexus_defence.saturating_mul(nexus))
-            .saturating_add(if location.homeworld_of.is_some() {
-                self.home_bonus
-            } else {
-                0
-            })
-    }
 }
 
 impl GameSession {
@@ -66,9 +55,6 @@ impl GameSession {
             ),
         )
     }
-    pub(crate) fn defence(&self, c: &ConflictConfig, l: &LocationState) -> u32 {
-        c.defence(l) - c.garrison(l) + self.garrison(c, l)
-    }
     // Only compare the uplinks this seat has surveyed. The report discloses a
     // target, never the rival's throughput, other colonies or installed levels.
     pub(super) fn surveyed_training_relay(&self, viewer: PlayerId) -> Option<u32> {
@@ -95,7 +81,7 @@ impl GameSession {
                     let owner = self.player_state(i.owner?).ok()?;
                     let run = owner.training.as_ref()?;
                     let public_progress = run.target_tier == self.config.balance.final_tier
-                        || self.knows_capital(viewer, Some(owner.player_id));
+                        || self.knows_rival_world(viewer, Some(owner.player_id));
                     (owner.player_id != viewer
                         && i.connected
                         && i.orbital_defence_against(viewer) < rules.raid_strength)
@@ -124,7 +110,6 @@ impl GameSession {
             .iter()
             .filter(|l| {
                 l.controller == Some(rival.player_id)
-                    && l.homeworld_of.is_none()
                     && intel.surveyed_location_ids.contains(&l.location_id)
                     && l.economy.connected_to_empire
                     && self.garrison(rules, l) < rules.raid_strength
@@ -165,13 +150,11 @@ impl GameSession {
             return None;
         }
         self.event_log.iter().rev().find_map(|e| match &e.kind {
-            EventKind::VictoryDeclared { reason, .. } => Some(
-                if matches!(reason.as_str(), "homeworld_captured" | "command_collapse") {
-                    "conquest"
-                } else {
-                    "model"
-                },
-            ),
+            EventKind::VictoryDeclared { reason, .. } => Some(if reason == "military_conquest" {
+                "conquest"
+            } else {
+                "model"
+            }),
             _ => None,
         })
     }
@@ -201,15 +184,6 @@ impl GameSession {
         }
     }
 
-    pub(super) fn restore_relay(&mut self, id: u32) {
-        let l = self
-            .location_state_mut(id)
-            .expect("validated repair location");
-        l.relay_restore_at = None;
-        l.relay_status = RelayStatus::Connected;
-        self.state.recompute_economy(&self.config.balance);
-    }
-
     pub(super) fn resolve_conflict_arrival(&mut self, flight: &TransitState) {
         let Some(rules) = self.config.balance.conflict() else {
             return;
@@ -224,7 +198,6 @@ impl GameSession {
         };
         let force = flight.force.unwrap_or(0);
         let tick = self.current_tick();
-        let conquered_home = target.homeworld_of == Some(defender_id);
         let result = if flight.kind == TransitKind::Raid {
             // Strength is quoted at launch. A concurrent boosted flight cannot take
             // a second exposure bonus once another raid has cut this running sequence.
@@ -250,11 +223,7 @@ impl GameSession {
             {
                 EventKind::RaidRepelled { location_id }
             } else {
-                let level = infrastructure_family_level(
-                    &target.infrastructure,
-                    InfrastructureKind::RelayUplink,
-                );
-                let duration = rules.cut_ticks[usize::from(level.clamp(1, 5) - 1)];
+                let duration = rules.cut_ticks;
                 let reduction = self.combat_bonus(
                     target,
                     crate::mind::Track::ReliabilitySystems,
@@ -284,7 +253,7 @@ impl GameSession {
                     duration,
                 }
             }
-        } else if force <= self.defence(rules, target) {
+        } else if force <= self.garrison(rules, target) {
             EventKind::AssaultRepelled {
                 location_id,
                 attacker_id,
@@ -304,25 +273,15 @@ impl GameSession {
                 pacification_ticks: 0,
             }
         };
-        let conquest = conquered_home && matches!(result, EventKind::LocationCaptured { .. });
+        let captured = matches!(result, EventKind::LocationCaptured { .. });
         self.event_log.push(EventRecord {
             tick_id: tick,
             player_id: Some(attacker_id),
             kind: result,
         });
         self.state.recompute_economy(&self.config.balance);
-        if conquest {
-            self.state.victory = crate::VictoryState::Won {
-                winner: attacker_id,
-            };
-            self.event_log.push(EventRecord {
-                tick_id: tick,
-                player_id: Some(attacker_id),
-                kind: EventKind::VictoryDeclared {
-                    winner: attacker_id,
-                    reason: "homeworld_captured".into(),
-                },
-            });
+        if captured {
+            self.check_defeat(defender_id, Some(attacker_id));
         }
     }
 }

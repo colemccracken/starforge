@@ -13,16 +13,15 @@ impl GameSession {
                 if tier == 5 {
                     requirements.push("A connected working ascension complex.".into());
                 } else {
-                    requirements
-                        .push("A working nexus and datacenter on one connected world.".into());
+                    requirements.push("A working datacenter on one connected world.".into());
                 }
                 if tier == 3
                     && let Some(s) = &bal.skirmish
-                    && s.strategic_home_datacenter > 0
+                    && s.strategic_datacenter > 0
                 {
                     requirements.push(format!(
-                        "A level {} capital datacenter.",
-                        s.strategic_home_datacenter
+                        "A level {} connected datacenter.",
+                        s.strategic_datacenter
                     ));
                 }
                 TierStep {
@@ -65,9 +64,6 @@ impl GameSession {
                 w.lattice
             ),
             SensorArray => format!("Extends sensor range by {} per working level.", w.sensor),
-            RelayUplink => {
-                "Connects this world to the empire. Higher levels shorten raid cuts.".into()
-            }
             ComputePlatform => format!(
                 "Adds {} datacenter capacity per level in orbit.",
                 w.capacity
@@ -238,11 +234,6 @@ impl GameSession {
                         &(&batch_cost(&r.cost, *count)).into(),
                         backlog.saturating_add(r.ticks.saturating_mul(*count)),
                     );
-                }
-            }
-            Command::RelocateCapital { .. } => {
-                if let Some(w) = self.config().balance.war() {
-                    quote(&(&w.relocate_cost).into(), w.relocate_ticks);
                 }
             }
             Command::SendFleet {

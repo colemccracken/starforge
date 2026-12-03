@@ -65,6 +65,8 @@ pub struct PlayerRulesetDocument {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WorldGenerationDocument {
+    #[serde(default = "one")]
+    pub orbit_speed_multiplier: std::num::NonZeroU32,
     pub body_count_min: u8,
     pub body_count_max: u8,
     pub homeworld_orbital_slots: u8,
@@ -74,6 +76,10 @@ pub struct WorldGenerationDocument {
     pub hazardous_worlds_max: u8,
     pub hostile_remnant_worlds_min: u8,
     pub hostile_remnant_worlds_max: u8,
+}
+
+fn one() -> std::num::NonZeroU32 {
+    std::num::NonZeroU32::MIN
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -254,13 +260,9 @@ fn validate_documents(
             || w.ground_force.ticks == 0
             || w.warship.strength == 0
             || w.ground_force.strength == 0
-            || w.capital_hold == 0
-            || w.hold == 0
-            || w.collapse == 0
-            || ruleset.world.neutral_orbital_slots_min == 0
-            || ruleset.world.homeworld_orbital_slots == 0)
+            || w.hold == 0)
     {
-        return Err(ContentError::Validation("Fleet rules require conflict rules, a relay slot, positive unit strengths and positive build, occupation and collapse times.".into()));
+        return Err(ContentError::Validation("Fleet rules require conflict rules, positive unit strengths and positive build and occupation times.".into()));
     }
     if balance.spatial
         && (balance.travel.speed == 0
@@ -430,11 +432,9 @@ struct WorldAttributes {
 
 fn homeworld_infrastructure_package() -> Vec<InfrastructureSeed> {
     vec![
-        infrastructure_seed(InfrastructureKind::CommandNexus),
         infrastructure_seed(InfrastructureKind::MiningSite),
         infrastructure_seed(InfrastructureKind::EnergyProducer),
         infrastructure_seed(InfrastructureKind::Datacenter),
-        infrastructure_seed(InfrastructureKind::RelayUplink),
         infrastructure_seed(InfrastructureKind::ShipyardRing),
         infrastructure_seed(InfrastructureKind::MilitaryWorks),
         infrastructure_seed(InfrastructureKind::GroundDefenseSite),
@@ -644,11 +644,9 @@ fn validate_generated_locations(
 
 fn has_required_homeworld_infrastructure(location: &StartingLocation) -> bool {
     let required = [
-        InfrastructureKind::CommandNexus,
         InfrastructureKind::MiningSite,
         InfrastructureKind::EnergyProducer,
         InfrastructureKind::Datacenter,
-        InfrastructureKind::RelayUplink,
         InfrastructureKind::ShipyardRing,
         InfrastructureKind::MilitaryWorks,
         InfrastructureKind::GroundDefenseSite,
@@ -931,7 +929,7 @@ players:
                 && location
                     .starting_infrastructure
                     .iter()
-                    .any(|seed| seed.kind == InfrastructureKind::CommandNexus)
+                    .any(|seed| seed.kind == InfrastructureKind::MiningSite)
         }));
 
         assert!(

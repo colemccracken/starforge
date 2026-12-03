@@ -18,8 +18,8 @@ pub mod war;
 
 pub use balance::{
     ProjectPreview, ResearchPreview, TrainingPreview, buildable_infrastructure_kinds,
-    construction_preview, is_unique_infrastructure, repair_preview, research_preview,
-    strategic_strike_cost, training_preview,
+    construction_preview, repair_preview, research_preview, strategic_strike_cost,
+    training_preview,
 };
 pub use command::{CommandDiscriminant, CommandEnvelope, CommandKind, ValidationError};
 pub use config::{
@@ -31,29 +31,29 @@ pub use replay::ReplayLog;
 pub use session::GameSession;
 pub use snapshot::{SNAPSHOT_VERSION, Snapshot, SnapshotError};
 pub use state::{
-    AgentAssignment, BuildCapacity, CommandCollapseState, EnergyPotential, GameState,
-    HostileRemnantKind, HostileRemnantSeed, InfrastructureCondition, InfrastructureFamilyView,
-    InfrastructureKind, InfrastructureProjectKind, InfrastructureProjectState,
-    InfrastructureProjectView, InfrastructureProjectViewKind, InfrastructureSeed,
-    InfrastructureState, LocationEconomyState, LocationKind, LocationState, LocationView,
-    LocationVisibility, MAX_INFRASTRUCTURE_LEVEL, PlayerEconomyState, PlayerResearchState,
-    PlayerState, PlayerStateView, RelayStatus, ResearchBranch, ResearchProjectState,
-    ResourceRichness, ResourceStockpiles, StrategicPosition, TerritoryState, ThreatLevel,
-    ThroughputBudget, TrainingRunState, TransitKind, TransitState, TransitView, VictoryState,
-    VisibilityState, grouped_infrastructure_families, has_max_infrastructure_level,
-    has_queued_infrastructure_family_project, infrastructure_family_kinds,
-    infrastructure_family_level, infrastructure_family_view, select_infrastructure_repair_target,
+    AgentAssignment, BuildCapacity, EnergyPotential, GameState, HostileRemnantKind,
+    HostileRemnantSeed, InfrastructureCondition, InfrastructureFamilyView, InfrastructureKind,
+    InfrastructureProjectKind, InfrastructureProjectState, InfrastructureProjectView,
+    InfrastructureProjectViewKind, InfrastructureSeed, InfrastructureState, LocationEconomyState,
+    LocationKind, LocationState, LocationView, LocationVisibility, MAX_INFRASTRUCTURE_LEVEL,
+    PlayerEconomyState, PlayerResearchState, PlayerState, PlayerStateView, RelayStatus,
+    ResearchBranch, ResearchProjectState, ResourceRichness, ResourceStockpiles, StrategicPosition,
+    TerritoryState, ThreatLevel, ThroughputBudget, TrainingRunState, TransitKind, TransitState,
+    TransitView, VictoryState, VisibilityState, grouped_infrastructure_families,
+    has_max_infrastructure_level, has_queued_infrastructure_family_project,
+    infrastructure_family_kinds, infrastructure_family_level, infrastructure_family_view,
+    select_infrastructure_repair_target,
 };
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        BuildCapacity, CommandCollapseState, CommandEnvelope, CommandKind, EnergyPotential,
-        EventKind, GameConfig, GameSession, HostileRemnantKind, HostileRemnantSeed,
-        InfrastructureCondition, InfrastructureKind, InfrastructureSeed, LocationConnection,
-        LocationKind, LocationVisibility, MatchSeed, PlayerId, RelayStatus, ResearchBranch,
-        ResourceRichness, ResourceStockpiles, ScenarioConfig, SessionId, StartingLocation,
-        StrategicPosition, TerritoryState, ThreatLevel, TickId, TransitKind, VictoryState,
+        BuildCapacity, CommandEnvelope, CommandKind, EnergyPotential, EventKind, GameConfig,
+        GameSession, HostileRemnantKind, HostileRemnantSeed, InfrastructureCondition,
+        InfrastructureKind, InfrastructureSeed, LocationConnection, LocationKind,
+        LocationVisibility, MatchSeed, PlayerId, RelayStatus, ResearchBranch, ResourceRichness,
+        ResourceStockpiles, ScenarioConfig, SessionId, StartingLocation, StrategicPosition,
+        TerritoryState, ThreatLevel, TickId, TransitKind, VictoryState,
     };
 
     fn infrastructure_seed(kind: InfrastructureKind) -> InfrastructureSeed {
@@ -96,10 +96,8 @@ mod tests {
             orbital_slots: 3,
             has_environmental_hazard: false,
             starting_infrastructure: vec![
-                infrastructure_seed(InfrastructureKind::CommandNexus),
                 infrastructure_seed(InfrastructureKind::EnergyProducer),
                 infrastructure_seed(InfrastructureKind::Datacenter),
-                infrastructure_seed(InfrastructureKind::RelayUplink),
                 infrastructure_seed(InfrastructureKind::MilitaryWorks),
             ],
             hostile_remnant: None,
@@ -238,7 +236,6 @@ mod tests {
             orbital_slots: 1,
             has_environmental_hazard: false,
             starting_infrastructure: vec![
-                infrastructure_seed(InfrastructureKind::RelayUplink),
                 infrastructure_seed(InfrastructureKind::EnergyProducer),
                 damaged_infrastructure_seed(InfrastructureKind::Datacenter),
             ],
@@ -280,10 +277,7 @@ mod tests {
             relay_status: RelayStatus::Connected,
             orbital_slots: 1,
             has_environmental_hazard: false,
-            starting_infrastructure: vec![
-                infrastructure_seed(InfrastructureKind::RelayUplink),
-                infrastructure_seed(InfrastructureKind::EnergyProducer),
-            ],
+            starting_infrastructure: vec![infrastructure_seed(InfrastructureKind::EnergyProducer)],
             hostile_remnant: None,
         };
 
@@ -447,10 +441,8 @@ mod tests {
             orbital_slots: 2,
             has_environmental_hazard: false,
             starting_infrastructure: vec![
-                infrastructure_seed(InfrastructureKind::CommandNexus),
                 infrastructure_seed(InfrastructureKind::EnergyProducer),
                 infrastructure_seed(InfrastructureKind::Datacenter),
-                infrastructure_seed(InfrastructureKind::RelayUplink),
             ],
             hostile_remnant: None,
         };
@@ -630,7 +622,6 @@ mod tests {
                 infrastructure_seed(InfrastructureKind::MiningSite),
                 infrastructure_seed(InfrastructureKind::EnergyProducer),
                 infrastructure_seed(InfrastructureKind::Datacenter),
-                infrastructure_seed(InfrastructureKind::RelayUplink),
             ],
             hostile_remnant: None,
         };
@@ -654,7 +645,6 @@ mod tests {
                 infrastructure_seed(InfrastructureKind::MiningSite),
                 infrastructure_seed(InfrastructureKind::EnergyProducer),
                 infrastructure_seed(InfrastructureKind::Datacenter),
-                infrastructure_seed(InfrastructureKind::RelayUplink),
             ],
             hostile_remnant: None,
         };
@@ -678,7 +668,6 @@ mod tests {
                 infrastructure_seed(InfrastructureKind::MiningSite),
                 infrastructure_seed(InfrastructureKind::EnergyProducer),
                 infrastructure_seed(InfrastructureKind::Datacenter),
-                infrastructure_seed(InfrastructureKind::RelayUplink),
             ],
             hostile_remnant: None,
         };
@@ -702,109 +691,6 @@ mod tests {
                     travel_time_ticks: 8,
                 },
             ],
-            ..ScenarioConfig::test_fixture()
-        }
-    }
-
-    fn command_collapse_fixture_scenario() -> ScenarioConfig {
-        let homeworld_one = compute_homeworld(
-            PlayerId::new(1),
-            1,
-            "Helios",
-            EnergyPotential::High,
-            BuildCapacity::Expansive,
-        );
-        let mut homeworld_two = compute_homeworld(
-            PlayerId::new(2),
-            2,
-            "Selene",
-            EnergyPotential::High,
-            BuildCapacity::Expansive,
-        );
-        if let Some(command_nexus) = homeworld_two
-            .starting_infrastructure
-            .iter_mut()
-            .find(|seed| seed.kind == InfrastructureKind::CommandNexus)
-        {
-            command_nexus.starts_online = false;
-            command_nexus.starts_damaged = true;
-        }
-
-        let remote_colony = StartingLocation {
-            site: None,
-            orbit: None,
-            location_id: 3,
-            name: "Outland".to_owned(),
-            kind: LocationKind::BarrenWorld,
-            resource_richness: ResourceRichness::Moderate,
-            energy_potential: EnergyPotential::Moderate,
-            build_capacity: BuildCapacity::Standard,
-            strategic_position: StrategicPosition::Peripheral,
-            territory: TerritoryState::Owned,
-            controller: Some(PlayerId::new(2)),
-            homeworld_of: None,
-            relay_status: RelayStatus::Connected,
-            orbital_slots: 1,
-            has_environmental_hazard: false,
-            starting_infrastructure: vec![
-                infrastructure_seed(InfrastructureKind::MiningSite),
-                infrastructure_seed(InfrastructureKind::EnergyProducer),
-                infrastructure_seed(InfrastructureKind::RelayUplink),
-            ],
-            hostile_remnant: None,
-        };
-
-        ScenarioConfig {
-            starting_locations: vec![homeworld_one, homeworld_two, remote_colony],
-            connections: vec![
-                LocationConnection {
-                    from_location_id: 2,
-                    to_location_id: 3,
-                    travel_time_ticks: 6,
-                },
-                LocationConnection {
-                    from_location_id: 1,
-                    to_location_id: 2,
-                    travel_time_ticks: 10,
-                },
-            ],
-            ..ScenarioConfig::test_fixture()
-        }
-    }
-
-    fn simultaneous_collapse_fixture_scenario() -> ScenarioConfig {
-        let mut homeworld_one = compute_homeworld(
-            PlayerId::new(1),
-            1,
-            "Helios",
-            EnergyPotential::High,
-            BuildCapacity::Expansive,
-        );
-        let mut homeworld_two = compute_homeworld(
-            PlayerId::new(2),
-            2,
-            "Selene",
-            EnergyPotential::High,
-            BuildCapacity::Expansive,
-        );
-        for homeworld in [&mut homeworld_one, &mut homeworld_two] {
-            if let Some(command_nexus) = homeworld
-                .starting_infrastructure
-                .iter_mut()
-                .find(|seed| seed.kind == InfrastructureKind::CommandNexus)
-            {
-                command_nexus.starts_online = false;
-                command_nexus.starts_damaged = true;
-            }
-        }
-
-        ScenarioConfig {
-            starting_locations: vec![homeworld_one, homeworld_two],
-            connections: vec![LocationConnection {
-                from_location_id: 1,
-                to_location_id: 2,
-                travel_time_ticks: 10,
-            }],
             ..ScenarioConfig::test_fixture()
         }
     }
@@ -860,7 +746,7 @@ mod tests {
         );
         assert_eq!(
             session.state().locations[0].infrastructure[0].kind,
-            InfrastructureKind::CommandNexus
+            InfrastructureKind::EnergyProducer
         );
         assert_eq!(session.state().players[0].economy.usable_throughput, 50);
         assert_eq!(
@@ -1503,9 +1389,9 @@ mod tests {
         assert_eq!(
             session.state().locations[0].economy.extraction_output,
             ResourceStockpiles {
-                common_materials: 3,
+                common_materials: 4,
                 volatiles: 1,
-                rare_materials: 2,
+                rare_materials: 1,
             }
         );
 
@@ -1514,17 +1400,17 @@ mod tests {
         assert_eq!(
             session.state().locations[0].stockpiles,
             ResourceStockpiles {
-                common_materials: 503,
+                common_materials: 504,
                 volatiles: 121,
-                rare_materials: 62,
+                rare_materials: 61,
             }
         );
         assert_eq!(
             session.state().players[0].economy.connected_stockpiles,
             ResourceStockpiles {
-                common_materials: 503,
+                common_materials: 504,
                 volatiles: 121,
-                rare_materials: 62,
+                rare_materials: 61,
             }
         );
     }
@@ -2324,7 +2210,7 @@ mod tests {
             claimed
                 .infrastructure
                 .iter()
-                .any(|infrastructure| infrastructure.kind == InfrastructureKind::CommandNexus)
+                .any(|infrastructure| infrastructure.kind == InfrastructureKind::MiningSite)
         );
         assert!(session.event_log().iter().any(|event| matches!(
             &event.kind,
@@ -2529,11 +2415,6 @@ mod tests {
         assert!(
             visible_infrastructure
                 .iter()
-                .any(|infrastructure| { infrastructure.kind == InfrastructureKind::CommandNexus })
-        );
-        assert!(
-            visible_infrastructure
-                .iter()
                 .any(|infrastructure| { infrastructure.kind == InfrastructureKind::Datacenter })
         );
         assert!(
@@ -2658,7 +2539,7 @@ mod tests {
         assert!(captured_location.contesting_players.is_empty());
         assert_eq!(captured_location.takeover_attacker, None);
         assert_eq!(captured_location.takeover_ticks_remaining, 0);
-        assert_eq!(captured_location.pacification_ticks_remaining, 12);
+        assert_eq!(captured_location.pacification_ticks_remaining, 11);
         assert!(
             captured_location
                 .infrastructure
@@ -2688,7 +2569,7 @@ mod tests {
 
         assert_eq!(attacker_location.visibility, LocationVisibility::Owned);
         assert_eq!(attacker_location.controller, Some(PlayerId::new(1)));
-        assert_eq!(attacker_location.pacification_ticks_remaining, Some(12));
+        assert_eq!(attacker_location.pacification_ticks_remaining, Some(11));
         assert_eq!(defender_location.visibility, LocationVisibility::Surveyed);
         assert_eq!(defender_location.territory, TerritoryState::Obscured);
         assert_eq!(session.state().victory, VictoryState::Ongoing);
@@ -3125,127 +3006,6 @@ mod tests {
         assert!(error.message.contains("need 16 research throughput"));
         assert!(error.message.contains("only 8 is reserved"));
         assert!(error.message.contains("short 8"));
-    }
-
-    #[test]
-    fn command_collapse_starts_and_defeats_after_countdown() {
-        let mut session = GameSession::new(
-            SessionId::new(1),
-            GameConfig::default(),
-            command_collapse_fixture_scenario(),
-        );
-
-        session.advance_tick();
-
-        let collapse_view = session
-            .player_view(PlayerId::new(2))
-            .expect("player view should load");
-        assert!(matches!(
-            collapse_view.collapse,
-            CommandCollapseState::Collapsing { ticks_remaining: 8 }
-        ));
-        assert!(session.event_log().iter().any(|event| matches!(
-            &event.kind,
-            EventKind::CommandCollapseStarted {
-                player_id,
-                ticks_remaining,
-            } if *player_id == PlayerId::new(2) && *ticks_remaining == 8
-        )));
-
-        session.advance_ticks(8);
-
-        let defeated_view = session
-            .player_view(PlayerId::new(2))
-            .expect("player view should load");
-        assert_eq!(defeated_view.collapse, CommandCollapseState::Defeated);
-        assert_eq!(
-            session.state().victory,
-            VictoryState::Won {
-                winner: PlayerId::new(1),
-            }
-        );
-        assert!(session.event_log().iter().any(|event| matches!(
-            &event.kind,
-            EventKind::PlayerDefeated { player_id, reason, .. }
-                if *player_id == PlayerId::new(2) && reason == "command_collapse"
-        )));
-        assert!(session.event_log().iter().any(|event| matches!(
-            &event.kind,
-            EventKind::VictoryDeclared { winner, reason }
-                if *winner == PlayerId::new(1) && reason == "command_collapse"
-        )));
-        assert!(session.state().locations.iter().all(|location| {
-            location.controller != Some(PlayerId::new(2))
-                || location.territory == TerritoryState::Destroyed
-        }));
-    }
-
-    #[test]
-    fn repairing_offline_nexus_recovers_from_collapse() {
-        let mut session = GameSession::new(
-            SessionId::new(1),
-            GameConfig::default(),
-            command_collapse_fixture_scenario(),
-        );
-
-        session
-            .issue_command_now(
-                PlayerId::new(2),
-                CommandKind::QueueInfrastructureRepair {
-                    location_id: 2,
-                    infrastructure_kind: InfrastructureKind::CommandNexus,
-                },
-            )
-            .expect("repair should queue");
-
-        session.advance_ticks(4);
-
-        let player_view = session
-            .player_view(PlayerId::new(2))
-            .expect("player view should load");
-        assert_eq!(player_view.collapse, CommandCollapseState::Stable);
-        assert_eq!(session.state().victory, VictoryState::Ongoing);
-        assert!(session.event_log().iter().any(|event| matches!(
-            &event.kind,
-            EventKind::CommandCollapseRecovered { player_id } if *player_id == PlayerId::new(2)
-        )));
-    }
-
-    #[test]
-    fn simultaneous_collapse_expiry_resolves_to_single_winner() {
-        let mut session = GameSession::new(
-            SessionId::new(1),
-            GameConfig::default(),
-            simultaneous_collapse_fixture_scenario(),
-        );
-
-        session.advance_ticks(9);
-
-        assert_eq!(
-            session.state().victory,
-            VictoryState::Won {
-                winner: PlayerId::new(2),
-            }
-        );
-        let player_one = session
-            .player_view(PlayerId::new(1))
-            .expect("player one view should load");
-        let player_two = session
-            .player_view(PlayerId::new(2))
-            .expect("player two view should load");
-        assert_eq!(player_one.collapse, CommandCollapseState::Defeated);
-        assert!(matches!(
-            player_two.collapse,
-            CommandCollapseState::Collapsing { .. }
-        ));
-        assert!(
-            session
-                .event_log()
-                .iter()
-                .filter(|event| matches!(&event.kind, EventKind::PlayerDefeated { .. }))
-                .count()
-                == 1
-        );
     }
 
     #[test]

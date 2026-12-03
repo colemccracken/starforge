@@ -124,7 +124,7 @@ fn dispatch_charges_once_and_locks_distance_and_origin_at_launch() {
             f.stockpiles.volatiles,
             f.stockpiles.rare
         ),
-        (445, 140, 40)
+        (450, 140, 335)
     );
     assert_eq!(
         (f.transits[0].depart_tick, f.transits[0].arrive_tick),
@@ -254,8 +254,8 @@ fn economy_options_fog_and_failed_launch_agree_with_commands() {
         && b.connected.is_none()
         && b.claim.is_none()));
     let infra = f.bodies[0].infrastructure.as_ref().unwrap();
-    assert_eq!(infra.len(), 5);
-    assert_eq!(infra.iter().filter(|i| i.upgrade.is_some()).count(), 4);
+    assert_eq!(infra.len(), 3);
+    assert_eq!(infra.iter().filter(|i| i.upgrade.is_some()).count(), 3);
     let dc = infra.iter().find(|i| i.kind == "datacenter").unwrap();
     let opt = dc.upgrade.as_ref().unwrap();
     assert_eq!((opt.cost.common, opt.ticks), (480, 32));
@@ -501,7 +501,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
     );
 }
 
-pub(super) const BODY_KEYS: &str = "crippled last_salvo intel_tick defence owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute mining forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault";
+pub(super) const BODY_KEYS: &str = "crippled last_salvo intel_tick defence owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute mining forces units contest orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault";
 
 pub(super) fn keys(v: &Value, names: &str) {
     let mut expected: Vec<_> = names.split_whitespace().collect();
@@ -524,7 +524,7 @@ fn contract_round_trip_and_golden_keys() {
     let f = wire(&frame(&s));
     keys(
         &f,
-        "relocation you players exchange incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "you players exchange incidents path agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     keys(&f["model"], "tier tier_name benefits next_benefits");
     keys(&f["stockpiles"], "common volatiles rare");
@@ -573,7 +573,13 @@ fn contract_round_trip_and_golden_keys() {
     );
     // Run until wear degrades the homeworld datacenter.
     let degraded = |s: &GameSession| {
-        frame(s).bodies[0].infrastructure.as_ref().unwrap()[3]
+        frame(s).bodies[0]
+            .infrastructure
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|i| i.kind == "datacenter")
+            .unwrap()
             .repair
             .is_some()
     };
@@ -592,7 +598,12 @@ fn contract_round_trip_and_golden_keys() {
         },
     );
     keys(
-        &wire(&frame(&s))["bodies"][0]["infrastructure"][3]["project"],
+        &wire(&frame(&s))["bodies"][0]["infrastructure"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["kind"] == "datacenter")
+            .unwrap()["project"],
         "kind remaining_ticks total_ticks",
     );
 }
@@ -668,8 +679,6 @@ fn contemporaneous_purchases_replay_in_dispatch_order() {
 #[test]
 fn adding_a_family_preserves_an_active_repair_through_a_save() {
     let mut session = ready();
-    // The colony gained a generator in front of its relay. Now insert
-    // a datacenter while the disconnected relay is being repaired locally.
     session.advance_ticks(1000);
     let mut snapshot = session.snapshot();
     let colony = snapshot
@@ -678,12 +687,12 @@ fn adding_a_family_preserves_an_active_repair_through_a_save() {
         .iter_mut()
         .find(|l| l.location_id == 4)
         .unwrap();
-    let relay = colony
+    let generator = colony
         .infrastructure
         .iter_mut()
-        .find(|i| i.kind == Kind::RelayUplink)
+        .find(|i| i.kind == Kind::EnergyProducer)
         .unwrap();
-    relay.wear = 2000;
+    generator.wear = 2000;
     // Isolated construction is paid from local stores.
     colony.stockpiles = starforge_core::ResourceStockpiles {
         common_materials: 500,
@@ -697,7 +706,7 @@ fn adding_a_family_preserves_an_active_repair_through_a_save() {
         &mut session,
         Command::Repair {
             body: 4,
-            infra: Kind::RelayUplink,
+            infra: Kind::EnergyProducer,
         },
     );
     session.advance_ticks(3);
@@ -776,7 +785,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     let initial = read(&mut sim);
     keys(
         &initial,
-        "relocation you players exchange incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+        "you players exchange incidents path agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
     );
     assert!(initial["opening"].is_null());
     keys(
@@ -785,7 +794,7 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
     );
     keys(
         &initial["rival"],
-        "id collapse personality name model worlds home training",
+        "id personality name model worlds home training",
     );
     keys(&initial["bodies"][0], BODY_KEYS);
     keys(&initial["bodies"][0]["relay"], "status restore_ticks");
@@ -851,9 +860,6 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
             .iter()
             .any(|e| e["kind"] == "pacify_arrived")
     );
-    // A second launch world opens up routes in the inner system.
-    assert_eq!(order(&mut sim, "claim", array)["ok"], true);
-    ok(&mut sim, json!({"op":"step","ticks":100}));
     let mut f = read(&mut sim);
     let window = (0..30)
         .find_map(|_| {
@@ -907,7 +913,7 @@ fn skirmish_dispatch_save_load_and_terminal_step_match_uninterrupted_run() {
     keys(&f["match"]["outcome"], "worlds winner_id winner path tick");
     assert_eq!(
         f["match"]["outcome"],
-        json!({"winner":"rival","winner_id":2,"path":"model","tick":f["tick"],"worlds":[{"id":1,"worlds":1},{"id":2,"worlds":13}]})
+        json!({"winner":"rival","winner_id":2,"path":"model","tick":f["tick"],"worlds":[{"id":1,"worlds":1},{"id":2,"worlds":f["rival"]["worlds"]}]})
     );
     assert!(
         f["events"]

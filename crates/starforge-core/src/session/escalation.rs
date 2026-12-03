@@ -278,7 +278,6 @@ impl GameSession {
         } else {
             SalvoOutcome::Crippled
         };
-        let capital = owner.is_some_and(|p| self.player_state(p).unwrap().capital == Some(body));
         let now = self.current_tick().0;
         let salvo = SalvoResult {
             tick: now,
@@ -347,17 +346,7 @@ impl GameSession {
                 WarEvent::WorldDestroyed,
                 "The world and all forces there were destroyed.".into(),
             );
-            if capital {
-                self.log_war(
-                    owner.unwrap(),
-                    notice(
-                        WarEvent::CapitalLost,
-                        body,
-                        Some(t.player_id),
-                        "The capital was destroyed.",
-                    ),
-                );
-            }
+            self.check_defeat(owner.unwrap(), None);
             for seat in [t.player_id, owner.unwrap()] {
                 self.player_state_mut(seat)
                     .unwrap()
@@ -367,9 +356,6 @@ impl GameSession {
             }
         } else {
             for i in &mut l.infrastructure {
-                if i.kind == K::RelayUplink {
-                    continue;
-                }
                 if i.condition != InfrastructureCondition::Offline
                     && !l.crippled_families.contains(&i.kind)
                 {
@@ -382,7 +368,11 @@ impl GameSession {
             l.military.forces.troops /= 2;
             l.infrastructure_projects.clear();
             l.friction.damaged_until = now + 120;
-            log(self, WarEvent::WorldCrippled, "Every installation except the relay went offline. Half the stationed forces survived.".into());
+            log(
+                self,
+                WarEvent::WorldCrippled,
+                "Every installation went offline. Half the stationed forces survived.".into(),
+            );
         }
         self.state.recompute_economy(&self.config.balance);
     }
@@ -397,7 +387,7 @@ impl GameSession {
             } else if r.ascension_site_location_id.is_none()
                 && !self.player_has_research_site(p.player_id)
             {
-                "Restore a connected command nexus and datacenter on the same world."
+                "Restore a working datacenter on a connected world."
             } else if self.training_worlds(p.player_id)
                 < self
                     .config

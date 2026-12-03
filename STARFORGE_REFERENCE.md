@@ -677,32 +677,15 @@ This keeps the superintelligence path visible and interactive instead of solitar
 
 ### Conquest Victory
 
-A player achieves conquest victory when all opponents are eliminated through command collapse.
-
-### Command Collapse Rule
-
-Each empire requires at least one active command nexus to remain sovereign. A player enters `collapse` when they control no command nexus anywhere in the system.
-
-While collapsing:
-
-- Existing forces may still fight
-- Remaining infrastructure may still function briefly
-- The player may recover by establishing or recapturing a command nexus before the collapse countdown expires
-
-If the countdown expires with no command nexus restored, the player is defeated and removed from victory contention.
+The last player holding a world wins by conquest. Reaching the winning model tier still wins immediately. Solo games end by model victory.
 
 ### Defeat State
 
-Defeated players lose sovereignty. Their remaining assets are treated as broken, abandoned, or self-terminating and no longer count as active factions in the match.
+A player is defeated when their last world is captured or destroyed. The public defeat event names the defeated player and the captor. A destroyed last world has no captor. The defeated player's expeditions and besieging forces vanish. Other seats continue until a winner emerges.
 
 ### Edge Cases
 
-There are no draw states in standard Starforge play.
-
-- Combat, collapse, and ascension resolve in strict simulation order.
-- If two empires appear to destroy each other at nearly the same moment, the empire whose defeat condition resolves first loses first.
-- If two ascension sequences would nominally complete in the same final resolution window, the one that resolves first wins immediately and ends the match.
-- If a player's ascension sequence completes before their collapse countdown expires, ascension victory takes precedence.
+Ownership changes at the end of occupation. A blockade or a cut uplink interrupts the world's contribution to the shared stockpile while its owner retains the world. Combat and model victories resolve in simulation order. The first victory ends the match.
 
 ### Comeback Paths
 
@@ -710,7 +693,7 @@ Comebacks are expected to exist through:
 
 - Hidden expansion into underobserved territory
 - Relay restoration after a raid
-- Desperate reconquest of a nexus world
+- Retaking an occupied production world
 - Targeted strikes on a fragile ascension setup
 - Capturing enemy infrastructure instead of merely surviving
 

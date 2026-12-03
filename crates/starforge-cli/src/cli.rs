@@ -186,12 +186,6 @@ pub(crate) enum Command {
         #[arg(long, default_value_t = 0)]
         troops: u32,
     },
-    RelocateCapital {
-        #[command(flatten)]
-        args: SessionPlayerArgs,
-        #[arg(long)]
-        body: u32,
-    },
     DeployAgent {
         #[command(flatten)]
         args: SessionPlayerArgs,
@@ -576,11 +570,9 @@ fn parse_unit(s: &str) -> Result<starforge_core::war::UnitKind, String> {
 }
 fn parse_infrastructure_kind(value: &str) -> Result<InfrastructureKind, String> {
     match normalize_token(value).as_str() {
-        "commandnexus" => Ok(InfrastructureKind::CommandNexus),
         "miningsite" => Ok(InfrastructureKind::MiningSite),
         "energyproducer" => Ok(InfrastructureKind::EnergyProducer),
         "datacenter" => Ok(InfrastructureKind::Datacenter),
-        "relayuplink" => Ok(InfrastructureKind::RelayUplink),
         "sensorarray" => Ok(InfrastructureKind::SensorArray),
         "defenselattice" => Ok(InfrastructureKind::DefenseLattice),
         "harvestplatform" => Ok(InfrastructureKind::HarvestPlatform),

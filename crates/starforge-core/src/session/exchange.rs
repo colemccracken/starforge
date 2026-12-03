@@ -53,25 +53,8 @@ pub struct ExchangeOffer {
     pub reason: Option<String>,
 }
 
-pub(crate) fn site_priority(
-    id: u32,
-    connected: bool,
-    local: Option<&crate::frame::Resources>,
-) -> (bool, u64, Reverse<u32>) {
-    let units = local.map_or(0, |s| {
-        u64::from(s.common) + u64::from(s.volatiles) + u64::from(s.rare)
-    });
-    (connected, units, Reverse(id))
-}
-
 impl GameSession {
     fn exchange_site(&self, p: &crate::PlayerState) -> Option<&LocationState> {
-        if !matches!(p.collapse, crate::CommandCollapseState::Collapsing { .. }) {
-            return self
-                .location_state(p.capital?)
-                .ok()
-                .filter(|l| l.controller == Some(p.player_id));
-        }
         // All connected colonies share one pool. With no relay, trade at the
         // colony with the largest local stock, breaking ties by lowest body id.
         self.state
@@ -79,12 +62,11 @@ impl GameSession {
             .iter()
             .filter(|l| l.controller == Some(p.player_id) && l.territory == TerritoryState::Owned)
             .max_by_key(|l| {
-                let connected = l.economy.connected_to_empire;
-                site_priority(
-                    l.location_id,
-                    connected,
-                    (!connected).then(|| (&l.stockpiles).into()).as_ref(),
-                )
+                let stock = &l.stockpiles;
+                let units = u64::from(stock.common_materials)
+                    + u64::from(stock.volatiles)
+                    + u64::from(stock.rare_materials);
+                (l.economy.connected_to_empire, units, Reverse(l.location_id))
             })
     }
 
@@ -95,14 +77,10 @@ impl GameSession {
             Some("The match has ended.")
         } else if self.config.balance.friction.is_none() {
             Some("The exchange is unavailable in this ruleset.")
-        } else if p.collapse == crate::CommandCollapseState::Defeated {
+        } else if p.defeated {
             Some("This sovereign was defeated.")
         } else if site.is_none() {
             Some("Trade requires a world you control.")
-        } else if p.collapse == crate::CommandCollapseState::Stable
-            && site.is_some_and(|l| !l.economy.connected_to_empire)
-        {
-            Some("Reconnect the capital to trade.")
         } else if p.model_tier < 2 {
             Some("Reach Analytical to use the exchange.")
         } else {
@@ -142,7 +120,7 @@ impl GameSession {
         let invalid = |s: &str| ValidationError::new("invalid_exchange", s);
         let offers = self
             .exchange_offers(p)
-            .ok_or_else(|| invalid("Trade requires a sovereign capital."))?;
+            .ok_or_else(|| invalid("This match has no exchange."))?;
         let offer = offers
             .iter()
             .find(|o| o.give == give && o.get == get)

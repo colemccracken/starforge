@@ -121,12 +121,6 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
         f.stockpiles.rare,
         f.income.rare
     );
-    if let Some(c) = &f.collapse {
-        println!(
-            "Your capital fell. {} ticks until defeat.",
-            c.remaining_ticks
-        );
-    }
     for seat in &f.players {
         println!(
             "P{} {} · {} · {} known worlds{}",
@@ -152,9 +146,6 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             rival.worlds,
             rival.home.map_or("unknown".into(), |id| format!("#{id}"))
         );
-        if let Some(c) = &rival.collapse {
-            println!("Rival command collapses in {} ticks.", c.remaining_ticks);
-        }
         if let Some(run) = &rival.training {
             print!("Rival training {}", run.target_name);
             if let (Some(progress), Some(required)) = (run.progress_ticks, run.required_ticks) {
@@ -269,9 +260,6 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
                 "    isolated · local {} common / {} volatiles / {} rare",
                 s.common, s.volatiles, s.rare
             );
-        }
-        if b.is_capital {
-            print!("    capital");
         }
         if let Some(s) = b.orbital_slots {
             print!("    orbital slots {}/{}", s.used, s.total);

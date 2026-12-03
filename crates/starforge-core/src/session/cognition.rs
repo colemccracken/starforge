@@ -78,7 +78,7 @@ impl GameSession {
                 "This match does not offer that agent.",
             ));
         };
-        if p.collapse == crate::CommandCollapseState::Defeated {
+        if p.defeated {
             return Some(ValidationError::new(
                 "player_defeated",
                 "This sovereign was defeated.",
@@ -190,7 +190,7 @@ impl GameSession {
             Ok((rule, _)) => rule,
             Err(e) => return Some(e),
         };
-        if p.collapse == crate::CommandCollapseState::Defeated {
+        if p.defeated {
             return Some(ValidationError::new(
                 "player_defeated",
                 "This sovereign was defeated.",
@@ -232,7 +232,7 @@ impl GameSession {
         if !self.player_has_research_site(p.player_id) {
             return Some(ValidationError::new(
                 "missing_site",
-                "Connect a working nexus and datacenter on one world.",
+                "Connect a working datacenter.",
             ));
         }
         p.economy.connected_stockpiles.shortfall(&rule.cost)

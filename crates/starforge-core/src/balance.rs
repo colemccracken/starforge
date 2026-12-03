@@ -21,11 +21,10 @@ pub struct TrainingPreview {
     pub minimum_worlds: usize,
 }
 
-const BUILDABLE_INFRASTRUCTURE_KINDS: [InfrastructureKind; 7] = [
+const BUILDABLE_INFRASTRUCTURE_KINDS: [InfrastructureKind; 6] = [
     InfrastructureKind::MiningSite,
     InfrastructureKind::EnergyProducer,
     InfrastructureKind::Datacenter,
-    InfrastructureKind::RelayUplink,
     InfrastructureKind::ShipyardRing,
     InfrastructureKind::MilitaryWorks,
     InfrastructureKind::GroundDefenseSite,
@@ -33,13 +32,6 @@ const BUILDABLE_INFRASTRUCTURE_KINDS: [InfrastructureKind; 7] = [
 
 pub fn buildable_infrastructure_kinds() -> &'static [InfrastructureKind] {
     &BUILDABLE_INFRASTRUCTURE_KINDS
-}
-
-pub const fn is_unique_infrastructure(infrastructure_kind: &InfrastructureKind) -> bool {
-    matches!(
-        infrastructure_kind,
-        InfrastructureKind::CommandNexus | InfrastructureKind::RelayUplink
-    )
 }
 
 pub fn construction_preview(
@@ -170,11 +162,6 @@ fn repair_cost(
     industry_level: u8,
 ) -> ResourceStockpiles {
     let base_cost = match infrastructure_kind {
-        InfrastructureKind::CommandNexus => ResourceStockpiles {
-            common_materials: 60,
-            volatiles: 20,
-            rare_materials: 10,
-        },
         InfrastructureKind::MiningSite => ResourceStockpiles {
             common_materials: 30,
             volatiles: 10,
@@ -195,11 +182,6 @@ fn repair_cost(
             common_materials: 40,
             volatiles: 10,
             rare_materials: 4,
-        },
-        InfrastructureKind::RelayUplink => ResourceStockpiles {
-            common_materials: 25,
-            volatiles: 8,
-            rare_materials: 2,
         },
         InfrastructureKind::ShipyardRing => ResourceStockpiles {
             common_materials: 70,
@@ -282,11 +264,6 @@ fn construction_cost(
             volatiles: 20,
             rare_materials: 8,
         },
-        InfrastructureKind::RelayUplink => ResourceStockpiles {
-            common_materials: 50,
-            volatiles: 15,
-            rare_materials: 4,
-        },
         InfrastructureKind::ShipyardRing => ResourceStockpiles {
             common_materials: 120,
             volatiles: 40,
@@ -302,7 +279,6 @@ fn construction_cost(
             volatiles: 30,
             rare_materials: 10,
         },
-        InfrastructureKind::CommandNexus => ResourceStockpiles::default(),
     };
 
     scale_cost_by_percent(base_cost, industry_cost_percent(industry_level))
@@ -324,11 +300,9 @@ fn construction_duration(
         | InfrastructureKind::HarvestPlatform
         | InfrastructureKind::AscensionComplex
         | InfrastructureKind::Datacenter => 4,
-        InfrastructureKind::RelayUplink => 3,
         InfrastructureKind::ShipyardRing => 6,
         InfrastructureKind::MilitaryWorks => 5,
         InfrastructureKind::GroundDefenseSite => 5,
-        InfrastructureKind::CommandNexus => 0,
     };
     let build_adjustment = match build_capacity {
         BuildCapacity::Constrained => 1,
@@ -498,8 +472,8 @@ impl crate::BalanceConfig {
 mod tests {
     use super::{
         ProjectPreview, ResearchPreview, TrainingPreview, buildable_infrastructure_kinds,
-        construction_preview, is_unique_infrastructure, repair_preview, research_preview,
-        strategic_strike_cost, training_preview,
+        construction_preview, repair_preview, research_preview, strategic_strike_cost,
+        training_preview,
     };
     use crate::{BuildCapacity, InfrastructureCondition, InfrastructureKind, ResourceStockpiles};
 
@@ -570,9 +544,6 @@ mod tests {
     #[test]
     fn helper_surfaces_buildable_and_unique_kinds() {
         assert!(buildable_infrastructure_kinds().contains(&InfrastructureKind::MiningSite));
-        assert!(!buildable_infrastructure_kinds().contains(&InfrastructureKind::CommandNexus));
-        assert!(is_unique_infrastructure(&InfrastructureKind::RelayUplink));
-        assert!(!is_unique_infrastructure(&InfrastructureKind::Datacenter));
     }
 
     #[test]

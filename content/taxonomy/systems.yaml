@@ -227,25 +227,25 @@ entries:
   - id: victory
     title: Victory And Defeat
     kind: section
-    summary: Match-ending paths and collapse states.
+    summary: Match-ending paths and player elimination.
   - id: victory.conquest_victory
     title: Conquest Victory
     kind: concept
     parent_id: victory
-    summary: Elimination of all opposing owned worlds now produces a first deterministic military conquest victory, though command-collapse variants remain future work.
+    summary: The last player holding a world wins by conquest.
     status: draft
     reference_sections:
       - Conquest Victory
       - Defeat State
-  - id: victory.command_collapse
-    title: Command Collapse
+  - id: victory.last_world
+    title: Last world lost
     kind: concept
     parent_id: victory
-    summary: Losing all active command nexus coverage now starts a deterministic collapse countdown that can recover through repairs or end in defeat and a single-winner command-collapse victory.
+    summary: Losing the last world eliminates the player immediately.
     status: implemented
     reference_sections:
-      - Command Collapse Rule
+      - Defeat State
     implementation_keys:
-      - core.session.advance_command_collapse
+      - core.session.check_defeat
     behavior_ids:
-      - behavior.victory.command_collapse_defeat
+      - behavior.victory.last_world_defeat

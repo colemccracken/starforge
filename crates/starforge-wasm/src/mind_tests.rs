@@ -21,7 +21,7 @@ fn fixture(tier: u8) -> GameSession {
     let mut snap = new_game(42, MatchMode::Full).unwrap().snapshot();
     let balance = &mut snap.config.balance;
     balance.skirmish.as_mut().unwrap().bot_players.clear();
-    balance.skirmish.as_mut().unwrap().strategic_home_datacenter = 0;
+    balance.skirmish.as_mut().unwrap().strategic_datacenter = 0;
     for (target, r) in &mut balance.training_tiers {
         r.required_throughput = if *target == 5 { 110 } else { 90 };
         r.required_ticks = 100;
@@ -42,11 +42,9 @@ fn fixture(tier: u8) -> GameSession {
         b.build_capacity = starforge_core::BuildCapacity::Standard;
         b.energy_potential = starforge_core::EnergyPotential::Moderate;
         b.infrastructure = vec![
-            build(Kind::CommandNexus, 1),
             build(Kind::MiningSite, 2),
             build(Kind::Datacenter, 5),
             build(Kind::EnergyProducer, 5),
-            build(Kind::RelayUplink, 1),
             build(Kind::MilitaryWorks, 3),
             build(Kind::GroundDefenseSite, 2),
         ];
@@ -109,7 +107,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         let f = &wire(&mut sim, json!({"op":"frame","events_from":0}))["frame"];
         keys(
             f,
-            "relocation you players exchange incidents path collapse agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
+            "you players exchange incidents path agents research tick seed model stockpiles income compute training training_option bodies transits events next_event_index opening match rival",
         );
         keys(&f["model"], "tier tier_name benefits next_benefits");
         keys(
@@ -675,12 +673,6 @@ fn site_cut_alone_interrupts_and_capture_or_offline_complex_loses_run() {
     let progress = frame(&s).training.unwrap().progress_ticks;
     s.advance_ticks(5);
     assert_eq!(frame(&s).training.unwrap().progress_ticks, progress);
-    // The cut colony has only its local output available for immediate relay repairs.
-    let repair = Command::Repair {
-        body: 4,
-        infra: Kind::RelayUplink,
-    };
-    assert!(!s.preview(PLAYER, repair).unwrap().enabled);
     let remaining = frame(&s).bodies[3]
         .relay
         .as_ref()
@@ -1171,5 +1163,63 @@ fn standard_finishes_under_continuous_ascension_site_raids() {
     }
     println!(
         "Standard under continuous raids: {raids} launches, {cuts} cuts, {repelled} repulses, finishes {finish:?}"
+    );
+}
+
+#[test]
+fn a_connected_colony_can_host_training_and_research_after_the_home_is_lost() {
+    let mut snap = fixture(2).snapshot();
+    snap.state.locations[0].controller = Some(PlayerId(2));
+    snap.config
+        .balance
+        .skirmish
+        .as_mut()
+        .unwrap()
+        .strategic_datacenter = 5;
+    let mut session = GameSession::from_snapshot(snap);
+    assert!(frame(&session).training_option.unwrap().enabled);
+    issue(
+        &mut session,
+        Command::DeployAgent {
+            agent: Agent::EconomicOptimizer,
+        },
+    );
+    issue(
+        &mut session,
+        Command::StartResearch {
+            track: Track::DatacenterSystems,
+        },
+    );
+    issue(&mut session, Command::StartTraining);
+    session.advance_tick();
+    assert!(!frame(&session).training.unwrap().stalled);
+    let mut snap = session.snapshot();
+    snap.state.players[0].training = None;
+    let dc = snap.state.locations[3]
+        .infrastructure
+        .iter_mut()
+        .find(|i| i.kind == Kind::Datacenter)
+        .unwrap();
+    dc.wear = snap.config.balance.wear.offline;
+    dc.condition = Condition::Offline;
+    let mut session = GameSession::from_snapshot(snap);
+    let option = frame(&session).training_option.unwrap();
+    assert!(!option.enabled);
+    assert!(
+        option
+            .blockers
+            .iter()
+            .any(|reason| reason.contains("level 5 connected datacenter"))
+    );
+    issue(&mut session, Command::CancelResearch);
+    assert!(
+        session
+            .issue_frame_command(
+                PLAYER,
+                Command::StartResearch {
+                    track: Track::DatacenterSystems
+                }
+            )
+            .is_err()
     );
 }

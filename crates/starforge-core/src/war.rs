@@ -22,11 +22,7 @@ pub struct WarRules {
     pub capacity: u32,
     pub harvest: u32,
     pub hold: u32,
-    pub capital_hold: u32,
     pub pacification: u32,
-    pub collapse: u32,
-    pub relocate_ticks: u32,
-    pub relocate_cost: ResourceStockpiles,
     pub window_percent: u32,
     pub window_min: u32,
 }
@@ -147,7 +143,6 @@ pub struct Intel {
     #[serde(default)]
     pub destroyed: bool,
     pub owner: Option<PlayerId>,
-    pub capital: bool,
     pub forces: Forces,
     pub strength: Forces,
     pub fixed: Forces,
@@ -306,12 +301,7 @@ impl InfrastructureKind {
         use InfrastructureKind::*;
         matches!(
             self,
-            RelayUplink
-                | ShipyardRing
-                | DefenseLattice
-                | SensorArray
-                | ComputePlatform
-                | HarvestPlatform
+            ShipyardRing | DefenseLattice | SensorArray | ComputePlatform | HarvestPlatform
         )
     }
 }
@@ -349,8 +339,6 @@ pub enum WarEvent {
     OccupationBroken,
     #[strum(serialize = "siege_withdrawn")]
     OccupationWithdrawn,
-    CapitalLost,
-    CapitalRelocated,
 }
 
 impl crate::LocationState {
@@ -401,24 +389,6 @@ pub struct UnitOption {
     pub queued: u32,
     pub remaining_ticks: Option<u32>,
     pub supported: Support,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Collapse {
-    pub suggested: Option<u32>,
-    pub penalty: String,
-    pub remaining_ticks: u64,
-}
-impl Collapse {
-    pub fn of(p: &crate::PlayerState) -> Option<Self> {
-        match p.collapse {
-            crate::CommandCollapseState::Collapsing { ticks_remaining } => Some(Self {
-                suggested: None,
-                remaining_ticks: ticks_remaining,
-                penalty: "Energy and datacenter capacity are down 25%.".into(),
-            }),
-            _ => None,
-        }
-    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slots {

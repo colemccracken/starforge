@@ -35,8 +35,6 @@ fn scene() -> GameSession {
         l.territory = TerritoryState::Owned;
         l.relay_status = RelayStatus::Connected;
         l.infrastructure = vec![
-            installation(K::RelayUplink, 1),
-            installation(K::CommandNexus, 1),
             installation(K::Datacenter, 4),
             installation(K::EnergyProducer, 4),
             installation(K::MiningSite, 2),
@@ -263,13 +261,15 @@ fn launch_is_public_stock_is_private_and_a_stale_survey_can_be_wrong() {
     assert!(g.state().locations[1].working_level(K::Datacenter) > 0);
 }
 #[test]
-fn arrival_matches_forecast_and_destruction_erases_the_siege_and_starts_collapse() {
+fn arrival_matches_forecast_and_destruction_erases_the_siege_and_eliminates_the_last_world() {
     for (n, y, destroyed) in [
         (3, Yield::Cripple, false),
         (3, Yield::Destroy, false),
         (4, Yield::Destroy, true),
     ] {
         let mut s = armed().snapshot();
+        s.state.locations[4].controller = None;
+        s.state.locations[4].territory = TerritoryState::Neutral;
         let l = &mut s.state.locations[1];
         l.infrastructure.push(installation(K::GroundDefenseSite, 1));
         l.military.forces = Forces {
@@ -298,7 +298,7 @@ fn arrival_matches_forecast_and_destruction_erases_the_siege_and_starts_collapse
             assert!(
                 l.infrastructure.is_empty() && l.military.siege.is_none() && l.stockpiles.is_zero()
             );
-            assert!(fr.bodies[1].destroyed && fr.collapse.is_some());
+            assert!(fr.bodies[1].destroyed && fr.players[1].defeated);
             assert_eq!(l.controller, None);
             for c in [
                 Command::Claim { target: 2 },
@@ -309,25 +309,20 @@ fn arrival_matches_forecast_and_destruction_erases_the_siege_and_starts_collapse
             ] {
                 assert!(!g.preview(RIVAL, c).unwrap().enabled)
             }
-            let mut lost = g.clone();
-            lost.advance_ticks(fr.collapse.unwrap().remaining_ticks as u32);
             for seat in [PLAYER, RIVAL] {
-                let e = f(&lost, seat)
+                let e = f(&g, seat)
                     .events
                     .into_iter()
                     .find(|e| e.kind == "player_defeated")
                     .unwrap();
                 assert_eq!((e.actor_id, e.target_id), (Some(RIVAL), None));
             }
-            order(&mut g, RIVAL, Command::RelocateCapital { body: 5 });
-            g.advance_ticks(88);
-            assert!(f(&g, RIVAL).collapse.is_none());
             assert!(g.state().locations[1].stockpiles.is_zero());
         } else {
             assert!(
                 l.infrastructure
                     .iter()
-                    .all(|i| i.kind == K::RelayUplink || i.condition == Condition::Offline)
+                    .all(|i| i.condition == Condition::Offline)
             );
             assert_eq!(
                 l.military.forces,
@@ -445,14 +440,9 @@ fn isolated_world_pays_locally_delivers_once_and_changes_hands_with_its_stock() 
 #[test]
 fn every_fault_has_a_costed_response_and_a_bounded_default_and_obeys_agent_scope() {
     use super::tests::keys;
-    for (index, k) in [
-        K::EnergyProducer,
-        K::Datacenter,
-        K::MiningSite,
-        K::RelayUplink,
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, k) in [K::EnergyProducer, K::Datacenter, K::MiningSite]
+        .into_iter()
+        .enumerate()
     {
         let mut s = scene().snapshot();
         s.state.locations[0].friction.incident = Some(IncidentState {
@@ -477,12 +467,7 @@ fn every_fault_has_a_costed_response_and_a_bounded_default_and_obeys_agent_scope
         );
         assert_eq!(
             i.kind,
-            [
-                "reactor_fault",
-                "cooling_failure",
-                "mine_collapse",
-                "relay_drift"
-            ][index]
+            ["reactor_fault", "cooling_failure", "mine_cave_in",][index]
         );
         assert!(f(&g, RIVAL).incidents.is_empty());
         for (r, n) in [("shutdown", 8), ("continue", 36)] {
@@ -605,7 +590,6 @@ fn deferred_repairs_and_recent_damage_open_faults_while_healthy_worlds_have_zero
         snap.config.balance.wear.industrial_rate = 0;
         snap.config.balance.wear.datacenter_rate = 0;
         snap.config.balance.wear.hazard_extra = 0;
-        snap.config.balance.wear.relay_rate = Some(0);
         let mut healthy = GameSession::from_snapshot(snap.clone());
         healthy.advance_ticks(640);
         assert!(
@@ -790,12 +774,8 @@ fn cripple_damage_persists_until_the_last_affected_family_is_repaired() {
     let mut snap = armed().snapshot();
     let offline = snap.config.balance.wear.offline;
     let b = &mut snap.state.locations[1];
-    b.infrastructure.retain(|i| {
-        matches!(
-            i.kind,
-            K::EnergyProducer | K::MiningSite | K::RelayUplink | K::Datacenter
-        )
-    });
+    b.infrastructure
+        .retain(|i| matches!(i.kind, K::EnergyProducer | K::MiningSite | K::Datacenter));
     let mine = b
         .infrastructure
         .iter_mut()
@@ -1006,7 +986,6 @@ fn simultaneous_salvos_keep_distinct_contacts_and_the_latest_public_result() {
         events[4].text,
         "Ember. The world and all forces there were destroyed."
     );
-    assert!(fr.collapse.is_none());
     assert!(!fr.bodies[4].crippled);
     assert_eq!(
         serde_json::to_value(fr.bodies[4].last_salvo).unwrap(),
@@ -1170,7 +1149,9 @@ fn mining_quotes_match_production_and_probe_quotes_match_flights_in_every_mode()
                 .as_ref()
                 .unwrap()
                 .iter()
-                .all(|o| !o.active)
+                .filter(|o| o.active)
+                .count()
+                == 1
         );
         for b in &start.bodies[1..] {
             assert!(b.mining.is_none());
@@ -1198,7 +1179,7 @@ fn mining_quotes_match_production_and_probe_quotes_match_flights_in_every_mode()
             f(&g, PLAYER).transits[0].arrive_tick,
             u64::from(survey.ticks)
         );
-        for material in [Common, Volatiles, Rare] {
+        for material in [Volatiles, Rare, Common] {
             let before = f(&g, PLAYER);
             let options = before.bodies[0].mining.as_ref().unwrap();
             assert_eq!(
@@ -1256,7 +1237,6 @@ fn mining_quotes_match_production_and_probe_quotes_match_flights_in_every_mode()
 fn recycle_refuses_protected_sites_sieges_and_unfinished_work() {
     let original = armed().snapshot();
     for case in [
-        "nexus",
         "unbuilt",
         "foreign",
         "contested",
@@ -1269,7 +1249,6 @@ fn recycle_refuses_protected_sites_sieges_and_unfinished_work() {
         let mut snap = original.clone();
         let l = &mut snap.state.locations[0];
         let (body, infra) = match case {
-            "nexus" => (1, K::CommandNexus),
             "unbuilt" => (1, K::ComputePlatform),
             "foreign" => (2, K::MiningSite),
             "contested" => {
@@ -1336,7 +1315,7 @@ fn recycle_refuses_protected_sites_sieges_and_unfinished_work() {
         if !matches!(case, "foreign" | "contested") {
             let fr = f(&g, PLAYER);
             let opt = &infrastructure(&fr, body, infra).recycle;
-            if matches!(case, "nexus" | "unbuilt") {
+            if matches!(case, "unbuilt") {
                 assert!(opt.is_none());
             } else {
                 assert!(!opt.as_ref().unwrap().enabled && opt.as_ref().unwrap().reason.is_some());
@@ -1347,18 +1326,13 @@ fn recycle_refuses_protected_sites_sieges_and_unfinished_work() {
 
 #[test]
 fn recycling_changes_income_compute_training_and_relay_accounting_on_completion() {
-    for infra in [
-        K::EnergyProducer,
-        K::Datacenter,
-        K::RelayUplink,
-        K::MiningSite,
-    ] {
+    for infra in [K::EnergyProducer, K::Datacenter, K::MiningSite] {
         let mut g = new_game(42, MatchMode::Opening).unwrap();
         let mut snap = g.snapshot();
         snap.state.locations[2].controller = Some(PLAYER);
         snap.state.locations[2].territory = TerritoryState::Owned;
         snap.state.locations[2].relay_status = RelayStatus::Connected;
-        snap.state.locations[2].infrastructure = vec![installation(K::RelayUplink, 1)];
+        snap.state.locations[2].infrastructure = vec![];
         for i in &mut snap.state.locations[0].infrastructure {
             if matches!(i.kind, K::EnergyProducer | K::Datacenter) {
                 i.tier = 3;
@@ -1395,24 +1369,6 @@ fn recycling_changes_income_compute_training_and_relay_accounting_on_completion(
             assert_eq!(after.compute.throughput, 0);
             assert!(after.training.unwrap().stalled);
         }
-        if infra == K::RelayUplink {
-            assert_eq!(after.bodies[0].connected, Some(false));
-            assert_eq!(after.bodies[0].relay.as_ref().unwrap().status, "cut");
-            let quote = g
-                .preview(
-                    PLAYER,
-                    Command::Upgrade {
-                        body: 1,
-                        infra: infra.clone(),
-                    },
-                )
-                .unwrap();
-            order(&mut g, PLAYER, Command::Upgrade { body: 1, infra });
-            g.advance_ticks(quote.ticks.unwrap());
-            let rebuilt = f(&g, PLAYER);
-            assert_eq!(rebuilt.bodies[0].connected, Some(true));
-            assert!(!rebuilt.training.unwrap().stalled);
-        }
     }
 }
 
@@ -1420,12 +1376,27 @@ fn recycling_changes_income_compute_training_and_relay_accounting_on_completion(
 fn older_saves_and_removed_orders_are_refused_at_the_abi() {
     let mut sim = Simulator::default();
     request(&mut sim, json!({"op":"new_game","mode":"full","seed":42}));
-    let old = request(&mut sim, json!({"op":"load","snapshot":r#"{"version":2}"#}));
-    assert_eq!(old["code"], "invalid_snapshot");
-    assert_eq!(
-        old["message"],
-        "This save is from an earlier version of the game."
-    );
+    for version in 1..starforge_core::snapshot::SNAPSHOT_VERSION {
+        let old = request(
+            &mut sim,
+            json!({"op":"load","snapshot":json!({"version":version}).to_string()}),
+        );
+        assert_eq!(old["code"], "invalid_snapshot");
+        assert_eq!(
+            old["message"],
+            "This save is from an earlier version of the game."
+        );
+    }
+    for removed in [
+        json!({"type":"relocate_capital","body":1}),
+        json!({"type":"upgrade","body":1,"infra":"command_nexus"}),
+        json!({"type":"upgrade","body":1,"infra":"relay_uplink"}),
+    ] {
+        assert_eq!(
+            request(&mut sim, json!({"op":"command","command":removed}))["code"],
+            "invalid_request"
+        );
+    }
     let legacy = "overdrive";
     let rejected = request(
         &mut sim,
@@ -1436,68 +1407,6 @@ fn older_saves_and_removed_orders_are_refused_at_the_abi() {
         !request(&mut sim, json!({"op":"frame","events_from":0}))
             .to_string()
             .contains(legacy)
-    );
-}
-
-#[test]
-fn dismantling_a_full_game_relay_banks_salvage_locally_and_rebuild_delivers_it_once() {
-    let mut game = scene();
-    let body = 3;
-    let before = f(&game, PLAYER);
-    let world = &before.bodies[2];
-    let refund = infrastructure(&before, body, K::RelayUplink)
-        .recycle
-        .as_ref()
-        .unwrap()
-        .refund
-        .clone();
-    order(
-        &mut game,
-        PLAYER,
-        Command::Recycle {
-            body,
-            infra: K::RelayUplink,
-        },
-    );
-    game.advance_ticks(5);
-    let cut = f(&game, PLAYER);
-    let local = cut.bodies[2].local_stock.as_ref().unwrap();
-    // The first four seconds of output entered the treasury. The fifth stayed here.
-    let output = &cut.bodies[2].output.as_ref().unwrap().income;
-    assert_eq!(local.common, refund.common + output.common);
-    assert_eq!(local.volatiles, refund.volatiles + output.volatiles);
-    assert_eq!(local.rare, refund.rare + output.rare);
-    assert_eq!(
-        cut.compute.capacity + world.output.as_ref().unwrap().capacity,
-        before.compute.capacity
-    );
-    // Supply the reconstruction cost locally, then resume from the isolated save.
-    let mut snap = game.snapshot();
-    snap.state.locations[2].stockpiles.add_assign(&Stock {
-        common_materials: 2000,
-        volatiles: 2000,
-        rare_materials: 2000,
-    });
-    let mut game = GameSession::from_snapshot(snap);
-    let cmd = Command::Upgrade {
-        body,
-        infra: K::RelayUplink,
-    };
-    let quote = game.preview(PLAYER, cmd.clone()).unwrap();
-    let pool = f(&game, PLAYER).stockpiles;
-    order(&mut game, PLAYER, cmd);
-    assert_eq!(f(&game, PLAYER).stockpiles, pool);
-    game.advance_ticks(quote.ticks.unwrap());
-    let restored = f(&game, PLAYER);
-    assert_eq!(restored.bodies[2].connected, Some(true));
-    assert!(restored.bodies[2].local_stock.is_none());
-    assert_eq!(
-        restored
-            .events
-            .iter()
-            .filter(|e| e.body == Some(body) && e.kind == "local_stock_delivered")
-            .count(),
-        1
     );
 }
 

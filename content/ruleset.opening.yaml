@@ -2,6 +2,7 @@ name: opening
 version: 1
 players: { max_players: 1 }
 world:
+  orbit_speed_multiplier: 3
   body_count_min: 12
   body_count_max: 14
   homeworld_orbital_slots: 3
@@ -23,10 +24,10 @@ balance:
   recycle_refund_percent: 50
   recycle_ticks: 5
   travel: { probe_divisor: 4, probe_min: 3, base: 14, claim_extra: 3, speed: 15, min: 15, max: 100 }
-  home_stockpiles: { common_materials: 760, volatiles: 245, rare_materials: 50 }
+  home_stockpiles: { common_materials: 760, volatiles: 245, rare_materials: 350 }
   survey_cost: { common_materials: 30, volatiles: 10, rare_materials: 0 }
   claim_cost: { common_materials: 300, volatiles: 100, rare_materials: 20 }
-  buildable: [MiningSite, EnergyProducer, Datacenter, RelayUplink]
+  buildable: [MiningSite, EnergyProducer, Datacenter]
   level_scaling: true
   build_cost_multiplier: 3
   build_duration_multiplier: 4

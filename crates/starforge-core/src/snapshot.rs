@@ -7,7 +7,7 @@ use crate::{
     CommandEnvelope, EventRecord, GameConfig, GameState, ReplayLog, ScenarioConfig, SessionId,
 };
 
-pub const SNAPSHOT_VERSION: u32 = 3;
+pub const SNAPSHOT_VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -74,87 +74,6 @@ impl Snapshot {
             event_log,
             replay_log,
             pending_commands,
-        }
-    }
-
-    // Pre-stage-eight saves counted the holdings a defeated seat surrendered.
-    // Reconstruct its result at the recorded tick, before later conquests.
-    pub(crate) fn restore_elimination_results(&mut self) {
-        use crate::{CommandCollapseState, EventKind, PlayerId, war::WarEvent};
-        use std::collections::BTreeMap;
-        if !self.state.players.iter().any(|p| {
-            p.collapse == CommandCollapseState::Defeated && p.elimination_worlds.is_empty()
-        }) {
-            return;
-        }
-        let mut owners: BTreeMap<u32, PlayerId> = self
-            .scenario
-            .starting_locations
-            .iter()
-            .filter_map(|l| Some((l.location_id, l.controller?)))
-            .collect();
-        for events in self.event_log.chunk_by_mut(|a, b| a.tick_id == b.tick_id) {
-            let mut defeated = Vec::new();
-            for e in events {
-                match &mut e.kind {
-                    EventKind::LocationClaimed {
-                        location_id,
-                        player_id,
-                    }
-                    | EventKind::LocationCaptured {
-                        location_id,
-                        attacker_id: player_id,
-                        ..
-                    } => {
-                        owners.insert(*location_id, *player_id);
-                    }
-                    EventKind::War {
-                        action: WarEvent::WorldDestroyed,
-                        body,
-                        ..
-                    }
-                    | EventKind::LocationDestroyed {
-                        location_id: body, ..
-                    } => {
-                        owners.remove(body);
-                    }
-                    EventKind::PlayerDefeated {
-                        player_id, captor, ..
-                    } => {
-                        defeated.push(*player_id);
-                        if let Some(seat) =
-                            self.state.players.iter().find(|p| {
-                                p.player_id == *player_id && p.elimination_worlds.is_empty()
-                            })
-                        {
-                            *captor = seat
-                                .capital
-                                .and_then(|id| owners.get(&id).copied())
-                                .filter(|id| id != player_id);
-                            if let Some(logs) = &mut self.seat_events {
-                                logs.restore_defeat_captor(*player_id, *captor);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if !defeated.is_empty() {
-                owners.retain(|_, id| !defeated.contains(id));
-                let counts: Vec<_> = self
-                    .state
-                    .players
-                    .iter()
-                    .map(|p| owners.values().filter(|&&id| id == p.player_id).count())
-                    .collect();
-                for seat in
-                    self.state.players.iter_mut().filter(|p| {
-                        defeated.contains(&p.player_id) && p.elimination_worlds.is_empty()
-                    })
-                {
-                    seat.elimination_worlds.clone_from(&counts);
-                }
-            }
         }
     }
 

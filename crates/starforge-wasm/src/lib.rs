@@ -220,10 +220,11 @@ impl Simulator {
                 }
                 for _ in 0..ticks {
                     if session.state().victory != starforge_core::VictoryState::Ongoing
-                        || session.state().players.iter().any(|p| {
-                            p.player_id == seat
-                                && p.collapse == starforge_core::CommandCollapseState::Defeated
-                        })
+                        || session
+                            .state()
+                            .players
+                            .iter()
+                            .any(|p| p.player_id == seat && p.defeated)
                     {
                         break;
                     }

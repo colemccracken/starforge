@@ -262,13 +262,6 @@ pub enum EventKind {
         branch: ResearchBranch,
         achieved_level: u8,
     },
-    CommandCollapseStarted {
-        player_id: PlayerId,
-        ticks_remaining: u64,
-    },
-    CommandCollapseRecovered {
-        player_id: PlayerId,
-    },
     PlayerDefeated {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         captor: Option<PlayerId>,
@@ -355,8 +348,6 @@ pub enum EventDiscriminant {
     ResearchProjectStarted,
     TrainingRunCompleted,
     ResearchProjectCompleted,
-    CommandCollapseStarted,
-    CommandCollapseRecovered,
     PlayerDefeated,
     VictoryDeclared,
 }
@@ -435,8 +426,6 @@ impl From<&EventKind> for EventDiscriminant {
             EventKind::ResearchProjectStarted { .. } => Self::ResearchProjectStarted,
             EventKind::TrainingRunCompleted { .. } => Self::TrainingRunCompleted,
             EventKind::ResearchProjectCompleted { .. } => Self::ResearchProjectCompleted,
-            EventKind::CommandCollapseStarted { .. } => Self::CommandCollapseStarted,
-            EventKind::CommandCollapseRecovered { .. } => Self::CommandCollapseRecovered,
             EventKind::PlayerDefeated { .. } => Self::PlayerDefeated,
             EventKind::VictoryDeclared { .. } => Self::VictoryDeclared,
         }

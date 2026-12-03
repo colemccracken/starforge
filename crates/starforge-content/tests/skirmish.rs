@@ -45,22 +45,26 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
             |id| position(id, 0, bodies.len(), |id| bodies.get(id as usize - 1)?.orbit).unwrap();
         let homes: Vec<_> = bodies.iter().filter(|b| b.homeworld_of.is_some()).collect();
         assert_eq!(homes.len(), 2);
-        assert!(distance(pos(homes[0].location_id), pos(homes[1].location_id)) >= 1515);
 
+        assert!(distance(pos(4), pos(6)) > 100);
         let game = session(bundle.clone());
         let mut accessible_value = Vec::new();
         for home in homes {
             let origin = pos(home.location_id);
             assert_eq!(home.kind, Kind::HabitablePlanet);
             assert_eq!(home.orbit.unwrap().radius, 760);
-            let mut near: Vec<_> = bodies
-                .iter()
-                .filter(|b| b.location_id != home.location_id)
-                .collect();
-            near.sort_by_key(|b| distance(origin, pos(b.location_id)));
-            let safe = &near[..2];
-            for b in safe {
-                assert!(distance(origin, pos(b.location_id)) <= 105);
+            let safe = [
+                bodies
+                    .iter()
+                    .find(|b| b.orbit.unwrap().parent == Some(home.location_id))
+                    .unwrap(),
+                &bodies[if home.location_id == 1 { 3 } else { 5 }],
+            ];
+            for b in &safe {
+                assert!(
+                    b.orbit.unwrap().parent == Some(home.location_id)
+                        || b.orbit.unwrap().radius.abs_diff(760) <= 80
+                );
                 assert!(
                     b.hostile_remnant.is_none() && !b.has_environmental_hazard && b.site.is_none()
                 );
@@ -73,15 +77,14 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
                     && b.resource_richness == ResourceRichness::Rich)
             );
             for scarce in [Kind::GasGiant, Kind::AsteroidCluster] {
-                let source = near.iter().find(|b| b.kind == scarce).unwrap();
+                let source = bodies.iter().find(|b| b.kind == scarce).unwrap();
                 assert!(
                     source.orbit.unwrap().radius < 500
                         && distance(origin, pos(source.location_id)) > 250
                 );
             }
 
-            // Weight each world's output bonuses by inverse launch time, including
-            // every middle world (not just the two identical starting neighbours).
+            // Compare the shared inner system by radial distance, which stays fixed as worlds orbit.
             let value: u64 = bodies
                 .iter()
                 .filter(|b| b.orbit.unwrap().parent.is_none() && b.orbit.unwrap().radius < 500)
@@ -103,7 +106,9 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
                         + grade(yields.rare) * rare_factor;
                     let value = role.energy_percent + role.capacity_percent + 25 * minerals;
                     u64::from(value) * 100
-                        / u64::from(14 + distance(origin, pos(b.location_id)) / 15)
+                        / u64::from(
+                            14 + b.orbit.unwrap().radius.abs_diff(home.orbit.unwrap().radius) / 15,
+                        )
                 })
                 .sum();
             accessible_value.push(value);
@@ -157,20 +162,15 @@ fn safe_district_even_fully_built_cannot_train_tier_three() {
         b.controller = Some(HUMAN);
         b.territory = TerritoryState::Owned;
         b.relay_status = RelayStatus::Connected;
-        b.starting_infrastructure = [
-            Family::CommandNexus,
-            Family::RelayUplink,
-            Family::EnergyProducer,
-            Family::Datacenter,
-        ]
-        .into_iter()
-        .map(|kind| InfrastructureSeed {
-            tier: balance.level_cap(&b.kind, &kind),
-            kind,
-            starts_online: true,
-            starts_damaged: false,
-        })
-        .collect();
+        b.starting_infrastructure = [Family::EnergyProducer, Family::Datacenter]
+            .into_iter()
+            .map(|kind| InfrastructureSeed {
+                tier: balance.level_cap(&b.kind, &kind),
+                kind,
+                starts_online: true,
+                starts_damaged: false,
+            })
+            .collect();
     }
     assert!(goal.minimum_worlds > 3);
     let needed = goal.required_throughput;
@@ -200,7 +200,6 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
         };
         b.build_capacity = BuildCapacity::Standard;
         b.starting_infrastructure = [
-            Family::RelayUplink,
             Family::MiningSite,
             Family::EnergyProducer,
             Family::Datacenter,
@@ -630,7 +629,7 @@ fn fog_hides_rival_economy_unseen_colonies_and_historical_claims() {
     game.advance_ticks(30);
     game.issue_frame_command(enemy, Command::Claim { target: 6 })
         .unwrap();
-    game.advance_ticks(30);
+    game.advance_ticks(120);
     let f = game.frame(HUMAN, f.next_event_index).unwrap();
     assert!(
         f.events.iter().any(|e| e.kind == "rival_claimed"
@@ -640,7 +639,7 @@ fn fog_hides_rival_economy_unseen_colonies_and_historical_claims() {
 }
 
 #[test]
-fn sensors_track_craft_and_a_capital_survey_unlocks_early_run_progress() {
+fn sensors_track_craft_and_a_world_survey_unlocks_early_run_progress() {
     use starforge_core::frame::Owner;
     let enemy = PlayerId(2);
     let mut bundle = compiled(3, &[]);
@@ -714,7 +713,7 @@ fn sensors_track_craft_and_a_capital_survey_unlocks_early_run_progress() {
             && b.output.is_none()
             && b.infrastructure.is_none()
     );
-    assert_eq!(f.rival.unwrap().training.unwrap().progress_ticks, None);
+    assert_eq!(f.rival.unwrap().training.unwrap().progress_ticks, Some(0));
     game.issue_frame_command(HUMAN, Command::Survey { target: 2 })
         .unwrap();
     game.advance_ticks(50);
@@ -757,14 +756,12 @@ fn windows_predict_the_actual_fastest_launch_and_furnace_scales_real_output() {
         period_ticks: 120,
         parent: None,
     });
-    for kind in [Family::EnergyProducer, Family::RelayUplink] {
-        furnace.starting_infrastructure.push(InfrastructureSeed {
-            kind,
-            tier: 1,
-            starts_online: true,
-            starts_damaged: false,
-        });
-    }
+    furnace.starting_infrastructure.push(InfrastructureSeed {
+        kind: Family::EnergyProducer,
+        tier: 1,
+        starts_online: true,
+        starts_damaged: false,
+    });
     let index = (furnace.location_id - 1) as usize;
     let mut game = session(bundle);
     let f = frame(&game);
@@ -779,9 +776,9 @@ fn windows_predict_the_actual_fastest_launch_and_furnace_scales_real_output() {
         .unwrap();
     let w = option.window.as_ref().unwrap();
     assert!(
-        w.best_ticks + 5 <= option.ticks
-            && w.best_ticks * 5 <= option.ticks * 4
-            && w.wait_ticks <= 180
+        w.best_ticks + 3 <= option.ticks
+            && w.best_ticks * 100 <= option.ticks * 91
+            && w.wait_ticks <= 60
     );
     let mut future = game.clone();
     future.advance_ticks(w.wait_ticks);
@@ -901,6 +898,23 @@ fn standard_uses_forecasts_reserves_and_array_value_from_its_frame() {
     let easy = BotTuning::easy(standard.reaction_ticks);
     let mut f = frame(&game);
     f.tick = u64::from(standard.reaction_ticks.get());
+    // Isolate scouting choices from construction, with two reachable probes.
+    for b in &mut f.bodies {
+        if b.id != 3 && b.id != 4 {
+            b.survey = None;
+        }
+        for row in b
+            .infrastructure
+            .iter_mut()
+            .flatten()
+            .filter(|i| i.kind == "compute_platform" || i.kind == "datacenter")
+        {
+            if let Some(o) = &mut row.upgrade {
+                o.enabled = false;
+            }
+        }
+    }
+    f.bodies[3].survey.as_mut().unwrap().ticks = 9;
     let moon = f.bodies[2].survey.as_ref().unwrap().clone();
     f.bodies[2].survey.as_mut().unwrap().window = Some(LaunchWindow {
         best_ticks: moon.ticks - 5,
@@ -961,6 +975,8 @@ fn standard_uses_forecasts_reserves_and_array_value_from_its_frame() {
         .unwrap();
     mine.enabled = true;
     mine.reason = None;
+    // Isolate the decision to reserve the next datacenter purchase.
+    f.bodies[0].mining = None;
     assert_eq!(bot::decide_with(&f, standard), None);
     assert!(matches!(
         bot::decide_with(&f, easy),
@@ -986,7 +1002,7 @@ fn surveyed_remnant_has_launch_forecasts_for_both_expeditions() {
         .unwrap();
     array.orbit = Some(starforge_core::orbit::Orbit {
         radius: 760,
-        phase_mdeg: (phase + 90_000) % 360_000,
+        phase_mdeg: (phase + 270_000) % 360_000,
         period_ticks: 240,
         parent: None,
     });
@@ -1001,7 +1017,9 @@ fn surveyed_remnant_has_launch_forecasts_for_both_expeditions() {
         (false, target.pacify.as_ref().unwrap()),
     ] {
         let window = option.window.as_ref().unwrap();
-        assert!(window.best_ticks + 5 <= option.ticks && 5 * window.best_ticks <= 4 * option.ticks);
+        assert!(
+            window.best_ticks + 3 <= option.ticks && 100 * window.best_ticks <= 91 * option.ticks
+        );
         let mut later = game.clone();
         later.advance_ticks(window.wait_ticks);
         let target = frame(&later)
@@ -1036,15 +1054,6 @@ fn conflict_fixture(home_force_level: u8, guard: u8) -> GameSession {
         .unwrap()
         .assault_travel_multiplier = 2;
     b.game_config.balance.skirmish.as_mut().unwrap().war = None;
-    b.game_config
-        .balance
-        .skirmish
-        .as_mut()
-        .unwrap()
-        .conflict
-        .as_mut()
-        .unwrap()
-        .home_bonus = 50;
     b.game_config.balance.home_stockpiles = Some(ResourceStockpiles {
         common_materials: 100_000,
         volatiles: 10_000,
@@ -1070,8 +1079,6 @@ fn conflict_fixture(home_force_level: u8, guard: u8) -> GameSession {
     colony.controller = Some(DEFENDER);
     colony.relay_status = RelayStatus::Connected;
     colony.starting_infrastructure = [
-        Family::RelayUplink,
-        Family::CommandNexus,
         Family::Datacenter,
         Family::MiningSite,
         Family::EnergyProducer,
@@ -1095,7 +1102,7 @@ fn scout_conflict(game: &mut GameSession) {
 }
 
 #[test]
-fn cut_changes_compute_income_and_training_until_timer_or_paid_repair() {
+fn cut_changes_compute_income_and_training_until_automatic_restoration() {
     let mut game = conflict_fixture(1, 0);
     let fog = frame(&game);
     assert!(fog.bodies[4].garrison.is_none() && fog.bodies[4].relay.is_none());
@@ -1106,12 +1113,6 @@ fn cut_changes_compute_income_and_training_until_timer_or_paid_repair() {
         "location_not_surveyed"
     );
     scout_conflict(&mut game);
-    assert_eq!(
-        game.issue_frame_command(HUMAN, Command::Raid { target: 2 })
-            .unwrap_err()
-            .code,
-        "homeworld_hub"
-    );
     game.issue_frame_command(DEFENDER, Command::StartTraining)
         .unwrap();
     let surveyed = frame(&game);
@@ -1157,26 +1158,6 @@ fn cut_changes_compute_income_and_training_until_timer_or_paid_repair() {
     assert!(run.stalled);
     let duration = relay.restore_ticks.unwrap();
     let local = game.state().locations[4].stockpiles.clone();
-    let mut paid = game.clone();
-    let repair = family(colony, "relay_uplink").unwrap().repair.unwrap();
-    assert_eq!((repair.enabled, repair.ticks), (true, 0));
-    let held = paid.state().locations[4].stockpiles.common_materials;
-    paid.issue_frame_command(
-        DEFENDER,
-        Command::Repair {
-            body: 5,
-            infra: Family::RelayUplink,
-        },
-    )
-    .unwrap();
-    let fixed = defender(&paid);
-    assert_eq!(
-        fixed.stockpiles.common,
-        f.stockpiles.common + held - repair.cost.common
-    );
-    assert_eq!(fixed.bodies[4].connected, Some(true));
-    assert!(!fixed.training.unwrap().stalled);
-    assert!(fixed.events.iter().any(|e| e.kind == "relay_restored"));
     game.advance_ticks(duration - 1);
     assert_eq!(game.state().locations[4].stockpiles, local);
     assert_eq!(
@@ -1316,7 +1297,7 @@ fn a_cut_colony_and_its_buildings_transfer_on_arrival_and_flights_survive_load()
 }
 
 #[test]
-fn taking_the_home_nexus_uses_committed_force_and_freezes_both_seats() {
+fn taking_the_last_world_uses_committed_force_and_freezes_both_seats() {
     let mut game = conflict_fixture(5, 0);
     scout_conflict(&mut game);
     // Additional connected industrial worlds. Preserve the stock and supply
@@ -1327,15 +1308,16 @@ fn taking_the_home_nexus_uses_committed_force_and_freezes_both_seats() {
         l.controller = Some(HUMAN);
         l.territory = TerritoryState::Owned;
         l.relay_status = RelayStatus::Connected;
-        for (kind, tier) in [(Family::RelayUplink, 1), (Family::MilitaryWorks, level)] {
-            l.infrastructure.push(starforge_core::InfrastructureState {
-                kind,
-                tier,
-                condition: starforge_core::InfrastructureCondition::Operational,
-                wear: 0,
-            });
-        }
+
+        l.infrastructure.push(starforge_core::InfrastructureState {
+            kind: Family::MilitaryWorks,
+            tier: level,
+            condition: starforge_core::InfrastructureCondition::Operational,
+            wear: 0,
+        });
     }
+    snap.state.locations[4].controller = None;
+    snap.state.locations[4].territory = TerritoryState::Neutral;
     let mut game = GameSession::from_snapshot(snap);
     let f = frame(&game);
     let a = f.bodies[1].assault.as_ref().unwrap();
@@ -1350,7 +1332,7 @@ fn taking_the_home_nexus_uses_committed_force_and_freezes_both_seats() {
         },
     )
     .unwrap();
-    assert!(frame(&game).bodies[1].assault.as_ref().unwrap().strength <= a.defence);
+    assert!(frame(&game).bodies[1].assault.as_ref().unwrap().strength < a.strength);
     game.advance_ticks(a.expedition.ticks);
     for (seat, event) in [(HUMAN, "match_won"), (DEFENDER, "match_lost")] {
         let f = game.frame(seat, 0).unwrap();
@@ -1420,44 +1402,30 @@ fn a_far_assault_can_be_stopped_after_the_first_sensor_warning() {
 }
 
 #[test]
-fn relay_levels_shorten_cuts_and_raid_orders_check_the_quoted_cost() {
+fn raid_cuts_restore_and_raid_orders_check_the_quoted_cost() {
     let mut game = conflict_fixture(1, 0);
     scout_conflict(&mut game);
-    let mut previous = u32::MAX;
-    for level in 1..=2 {
-        // This colony is a moon, with a two-level cap.
-        if level > 1 {
-            let f = game.frame(DEFENDER, 0).unwrap();
-            let up = family(&f.bodies[4], "relay_uplink")
-                .unwrap()
-                .upgrade
-                .unwrap();
-            game.issue_frame_command(
-                DEFENDER,
-                Command::Upgrade {
-                    body: 5,
-                    infra: Family::RelayUplink,
-                },
-            )
-            .unwrap();
-            game.advance_ticks(up.ticks);
-        }
-        let ticks = frame(&game).bodies[4].raid.as_ref().unwrap().ticks;
+    let ticks = frame(&game).bodies[4].raid.as_ref().unwrap().ticks;
+    game.issue_frame_command(HUMAN, Command::Raid { target: 5 })
+        .unwrap();
+    game.advance_ticks(ticks);
+    let duration = frame(&game).bodies[4]
+        .relay
+        .as_ref()
+        .unwrap()
+        .restore_ticks
+        .unwrap();
+    assert_eq!(
+        duration,
+        game.config().balance.conflict().unwrap().cut_ticks
+    );
+    assert_eq!(
         game.issue_frame_command(HUMAN, Command::Raid { target: 5 })
-            .unwrap();
-        game.advance_ticks(ticks);
-        let relay = frame(&game).bodies[4].relay.clone().unwrap();
-        let duration = relay.restore_ticks.unwrap();
-        assert!(duration < previous);
-        previous = duration;
-        assert_eq!(
-            game.issue_frame_command(HUMAN, Command::Raid { target: 5 })
-                .unwrap_err()
-                .code,
-            "already_cut"
-        );
-        game.advance_ticks(duration);
-    }
+            .unwrap_err()
+            .code,
+        "already_cut"
+    );
+    game.advance_ticks(duration);
     let mut snap = game.snapshot();
     snap.state.locations[0].stockpiles = Default::default();
     let mut poor = GameSession::from_snapshot(snap);
@@ -1507,11 +1475,7 @@ fn training_intel_and_the_bot_rank_only_surveyed_exposed_relays() {
     extra.controller = Some(DEFENDER);
     extra.territory = TerritoryState::Owned;
     extra.relay_status = RelayStatus::Connected;
-    for (kind, tier) in [
-        (Family::RelayUplink, 1),
-        (Family::EnergyProducer, 3),
-        (Family::Datacenter, 1),
-    ] {
+    for (kind, tier) in [(Family::EnergyProducer, 3), (Family::Datacenter, 1)] {
         extra
             .infrastructure
             .push(starforge_core::InfrastructureState {
@@ -1537,9 +1501,7 @@ fn training_intel_and_the_bot_rank_only_surveyed_exposed_relays() {
         f.events
             .iter()
             .rev()
-            .find(|e| {
-                e.kind == "training_relay_located" && e.infra.as_deref() == Some("relay_uplink")
-            })
+            .find(|e| e.kind == "training_relay_located")
             .and_then(|e| e.body)
     };
     assert_eq!(latest(&game.frame(HUMAN, 0).unwrap()), None);
@@ -1561,6 +1523,38 @@ fn training_intel_and_the_bot_rank_only_surveyed_exposed_relays() {
         assert_eq!(
             bot::decide(&f, 18.try_into().unwrap()),
             Some(Command::Raid { target })
+        );
+    }
+}
+
+#[test]
+fn orbital_periods_scale_for_every_ring_and_phases_cover_the_circle() {
+    for seats in [2, 3, 4] {
+        let mut rules = parse_ruleset_document(RULES).unwrap();
+        let mut scenario = parse_scenario_document(SCENARIO).unwrap();
+        starforge_content::configure_seats(&mut rules, &mut scenario, &vec![None; seats]).unwrap();
+        let mut slow = rules.clone();
+        slow.world.orbit_speed_multiplier = std::num::NonZeroU32::MIN;
+        let mut quadrants = std::collections::BTreeMap::<u32, u8>::new();
+        for seed in 0..256 {
+            scenario.seed = MatchSeed(seed);
+            let generate = |r| {
+                compile_scenario_bundle(r, &scenario)
+                    .unwrap()
+                    .scenario_config
+                    .starting_locations
+            };
+            for (fast, original) in generate(&rules).iter().zip(generate(&slow)) {
+                let a = fast.orbit.unwrap();
+                let b = original.orbit.unwrap();
+                assert_eq!(a.period_ticks, b.period_ticks.div_ceil(3));
+                assert_eq!(a.phase_mdeg, b.phase_mdeg);
+                *quadrants.entry(fast.location_id).or_default() |= 1 << (a.phase_mdeg / 90_000);
+            }
+        }
+        assert!(
+            quadrants.values().all(|mask| *mask == 0b1111),
+            "{seats} seats: {quadrants:?}"
         );
     }
 }

@@ -3,7 +3,6 @@ use super::*;
 use starforge_core::{
     InfrastructureCondition as Condition, InfrastructureKind as Kind,
     InfrastructureState as Building, RelayStatus, ResourceStockpiles, TerritoryState,
-    frame::Owner,
     war::{Forces, ResultStage, UnitKind::*},
 };
 const ENEMY: PlayerId = PlayerId(2);
@@ -37,8 +36,6 @@ fn game() -> GameSession {
         l.territory = TerritoryState::Owned;
         l.relay_status = RelayStatus::Connected;
         l.infrastructure = vec![
-            facility(Kind::CommandNexus, 1),
-            facility(Kind::RelayUplink, 1),
             facility(Kind::MiningSite, 1),
             facility(Kind::Datacenter, 3),
             facility(Kind::EnergyProducer, 3),
@@ -93,7 +90,7 @@ fn roundtrip(g: &GameSession, ticks: u32) {
 #[test]
 fn orbital_slots_reserve_queued_families_and_the_model_unlocks_both_factories() {
     let mut s = game().snapshot();
-    s.state.locations[0].orbital_slots = 3;
+    s.state.locations[0].orbital_slots = 2;
     s.state.players[0].model_tier = 1;
     let mut g = GameSession::from_snapshot(s);
     let upgrade = |k| Command::Upgrade { body: 1, infra: k };
@@ -107,7 +104,7 @@ fn orbital_slots_reserve_queued_families_and_the_model_unlocks_both_factories() 
             .as_ref()
             .unwrap()
             .used,
-        3
+        2
     );
     assert!(
         !g.preview(PLAYER, upgrade(Kind::SensorArray))
@@ -225,21 +222,21 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
             ground.attacker_losses,
             ground.defender_losses
         ),
-        (72, 50, forces(0, 2), forces(0, 2))
+        (72, 24, forces(0, 1), forces(0, 2))
     );
     arrival(&mut g, PLAYER, c);
     let f = g.frame(ENEMY, 0).unwrap();
     let b = &f.bodies[1];
     assert_eq!(b.connected, Some(false));
     let contest = b.contest.as_ref().unwrap();
-    assert_eq!(contest.remaining_ticks, Some(132));
-    assert_eq!(contest.forces, Some(forces(3, 4)));
+    assert_eq!(contest.remaining_ticks, Some(96));
+    assert_eq!(contest.forces, Some(forces(3, 5)));
     roundtrip(&g, 75);
-    g.advance_ticks(132);
+    g.advance_ticks(96);
     let f = g.frame(PLAYER, 0).unwrap();
-    assert_eq!(f.bodies[1].forces, Some(forces(3, 4)));
+    assert_eq!(f.bodies[1].forces, Some(forces(3, 5)));
     assert_eq!(f.bodies[1].pacifying_ticks, Some(90));
-    assert_eq!(f.rival.unwrap().collapse.unwrap().remaining_ticks, 220);
+    assert!(!f.players[1].defeated);
     for i in f.bodies[1]
         .infrastructure
         .as_ref()
@@ -257,11 +254,7 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
         );
     }
     roundtrip(&g, 130);
-    g.advance_ticks(220);
-    for (p, winner) in [(PLAYER, Owner::You), (ENEMY, Owner::Rival)] {
-        let o = g.frame(p, 0).unwrap().r#match.outcome.unwrap();
-        assert_eq!((o.winner, o.path.as_str()), (winner, "conquest"));
-    }
+    assert!(g.frame(PLAYER, 0).unwrap().r#match.outcome.is_none());
 }
 #[test]
 fn orbit_ties_destroy_attackers_landing_failure_holds_relay_until_withdrawal() {
@@ -404,69 +397,7 @@ fn stale_survey_does_not_see_new_units_or_raid_defence_and_contacts_use_stable_i
             .any(|e| e.kind == "raid_repelled")
     );
 }
-#[test]
-fn relocation_advice_prefers_distance_from_known_forces_then_development() {
-    let mut s = game().snapshot();
-    s.state.players[0].collapse = starforge_core::CommandCollapseState::Collapsing {
-        ticks_remaining: 150,
-    };
-    s.state.locations[0].controller = Some(ENEMY);
-    s.state.locations[4].controller = Some(PLAYER);
-    for (i, radius) in [(0, 500), (2, 510), (4, 800)] {
-        let orbit = s.state.locations[i].orbit.as_mut().unwrap();
-        orbit.parent = None;
-        orbit.radius = radius;
-        orbit.phase_mdeg = 0;
-    }
-    s.state.locations[2]
-        .infrastructure
-        .push(facility(Kind::MilitaryWorks, 1));
-    for (ships, expected) in [(0, 3), (2, 5)] {
-        s.state.locations[0].military.forces = forces(ships, 0);
-        let g = GameSession::from_snapshot(s.clone());
-        assert_eq!(
-            g.frame(PLAYER, 0).unwrap().collapse.unwrap().suggested,
-            Some(expected)
-        );
-    }
-}
 
-#[test]
-fn retaking_or_relocating_ends_collapse_and_a_winning_run_resolves_first() {
-    let mut g = arm(arm(game(), 0, forces(2, 4)), 4, forces(5, 8));
-    arrival(&mut g, PLAYER, fleet(1, 2, 2, 4));
-    g.advance_ticks(132);
-    let mut relocation = g.clone();
-    issue(&mut relocation, ENEMY, Command::RelocateCapital { body: 5 });
-    relocation.advance_ticks(87);
-    assert!(relocation.frame(ENEMY, 0).unwrap().collapse.is_some());
-    relocation.advance_tick();
-    let f = relocation.frame(ENEMY, 0).unwrap();
-    assert!(f.collapse.is_none() && f.bodies[4].is_capital);
-    let mut won = g.snapshot();
-    let p = &mut won.state.players[1];
-    p.collapse = starforge_core::CommandCollapseState::Collapsing { ticks_remaining: 1 };
-    let req = won.config.balance.training_tiers.get_mut(&3).unwrap();
-    req.required_throughput = 1;
-    req.minimum_worlds = 1;
-    p.training = Some(starforge_core::TrainingRunState {
-        exposure_used: false,
-        target_tier: 3,
-        progress_ticks: 154,
-        required_ticks: 155,
-        required_training_throughput: 1,
-        ascension_site_location_id: None,
-        stalled: false,
-    });
-    let mut wins = GameSession::from_snapshot(won);
-    wins.advance_tick();
-    let o = wins.frame(PLAYER, 0).unwrap().r#match.outcome.unwrap();
-    assert_eq!((o.winner, o.path.as_str()), (Owner::Rival, "model"));
-    arrival(&mut g, ENEMY, fleet(5, 2, 5, 8));
-    g.advance_ticks(1);
-    let f = g.frame(ENEMY, 0).unwrap();
-    assert!(f.collapse.is_none() && f.bodies[1].is_capital);
-}
 #[test]
 fn dispatch_golden_keys_include_preview_units_and_public_winning_run() {
     for mode in ["opening", "skirmish", "full"] {
@@ -488,8 +419,6 @@ fn dispatch_golden_keys_include_preview_units_and_public_winning_run() {
             "forces",
             "units",
             "contest",
-            "relocate",
-            "is_capital",
             "orbital_slots",
             "pacifying_ticks",
         ] {
@@ -499,7 +428,6 @@ fn dispatch_golden_keys_include_preview_units_and_public_winning_run() {
             json!({"type":"build_unit","body":1,"unit":"warship","count":1}),
             json!({"type":"cancel_units","body":1,"unit":"warship"}),
             json!({"type":"send_fleet","origin":1,"target":2,"ships":1,"troops":0}),
-            json!({"type":"relocate_capital","body":1}),
         ] {
             let quote = call(&mut sim, json!({"op":"preview","command":c}));
             super::tests::keys(&quote["preview"], "cost enabled forecast reason ticks");
@@ -632,7 +560,7 @@ fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() 
         &f["path"][0],
         "tier name kind required_throughput required_ticks required_worlds cost requirements",
     );
-    g.advance_ticks(132);
+    g.advance_ticks(96);
     assert_eq!(
         g.frame(ENEMY, 0).unwrap().r#match.outcome.unwrap().path,
         "conquest"
@@ -642,7 +570,7 @@ fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() 
 #[test]
 fn warning_from_base_sensors_and_one_array_across_close_and_distant_launches() {
     // Each row shares geometry and orders. The old profile uses probe range with no mustering.
-    for capital in [true, false] {
+    for starting_world in [true, false] {
         let mut samples = [Vec::new(), Vec::new(), Vec::new()];
         for seed in 0..32 {
             let mut base = new_game(seed, MatchMode::Skirmish).unwrap().snapshot();
@@ -654,14 +582,14 @@ fn warning_from_base_sensors_and_one_array_across_close_and_distant_launches() {
                 .bot_players
                 .clear();
             base.state.tick_id = starforge_core::TickId(seed * 19);
-            let target = if capital {
+            let target = if starting_world {
                 1
             } else if seed % 2 == 0 {
                 3
             } else {
                 7
             };
-            if !capital {
+            if !starting_world {
                 base.state.locations[target as usize - 1].controller = Some(PLAYER);
                 base.state.locations[target as usize - 1].territory = TerritoryState::Owned;
             }
@@ -669,7 +597,7 @@ fn warning_from_base_sensors_and_one_array_across_close_and_distant_launches() {
                 0 => 2,
                 1 => 5,
                 2 => 8 + seed as u32 % 6,
-                _ if capital => 3,
+                _ if starting_world => 3,
                 _ => 2,
             };
             base.state.locations[origin as usize - 1].controller = Some(ENEMY);
@@ -713,9 +641,11 @@ fn warning_from_base_sensors_and_one_array_across_close_and_distant_launches() {
             list.sort_unstable();
         }
         let summary = samples.map(|v| (v[0], (v[15] + v[16]) as f32 / 2., v[31]));
-        println!("Capital {capital}, min/median/max for old, current, array: {summary:?}");
+        println!(
+            "Starting world {starting_world}, min/median/max for old, current, array: {summary:?}"
+        );
         assert!(summary[1].1 >= 60. && summary[2].1 > summary[1].1);
-        if capital {
+        if starting_world {
             assert!(summary[1].0 >= 40);
         }
     }
@@ -771,22 +701,6 @@ fn unobserved_old_save_and_refreshed_surveys_report_their_age() {
 }
 
 #[test]
-fn an_isolated_relocation_destination_spends_only_its_local_stock() {
-    let mut snap = game().snapshot();
-    snap.state.locations[2].relay_status = RelayStatus::Disconnected;
-    snap.state.locations[2].stockpiles = snap.config.balance.war().unwrap().relocate_cost.clone();
-    let mut g = GameSession::from_snapshot(snap);
-    let before = g.frame(PLAYER, 0).unwrap();
-    assert_eq!(before.bodies[2].connected, Some(false));
-    assert!(before.bodies[2].relocate.as_ref().unwrap().enabled);
-    issue(&mut g, PLAYER, Command::RelocateCapital { body: 3 });
-    let after = g.frame(PLAYER, 0).unwrap();
-    assert_eq!(before.stockpiles, after.stockpiles);
-    assert_eq!(after.bodies[2].local_stock.as_ref().unwrap().common, 0);
-    assert_eq!(after.relocation.unwrap().destination, 3);
-}
-
-#[test]
 fn battle_contacts_and_withdrawals_are_relative_to_each_participant() {
     let mut g = arm(game(), 0, forces(4, 7));
     issue(&mut g, PLAYER, fleet(1, 2, 4, 7));
@@ -801,7 +715,7 @@ fn battle_contacts_and_withdrawals_are_relative_to_each_participant() {
         let f = g.frame(viewer, 0).unwrap();
         assert_eq!(
             f.bodies[1].contest.as_ref().unwrap().hold_ticks,
-            Some(g.config().balance.war().unwrap().capital_hold)
+            Some(g.config().balance.war().unwrap().hold)
         );
         for kind in [
             "fleet_arrived",

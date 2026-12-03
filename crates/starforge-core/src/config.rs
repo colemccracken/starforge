@@ -206,9 +206,6 @@ pub struct WearConfig {
     pub industrial_rate: u32,
     pub datacenter_rate: u32,
     pub hazard_extra: u32,
-    /// Total uplink wear per tick, including hazardous worlds. None uses the ordinary light rate.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relay_rate: Option<u32>,
 }
 
 impl Default for WearConfig {
@@ -220,7 +217,6 @@ impl Default for WearConfig {
             industrial_rate: 2,
             datacenter_rate: 2,
             hazard_extra: 1,
-            relay_rate: None,
         }
     }
 }
@@ -251,7 +247,7 @@ pub struct SkirmishConfig {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hosted: bool,
     pub war: Option<crate::war::WarRules>,
-    pub strategic_home_datacenter: u8,
+    pub strategic_datacenter: u8,
     pub foundation_datacenter_cap: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict: Option<ConflictConfig>,
@@ -330,7 +326,7 @@ impl Default for SkirmishConfig {
             hosted: false,
             player_names: BTreeMap::new(),
             war: None,
-            strategic_home_datacenter: 0,
+            strategic_datacenter: 0,
             foundation_datacenter_cap: None,
             conflict: None,
             sensor_radius: 260,
@@ -363,13 +359,10 @@ impl Default for SkirmishConfig {
 pub struct ConflictConfig {
     pub raid_cost: crate::ResourceStockpiles,
     pub assault_cost: crate::ResourceStockpiles,
-    pub restore_cost: crate::ResourceStockpiles,
     pub raid_strength: u32,
-    pub cut_ticks: [u32; 5],
+    pub cut_ticks: u32,
     pub garrison_per_level: u32,
     pub force_per_level: u32,
-    pub nexus_defence: u32,
-    pub home_bonus: u32,
     pub assault_travel_multiplier: u32,
     pub garrison_build_ticks: u32,
 }

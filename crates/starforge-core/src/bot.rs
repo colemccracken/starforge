@@ -63,7 +63,6 @@ fn mining_order(f: &Frame) -> Option<Command> {
     let mut choice = None;
     for b in f.bodies.iter().filter(|b| b.connected == Some(true)) {
         let Some(options) = &b.mining else { continue };
-        // Preserve mixed production at the original home mine.
         let Some(active) = options.iter().find(|o| o.active) else {
             continue;
         };
@@ -90,8 +89,7 @@ fn mining_order(f: &Frame) -> Option<Command> {
 // Preserve the materials needed for that same order after paying the exchange.
 pub fn shortage_exchange(f: &Frame) -> Option<Command> {
     let offers = f.exchange.as_ref()?;
-    if f.collapse.is_some()
-        || f.training.as_ref().is_some_and(|r| !r.stalled)
+    if f.training.as_ref().is_some_and(|r| !r.stalled)
         || f.bodies.iter().any(|b| {
             b.infrastructure
                 .iter()
@@ -149,50 +147,6 @@ pub fn shortage_exchange(f: &Frame) -> Option<Command> {
     None
 }
 
-fn relocation_exchange(f: &Frame, remaining: u64) -> Option<Command> {
-    let (body, option) = f
-        .bodies
-        .iter()
-        .filter_map(|b| Some((b, b.relocate.as_ref()?)))
-        .max_by_key(|(b, _)| {
-            crate::session::exchange::site_priority(
-                b.id,
-                b.connected == Some(true),
-                b.local_stock.as_ref(),
-            )
-        })?;
-    if u64::from(option.ticks) >= remaining || f.relocation.is_some() {
-        return None;
-    }
-    let stock = body.local_stock.as_ref().unwrap_or(&f.stockpiles);
-    let cost = &option.cost;
-    use crate::session::exchange::{Material, RATE};
-    let missing = |m: Material| m.units(cost).saturating_sub(m.units(stock));
-    let buying_power = |m: Material| m.units(stock).saturating_sub(m.units(cost)) / RATE;
-    let needed: u64 = Material::ALL.map(missing).into_iter().map(u64::from).sum();
-    let available: u64 = Material::ALL
-        .map(buying_power)
-        .into_iter()
-        .map(u64::from)
-        .sum();
-    if needed > available {
-        return None;
-    }
-    let (o, amount) = f
-        .exchange
-        .as_ref()?
-        .iter()
-        .filter(|o| o.enabled)
-        .map(|o| (o, missing(o.get).min(buying_power(o.give)).min(o.max)))
-        .filter(|(_, amount)| *amount > 0)
-        .max_by_key(|(_, amount)| *amount)?;
-    Some(Command::Exchange {
-        give: o.give,
-        get: o.get,
-        amount,
-    })
-}
-
 fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     if let Some(i) = frame.incidents.iter().find(|i| i.agent_note.is_none()) {
         let r = i.responses.iter().find(|r| r.enabled)?;
@@ -201,21 +155,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             response: r.id.clone(),
         });
     }
-    if (tuning.defend_contacts || frame.players.len() > 2 && frame.model.tier >= 2)
-        && let Some(capital) = frame.bodies.iter().find(|b| {
-            b.is_capital && b.intel == "owned" && b.contest.is_some()
-                || frame.collapse.is_some()
-                    && frame
-                        .events
-                        .iter()
-                        .rev()
-                        .find(|e| e.kind == "capital_lost" && e.target_id == Some(frame.you))
-                        .is_some_and(|e| e.body == Some(b.id))
-        })
-    {
-        return recover_capital(frame, capital, tuning.reaction_ticks);
-    }
-    if frame.players.len() > 2
+    if (frame.players.len() > 2 || tuning.aggressive)
         && tuning.defend_contacts
         && let Some(order) = campaign_target(frame, tuning.aggressive)
     {
@@ -242,10 +182,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     if war
         && tuning.defend_contacts
         && !tuning.aggressive
-        && let Some(home) = frame
-            .bodies
-            .iter()
-            .find(|b| b.is_capital && b.intel == "owned")
+        && let Some(home) = developed_base(frame)
         && frame
             .events
             .iter()
@@ -305,10 +242,8 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         && frame.stockpiles.rare < 1000
     {
         if let Some(c) = upgrade(
-            frame
-                .bodies
-                .iter()
-                .filter(|b| b.is_home)
+            productive_mine(frame)
+                .into_iter()
                 .flat_map(|b| b.infrastructure.iter().flatten().map(move |i| (b, i))),
             InfrastructureKind::MiningSite,
         ) {
@@ -350,12 +285,10 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         && frame.training.is_none()
         && (failed_campaign
             || frame.model.tier >= 3
-            || frame.events.iter().any(|e| {
-                matches!(
-                    e.kind.as_str(),
-                    "occupation_broken" | "siege_withdrawn" | "collapse_averted"
-                )
-            }));
+            || frame
+                .events
+                .iter()
+                .any(|e| matches!(e.kind.as_str(), "occupation_broken" | "siege_withdrawn")));
     if war
         && !rebuilding
         && (!failed_campaign
@@ -363,12 +296,11 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             || frame
                 .tick
                 .is_multiple_of(u64::from(tuning.reaction_ticks.get()) * 5))
-        && (frame.collapse.is_some()
-            || !saving_run
-                && (!sustained
-                    || frame
-                        .tick
-                        .is_multiple_of(2 * u64::from(tuning.reaction_ticks.get()))))
+        && (!saving_run
+            && (!sustained
+                || frame
+                    .tick
+                    .is_multiple_of(2 * u64::from(tuning.reaction_ticks.get()))))
         && let Some(order) = military_order(frame, tuning)
     {
         return Some(order);
@@ -403,15 +335,13 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     if frame.training.as_ref().is_some_and(|r| r.target_tier == 2)
         && frame.research.is_some()
         && frame.bodies.iter().filter(|b| b.intel == "owned").count() >= 3
-        && let Some((home, _)) = families().find(|(b, i)| {
-            b.is_home
-                && i.kind == "mining_site"
-                && i.level < 3
-                && i.upgrade.as_ref().is_some_and(|o| o.enabled)
+        && let Some(mine) = productive_mine(frame)
+        && mine.infrastructure.iter().flatten().any(|i| {
+            i.kind == "mining_site" && i.level < 3 && i.upgrade.as_ref().is_some_and(|o| o.enabled)
         })
     {
         return Some(Command::Upgrade {
-            body: home.id,
+            body: mine.id,
             infra: InfrastructureKind::MiningSite,
         });
     }
@@ -439,12 +369,13 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     }
     if war
         && frame.model.tier >= 2
-        && frame
-            .training_option
-            .as_ref()
-            .is_some_and(|o| o.blockers.iter().any(|s| s.contains("capital datacenter")))
+        && frame.training_option.as_ref().is_some_and(|o| {
+            o.blockers
+                .iter()
+                .any(|s| s.contains("connected datacenter"))
+        })
         && let Some(order) = upgrade(
-            families().filter(|(b, _)| b.is_capital),
+            families().filter(|(b, _)| b.connected == Some(true)),
             InfrastructureKind::Datacenter,
         )
     {
@@ -457,8 +388,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         && frame.rival.as_ref().is_some_and(|r| r.model.tier >= 2)
         && frame.stockpiles.common >= 750
         && let Some(b) = frame.bodies.iter().find(|b| {
-            b.is_capital
-                && b.intel == "owned"
+            b.intel == "owned"
                 && b.infrastructure.iter().flatten().any(|i| {
                     i.kind == "defense_lattice"
                         && i.level == 1
@@ -574,7 +504,6 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
                 .filter(|(b, i)| {
                     b.connected == Some(true)
                         && matches!(i.kind.as_str(), "compute_platform" | "datacenter")
-                        && (!b.is_capital || i.kind == "datacenter")
                         && i.upgrade.as_ref().is_some_and(|o| o.enabled)
                         && i.effect.as_ref().is_some_and(|e| e.next > e.current)
                 })
@@ -722,7 +651,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
                 || (i.level >= i.max_level && i.project.is_none())
         })
         && !war
-        && let Some(order) = frame.rival.as_ref().and_then(|r| conquest_order(frame, r))
+        && let Some(order) = conquest_order(frame)
     {
         return Some(order);
     }
@@ -791,17 +720,6 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         }),
         InfrastructureKind::MiningSite,
     )
-    .or_else(|| {
-        frame.training.as_ref()?;
-        upgrade(
-            families().filter(|(b, _)| {
-                b.garrison.is_some()
-                    && !b.is_home
-                    && b.output.as_ref().is_some_and(|o| o.capacity + o.energy > 0)
-            }),
-            InfrastructureKind::RelayUplink,
-        )
-    })
 }
 
 fn campaign_target(f: &Frame, aggressive: bool) -> Option<Command> {
@@ -848,8 +766,7 @@ fn campaign_target(f: &Frame, aggressive: bool) -> Option<Command> {
     f.bodies
         .iter()
         .filter(|b| {
-            b.is_capital
-                && b.contest.is_none()
+            b.contest.is_none()
                 && !f
                     .transits
                     .iter()
@@ -862,14 +779,7 @@ fn campaign_target(f: &Frame, aggressive: bool) -> Option<Command> {
                     .as_ref()
                     .is_some_and(|q| q.result == crate::war::ResultStage::Occupation)
         })
-        .min_by_key(|(b, a)| {
-            (
-                b.owner_id != Some(leader.id) && leader.training.is_some(),
-                a.expedition.ticks,
-                a.defence,
-                b.id,
-            )
-        })
+        .min_by_key(|(b, a)| (Reverse(development(b)), a.expedition.ticks, a.defence, b.id))
         .map(|(b, _)| Command::Assault { target: b.id })
 }
 
@@ -895,21 +805,7 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
         return Some(order);
     }
     let standard = tuning.defend_contacts;
-    let home = f.bodies.iter().find(|b| b.is_home)?;
-    // A developed uplink can restore the future channel even when the cut strands the treasury.
-    if standard
-        && f.training.as_ref().is_some_and(|run| run.target_tier == 4)
-        && let Some(order) = upgrade(
-            home.infrastructure
-                .iter()
-                .flatten()
-                .filter(|i| i.level < 3)
-                .map(|i| (home, i)),
-            InfrastructureKind::RelayUplink,
-        )
-    {
-        return Some(order);
-    }
+    let home = developed_base(f)?;
     if standard
         && let Some(mine) = home
             .infrastructure
@@ -1109,7 +1005,7 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
 
 fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     use crate::frame::Owner;
-    let home = frame.bodies.iter().find(|b| b.is_home)?;
+    let home = developed_base(frame)?;
     home.garrison?;
     let rival = frame.rival.as_ref()?;
     let standard = tuning.defend_contacts;
@@ -1169,13 +1065,13 @@ fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         || !standard
             && hub_guard.level == 1
             && frame.model.tier >= 2
-            && rival.home.is_some()
+            && rival.worlds > 0
             && frame.stockpiles.common >= second_guard_reserve;
     if spare_for_guard && let Some(order) = fortify(home) {
         return Some(order);
     }
     if tuning.aggressive
-        && let Some(order) = conquest_order(frame, rival)
+        && let Some(order) = conquest_order(frame)
     {
         return Some(order);
     }
@@ -1215,8 +1111,7 @@ fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     None
 }
 
-fn conquest_order(frame: &Frame, rival: &crate::frame::Rival) -> Option<Command> {
-    use crate::frame::Owner;
+fn conquest_order(frame: &Frame) -> Option<Command> {
     let (income_goal, minimum_gain) = if frame.research.is_some() {
         (22, 3)
     } else {
@@ -1250,61 +1145,12 @@ fn conquest_order(frame: &Frame, rival: &crate::frame::Rival) -> Option<Command>
         }
     }
     if frame.model.tier >= 2 {
-        let owns_role = |kind: &str| {
-            frame
-                .bodies
-                .iter()
-                .any(|b| b.owner == Some(Owner::You) && b.kind == kind)
-        };
-        let strategic_colony = |b: &Body| {
-            (matches!(b.kind.as_str(), "gas_giant" | "asteroid_cluster") && !owns_role(&b.kind))
-                || b.site.as_ref().is_some_and(|s| s.kind == "dormant_array")
-                || (b.garrison == Some(0)
-                    && b.traits
-                        .as_ref()
-                        .is_some_and(|t| t.richness == "high" || t.energy_potential == "high"))
-        };
-        // Scout hub candidates before committing to a long chain of colony battles.
-        if let Some(b) = frame
+        if let Some((target, _)) = frame
             .bodies
             .iter()
-            .filter(|b| {
-                b.kind == "habitable_planet"
-                    && b.intel != "surveyed"
-                    && b.survey.as_ref().is_some_and(|o| o.enabled)
-            })
-            .min_by_key(|b| {
-                (
-                    Some(b.id) != rival.home,
-                    b.survey.as_ref().unwrap().ticks,
-                    b.id,
-                )
-            })
-        {
-            return Some(Command::Survey { target: b.id });
-        }
-        if let Some(target) = frame
-            .bodies
-            .iter()
-            .filter(|b| {
-                (Some(b.id) == rival.home
-                    || (strategic_colony(b)
-                        && frame.tick.is_multiple_of(120)
-                        && !frame
-                            .transits
-                            .iter()
-                            .any(|t| t.kind == "assault" && t.owner == Owner::You)))
-                    && b.assault
-                        .as_ref()
-                        .is_some_and(|a| a.expedition.enabled && a.strength > a.defence)
-            })
-            .min_by_key(|b| {
-                (
-                    Some(b.id) != rival.home,
-                    b.assault.as_ref().unwrap().expedition.ticks,
-                    b.id,
-                )
-            })
+            .filter_map(|b| Some((b, b.assault.as_ref()?)))
+            .filter(|(_, a)| a.expedition.enabled && a.strength > a.defence)
+            .min_by_key(|(b, a)| (Reverse(development(b)), a.expedition.ticks, b.id))
         {
             return Some(Command::Assault { target: target.id });
         }
@@ -1337,9 +1183,11 @@ fn raid_order(
             .iter()
             .any(|t| t.kind == "raid" && t.owner == Owner::You)
     {
-        let contact = frame.events.iter().rev().find(|e| {
-            e.kind == "training_relay_located" && e.infra.as_deref() == Some("relay_uplink")
-        });
+        let contact = frame
+            .events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "training_relay_located");
         if let Some(target) = contact.and_then(|e| e.body)
             && frame.bodies.iter().any(|b| {
                 b.id == target
@@ -1356,7 +1204,7 @@ fn raid_order(
             .iter()
             .filter(|b| {
                 b.survey.as_ref().is_some_and(|o| o.enabled)
-                    && (b.owner == Some(Owner::Rival) && Some(b.id) != rival.home
+                    && (b.owner == Some(Owner::Rival)
                         || b.kind == "moon" && b.orbit.parent != Some(home))
             })
             .min_by_key(|b| {
@@ -1471,6 +1319,38 @@ fn level_at(b: &Body, k: &str) -> u8 {
         .find(|i| i.kind == k)
         .map_or(0, |i| i.level)
 }
+// Rival development is estimated from the infrastructure visible in the seat's survey.
+pub(crate) fn development(b: &Body) -> u32 {
+    b.infrastructure.as_ref().map_or_else(
+        || {
+            b.orbital_slots.as_ref().map_or(0, |slots| slots.used)
+                + u32::from(b.feeds_rival_compute == Some(true))
+                + u32::from(b.known_rival_arsenal == Some(true))
+        },
+        |families| families.iter().map(|i| u32::from(i.level)).sum(),
+    )
+}
+// Favour a flexible deposit when investing in a mine that will change focus.
+fn productive_mine(f: &Frame) -> Option<&Body> {
+    f.bodies
+        .iter()
+        .filter(|b| b.connected == Some(true) && b.mining.is_some())
+        .filter_map(|b| {
+            let yields = b.traits.as_ref()?.yields;
+            let mut grades = [yields.common, yields.volatiles, yields.rare];
+            grades.sort_unstable();
+            Some((grades, Reverse(b.id), b))
+        })
+        .max_by_key(|(grades, id, _)| (*grades, *id))
+        .map(|(_, _, b)| b)
+}
+fn developed_base(f: &Frame) -> Option<&Body> {
+    f.bodies
+        .iter()
+        .filter(|b| b.intel == "owned")
+        .max_by_key(|b| (development(b), Reverse(b.id)))
+}
+
 fn reserve_base<'a>(f: &'a Frame, home: &Body) -> Option<&'a Body> {
     f.bodies
         .iter()
@@ -1499,122 +1379,6 @@ fn reserve_base<'a>(f: &'a Frame, home: &Body) -> Option<&'a Body> {
         })
 }
 
-fn recover_capital(f: &Frame, target: &Body, reaction: NonZeroU32) -> Option<Command> {
-    use crate::{
-        frame::Owner,
-        war::{ResultStage, UnitKind},
-    };
-    let destination = target.id;
-    let launching = f
-        .transits
-        .iter()
-        .any(|t| t.destination == destination && t.kind == "fleet" && t.owner == Owner::You);
-    if let Some(clock) = &f.collapse {
-        if !launching
-            && let Some(a) = &target.assault
-            && a.expedition.enabled
-            && a.forecast.as_ref().is_some_and(|q| {
-                q.result == ResultStage::Occupation
-                    && u64::from(a.expedition.ticks + q.hold_ticks.unwrap_or(0))
-                        <= clock.remaining_ticks
-            })
-        {
-            return Some(Command::Assault {
-                target: destination,
-            });
-        }
-        // Allow up to two trading turns before the usual relocation decision.
-        if !launching
-            && clock.suggested.is_none()
-            && clock.remaining_ticks <= 110 + 2 * u64::from(reaction.get())
-            && let Some(trade) = relocation_exchange(f, clock.remaining_ticks)
-        {
-            return Some(trade);
-        }
-        if clock.remaining_ticks <= 110 && !launching {
-            return clock
-                .suggested
-                .map(|body| Command::RelocateCapital { body });
-        }
-    }
-    let b = reserve_base(f, target)?;
-    let stationed = b.forces.unwrap_or_default();
-    let enemy = target
-        .contest
-        .as_ref()
-        .and_then(|s| s.forces)
-        .or(target.forces)
-        .unwrap_or_default();
-    if f.players.len() > 2 {
-        // The escort screening the occupation fights at half strength after capture.
-        // Queue both factories during the hold so the reserve can sail as soon as it falls.
-        for unit in [UnitKind::Warship, UnitKind::GroundForce] {
-            let need = enemy.count(unit).div_ceil(2) + 1;
-            if stationed.count(unit) >= need {
-                continue;
-            }
-            if let Some(o) = b
-                .units
-                .iter()
-                .flatten()
-                .find(|o| o.unit == unit && o.enabled && o.queued == 0)
-            {
-                let count = (need - stationed.count(unit))
-                    .min(o.supported.total.saturating_sub(o.supported.used));
-                let affordable = [
-                    (o.cost.common, f.stockpiles.common),
-                    (o.cost.volatiles, f.stockpiles.volatiles),
-                    (o.cost.rare, f.stockpiles.rare),
-                ]
-                .into_iter()
-                .filter_map(|(cost, stock)| stock.checked_div(cost))
-                .min()
-                .unwrap_or(count);
-                if count.min(affordable) > 0 {
-                    return Some(Command::BuildUnit {
-                        body: b.id,
-                        unit,
-                        count: count.min(affordable),
-                    });
-                }
-            }
-        }
-    }
-    let order = if stationed.ships <= enemy.ships && stationed.troops > 0 {
-        [UnitKind::Warship, UnitKind::GroundForce]
-    } else {
-        [UnitKind::GroundForce, UnitKind::Warship]
-    };
-    for unit in order {
-        let offer = b.units.iter().flatten().find(|u| u.unit == unit);
-        let factory = unit.factory();
-        let level = level_at(b, <&str>::from(&factory));
-        if (level == 0 || offer.is_some_and(|o| o.supported.used >= o.supported.total))
-            && let Some(i) = b
-                .infrastructure
-                .iter()
-                .flatten()
-                .find(|i| i.kind == <&str>::from(&factory))
-            && i.upgrade.as_ref().is_some_and(|q| q.enabled)
-        {
-            return Some(Command::Upgrade {
-                body: b.id,
-                infra: factory,
-            });
-        }
-        if offer.is_some_and(|o| o.enabled && o.queued == 0)
-            && stationed.count(unit) <= enemy.count(unit) + 1
-        {
-            return Some(Command::BuildUnit {
-                body: b.id,
-                unit,
-                count: 1,
-            });
-        }
-    }
-    None
-}
-
 fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
     use crate::{
         frame::Owner,
@@ -1632,13 +1396,13 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                 infra: k,
             })
     };
-    let home = owned().find(|b| b.is_capital)?;
+    let home = developed_base(f)?;
     let level = level_at;
     let at_war = f
         .events
         .iter()
         .rev()
-        .any(|e| matches!(e.kind.as_str(), "orbit_won" | "orbit_lost" | "capital_lost"));
+        .any(|e| matches!(e.kind.as_str(), "orbit_won" | "orbit_lost"));
     let threat = f
         .transits
         .iter()
@@ -1727,7 +1491,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                 .min_by_key(|b| {
                     (
                         Some(b.id) != run.site,
-                        !b.is_capital,
+                        Reverse(development(b)),
                         b.raid.as_ref().unwrap().ticks,
                     )
                 })
@@ -1739,7 +1503,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
         return None;
     }
     let aggressive = t.aggressive;
-    // A fortified capital buys time for civilian construction. Keep issuing military
+    // A fortified production world buys time for civilian construction. Keep issuing military
     // orders between investments, with incoming attacks and relief handled first.
     if !aggressive
         && t.defend_contacts
@@ -1769,23 +1533,11 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
             return Some(Command::DeployAgent { agent: agent.kind });
         }
     }
-    // An empire that controls colonies but has yet to train Analytical is a
-    // scouting opportunity. The capital's moons are visible on the orbital map.
     let exposed_empire = t.defend_contacts
         && !aggressive
         && f.rival
             .as_ref()
             .is_some_and(|r| r.model.tier == 1 && r.training.is_none() && r.worlds >= 2);
-    if exposed_empire
-        && let Some(capital) = f.rival.as_ref().and_then(|r| r.home)
-        && let Some(moon) = f.bodies.iter().find(|b| {
-            b.orbit.parent == Some(capital)
-                && b.intel != "surveyed"
-                && b.survey.as_ref().is_some_and(|o| o.enabled)
-        })
-    {
-        return Some(Command::Survey { target: moon.id });
-    }
     if (aggressive
         || exposed_empire
         || t.defend_contacts && f.rival.as_ref().is_some_and(|r| r.model.tier >= 2))
@@ -1793,15 +1545,22 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
             .bodies
             .iter()
             .filter(|b| {
-                b.kind == "habitable_planet"
-                    && b.intel != "surveyed"
+                (b.owner == Some(Owner::Rival)
+                    || b.kind == "habitable_planet"
+                    || (at_war || exposed_empire)
+                        && b.orbit.parent.is_some_and(|id| {
+                            f.bodies
+                                .iter()
+                                .any(|world| world.id == id && world.owner == Some(Owner::Rival))
+                        }))
+                    && b.intel == "obscured"
                     && b.survey.as_ref().is_some_and(|o| o.enabled)
             })
             .min_by_key(|b| {
                 (
-                    Some(b.id) != f.rival.as_ref().and_then(|r| r.home),
-                    b.orbit.radius != home.orbit.radius,
+                    b.owner != Some(Owner::Rival),
                     b.survey.as_ref().unwrap().ticks,
+                    b.id,
                 )
             })
     {
@@ -1819,7 +1578,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                 }))
         && f.stockpiles.common > 350
         && let Some(b) = owned()
-            .filter(|b| !b.is_capital && build(b, HarvestPlatform).is_some())
+            .filter(|b| build(b, HarvestPlatform).is_some())
             .min_by_key(|b| (b.kind != "gas_giant", level(b, "harvest_platform")))
     {
         return build(b, HarvestPlatform);
@@ -1861,55 +1620,15 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
             .filter_map(|b| {
                 let a = b.assault.as_ref()?;
                 let plan = a.forecast.as_ref()?;
-                // Keep a strike group together while the capital is within reach.
-                let assemble = aggressive
-                    && !b.is_capital
-                    && f.bodies.iter().any(|hub| {
-                        hub.is_capital
-                            && hub.owner == Some(Owner::Rival)
-                            && hub.assault.as_ref().is_some_and(|a| a.defence <= 30)
-                    })
-                    && home.forces.is_some_and(|g| g.ships < 3 || g.troops < 4);
-                if assemble {
-                    return None;
-                }
                 let counterattack = at_war
                     && plan.surface.as_ref().is_some_and(|s| {
                         s.attack >= s.defence.saturating_add(12)
                             && a.strength >= a.defence.saturating_add(15)
                     })
                     && home.contest.is_none();
-                let consolidating = aggressive
-                    && f.bodies
-                        .iter()
-                        .find(|b| b.id == a.expedition.origin)
-                        .is_some_and(|b| b.pacifying_ticks.is_some())
-                    && !b.is_capital;
-                let valuable = !aggressive
-                    || b.is_capital
-                    || !at_war
-                    || matches!(
-                        b.kind.as_str(),
-                        "ice_world" | "volcanic_world" | "gas_giant"
-                    )
-                    || f.rival
-                        .as_ref()?
-                        .training
-                        .as_ref()
-                        .is_some_and(|r| r.target_tier == f.r#match.winning_tier);
-                let viable = !aggressive
-                    || b.is_capital
-                    || a.forces.is_some_and(|g| g.ships >= 2 && g.troops >= 3);
-                let invades = valuable
-                    && viable
-                    && !consolidating
-                    && plan.result == ResultStage::Occupation
-                    && (!b.is_capital
-                        || aggressive
-                        || counterattack
-                        || f.model.tier > f.rival.as_ref()?.model.tier);
+                let invades = plan.result == ResultStage::Occupation
+                    && (aggressive || counterattack || !threat);
                 let blockade = aggressive
-                    && !b.is_capital
                     && f.rival.as_ref()?.training.is_some()
                     && plan.result == ResultStage::Blockade;
                 (a.expedition.enabled && (invades || blockade)).then_some((b, a))
@@ -1923,7 +1642,12 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                                 .iter()
                                 .any(|x| x.id == t.destination && x.owner == Some(Owner::You))
                     });
-                (!attacking, !b.is_capital, a.expedition.ticks, b.id)
+                (
+                    !attacking,
+                    Reverse(development(b)),
+                    a.expedition.ticks,
+                    b.id,
+                )
             });
         if let Some((b, a)) = target {
             if a.forecast.as_ref().is_some_and(|p| p.stale)
@@ -1935,7 +1659,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                     return Some(Command::Survey { target: b.id });
                 }
             } else {
-                if !b.is_capital
+                if !aggressive
                     && let Some(g) = a.forces
                     && let Some(plan) = &a.forecast
                     && let Some(s) = &plan.surface
@@ -2027,7 +1751,6 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
             return Some(c);
         }
     }
-    // Keep a second muster point near the capital. Its troops can lift a siege or retake the seat.
     if t.defend_contacts
         && (at_war || threat)
         && let Some(moon) = owned().find(|b| b.orbit.parent == Some(home.id))
@@ -2049,8 +1772,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
     }
     if aggressive
         && f.bodies.iter().any(|b| {
-            b.is_capital
-                && b.owner == Some(Owner::Rival)
+            b.owner == Some(Owner::Rival)
                 && b.assault.as_ref().is_some_and(|a| {
                     a.forecast
                         .as_ref()
@@ -2164,9 +1886,10 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
         .iter()
         .find(|tr| tr.kind == StrategicOrdnance)?;
     if f.bodies.iter().any(|b| b.known_rival_arsenal == Some(true)) {
-        for b in owned()
-            .filter(|b| b.is_capital || f.training.as_ref().and_then(|r| r.site) == Some(b.id))
-        {
+        for b in owned().filter(|b| {
+            developed_base(f).is_some_and(|base| base.id == b.id)
+                || f.training.as_ref().and_then(|r| r.site) == Some(b.id)
+        }) {
             if b.interception.unwrap_or(0) < 4
                 && let Some(c) = build(b, InfrastructureKind::GroundDefenseSite)
                     .or_else(|| build(b, InfrastructureKind::DefenseLattice))
@@ -2185,10 +1908,8 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
             b.owner == Some(Owner::Rival)
                 && (site == Some(b.id)
                     || t.aggressive
-                        && (b.is_capital
-                            || b.feeds_rival_compute == Some(true)
-                                && (b.interception.unwrap_or(0) > 0
-                                    || b.garrison.unwrap_or(0) >= 20)))
+                        && (b.feeds_rival_compute == Some(true)
+                            && (b.interception.unwrap_or(0) > 0 || b.garrison.unwrap_or(0) >= 20)))
         })
         .filter(|b| {
             // A favourable landing forecast does not guarantee the occupation can survive relief.
@@ -2229,7 +1950,7 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
                 Some(b.id) != site,
                 b.strike.as_ref().is_none_or(|s| !s.cripple.enabled),
                 b.interception.unwrap_or(0),
-                !b.is_capital,
+                Reverse(development(b)),
                 b.id,
             )
         });

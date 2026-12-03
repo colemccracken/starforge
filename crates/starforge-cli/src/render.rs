@@ -1,8 +1,7 @@
 use starforge_api::KnownRouteView;
 use starforge_core::{
-    CommandCollapseState, EventKind, InfrastructureProjectViewKind, LocationConnection,
-    LocationView, LocationVisibility, PlayerId, PlayerStateView, ResearchBranch,
-    ResourceStockpiles, TransitKind, VictoryState,
+    EventKind, InfrastructureProjectViewKind, LocationConnection, LocationView, LocationVisibility,
+    PlayerId, PlayerStateView, ResearchBranch, ResourceStockpiles, TransitKind, VictoryState,
 };
 
 pub(crate) fn render_status_lines(
@@ -23,7 +22,6 @@ pub(crate) fn render_status_lines(
         format!("Victory: {}", render_victory(victory)),
         format!("Player: P{}", player_id.0),
         format!("Model tier: {}", view.model_tier),
-        format!("Collapse: {}", render_collapse(&view.collapse)),
         format!("Owned worlds: {}", owned_count),
         format!(
             "Throughput: available={} upkeep={} research={} training={} agents={}",
@@ -516,16 +514,6 @@ pub(crate) fn render_event(event: &EventKind) -> String {
             "ascension interrupted for P{} at #{} ({})",
             player_id.0, location_id, reason
         ),
-        EventKind::CommandCollapseStarted {
-            player_id,
-            ticks_remaining,
-        } => format!(
-            "command collapse started for P{} with {} ticks remaining",
-            player_id.0, ticks_remaining
-        ),
-        EventKind::CommandCollapseRecovered { player_id } => {
-            format!("command collapse recovered for P{}", player_id.0)
-        }
         EventKind::PlayerDefeated {
             player_id, reason, ..
         } => {
@@ -611,16 +599,6 @@ pub(crate) fn render_victory(victory: &VictoryState) -> String {
     }
 }
 
-pub(crate) fn render_collapse(collapse: &CommandCollapseState) -> String {
-    match collapse {
-        CommandCollapseState::Stable => "stable".to_owned(),
-        CommandCollapseState::Collapsing { ticks_remaining } => {
-            format!("collapsing ({ticks_remaining} ticks remaining)")
-        }
-        CommandCollapseState::Defeated => "defeated".to_owned(),
-    }
-}
-
 pub(crate) fn format_stockpiles(stockpiles: &ResourceStockpiles) -> String {
     format!(
         "common={} volatiles={} rare={}",
@@ -653,8 +631,8 @@ pub(crate) fn render_research_branch(branch: ResearchBranch) -> &'static str {
 #[cfg(test)]
 mod tests {
     use starforge_core::{
-        CommandCollapseState, EventKind, PlayerId, PlayerResearchState, ResourceStockpiles,
-        ThroughputBudget, TickId, VictoryState, VisibilityState,
+        EventKind, PlayerId, PlayerResearchState, ResourceStockpiles, ThroughputBudget, TickId,
+        VictoryState, VisibilityState,
     };
 
     use super::{render_event, render_status_lines};
@@ -679,7 +657,6 @@ mod tests {
             volatiles: 5,
             rare_materials: 2,
         };
-        view.collapse = CommandCollapseState::Stable;
         view.visibility = VisibilityState::default();
         view.research = PlayerResearchState {
             levels: Default::default(),

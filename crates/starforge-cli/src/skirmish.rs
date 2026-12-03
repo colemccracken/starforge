@@ -69,7 +69,6 @@ fn useful_affordable(f: &Frame) -> bool {
                 .flatten()
                 .any(|o| o.enabled)
                 || b.units.iter().flatten().any(|o| o.enabled)
-                || b.relocate.as_ref().is_some_and(|o| o.enabled)
                 || b.assault
                     .as_ref()
                     .is_some_and(|a| a.expedition.enabled && a.strength > a.defence)
@@ -134,9 +133,6 @@ impl MaterialSamples {
             for u in b.units.iter().flatten() {
                 offer(&u.cost);
             }
-            if let Some(r) = &b.relocate {
-                offer(&r.cost);
-            }
             for i in b.infrastructure.iter().flatten() {
                 for o in [&i.upgrade, &i.repair].into_iter().flatten().filter(|o| {
                     o.enabled
@@ -186,9 +182,12 @@ fn measure(
     seed: u64,
     stretches: &mut [Stretches; 2],
 ) -> Result<(), DynError> {
-    if game.state().players.iter().any(|p| {
-        p.player_id == side && p.collapse == starforge_core::CommandCollapseState::Defeated
-    }) {
+    if game
+        .state()
+        .players
+        .iter()
+        .any(|p| p.player_id == side && p.defeated)
+    {
         for span in stretches {
             span.observe(false, seed, game.current_tick().0);
         }
@@ -221,11 +220,11 @@ fn measure(
     let work = work
         || game.state().players.iter().any(|p| {
             p.player_id == side
-                && (p.relocating.is_some()
-                    || p.research
-                        .active_project
-                        .as_ref()
-                        .is_some_and(|r| !r.paused))
+                && (p
+                    .research
+                    .active_project
+                    .as_ref()
+                    .is_some_and(|r| !r.paused))
         });
     for player in &game.state().players {
         let b = &player.throughput;
@@ -267,7 +266,7 @@ pub(super) fn bot_matches(
     }
     let mut focus_changes = vec![0; seats];
     let mut defeats = vec![0; seats];
-    let mut seat_counts = vec![[0; 6]; seats];
+    let mut seat_counts = vec![[0; 5]; seats];
     let last = first
         .checked_add(u64::from(count - 1))
         .ok_or("Seed range exceeds u64")?;
@@ -294,7 +293,7 @@ pub(super) fn bot_matches(
     // Connected per-tick income at minute fifteen, grouped by control of the specialist world.
     let mut source_income = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
     let mut friction = [0u32; 10];
-    let mut war = [0u32; 7];
+    let mut war = [0u32; 5];
     let mut windows = [0u64; 2];
     let mut analytical = Vec::new();
     let mut finishes = Vec::new();
@@ -429,7 +428,6 @@ pub(super) fn bot_matches(
                 if let EventKind::War { action, .. } = event.kind {
                     for (i, k) in [
                         AttackLaunched,
-                        CapitalLost,
                         StrikeLaunched,
                         StrikeIntercepted,
                         StrikeLanded,
@@ -482,25 +480,6 @@ pub(super) fn bot_matches(
                     ..
                 } => war[3] += 1,
                 EventKind::LocationCaptured { .. } => war[4] += 1,
-                EventKind::War {
-                    action: CapitalLost,
-                    ..
-                } => war[5] += 1,
-                EventKind::CommandCollapseRecovered { player_id }
-                    if !game.event_log().iter().any(|e| {
-                        e.tick_id == event.tick_id
-                            && e.player_id == Some(player_id)
-                            && matches!(
-                                e.kind,
-                                EventKind::War {
-                                    action: CapitalRelocated,
-                                    ..
-                                }
-                            )
-                    }) =>
-                {
-                    war[6] += 1
-                }
                 _ => {}
             }
             match event.kind {
@@ -671,14 +650,12 @@ pub(super) fn bot_matches(
         "Mining focus changes {focus_changes:?}\nWins {wins:?} conquest {conquests:?} defeated {defeats:?} unfinished {}",
         count - wins.iter().sum::<u32>()
     );
-    println!(
-        "Per seat [attacks, capitals lost, launches, interceptions, hits, incidents] {seat_counts:?}"
-    );
+    println!("Per seat [attacks, launches, interceptions, hits, incidents] {seat_counts:?}");
     println!(
         "Escalation [launched, stopped, landed, crippled, destroyed, incidents, answered, defaults, occupations, disarmed] {friction:?}"
     );
     println!(
-        "Battles [attacks launched, orbit repulses, landing repulses, occupations broken, captures, capitals lost, capitals retaken] {war:?}"
+        "Battles [attacks launched, orbit repulses, landing repulses, occupations broken, captures] {war:?}"
     );
     println!(
         "Launch windows {} of {} enabled options",

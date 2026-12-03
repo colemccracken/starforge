@@ -39,13 +39,6 @@ impl GameState {
             transits: Vec::new(),
             victory: VictoryState::Ongoing,
         };
-        for p in &mut state.players {
-            p.capital = state
-                .locations
-                .iter()
-                .find(|l| l.homeworld_of == Some(p.player_id))
-                .map(|l| l.location_id);
-        }
         state.recompute_economy(balance);
         state
     }
@@ -273,10 +266,6 @@ impl GameState {
                                 location.friction.outage = None;
                             }
                             match infrastructure_kind {
-                                InfrastructureKind::RelayUplink => {
-                                    location.relay_status = RelayStatus::Disconnected;
-                                    location.relay_restore_at = None;
-                                }
                                 InfrastructureKind::StrategicArsenal => {
                                     location.friction.warheads = 0
                                 }
@@ -318,9 +307,6 @@ impl GameState {
                                 changed_families = balance.spatial;
                                 if infrastructure_kind == InfrastructureKind::MiningSite {
                                     location.mining_focus = Some(location.best_material());
-                                }
-                                if infrastructure_kind == InfrastructureKind::RelayUplink {
-                                    location.relay_status = RelayStatus::Connected;
                                 }
                             }
                             completions.push(InfrastructureProjectCompletion {
@@ -426,10 +412,6 @@ pub struct PlayerState {
     pub next_incident_tick: u64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub treasury: ResourceStockpiles,
-    #[serde(default)]
-    pub capital: Option<u32>,
-    #[serde(default)]
-    pub relocating: Option<(u32, TickId)>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub opening_steps: u8,
     pub player_id: PlayerId,
@@ -439,7 +421,7 @@ pub struct PlayerState {
     pub research: PlayerResearchState,
     pub visibility: VisibilityState,
     pub training: Option<TrainingRunState>,
-    pub collapse: CommandCollapseState,
+    pub defeated: bool,
     pub agents: Vec<AgentAssignment>,
 }
 
@@ -469,8 +451,6 @@ impl PlayerState {
             next_incident_tick: 0,
             elimination_worlds: Vec::new(),
             treasury: Default::default(),
-            capital: None,
-            relocating: None,
             opening_steps: 0,
             model_tier: 1,
             economy: PlayerEconomyState::default(),
@@ -478,7 +458,7 @@ impl PlayerState {
             research: PlayerResearchState::default(),
             visibility: VisibilityState::default(),
             training: None,
-            collapse: CommandCollapseState::Stable,
+            defeated: false,
             agents: Vec::new(),
         }
     }
@@ -486,6 +466,7 @@ impl PlayerState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocationState {
+    pub deposits: crate::mining::Deposits,
     pub mining_focus: Option<crate::session::exchange::Material>,
     /// Cumulative price of installed levels, including the original value of seeded installations.
     #[serde(default)]
@@ -568,6 +549,12 @@ impl LocationState {
         );
 
         Self {
+            deposits: crate::mining::Deposits::generate(
+                &location.kind,
+                &location.resource_richness,
+                &location.energy_potential,
+                location.homeworld_of.is_some(),
+            ),
             mining_focus: None,
             installed_cost: Default::default(),
             crippled_families: Vec::new(),
@@ -752,7 +739,7 @@ pub struct PlayerStateView {
     pub throughput: ThroughputBudget,
     pub research: PlayerResearchState,
     pub training: Option<TrainingRunState>,
-    pub collapse: CommandCollapseState,
+    pub defeated: bool,
     pub visibility: VisibilityState,
     pub locations: Vec<LocationView>,
     pub routes: Vec<LocationConnection>,
@@ -1057,16 +1044,14 @@ pub(crate) struct InfrastructureProjectCompletion {
 
 pub const MAX_INFRASTRUCTURE_LEVEL: u8 = 5;
 
-const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 14] = [
+const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 12] = [
     InfrastructureKind::DefenseLattice,
     InfrastructureKind::SensorArray,
     InfrastructureKind::ComputePlatform,
     InfrastructureKind::HarvestPlatform,
-    InfrastructureKind::CommandNexus,
     InfrastructureKind::MiningSite,
     InfrastructureKind::EnergyProducer,
     InfrastructureKind::Datacenter,
-    InfrastructureKind::RelayUplink,
     InfrastructureKind::ShipyardRing,
     InfrastructureKind::MilitaryWorks,
     InfrastructureKind::GroundDefenseSite,
@@ -1321,11 +1306,9 @@ pub enum InfrastructureKind {
 
     StrategicArsenal,
     AscensionComplex,
-    CommandNexus,
     MiningSite,
     EnergyProducer,
     Datacenter,
-    RelayUplink,
     ShipyardRing,
     MilitaryWorks,
     GroundDefenseSite,
@@ -1434,16 +1417,6 @@ pub enum RelayStatus {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CommandCollapseState {
-    #[default]
-    Stable,
-    Collapsing {
-        ticks_remaining: u64,
-    },
-    Defeated,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VictoryState {
     #[default]
     Ongoing,
@@ -1497,13 +1470,9 @@ pub(crate) fn compute_location_economy(
             crate::balance::percent(generated_energy, pct)
         });
     let (mut generated_energy, mut datacenter_capacity) = (generated_energy, datacenter_capacity);
-    let connected_to_empire = !location.blockaded()
-        && !location.friction.outage(&InfrastructureKind::RelayUplink)
-        && location.relay_status == RelayStatus::Connected
-        && location.infrastructure.iter().any(|infrastructure| {
-            infrastructure.kind == InfrastructureKind::RelayUplink
-                && infrastructure.condition != InfrastructureCondition::Offline
-        });
+    let connected_to_empire = location.controller.is_some()
+        && !location.blockaded()
+        && location.relay_status == RelayStatus::Connected;
     let mut extraction_output = location.mine_output(
         location.mining_material(),
         balance,
@@ -1562,10 +1531,6 @@ pub(crate) fn compute_location_economy(
                 1
             };
         extraction_output.common_materials += harvest;
-        if owner.is_some_and(|p| matches!(p.collapse, CommandCollapseState::Collapsing { .. })) {
-            generated_energy = generated_energy * 3 / 4;
-            datacenter_capacity = datacenter_capacity * 3 / 4;
-        }
     }
     let local_usable_throughput = generated_energy.min(datacenter_capacity);
     let empire_usable_throughput = if connected_to_empire {
@@ -1676,19 +1641,12 @@ fn infrastructure_wear_rate(
     infrastructure_kind: &InfrastructureKind,
     config: &crate::WearConfig,
 ) -> u32 {
-    if *infrastructure_kind == InfrastructureKind::RelayUplink
-        && let Some(rate) = config.relay_rate
-    {
-        return rate;
-    }
     let base_rate = match infrastructure_kind {
-        InfrastructureKind::CommandNexus => config.light_rate,
         InfrastructureKind::MiningSite => config.industrial_rate,
         InfrastructureKind::EnergyProducer => config.industrial_rate,
         InfrastructureKind::AscensionComplex | InfrastructureKind::Datacenter => {
             config.datacenter_rate
         }
-        InfrastructureKind::RelayUplink => config.light_rate,
         InfrastructureKind::ShipyardRing => config.industrial_rate,
         InfrastructureKind::MilitaryWorks => config.industrial_rate,
         InfrastructureKind::DefenseLattice

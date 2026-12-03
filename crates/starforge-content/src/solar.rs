@@ -38,15 +38,10 @@ pub(super) fn generate(
     let player = &scenario.players[0];
     let mut rng = SeededRng::new(scenario.seed.0);
     let count = usize::from(rng.roll_inclusive_u8(world.body_count_min, world.body_count_max));
-    let phase = (rng.next_u64() % 360_000) as u32;
     let mut bodies = Vec::with_capacity(count);
     for (i, (kind, parent, radius, name)) in layout().into_iter().take(count).enumerate() {
         let home = i == 0;
-        let phase_mdeg = match i {
-            0 => phase,
-            2 | 4 => (phase + 340_000 + (rng.next_u64() % 40_000) as u32) % 360_000,
-            _ => (rng.next_u64() % 360_000) as u32,
-        };
+        let phase_mdeg = (rng.next_u64() % 360_000) as u32;
         let period_ticks = if parent.is_some() {
             180 + radius * 5
         } else {
@@ -122,7 +117,12 @@ pub(super) fn spatial_body(
     StartingLocation {
         site: None,
         location_id: id,
-        orbit: Some(orbit),
+        orbit: Some(Orbit {
+            period_ticks: orbit
+                .period_ticks
+                .div_ceil(world.orbit_speed_multiplier.get()),
+            ..orbit
+        }),
         name: player
             .and_then(|p| p.homeworld_name.as_deref())
             .unwrap_or(name)
@@ -168,11 +168,9 @@ pub(super) fn spatial_body(
         hostile_remnant: None,
         starting_infrastructure: if player.is_some() {
             [
-                InfrastructureKind::CommandNexus,
                 InfrastructureKind::MiningSite,
                 InfrastructureKind::EnergyProducer,
                 InfrastructureKind::Datacenter,
-                InfrastructureKind::RelayUplink,
             ]
             .into_iter()
             .map(infrastructure_seed)

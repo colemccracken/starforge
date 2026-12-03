@@ -131,7 +131,6 @@ entries:
       - command_kind.send_fleet
       - command_kind.build_unit
       - command_kind.cancel_units
-      - command_kind.relocate_capital
     related_ids:
       - conflict.conquest_rules
   - id: commands.dispatch_strategic_strike
@@ -177,10 +176,10 @@ entries:
     implementation_keys:
       - command_kind.dispatch_raid_transit
   - id: commands.exchange
-    title: Capital material exchange
+    title: Material exchange
     kind: command
     parent_id: commands
-    summary: Exchanges connected materials at the sovereign capital.
+    summary: Trades from the connected pool or the richest isolated world.
     status: implemented
     implementation_keys:
       - command_kind.exchange

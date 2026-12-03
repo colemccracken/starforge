@@ -3,6 +3,20 @@ use super::*;
 use solar::Settlement;
 use starforge_core::{config::SingularSite, orbit::Orbit};
 
+// Co-orbitals keep their separation forever. Jitter one angle per sector, then
+// shuffle the assignment so corresponding worlds on different rings do not line up.
+fn spread_ring(bodies: &mut [StartingLocation], rng: &mut SeededRng) {
+    let width = 360_000 / bodies.len() as u32;
+    let rotation = (rng.next_u64() % 360_000) as u32;
+    let mut angles: Vec<_> = (0..bodies.len() as u32)
+        .map(|i| (rotation + width * i + (rng.next_u64() % u64::from(width / 2)) as u32) % 360_000)
+        .collect();
+    rng.shuffle(&mut angles);
+    for (body, angle) in bodies.iter_mut().zip(angles) {
+        body.orbit.as_mut().unwrap().phase_mdeg = angle;
+    }
+}
+
 pub(super) fn generate(
     ruleset: &RulesetDocument,
     scenario: &ScenarioDocument,
@@ -55,16 +69,16 @@ pub(super) fn generate(
     }
     let mut rng = SeededRng::new(scenario.seed.0);
     let count = rng.roll_inclusive_u8(world.body_count_min, world.body_count_max);
-    let phase = (rng.next_u64() % 360_000) as u32;
-    let orbit = |radius, angle| Orbit {
+    let mut phases = SeededRng::new(rng.next_u64());
+    let mut orbit = |radius| Orbit {
         radius,
         parent: None,
-        phase_mdeg: (phase + angle) % 360_000,
+        phase_mdeg: (phases.next_u64() % 360_000) as u32,
         period_ticks: 480 + radius * radius / 56,
     };
 
     let mut bodies = Vec::with_capacity(count.into());
-    // Keep home IDs 1 and 2. Mirror the moon and the common-materials neighbour.
+    // Keep home IDs 1 and 2. Match starting terrain and orbital radii for both seats.
     for (side, player) in [Some(first), second].into_iter().enumerate() {
         bodies.push(solar::spatial_body(
             world,
@@ -72,24 +86,21 @@ pub(super) fn generate(
             side as u32 + 1,
             HabitablePlanet,
             if player.is_some() { "Prime" } else { "Antares" },
-            orbit(760, side as u32 * 180_000),
+            orbit(760),
             Settlement::Home(player),
         ));
     }
+    spread_ring(&mut bodies, &mut rng);
     for (side, names) in [["Spark", "Flint"], ["Ember", "Chert"]]
         .into_iter()
         .enumerate()
     {
-        let angle = side as u32 * 180_000;
         let moon = Orbit {
             parent: Some(side as u32 + 1),
             period_ticks: 540,
-            ..orbit(48, angle)
+            ..orbit(48)
         };
-        for (kind, name, orbit) in [
-            (Moon, names[0], moon),
-            (BarrenWorld, names[1], orbit(680, angle + 5_000)),
-        ] {
+        for (kind, name, orbit) in [(Moon, names[0], moon), (BarrenWorld, names[1], orbit(680))] {
             let mut body = solar::spatial_body(
                 world,
                 &mut rng,
@@ -111,6 +122,14 @@ pub(super) fn generate(
         }
     }
 
+    // The two barren neighbours share a period, so a close conjunction would last forever.
+    let first_phase = bodies[3].orbit.unwrap().phase_mdeg;
+    let second_orbit = bodies[5].orbit.as_mut().unwrap();
+    let gap = first_phase.abs_diff(second_orbit.phase_mdeg);
+    if gap.min(360_000 - gap) < 10_000 {
+        second_orbit.phase_mdeg = (second_orbit.phase_mdeg + 180_000) % 360_000;
+    }
+
     if ruleset.balance.friction.is_some() {
         for (a, b) in [(2, 4), (3, 5)] {
             bodies[b].orbital_slots = bodies[a].orbital_slots;
@@ -118,9 +137,6 @@ pub(super) fn generate(
         }
     }
 
-    // At tick zero, the inner bodies lie within 24 degrees of the homes'
-    // perpendicular bisector. Neither side gets a cluster of valuable worlds
-    // on its doorstep. Their different orbital periods break this symmetry.
     let middle = [
         (GasGiant, "Orison"),
         (AsteroidCluster, "Amber Belt"),
@@ -144,9 +160,7 @@ pub(super) fn generate(
         .take(usize::from(count) - bodies.len())
         .enumerate()
     {
-        let flank = rng.roll_inclusive_u8(0, 1);
-        let angle = 66_000 + u32::from(flank) * 180_000 + (rng.next_u64() % 48_001) as u32;
-        let orbit = orbit(75 + 30 * i as u32, angle);
+        let orbit = orbit(75 + 30 * i as u32);
         bodies.push(solar::spatial_body(
             world,
             &mut rng,
@@ -190,7 +204,7 @@ pub(super) fn generate(
     Ok(bodies)
 }
 
-/// Rotational copies of each expansion ring, with three unique prizes close to the star.
+/// Match terrain around each orbital ring, with three unique prizes close to the star.
 fn districts(
     rules: &RulesetDocument,
     scenario: &ScenarioDocument,
@@ -214,17 +228,16 @@ fn districts(
         ));
     }
     let mut rng = SeededRng::new(scenario.seed.0);
-    let phase = (rng.next_u64() % 360_000) as u32;
-    let orbit = |radius, angle| Orbit {
+    let mut phases = SeededRng::new(rng.next_u64());
+    let mut orbit = |radius| Orbit {
         radius,
         parent: None,
-        phase_mdeg: (phase + angle) % 360_000,
+        phase_mdeg: (phases.next_u64() % 360_000) as u32,
         period_ticks: 480 + radius * radius / 56,
     };
     // Body IDs describe sectors. Seat order must not break scouting and attack ties.
     let mut occupants: Vec<_> = seats.iter().collect();
     rng.shuffle(&mut occupants);
-    let angle = |sector: usize| sector as u32 * (360_000 / seats.len() as u32);
     let mut bodies = Vec::new();
     for (sector, seat) in occupants.iter().enumerate() {
         bodies.push(solar::spatial_body(
@@ -233,18 +246,19 @@ fn districts(
             sector as u32 + 1,
             HabitablePlanet,
             "Prime",
-            orbit(760, angle(sector)),
+            orbit(760),
             Settlement::Home(Some(seat)),
         ));
     }
-    for (kind, name, radius, offset) in [
-        (Moon, "Spark", 48, 0),
-        (BarrenWorld, "Flint", 680, 5000),
-        (GasGiant, "Cirrus", 525, 22000),
-        (AsteroidCluster, "Amber Belt", 420, 33000),
-        (IceWorld, "Frost", 350, 49000),
-        (VolcanicWorld, "Cinder", 260, 61000),
-        (HabitablePlanet, "Dawn", 200, 70000),
+    spread_ring(&mut bodies, &mut rng);
+    for (kind, name, radius) in [
+        (Moon, "Spark", 48),
+        (BarrenWorld, "Flint", 680),
+        (GasGiant, "Cirrus", 525),
+        (AsteroidCluster, "Amber Belt", 420),
+        (IceWorld, "Frost", 350),
+        (VolcanicWorld, "Cinder", 260),
+        (HabitablePlanet, "Dawn", 200),
     ] {
         if kind == HabitablePlanet && !rules.balance.is_full_match() {
             continue;
@@ -255,7 +269,7 @@ fn districts(
             0,
             kind,
             name,
-            orbit(radius, offset),
+            orbit(radius),
             Settlement::Neutral,
         );
         match prototype.kind {
@@ -273,6 +287,7 @@ fn districts(
             AsteroidCluster => prototype.resource_richness = ResourceRichness::Rich,
             _ => {}
         }
+        let first = bodies.len();
         for sector in 0..seats.len() {
             let mut b = prototype.clone();
             b.location_id = bodies.len() as u32 + 1;
@@ -280,31 +295,26 @@ fn districts(
             b.orbit = Some(if b.kind == Moon {
                 Orbit {
                     parent: Some(sector as u32 + 1),
-                    period_ticks: 540,
-                    ..orbit(radius, angle(sector))
+                    period_ticks: 540u32.div_ceil(rules.world.orbit_speed_multiplier.get()),
+                    ..orbit(radius)
                 }
             } else {
-                orbit(radius, angle(sector) + offset)
+                let o = orbit(radius);
+                Orbit {
+                    period_ticks: o
+                        .period_ticks
+                        .div_ceil(rules.world.orbit_speed_multiplier.get()),
+                    ..o
+                }
             });
             bodies.push(b);
         }
+        spread_ring(&mut bodies[first..], &mut rng);
     }
-    for (kind, name, site, radius, angle) in [
-        (IceWorld, "Orison", SingularSite::DormantArray, 60, 0),
-        (
-            AsteroidCluster,
-            "Silver Belt",
-            SingularSite::DeepVein,
-            85,
-            120000,
-        ),
-        (
-            VolcanicWorld,
-            "Ember",
-            SingularSite::TidalFurnace,
-            110,
-            240000,
-        ),
+    for (kind, name, site, radius) in [
+        (IceWorld, "Orison", SingularSite::DormantArray, 60),
+        (AsteroidCluster, "Silver Belt", SingularSite::DeepVein, 85),
+        (VolcanicWorld, "Ember", SingularSite::TidalFurnace, 110),
     ] {
         let mut b = solar::spatial_body(
             &rules.world,
@@ -312,7 +322,7 @@ fn districts(
             bodies.len() as u32 + 1,
             kind,
             name,
-            orbit(radius, angle),
+            orbit(radius),
             Settlement::Neutral,
         );
         b.site = Some(site);

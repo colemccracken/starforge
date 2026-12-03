@@ -47,7 +47,7 @@ impl GameSession {
             .any(|i| i.kind == InfrastructureKind::MiningSite)
         {
             Some("Build a mining site here first.")
-        } else if l.mining_material() == Some(material) {
+        } else if l.mining_material() == material {
             Some("The mine already works this material.")
         } else {
             None
@@ -79,7 +79,7 @@ impl GameSession {
         kind: &InfrastructureKind,
     ) -> Option<RecycleOption> {
         use InfrastructureKind::*;
-        if *kind == CommandNexus || !l.infrastructure.iter().any(|i| &i.kind == kind) {
+        if !l.infrastructure.iter().any(|i| &i.kind == kind) {
             return None;
         }
         let reason = if self.skirmish_finished() {

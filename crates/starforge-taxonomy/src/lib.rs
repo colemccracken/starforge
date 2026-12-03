@@ -292,7 +292,7 @@ pub fn behavior_coverage_ids() -> &'static [&'static str] {
         "behavior.agents.shed_and_resume",
         "behavior.research.technology_levels",
         "behavior.expansion.pacification_then_claim",
-        "behavior.victory.command_collapse_defeat",
+        "behavior.victory.last_world_defeat",
     ]
 }
 
@@ -669,7 +669,7 @@ fn implementation_catalog() -> BTreeSet<String> {
             "core.session.resolve_claim_arrival",
             "core.session.resolve_assault_arrival",
             "core.session.resolve_strategic_strike_arrival",
-            "core.session.advance_command_collapse",
+            "core.session.check_defeat",
         ]
         .into_iter()
         .map(str::to_owned),
@@ -1105,14 +1105,9 @@ mod tests {
             claimed
                 .infrastructure
                 .iter()
-                .any(|infrastructure| infrastructure.kind == InfrastructureKind::CommandNexus)
+                .any(|infrastructure| infrastructure.kind == InfrastructureKind::MiningSite)
         );
-        assert!(
-            claimed
-                .infrastructure
-                .iter()
-                .any(|infrastructure| infrastructure.kind == InfrastructureKind::RelayUplink)
-        );
+        assert!(claimed.economy.connected_to_empire);
     }
 
     fn assert_behavior_id(id: &str) {
@@ -1168,11 +1163,9 @@ mod tests {
             orbital_slots: 3,
             has_environmental_hazard: false,
             starting_infrastructure: vec![
-                infrastructure_seed(InfrastructureKind::CommandNexus),
                 infrastructure_seed(InfrastructureKind::MiningSite),
                 infrastructure_seed(InfrastructureKind::EnergyProducer),
                 infrastructure_seed(InfrastructureKind::Datacenter),
-                infrastructure_seed(InfrastructureKind::RelayUplink),
                 infrastructure_seed(InfrastructureKind::MilitaryWorks),
             ],
             hostile_remnant: None,

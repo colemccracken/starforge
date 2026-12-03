@@ -1,6 +1,5 @@
 use super::*;
 use crate::{
-    frame::ProjectOption,
     mind::{AgentKind, Track},
     war::*,
 };
@@ -22,7 +21,7 @@ impl GameSession {
         self.config
             .balance
             .war()
-            .ok_or_else(|| invalid("This scenario has no fleets or capital relocation."))
+            .ok_or_else(|| invalid("This scenario has no fleets."))
     }
     pub(crate) fn war_gate(
         &self,
@@ -84,20 +83,14 @@ impl GameSession {
             return Intel::default();
         };
         let c = self.config.balance.conflict().unwrap();
-        let capital = l
-            .controller
-            .and_then(|id| self.player_state(id).ok())
-            .is_some_and(|p| p.capital == Some(l.location_id));
         let scale = |n, t| {
             crate::balance::percent(
                 n,
                 100 + self.combat_bonus(l, t, AgentKind::BattleCoordinator),
             )
         };
-        let relay = infrastructure_family_level(&l.infrastructure, InfrastructureKind::RelayUplink)
-            .clamp(1, 5);
         let cut_ticks = crate::balance::percent(
-            c.cut_ticks[relay as usize - 1],
+            c.cut_ticks,
             100u32.saturating_sub(self.combat_bonus(
                 l,
                 Track::ReliabilitySystems,
@@ -139,7 +132,6 @@ impl GameSession {
             arsenal: l.working_level(InfrastructureKind::StrategicArsenal) > 0,
             destroyed: l.territory == TerritoryState::Destroyed,
             owner: l.controller,
-            capital,
             forces: l.military.forces,
             strength: stationed_strength,
             fixed: Forces {
@@ -150,12 +142,7 @@ impl GameSession {
                 troops: if l.pacification_ticks_remaining > 0 {
                     0
                 } else {
-                    scale(
-                        c.garrison(l)
-                            + l.working_level(InfrastructureKind::CommandNexus) * c.nexus_defence
-                            + u32::from(capital) * c.home_bonus,
-                        Track::PlanetaryWarfare,
-                    )
+                    scale(c.garrison(l), Track::PlanetaryWarfare)
                 },
             },
             used_slots: l.slots_used(),
@@ -343,7 +330,7 @@ impl GameSession {
         )
     }
     // Short outward missions muster at their origin. Friendly reinforcements and withdrawals fly immediately.
-    // This depends only on whether the destination is ours and cannot reveal a hidden enemy capital.
+    // This depends only on whether the destination is ours and cannot reveal hidden defenders.
     pub(crate) fn muster_window(&self, id: PlayerId, target: u32) -> u32 {
         if self
             .location_state(target)
@@ -519,41 +506,6 @@ impl GameSession {
             .transits
             .sort_by_key(|t| (t.eta_tick, t.transit_id));
     }
-    pub(super) fn evacuate_blockades(&mut self, defeated: PlayerId) {
-        let fleets: Vec<_> = self
-            .state
-            .locations
-            .iter()
-            .filter(|l| l.controller == Some(defeated))
-            .filter_map(|l| Some((l.location_id, l.military.siege.as_ref()?.clone())))
-            .filter(|(_, s)| s.attacker != defeated && s.forces.ships > 0)
-            .collect();
-        for (origin, siege) in fleets {
-            let route = self
-                .state
-                .locations
-                .iter()
-                .filter(|l| l.controller == Some(siege.attacker))
-                .filter_map(|l| {
-                    Some((
-                        self.fleet_ticks(siege.attacker, origin, l.location_id)?,
-                        l.location_id,
-                        &l.name,
-                    ))
-                })
-                .min();
-            if let Some((ticks, destination, name)) = route {
-                let text = format!(
-                    "The world became a remnant. The blockading fleet is returning to {name}."
-                );
-                self.launch_flight(siege.attacker, origin, destination, siege.forces, ticks);
-                self.log_war(
-                    siege.attacker,
-                    notice(WarEvent::FleetLaunched, origin, Some(defeated), text),
-                );
-            }
-        }
-    }
     pub(crate) fn battle(
         &self,
         id: PlayerId,
@@ -589,20 +541,8 @@ impl GameSession {
             .as_ref()
             .filter(|s| s.attacker == id)
             .and_then(|s| s.capture_at);
-        let hold = continuing_hold.map_or(
-            if self.config.balance.friction.is_some()
-                && self
-                    .player_state(id)
-                    .is_ok_and(|p| p.capital == Some(l.location_id))
-            {
-                1
-            } else if intel.capital {
-                w.capital_hold
-            } else {
-                w.hold
-            },
-            |t| t.0.saturating_sub(self.current_tick().0) as u32,
-        );
+        let hold =
+            continuing_hold.map_or(w.hold, |t| t.0.saturating_sub(self.current_tick().0) as u32);
         let mut plan = forecast(f, self.strengths(id), &intel, hold, stale);
         if let Some(s) = &l.military.siege {
             if l.controller == Some(id) {
@@ -665,11 +605,9 @@ impl GameSession {
         tuning: crate::config::BotTuning,
     ) -> Option<crate::frame::Command> {
         use crate::frame::{Command, Owner};
-        for target in frame
-            .bodies
-            .iter()
-            .filter(|b| b.intel == "owned" && (b.is_capital || tuning.defend_contacts))
-        {
+        let mut targets: Vec<_> = frame.bodies.iter().filter(|b| b.intel == "owned").collect();
+        targets.sort_by_key(|b| (Reverse(crate::bot::development(b)), b.id));
+        for target in targets {
             let hostile = target.contest.is_some()
                 || (tuning.defend_contacts
                     && frame.transits.iter().any(|t| {
@@ -902,63 +840,19 @@ impl GameSession {
             }
         }
         self.default_besieged_incident(body);
+        self.state.recompute_economy(&self.config.balance);
         self.record_survey(id, body);
-        self.state.recompute_economy(&self.config.balance);
-    }
-    pub(crate) fn relocation(&self, id: PlayerId, l: &LocationState) -> Option<ProjectOption> {
-        let w = self.config.balance.war()?;
-        let p = self.player_state(id).ok()?;
-        if l.controller != Some(id) || p.capital == Some(l.location_id) {
-            return None;
-        }
-        let reason = if self.skirmish_finished() {
-            Some("The match has ended.".into())
-        } else if p.relocating.is_some() {
-            Some("Capital relocation is underway.".into())
-        } else if !l.economy.connected_to_empire && self.config.balance.friction.is_none() {
-            Some("Reconnect the destination relay.".into())
-        } else {
-            self.available_stock(id, l)
-                .shortfall(&w.relocate_cost)
-                .map(|e| e.message)
-        };
-        Some(ProjectOption {
-            cost: (&w.relocate_cost).into(),
-            ticks: w.relocate_ticks,
-            enabled: reason.is_none(),
-            reason,
-        })
-    }
-    pub(super) fn relocate(
-        &mut self,
-        id: PlayerId,
-        body: u32,
-    ) -> Result<Vec<EventKind>, ValidationError> {
-        let w = self.rules()?;
-        let offer = self
-            .relocation(id, self.location_state(body)?)
-            .ok_or_else(|| invalid("Choose another world you own."))?;
-        if let Some(msg) = offer.reason {
-            return Err(invalid(&msg));
-        }
-        let cost = w.relocate_cost.clone();
-        let end = TickId(self.current_tick().0 + u64::from(offer.ticks));
-        let connected = self.location_state(body)?.economy.connected_to_empire;
-        self.pay_project_cost(id, body, connected, &cost, "relocation")?;
-        self.player_state_mut(id)?.relocating = Some((body, end));
-        self.state.recompute_economy(&self.config.balance);
-        Ok(vec![])
     }
     pub(super) fn advance_war(&mut self) {
-        let Some(w) = self.config.balance.war() else {
+        let Some(w) = self.config.balance.war().cloned() else {
             return;
         };
         if self.skirmish_finished() {
             return;
         }
         let now = self.state.tick_id;
-        let mut events = Vec::new();
-        for l in &mut self.state.locations {
+        for index in 0..self.state.locations.len() {
+            let l = &mut self.state.locations[index];
             let Some(owner) = l.controller else { continue };
             let body = l.location_id;
             if let Some(&unit) = l.military.queue.first()
@@ -966,22 +860,23 @@ impl GameSession {
                 && l.factory_level(unit) > 0
             {
                 l.military.work += 1;
-                if l.military.work >= unit.rule(w).ticks {
+                if l.military.work >= unit.rule(&w).ticks {
                     l.military.work = 0;
                     l.military.queue.remove(0);
                     match unit {
                         UnitKind::Warship => l.military.forces.ships += 1,
                         UnitKind::GroundForce => l.military.forces.troops += 1,
                     }
-                    events.push((
-                        owner,
-                        notice(
+                    self.event_log.push(EventRecord {
+                        tick_id: now,
+                        player_id: Some(owner),
+                        kind: notice(
                             WarEvent::UnitBuilt,
                             body,
                             None,
                             format!("{} ready for orders.", unit.name()),
                         ),
-                    ));
+                    });
                 }
             }
             let Some(s) = &mut l.military.siege else {
@@ -1022,82 +917,28 @@ impl GameSession {
                     i.wear = i.wear.max(self.config.balance.wear.degraded);
                 }
             }
-            events.push((
-                s.attacker,
+            let attacker = s.attacker;
+            self.state.recompute_economy(&self.config.balance);
+            for seat in [attacker, owner] {
+                self.player_state_mut(seat)
+                    .unwrap()
+                    .visibility
+                    .mark_surveyed(body);
+                self.record_survey(seat, body);
+            }
+            self.log_war(
+                attacker,
                 EventKind::LocationCaptured {
                     location_id: body,
-                    attacker_id: s.attacker,
+                    attacker_id: attacker,
                     defender_id: owner,
                     pacification_ticks: w.pacification,
                 },
-            ));
-            if self
-                .state
-                .players
-                .iter()
-                .any(|p| p.player_id == owner && p.capital == Some(body))
-            {
-                events.push((
-                    owner,
-                    notice(
-                        WarEvent::CapitalLost,
-                        body,
-                        Some(s.attacker),
-                        "The sovereign capital fell.".into(),
-                    ),
-                ));
+            );
+            self.check_defeat(owner, Some(attacker));
+            if self.skirmish_finished() {
+                break;
             }
-        }
-        let solo = self.is_solo_match();
-        for p in &mut self.state.players {
-            if let Some((body, t)) = p.relocating {
-                if !self
-                    .state
-                    .locations
-                    .iter()
-                    .any(|l| l.location_id == body && l.controller == Some(p.player_id))
-                {
-                    p.relocating = None;
-                } else if t <= now {
-                    p.capital = Some(body);
-                    p.relocating = None;
-                    events.push((
-                        p.player_id,
-                        notice(
-                            WarEvent::CapitalRelocated,
-                            body,
-                            None,
-                            if solo {
-                                "Your nexus moved to its new capital."
-                            } else {
-                                "The sovereign nexus moved to its new capital."
-                            }
-                            .into(),
-                        ),
-                    ));
-                }
-            }
-        }
-        for (id, e) in events {
-            if let EventKind::LocationCaptured {
-                location_id,
-                attacker_id,
-                defender_id,
-                ..
-            } = e
-            {
-                self.player_state_mut(attacker_id)
-                    .unwrap()
-                    .visibility
-                    .mark_surveyed(location_id);
-                self.player_state_mut(defender_id)
-                    .unwrap()
-                    .visibility
-                    .mark_surveyed(location_id);
-                self.record_survey(defender_id, location_id);
-                self.record_survey(attacker_id, location_id);
-            }
-            self.log_war(id, e);
         }
     }
 }

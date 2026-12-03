@@ -31,11 +31,9 @@ entries:
       - Orbital Installations
       - Infrastructure Families
     implementation_keys:
-      - infrastructure_kind.command_nexus
       - infrastructure_kind.mining_site
       - infrastructure_kind.energy_producer
       - infrastructure_kind.datacenter
-      - infrastructure_kind.relay_uplink
       - infrastructure_kind.shipyard_ring
       - infrastructure_kind.military_works
       - infrastructure_kind.ground_defense_site

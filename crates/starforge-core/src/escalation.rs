@@ -52,7 +52,7 @@ impl StrikeYield {
     pub fn effect(self) -> &'static str {
         match self {
             Self::Cripple => {
-                "One penetrating warhead disables every installation except the relay until repaired and halves stationed forces."
+                "One penetrating warhead disables every installation until repaired and halves stationed forces."
             }
             Self::Destroy => {
                 "Two penetrating warheads permanently destroy the world and all forces there. One disables installations and halves stationed forces."
@@ -81,7 +81,7 @@ impl Salvo {
         } else if self.r#yield == StrikeYield::Destroy && landing >= 2 {
             "The world and all forces there will be destroyed."
         } else {
-            "Every installation except the relay will go offline until repaired. Half the stationed forces survive."
+            "Every installation will go offline until repaired. Half the stationed forces survive."
         };
         StrikeForecast {
             launched: self.warheads,
@@ -224,8 +224,7 @@ pub(crate) fn fault(k: &InfrastructureKind) -> Option<(&'static str, &'static st
     Some(match k {
         EnergyProducer => ("reactor_fault", "Reactor fault"),
         Datacenter => ("cooling_failure", "Cooling failure"),
-        MiningSite => ("mine_collapse", "Mine collapse"),
-        RelayUplink => ("relay_drift", "Relay drift"),
+        MiningSite => ("mine_cave_in", "Mine cave-in"),
         _ => return None,
     })
 }

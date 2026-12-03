@@ -5,7 +5,7 @@ use crate::{GameSession, PlayerId, TerritoryState, TransitState, orbit};
 type Point = (i64, i64);
 
 pub(crate) struct Sensors {
-    capital: Option<u32>,
+    viewer: PlayerId,
     centers: Vec<(Point, u32)>,
 }
 
@@ -60,11 +60,7 @@ impl GameSession {
                 ))
             })
             .collect();
-        let capital = self.player_state(viewer).ok()?.capital.filter(|id| {
-            self.location_state(*id)
-                .is_ok_and(|l| l.controller == Some(viewer))
-        });
-        Some(Sensors { centers, capital })
+        Some(Sensors { centers, viewer })
     }
 
     pub(crate) fn sees_body(&self, sensors: &Sensors, id: u32) -> bool {
@@ -79,7 +75,8 @@ impl GameSession {
             .war()
             .filter(|_| transit.kind == crate::TransitKind::Fleet);
         if war.is_some_and(|w| {
-            sensors.capital == Some(transit.destination_id)
+            self.location_state(transit.destination_id)
+                .is_ok_and(|world| world.controller == Some(sensors.viewer))
                 && transit.eta_tick.0.saturating_sub(self.current_tick().0)
                     <= u64::from(w.attack_warning)
         }) {

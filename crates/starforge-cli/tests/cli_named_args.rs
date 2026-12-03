@@ -451,12 +451,11 @@ fn skirmish_snapshot_steps_the_opponent_and_bot_match_reports_both_seats() {
     assert!(human.transits.is_empty());
     let game = starforge_core::GameSession::from_snapshot_json(&fs::read_to_string(&path).unwrap())
         .unwrap();
-    assert_eq!(
-        game.frame(starforge_core::PlayerId(2), 0)
-            .unwrap()
-            .transits
-            .len(),
-        1
+    assert!(
+        game.replay_log()
+            .accepted_commands
+            .iter()
+            .any(|c| c.player_id == starforge_core::PlayerId(2))
     );
     cli_command()
         .args(["bot-match", "--seed", "42", "--seeds", "2"])

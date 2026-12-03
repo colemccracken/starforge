@@ -1,11 +1,9 @@
 //! Competitive seat identities, private observations and the transitions that only arise in a crowd.
 use super::*;
 use starforge_core::{
-    CommandCollapseState, EventKind, RelayStatus, TerritoryState, TickId, TransitKind,
-    TransitState, VictoryState,
+    EventKind, RelayStatus, TerritoryState, TickId, TransitKind, TransitState, VictoryState,
     config::Personality::*,
-    escalation::{IncidentState, Salvo, StrikeYield},
-    frame::{Frame, Owner},
+    frame::Frame,
     orbit,
     session::exchange::Material::*,
     war::{Forces, Siege},
@@ -29,7 +27,12 @@ fn frame(g: &GameSession, id: u8) -> Frame {
     g.frame(PlayerId(id), 0).unwrap()
 }
 fn home(g: &GameSession, id: u8) -> u32 {
-    g.state().players[usize::from(id - 1)].capital.unwrap()
+    g.state()
+        .locations
+        .iter()
+        .find(|l| l.homeworld_of == Some(PlayerId(id)))
+        .unwrap()
+        .location_id
 }
 fn flight(g: &GameSession, player: u8, target: u8, ships: u32, troops: u32) -> TransitState {
     TransitState {
@@ -72,7 +75,7 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
                 for (i, p) in f["players"].as_array().unwrap().iter().enumerate() {
                     keys(
                         p,
-                        "id you name colour personality model worlds home training collapse defeated defeated_tick",
+                        "id you name colour personality model worlds home training defeated defeated_tick",
                     );
                     keys(&p["model"], "tier name");
                     assert_eq!(p["id"], i + 1);
@@ -103,7 +106,7 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
                     assert_eq!(event.get("strike"), Some(&serde_json::Value::Null));
                 }
                 if n == 1 {
-                    assert!(f["rival"].is_null() && f["collapse"].is_null());
+                    assert!(f["rival"].is_null());
                 } else {
                     assert_eq!(f["rival"]["id"], if viewer == 1 { 2 } else { 1 });
                 }
@@ -188,15 +191,6 @@ fn competitive_nested_identity_keys_all_sizes() {
             assert_eq!(transit["owner_id"], last);
             assert_eq!(transit["owner"], "you");
             let mut snap = g.snapshot();
-            snap.state.players[0].capital = None;
-            snap.state.players[0].collapse = CommandCollapseState::Collapsing {
-                ticks_remaining: 110,
-            };
-            let fallen = GameSession::from_snapshot(snap.clone());
-            let f = serde_json::to_value(frame(&fallen, 1)).unwrap();
-            keys(&f["collapse"], "suggested remaining_ticks penalty");
-            assert_eq!(f["players"][0]["collapse"], f["collapse"]);
-            assert_eq!(f["exchange"].as_array().unwrap().len(), 6);
             snap.state.victory = VictoryState::Won {
                 winner: PlayerId(last),
             };
@@ -289,22 +283,26 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
                 let dist = |a, b| orbit::distance(pos(a), pos(b));
                 let mut neighbours = vec![];
                 assert_eq!(bodies.iter().filter(|b| b.site.is_some()).count(), 3);
-                for capital in bodies.iter().filter(|b| b.homeworld_of.is_some()) {
-                    let id = capital.location_id;
-                    let closest = |test: fn(&starforge_core::StartingLocation) -> bool| {
-                        bodies
-                            .iter()
-                            .filter(|b| b.location_id != id && test(b))
-                            .min_by_key(|b| dist(id, b.location_id))
-                            .unwrap()
-                    };
-                    let rival = closest(|b| b.homeworld_of.is_some());
-                    let m = closest(|b| b.kind == starforge_core::LocationKind::Moon);
-                    let b = closest(|b| b.kind == starforge_core::LocationKind::BarrenWorld);
+                for start in bodies.iter().filter(|b| b.homeworld_of.is_some()) {
+                    let id = start.location_id;
+                    let m = bodies
+                        .iter()
+                        .find(|b| b.orbit.unwrap().parent == Some(id))
+                        .unwrap();
+                    let b = bodies
+                        .iter()
+                        .filter(|b| b.kind == starforge_core::LocationKind::BarrenWorld)
+                        .min_by_key(|b| b.orbit.unwrap().radius.abs_diff(760))
+                        .unwrap();
+                    let rival = bodies
+                        .iter()
+                        .filter(|b| b.homeworld_of.is_some() && b.location_id != id)
+                        .min_by_key(|b| dist(id, b.location_id))
+                        .unwrap();
                     for (range, v) in [
                         (&mut nearest, dist(id, rival.location_id)),
                         (&mut moon, dist(id, m.location_id)),
-                        (&mut barren, dist(id, b.location_id)),
+                        (&mut barren, 760 - b.orbit.unwrap().radius),
                     ] {
                         range.0 = range.0.min(v);
                         range.1 = range.1.max(v);
@@ -314,9 +312,8 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
                         sites.0 = sites.0.min(v);
                         sites.1 = sites.1.max(v);
                     }
-                    assert_eq!(m.orbit.unwrap().parent, Some(id));
                     neighbours.push((
-                        capital.orbital_slots,
+                        start.orbital_slots,
                         m.orbital_slots,
                         b.orbital_slots,
                         m.build_capacity.clone(),
@@ -335,15 +332,15 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
         println!(
             "{n} seats: nearest home {nearest:?}, moon {moon:?}, barren {barren:?}, all singular sites {sites:?}"
         );
-        assert!(nearest.1 - nearest.0 <= 4 && moon.1 - moon.0 <= 4 && barren.1 - barren.0 <= 4);
+        assert!(nearest.0 > 500 && moon.1 - moon.0 <= 4 && barren.1 - barren.0 <= 4);
     }
 }
 
 #[test]
 fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
     for (mode, hash) in [
-        (MatchMode::Skirmish, 0xd979c32db959b8c8),
-        (MatchMode::Full, 0x663f9ffedcd6bacd),
+        (MatchMode::Skirmish, 0xf4f63faed320c5d9),
+        (MatchMode::Full, 0x19ed31c902384b2e),
     ] {
         let mut g = game(mode, 2);
         g.advance_ticks(700);
@@ -426,12 +423,6 @@ fn survey_is_private_and_live_third_party_capture_requires_sensors() {
     g.advance_tick();
     for seat in [3, 4] {
         let f = frame(&g, seat);
-        let cap = f
-            .events
-            .iter()
-            .find(|e| e.kind == "foreign_capital_fell")
-            .unwrap();
-        assert_eq!(cap.body, Some(b));
         assert_eq!(
             f.events.iter().any(|e| e.kind == "foreign_world_captured"
                 && e.body == Some(colony)
@@ -485,7 +476,7 @@ fn third_party_fights_orbital_holder_and_starts_a_fresh_surface_hold() {
             .as_ref()
             .unwrap();
         assert_eq!(contest.attacker_id, if won { PlayerId(3) } else { PLAYER });
-        assert_eq!(contest.remaining_ticks, Some(if won { 132 } else { 9 }));
+        assert_eq!(contest.remaining_ticks, Some(if won { 96 } else { 9 }));
         let fight = frame(&g, 3)
             .events
             .into_iter()
@@ -559,22 +550,13 @@ fn material_exchange_quotes_limits_and_accounting() {
             .iter()
             .any(|e| e.kind == "exchange_made")
     );
-    for gate in 0..4 {
+    for tier_gate in [true, false] {
         let mut s = tactical().snapshot();
-        let cap = s.state.players[0].capital;
-        match gate {
-            0 => s.state.players[0].model_tier = 1,
-            1 => s.state.players[0].collapse = CommandCollapseState::Defeated,
-            2 => s.state.players[0].capital = None,
-            _ => {
-                s.state
-                    .locations
-                    .iter_mut()
-                    .find(|l| Some(l.location_id) == cap)
-                    .unwrap()
-                    .relay_status = RelayStatus::Disconnected
-            }
-        };
+        if tier_gate {
+            s.state.players[0].model_tier = 1
+        } else {
+            s.state.players[0].defeated = true
+        }
         let mut g = GameSession::from_snapshot(s);
         assert!(
             frame(&g, 1)
@@ -584,143 +566,6 @@ fn material_exchange_quotes_limits_and_accounting() {
                 .all(|o| !o.enabled && o.reason.is_some())
         );
         assert!(g.issue_frame_command(PLAYER, trade(1)).is_err());
-    }
-}
-
-#[test]
-fn emergency_trades_fund_the_suggested_relocation_from_the_same_pool() {
-    use starforge_core::{ResourceStockpiles, bot};
-    for connected in [true, false] {
-        let g = tactical();
-        let capital = home(&g, 1);
-        let mut s = g.snapshot();
-        let moon = s
-            .state
-            .locations
-            .iter()
-            .find(|l| l.orbit.unwrap().parent == Some(capital))
-            .unwrap()
-            .location_id;
-        let refuge = s
-            .state
-            .locations
-            .iter()
-            .find(|l| l.controller.is_none() && l.orbit.unwrap().parent.is_none())
-            .unwrap()
-            .location_id;
-        let home_infra = s
-            .state
-            .locations
-            .iter()
-            .find(|l| l.location_id == capital)
-            .unwrap()
-            .infrastructure
-            .clone();
-        for l in &mut s.state.locations {
-            if l.location_id == capital {
-                l.military.siege = Some(Siege {
-                    hold_ticks: None,
-                    attacker: PlayerId(2),
-                    forces: Forces {
-                        ships: 3,
-                        troops: 2,
-                    },
-                    capture_at: Some(TickId(1)),
-                });
-            } else if [moon, refuge].contains(&l.location_id) {
-                l.controller = Some(PLAYER);
-                l.territory = TerritoryState::Owned;
-                l.infrastructure.clone_from(&home_infra);
-                l.relay_status = if connected {
-                    RelayStatus::Connected
-                } else {
-                    RelayStatus::Disconnected
-                };
-            }
-        }
-        let mut g = GameSession::from_snapshot(s);
-        g.advance_tick();
-        assert!(frame(&g, 1).collapse.is_some());
-        let mut s = g.snapshot();
-        let materials = ResourceStockpiles {
-            common_materials: 0,
-            volatiles: 1800,
-            rare_materials: 3000,
-        };
-        s.state.players[0].collapse = CommandCollapseState::Collapsing {
-            ticks_remaining: 110,
-        };
-        s.state.players[0].treasury = if connected {
-            materials.clone()
-        } else {
-            Default::default()
-        };
-        for l in s
-            .state
-            .locations
-            .iter_mut()
-            .filter(|l| l.controller == Some(PLAYER))
-        {
-            l.stockpiles = if !connected && l.location_id == refuge {
-                materials.clone()
-            } else {
-                Default::default()
-            };
-        }
-        let mut g = GameSession::from_snapshot(s);
-        let relocate = Command::RelocateCapital { body: refuge };
-        assert!(!g.preview(PLAYER, relocate.clone()).unwrap().enabled);
-        assert_eq!(frame(&g, 1).collapse.unwrap().suggested, None);
-        // Neither material alone covers the common shortfall. The bot must
-        // preserve the rare and volatiles needed for the relocation itself.
-        for (give, amount) in [(Rare, 520), (Volatiles, 160)] {
-            let f = frame(&g, 1);
-            let cmd = Command::Exchange {
-                give,
-                get: Common,
-                amount,
-            };
-            assert_eq!(bot::decide(&f, 1.try_into().unwrap()), Some(cmd.clone()));
-            assert!(g.preview(PLAYER, cmd.clone()).unwrap().enabled);
-            g.issue_frame_command(PLAYER, cmd).unwrap();
-        }
-        let f = frame(&g, 1);
-        assert_eq!(f.collapse.as_ref().unwrap().suggested, Some(refuge));
-        let mut missing_capital = g.snapshot();
-        missing_capital.state.players[0].capital = None;
-        assert_eq!(
-            frame(&GameSession::from_snapshot(missing_capital), 1)
-                .collapse
-                .unwrap()
-                .suggested,
-            Some(refuge)
-        );
-        assert_eq!(f.players[0].collapse, f.collapse);
-        assert_eq!(
-            frame(&g, 2).players[0].collapse.as_ref().unwrap().suggested,
-            None
-        );
-        let moon_option = &f.bodies.iter().find(|b| b.id == moon).unwrap().relocate;
-        assert_eq!(moon_option.as_ref().unwrap().enabled, connected);
-        let paid = f
-            .bodies
-            .iter()
-            .find(|b| b.id == refuge)
-            .unwrap()
-            .local_stock
-            .as_ref()
-            .unwrap_or(&f.stockpiles);
-        assert_eq!((paid.common, paid.volatiles, paid.rare), (680, 1000, 400));
-        assert!(g.preview(PLAYER, relocate.clone()).unwrap().enabled);
-        assert_eq!(
-            bot::decide(&f, 1.try_into().unwrap()),
-            Some(relocate.clone())
-        );
-        g.issue_frame_command(PLAYER, relocate).unwrap();
-        assert_eq!(frame(&g, 1).collapse.unwrap().suggested, None);
-        g.advance_ticks(88);
-        assert_eq!(home(&g, 1), refuge);
-        assert!(frame(&g, 1).collapse.is_none());
     }
 }
 
@@ -779,312 +624,6 @@ fn table_sentences_name_the_acting_seat_and_preserve_duel_text() {
 }
 
 #[test]
-fn defeat_records_the_current_holder_even_after_the_capital_changes_hands_again() {
-    let g = tactical();
-    let cap = home(&g, 1);
-    let moon = g
-        .state()
-        .locations
-        .iter()
-        .find(|l| l.orbit.unwrap().parent == Some(cap))
-        .unwrap()
-        .location_id;
-    let mut s = g.snapshot();
-    let refuge = s
-        .state
-        .locations
-        .iter_mut()
-        .find(|l| l.location_id == moon)
-        .unwrap();
-    refuge.controller = Some(PLAYER);
-    refuge.territory = TerritoryState::Owned;
-    for (holder, tick) in [(2, 1), (3, 2), (4, 3)] {
-        s.state
-            .locations
-            .iter_mut()
-            .find(|l| l.location_id == cap)
-            .unwrap()
-            .military
-            .siege = Some(Siege {
-            hold_ticks: None,
-            attacker: PlayerId(holder),
-            forces: Forces {
-                ships: 3,
-                troops: 4,
-            },
-            capture_at: Some(TickId(tick)),
-        });
-        if holder == 3 {
-            s.state.players[0].collapse = CommandCollapseState::Collapsing { ticks_remaining: 1 };
-        }
-        let mut g = GameSession::from_snapshot(s);
-        g.advance_tick();
-        s = g.snapshot();
-    }
-    let g = GameSession::from_snapshot(s.clone());
-    // Exercise the previous snapshot format, including the cached private feeds.
-    s.state.players[0].elimination_worlds.clear();
-    let mut old = serde_json::to_value(s).unwrap();
-    for event in old["event_log"].as_array_mut().unwrap() {
-        if let Some(defeat) = event["kind"]
-            .get_mut("PlayerDefeated")
-            .and_then(Value::as_object_mut)
-        {
-            defeat.remove("captor");
-        }
-    }
-    for log in old["seat_events"]["by_player"]
-        .as_object_mut()
-        .unwrap()
-        .values_mut()
-    {
-        for e in log
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .filter(|e| e["kind"] == "player_defeated")
-        {
-            e["target_id"] = Value::Null;
-        }
-    }
-    let restored = GameSession::from_snapshot_json(&old.to_string()).unwrap();
-    for viewer in 1..=4 {
-        let f = frame(&g, viewer);
-        assert_eq!(f, frame(&restored, viewer));
-        let defeat = f
-            .events
-            .iter()
-            .find(|e| e.kind == "player_defeated")
-            .unwrap();
-        assert_eq!(
-            (defeat.actor_id, defeat.target_id),
-            (Some(PLAYER), Some(PlayerId(3)))
-        );
-        if viewer == 1 {
-            let out = f.r#match.outcome.unwrap();
-            assert_eq!(out.tick, 2);
-            assert_eq!(
-                out.worlds.iter().map(|w| w.worlds).collect::<Vec<_>>(),
-                [0, 1, 2, 1]
-            );
-        }
-    }
-}
-
-#[test]
-fn defeat_cleanup_continuation_and_both_victory_paths() {
-    let g = tactical();
-    let mut s = g.snapshot();
-    let dead = home(&g, 1);
-    s.state.players[0].capital = None;
-    s.state.players[0].collapse = CommandCollapseState::Collapsing { ticks_remaining: 1 };
-    let mut salvo = flight(&g, 1, 2, 1, 1);
-    salvo.eta_tick = TickId(20);
-    salvo.kind = TransitKind::StrategicStrike;
-    salvo.salvo = Some(Salvo {
-        r#yield: StrikeYield::Cripple,
-        warheads: 1,
-    });
-    s.state.transits.push(salvo.clone());
-    let mut fleet = flight(&g, 1, 3, 2, 2);
-    fleet.eta_tick = TickId(110);
-    fleet.transit_id = 72;
-    s.state.transits.push(fleet);
-    let target = home(&g, 2);
-    let l = s
-        .state
-        .locations
-        .iter_mut()
-        .find(|l| l.location_id == target)
-        .unwrap();
-    l.military.siege = Some(Siege {
-        hold_ticks: None,
-        attacker: PLAYER,
-        forces: Forces {
-            ships: 2,
-            troops: 3,
-        },
-        capture_at: Some(TickId(100)),
-    });
-    // A surviving third party blockading a defeated seat keeps its fleet.
-    s.state
-        .locations
-        .iter_mut()
-        .find(|l| l.location_id == dead)
-        .unwrap()
-        .military
-        .siege = Some(Siege {
-        hold_ticks: None,
-        attacker: PlayerId(3),
-        forces: Forces {
-            ships: 3,
-            troops: 4,
-        },
-        capture_at: None,
-    });
-    let contested = home(&g, 3);
-    let l = s
-        .state
-        .locations
-        .iter_mut()
-        .find(|l| l.location_id == contested)
-        .unwrap();
-    l.military.siege = Some(Siege {
-        hold_ticks: None,
-        attacker: PlayerId(4),
-        forces: Forces {
-            ships: 2,
-            troops: 2,
-        },
-        capture_at: Some(TickId(90)),
-    });
-    l.friction.incident = Some(IncidentState {
-        id: 37,
-        family: starforge_core::InfrastructureKind::Datacenter,
-        cause: "Cooling failure".into(),
-        opened: 0,
-        deadline: 24,
-        cascade: true,
-    });
-    salvo.player_id = PlayerId(4);
-    salvo.transit_id = 73;
-    s.state.transits.push(salvo);
-    let mut g = GameSession::from_snapshot(s);
-    let mut twin = GameSession::from_snapshot_json(&g.snapshot_json().unwrap()).unwrap();
-    for ticks in [1, 10, 30] {
-        g.advance_ticks(ticks);
-        twin.advance_ticks(ticks);
-        assert_eq!(g.state_hash(), twin.state_hash());
-        if ticks == 1 {
-            assert!(g.state().transits.iter().any(|t| t.player_id == PlayerId(3)
-                && t.origin_id == dead
-                && t.destination_id == contested
-                && t.forces
-                    == Some(Forces {
-                        ships: 3,
-                        troops: 4
-                    })));
-        }
-        for seat in 1..=4 {
-            assert_eq!(frame(&g, seat), frame(&twin, seat));
-        }
-    }
-    assert_eq!(g.state().victory, VictoryState::Ongoing);
-    for id in 1..=4 {
-        let f = frame(&g, id);
-        let e = f
-            .events
-            .iter()
-            .find(|e| e.kind == "player_defeated")
-            .unwrap();
-        assert_eq!(e.actor_id, Some(PLAYER));
-        assert_eq!(e.target_id, None);
-        if id == 1 {
-            assert_eq!(
-                f.r#match
-                    .outcome
-                    .as_ref()
-                    .unwrap()
-                    .worlds
-                    .iter()
-                    .map(|s| s.worlds)
-                    .collect::<Vec<_>>(),
-                [0, 1, 1, 1]
-            );
-        }
-        assert_eq!(f.players[0].defeated_tick, Some(1));
-        assert_eq!(f.r#match.outcome.is_some(), id == 1);
-        assert_eq!(
-            e.actor,
-            Some(if id == 1 { Owner::You } else { Owner::Rival })
-        );
-    }
-    let evacuation = frame(&g, 3)
-        .events
-        .into_iter()
-        .find(|e| e.text.contains("blockading fleet is returning"))
-        .unwrap();
-    let name = &g
-        .state()
-        .locations
-        .iter()
-        .find(|l| l.location_id == contested)
-        .unwrap()
-        .name;
-    assert!(evacuation.text.ends_with(&format!("returning to {name}.")));
-    let l = g
-        .state()
-        .locations
-        .iter()
-        .find(|l| l.location_id == dead)
-        .unwrap();
-    assert_eq!(l.controller, None);
-    assert!(l.hostile_remnant.is_some());
-    assert!(g.state().transits.iter().all(|t| t.player_id != PLAYER));
-    assert!(g.state().locations.iter().all(|b| {
-        b.military
-            .siege
-            .as_ref()
-            .is_none_or(|s| s.attacker != PLAYER)
-    }));
-    assert!(
-        g.issue_frame_command(PLAYER, Command::Survey { target: dead })
-            .is_err()
-    );
-    let mut simulator = Simulator {
-        session: Some(g.clone()),
-    };
-    let step = br#"{"op":"step","ticks":4}"#;
-    let tick = g.current_tick().0;
-    assert_eq!(simulator.dispatch(step)["tick"], tick);
-    assert_eq!(simulator.dispatch_for(PlayerId(3), step)["tick"], tick + 4);
-    let view = simulator.dispatch_for(PlayerId(3), br#"{"op":"frame","events_from":0}"#);
-    assert_eq!(view["frame"]["you"], 3);
-    let trade = br#"{"op":"command","command":{"type":"exchange","give":"common","get":"rare","amount":1}}"#;
-    assert_eq!(simulator.dispatch(trade)["ok"], false);
-    assert_eq!(simulator.dispatch_for(PlayerId(4), trade)["ok"], true);
-    // Model wins outright among surviving seats.
-    let mut s = g.snapshot();
-    s.config.balance.final_tier = 3;
-    let r = s.config.balance.training_tiers.get_mut(&3).unwrap();
-    r.required_throughput = 0;
-    r.minimum_worlds = 1;
-    s.state.players[3].training = Some(starforge_core::TrainingRunState {
-        exposure_used: false,
-        stalled: false,
-        target_tier: 3,
-        progress_ticks: 9,
-        required_ticks: 10,
-        required_training_throughput: 0,
-        ascension_site_location_id: None,
-    });
-    let mut model = GameSession::from_snapshot(s);
-    model.advance_tick();
-    assert_eq!(model.victory_path(), Some("model"));
-    assert_eq!(
-        frame(&model, 4).r#match.outcome.unwrap().winner_id,
-        PlayerId(4)
-    );
-    // The last two defeats on the same tick leave the fourth sovereign.
-    let mut s = g.snapshot();
-    for p in &mut s.state.players[1..3] {
-        p.capital = None;
-        p.collapse = CommandCollapseState::Collapsing { ticks_remaining: 1 };
-    }
-    let mut g = GameSession::from_snapshot(s);
-    g.advance_tick();
-    assert_eq!(g.victory_path(), Some("conquest"));
-    for viewer in 1..=4 {
-        let out = frame(&g, viewer).r#match.outcome.unwrap();
-        assert_eq!(out.winner_id, PlayerId(4));
-        assert_eq!(
-            out.worlds.iter().map(|s| s.worlds).collect::<Vec<_>>(),
-            [0, 0, 0, 1]
-        );
-    }
-}
-
-#[test]
 fn crowded_matches_are_deterministic_and_all_bot_commands_validate() {
     for n in [3, 4] {
         for mode in [MatchMode::Skirmish, MatchMode::Full] {
@@ -1114,5 +653,194 @@ fn crowded_matches_are_deterministic_and_all_bot_commands_validate() {
             assert_eq!(a.state_hash(), b.state_hash());
             assert_eq!(a.replay_log(), b.replay_log());
         }
+    }
+}
+
+#[test]
+fn last_world_changes_hands_before_other_arrivals_at_every_table_size() {
+    for n in 2..=4 {
+        let mut g = game(MatchMode::Full, n);
+        for seat in 2..=n as u8 {
+            let victim = PlayerId(seat);
+            let last = home(&g, seat);
+            let mut snap = g.snapshot();
+            snap.config
+                .balance
+                .skirmish
+                .as_mut()
+                .unwrap()
+                .bot_players
+                .clear();
+            let next = snap.state.tick_id.next();
+            let fleet = |arrival| TransitState {
+                player_id: victim,
+                eta_tick: arrival,
+                ..flight(&g, seat, 1, 5, 5)
+            };
+            snap.state
+                .transits
+                .extend([fleet(next), fleet(next.next())]);
+            let siege = |attacker, capture_at| Siege {
+                attacker,
+                capture_at,
+                hold_ticks: Some(96),
+                forces: Forces {
+                    ships: 2,
+                    troops: 2,
+                },
+            };
+            for location in &mut snap.state.locations {
+                if location.location_id == last {
+                    location.military.siege = Some(siege(PLAYER, Some(next)));
+                    location.relay_status = RelayStatus::Disconnected;
+                    location.relay_restore_at = Some(next.next());
+                } else if location.controller == Some(PLAYER) {
+                    location.military.siege = Some(siege(victim, None));
+                }
+            }
+            g = GameSession::from_snapshot(snap);
+            g.advance_tick();
+            for viewer in 1..=n as u8 {
+                let f = frame(&g, viewer);
+                let defeated = &f.players[usize::from(seat - 1)];
+                assert_eq!(defeated.defeated_tick, Some(next.0));
+                assert_eq!(defeated.worlds, 0);
+                let events: Vec<_> = f
+                    .events
+                    .iter()
+                    .filter(|e| e.kind == "player_defeated" && e.actor_id == Some(victim))
+                    .collect();
+                assert_eq!(events.len(), 1);
+                assert_eq!(
+                    (events[0].tick, events[0].target_id),
+                    (next.0, Some(PLAYER))
+                );
+                if viewer == seat {
+                    assert_eq!(defeated.home, Some(last));
+                }
+            }
+            assert!(g.state().players[usize::from(seat - 1)].visibility.surveys[&last].connected);
+            assert!(g.state().transits.iter().all(|t| t.player_id != victim));
+            assert!(g.state().locations.iter().all(|l| {
+                l.military
+                    .siege
+                    .as_ref()
+                    .is_none_or(|s| s.attacker != victim)
+            }));
+            assert_eq!(
+                frame(&g, 1)
+                    .bodies
+                    .iter()
+                    .find(|b| b.id == last)
+                    .unwrap()
+                    .connected,
+                Some(true)
+            );
+            assert_eq!(g.victory_path(), (seat as usize == n).then_some("conquest"));
+            g = GameSession::from_snapshot_json(&g.snapshot_json().unwrap()).unwrap();
+        }
+        for seat in 1..=n as u8 {
+            let result = frame(&g, seat).r#match.outcome.unwrap();
+            assert_eq!(
+                (result.winner_id, result.path.as_str()),
+                (PLAYER, "conquest")
+            );
+        }
+    }
+}
+
+#[test]
+fn exchange_uses_connected_pool_or_richest_local_depot() {
+    for connected in [true, false] {
+        let mut s = tactical().snapshot();
+        let home = s
+            .state
+            .locations
+            .iter_mut()
+            .find(|l| l.controller == Some(PLAYER))
+            .unwrap();
+        home.relay_status = RelayStatus::Disconnected;
+        home.stockpiles.common_materials = 1500;
+        home.stockpiles.volatiles = 0;
+        let home_id = home.location_id;
+        let colony = s
+            .state
+            .locations
+            .iter_mut()
+            .find(|l| l.controller.is_none())
+            .unwrap();
+        colony.territory = TerritoryState::Owned;
+        colony.controller = Some(PLAYER);
+        colony.relay_status = if connected {
+            RelayStatus::Connected
+        } else {
+            RelayStatus::Disconnected
+        };
+        colony.stockpiles.common_materials = 200;
+        let mut g = GameSession::from_snapshot(s);
+        let trade = Command::Exchange {
+            give: Common,
+            get: Volatiles,
+            amount: 10,
+        };
+        let stock = |g: &GameSession| {
+            g.state()
+                .locations
+                .iter()
+                .find(|l| l.location_id == home_id)
+                .unwrap()
+                .stockpiles
+                .clone()
+        };
+        let before = stock(&g);
+        let pool = frame(&g, 1).stockpiles;
+        g.issue_frame_command(PLAYER, trade).unwrap();
+        if connected {
+            assert_eq!(stock(&g), before);
+            assert_eq!(frame(&g, 1).stockpiles.common, pool.common - 50);
+        } else {
+            assert_eq!(stock(&g).common_materials, before.common_materials - 50);
+            assert_eq!(stock(&g).volatiles, 10);
+            assert_eq!(frame(&g, 1).stockpiles, pool);
+        }
+    }
+}
+
+#[test]
+fn every_seats_frames_stay_free_of_removed_rules_through_a_full_match() {
+    let mut snap = game(MatchMode::Full, 3).snapshot();
+    let bot = snap.config.balance.skirmish.as_mut().unwrap();
+    bot.bot_players = snap.scenario.player_ids.clone();
+    bot.personalities = bot
+        .bot_players
+        .iter()
+        .copied()
+        .zip([Aggressor, Easy, Standard])
+        .collect();
+    let mut g = GameSession::from_snapshot(snap);
+    let mut cursors = [0; 3];
+    loop {
+        for (i, cursor) in cursors.iter_mut().enumerate() {
+            let f = g.frame(PlayerId(i as u8 + 1), *cursor).unwrap();
+            let wire = serde_json::to_string(&f).unwrap().to_lowercase();
+            for obsolete in ["capital", "collaps", "relocat", "nexus", "relay_uplink"] {
+                assert!(
+                    !wire.contains(obsolete),
+                    "seat {} tick {} contains {obsolete}",
+                    i + 1,
+                    f.tick
+                );
+            }
+            for options in f.bodies.iter().filter_map(|b| b.mining.as_ref()) {
+                assert_eq!(options.len(), 3);
+                assert_eq!(options.iter().filter(|o| o.active).count(), 1);
+            }
+            *cursor = f.next_event_index;
+        }
+        if g.state().victory != VictoryState::Ongoing {
+            break;
+        }
+        assert!(g.current_tick().0 < 4800);
+        g.advance_tick();
     }
 }

@@ -2,6 +2,7 @@ name: skirmish
 version: 1
 players: { max_players: 4 }
 world:
+  orbit_speed_multiplier: 3
   body_count_min: 16
   body_count_max: 20
   homeworld_orbital_slots: 3
@@ -57,11 +58,7 @@ balance:
       capacity: 38
       harvest: 2
       hold: 96
-      capital_hold: 132
       pacification: 90
-      collapse: 220
-      relocate_ticks: 88
-      relocate_cost: { common_materials: 680, volatiles: 280, rare_materials: 400 }
       window_percent: 9
       window_min: 3
     reaction_ticks: 18
@@ -69,21 +66,18 @@ balance:
     build_cost_by_level: [1, 3, 5, 7, 9]
     family_cost_by_level: { MilitaryWorks: [1, 2, 4, 6, 8] }
     sensor_radius: 260
-    window_horizon: 180
-    window_sample: 6
+    window_horizon: 60
+    window_sample: 2
     pacify_cost: { common_materials: 100, volatiles: 20, rare_materials: 0 }
-    strategic_home_datacenter: 4
+    strategic_datacenter: 4
     foundation_datacenter_cap: 2
     conflict:
       raid_cost: { common_materials: 95, volatiles: 35, rare_materials: 5 }
       assault_cost: { common_materials: 460, volatiles: 150, rare_materials: 100 }
-      restore_cost: { common_materials: 260, volatiles: 100, rare_materials: 60 }
       raid_strength: 6
-      cut_ticks: [54, 44, 34, 26, 20]
+      cut_ticks: 54
       garrison_per_level: 12
       force_per_level: 4
-      nexus_defence: 2
-      home_bonus: 24
       assault_travel_multiplier: 1
       garrison_build_ticks: 6
     standard: { defend_contacts: true, reaction_ticks: 15, save_ticks: 20, training_buffer: 60, window_patience: 120, scarce_bonus: 60, survey_bonus: 60, array_bonus: 75 }
@@ -99,10 +93,10 @@ balance:
   recycle_refund_percent: 50
   recycle_ticks: 5
   travel: { probe_divisor: 4, probe_min: 3, base: 14, claim_extra: 3, speed: 15, min: 15, max: 100 }
-  home_stockpiles: { common_materials: 520, volatiles: 180, rare_materials: 90 }
+  home_stockpiles: { common_materials: 520, volatiles: 180, rare_materials: 390 }
   survey_cost: { common_materials: 30, volatiles: 5, rare_materials: 0 }
   claim_cost: { common_materials: 150, volatiles: 40, rare_materials: 10 }
-  buildable: [ShipyardRing, DefenseLattice, SensorArray, ComputePlatform, HarvestPlatform, MiningSite, EnergyProducer, Datacenter, GroundDefenseSite, MilitaryWorks, RelayUplink]
+  buildable: [ShipyardRing, DefenseLattice, SensorArray, ComputePlatform, HarvestPlatform, MiningSite, EnergyProducer, Datacenter, GroundDefenseSite, MilitaryWorks]
   build_costs:
     ShipyardRing: { common_materials: 330, volatiles: 120, rare_materials: 170 }
     DefenseLattice: { common_materials: 180, volatiles: 38, rare_materials: 48 }
@@ -111,13 +105,12 @@ balance:
     HarvestPlatform: { common_materials: 145, volatiles: 40, rare_materials: 65 }
     GroundDefenseSite: { common_materials: 165, volatiles: 14, rare_materials: 76 }
     MilitaryWorks: { common_materials: 520, volatiles: 135, rare_materials: 115 }
-    RelayUplink: { common_materials: 80, volatiles: 25, rare_materials: 8 }
     MiningSite: { common_materials: 100, volatiles: 18, rare_materials: 6 }
     EnergyProducer: { common_materials: 110, volatiles: 50, rare_materials: 4 }
     Datacenter: { common_materials: 100, volatiles: 10, rare_materials: 55 }
   level_scaling: true
   build_duration_multiplier: 4
-  wear: { relay_rate: 0, degraded: 1600, offline: 2600, light_rate: 1, industrial_rate: 1, datacenter_rate: 2, hazard_extra: 2 }
+  wear: { degraded: 1600, offline: 2600, light_rate: 1, industrial_rate: 1, datacenter_rate: 2, hazard_extra: 2 }
   # Percentages multiply trait-adjusted output. Unspecified percentages are 100.
   world_roles:
     HabitablePlanet: { level_cap: 5 }

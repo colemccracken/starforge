@@ -102,16 +102,14 @@ cli=target/debug/starforge-cli
 Player 1 uses the opening commands. Every step also advances the bot. A surveyed
 remnant can be cleared with `pacify -s skirmish.json -p 1 --origin 1 --destination ID`.
 Claim after arrival. Survey a rival colony and use `raid -s skirmish.json -p 1 --target ID`
-to cut its uplink. The owner can restore it immediately with `repair --body ID --infra relay_uplink`
-and the usual session and player flags. A raid must beat the orbital defence. A blockade
+to cut its uplink. The built-in uplink returns automatically when the cut expires. A raid must beat the orbital defence. A blockade
 lasts until the attacker withdraws or a relief fleet wins orbit.
 At Analytical, build a shipyard ring and military works, then use `build-unit` for
 warships and ground forces. `send-fleet --origin ID --target ID --ships N --troops N`
 reinforces a friendly world or attacks a surveyed rival. Use the besieged world's ID
 as the origin to withdraw a blockading fleet. `assault --target ID` selects a fleet.
 Use `preview --command '{"type":"assault","target":2}'` with the session and player flags
-to inspect the forecast. Capture follows an occupation. Losing the capital starts
-command collapse. Retake it or finish `relocate-capital --body ID` before time expires.
+to inspect the forecast. Capture follows an occupation. Losing the last world immediately eliminates its owner. The last player holding a world wins by conquest.
 Start a game with `skirmish --rival aggressor` or the ABI's `rival` field. For a complete
 seed-42 conquest replay, build the release CLI and run `bash crates/starforge-cli/conquest.sh`. Pass a fresh save path and `full` to replay it in full mode.
 Use `--p1 aggressor --p2 standard` to exercise military play. The
@@ -138,14 +136,13 @@ cli=target/release/starforge-cli
 
 Training reserves compute before deployed agents (oldest first), then research.
 Cancelled work loses its setup materials. In full mode the fourth run channels
-through a working ascension complex and wins at tier five. Raids can hit even
-a home relay while it hosts an announced sequence. Harness comparisons also
+through a working ascension complex and wins at tier five. Raids can hit the uplink on any surveyed rival world. Harness comparisons also
 accept `training-only`, `no-agents`, `no-research` and `agents-first`. Use `make wasm-smoke` to test the
 packaged module under `target/` without publishing the live browser asset.
 
 ## Mining and recycling
 
-The home mine starts with mixed production. Use `set-mining --body ID --material rare`
+Every mine starts on its best material, with common winning a tie. Use `set-mining --body ID --material rare`
 with the session and player flags to switch immediately. The JSON frame includes
 each surveyed world's yields and all three income quotes for each owned mine.
 A harvest platform adds its own output alongside the mine.
@@ -158,7 +155,7 @@ the pool if the world is connected. A siege suspends a teardown in progress.
 ## Strategic strikes and local orders
 
 Both competitive modes have incidents from wear and combat damage. A disconnected colony
-banks extraction and pays for construction, units and relay repairs locally.
+banks extraction and pays for construction and units locally.
 Use `frame --json` to read its local balance and each incident's response IDs.
 In full mode, reach Strategic, research `strategic_ordnance` and build a
 `strategic_arsenal` on a world with a working level-three datacenter.
@@ -172,7 +169,7 @@ In full mode, reach Strategic, research `strategic_ordnance` and build a
 ```
 
 Build warheads individually and wait for completion. Each launch is public.
-Interception is checked on arrival. Use `make wasm-smoke` for the strike, local production and isolated relocation playthroughs alongside the opening, model and military checks.
+Interception is checked on arrival. Use `make wasm-smoke` for the strike and local production playthroughs alongside the opening, model and military checks.
 
 ## Three- and four-seat matches
 
@@ -180,8 +177,7 @@ Pass one to three opponents to either competitive mode. Body IDs and player IDs
 are independent. Read the viewing seat from `frame.you` and ownership from
 `owner_id`. A defeated seat closes while surviving sovereigns keep playing.
 The exchange amount is the quantity received. The exchange unlocks at Analytical. Each
-unit costs five of the material offered. Trade normally requires a connected capital. During command
-collapse it uses the surviving relay pool, or the richest colony’s local stores
+unit costs five of the material offered. Trade uses the connected pool, or the richest colony’s local stores
 when every surviving relay is cut.
 
 ```bash
@@ -194,7 +190,7 @@ cli=target/release/starforge-cli
 
 The browser accepts `rivals: ["easy", "standard", "aggressor"]`. The harness
 stops at 3,600 ticks in skirmish and 4,800 in full. Use `make wasm-smoke` for
-the packaged playthroughs, including relocation while the capital is blockaded.
+the packaged playthroughs, including elimination on the loss of the last world.
 
 ## Hosting a browser match
 

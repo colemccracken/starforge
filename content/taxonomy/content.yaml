@@ -34,6 +34,7 @@ entries:
     implementation_keys:
       - content.world_generation
     content_bindings:
+      - ruleset.world.orbit_speed_multiplier
       - ruleset.world.body_count_min
       - ruleset.world.body_count_max
       - ruleset.world.homeworld_orbital_slots
@@ -128,7 +129,6 @@ entries:
       - ruleset.balance.wear.industrial_rate
       - ruleset.balance.wear.datacenter_rate
       - ruleset.balance.wear.light_rate
-      - ruleset.balance.wear.relay_rate
       - ruleset.balance.wear.hazard_extra
   - id: content.balance.skirmish
     title: Skirmish Balance

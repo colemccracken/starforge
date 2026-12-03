@@ -270,27 +270,11 @@ entries:
     status: implemented
     implementation_keys:
       - event_kind.ascension_interrupted
-  - id: events.command_collapse_started
-    title: CommandCollapseStarted
-    kind: event
-    parent_id: events
-    summary: Emits when a player loses all active command nexus coverage and enters the collapse countdown.
-    status: implemented
-    implementation_keys:
-      - event_kind.command_collapse_started
-  - id: events.command_collapse_recovered
-    title: CommandCollapseRecovered
-    kind: event
-    parent_id: events
-    summary: Emits when a collapsing player restores an active command nexus before defeat.
-    status: implemented
-    implementation_keys:
-      - event_kind.command_collapse_recovered
   - id: events.player_defeated
     title: PlayerDefeated
     kind: event
     parent_id: events
-    summary: Emits when a player is eliminated by command collapse and their remaining assets are neutralized.
+    summary: Emits when a player is eliminated on the loss of their last world.
     status: implemented
     implementation_keys:
       - event_kind.player_defeated
