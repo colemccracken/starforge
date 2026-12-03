@@ -57,7 +57,7 @@ fn new_game_with_rivals(
     rivals: &[starforge_core::config::Personality],
 ) -> Result<GameSession, ValidationError> {
     use starforge_core::config::Personality::*;
-    if !(1..=3).contains(&rivals.len())
+    if rivals.len() > 3
         || rivals
             .iter()
             .any(|r| !matches!(r, Easy | Standard | Aggressor))
@@ -154,7 +154,7 @@ impl Simulator {
                     .skirmish
                     .as_ref()
                     .map_or(seats.len() == 1, |config| {
-                        (2..=4).contains(&seats.len()) && config.bot_players == seats[1..]
+                        (1..=4).contains(&seats.len()) && config.bot_players == seats[1..]
                     });
                 if !valid
                     || !saved.config.balance.spatial
@@ -163,7 +163,7 @@ impl Simulator {
                 {
                     return Err(ValidationError::new(
                         "invalid_snapshot",
-                        "Expected a solo opening or two to four consecutive competitive seats.",
+                        "Expected a solo opening or one to four consecutive competitive seats.",
                     ));
                 }
                 let bodies = &saved.state.locations;

@@ -210,9 +210,9 @@ pub(crate) enum Command {
     Save(SaveArgs),
     Load(LoadArgs),
     ScenarioRun(ScenarioRunArgs),
-    /// Start a file-backed match against one to three opponents.
+    /// Start a file-backed match. Pass --rivals with no names to play solo.
     Skirmish {
-        #[arg(long, value_delimiter=',',value_parser=parse_personality, conflicts_with="rival")]
+        #[arg(long, num_args=0..=1, value_delimiter=',',value_parser=parse_personality, conflicts_with="rival")]
         rivals: Option<Vec<starforge_core::config::Personality>>,
         #[arg(long,default_value="easy",value_parser=parse_personality)]
         rival: starforge_core::config::Personality,

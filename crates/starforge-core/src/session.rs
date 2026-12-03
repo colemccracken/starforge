@@ -279,6 +279,11 @@ impl GameSession {
         }
     }
 
+    /// The one-seat variant of skirmish or full (the opening has its own rules).
+    pub(crate) fn is_solo_match(&self) -> bool {
+        self.state.players.len() == 1 && self.config.balance.skirmish.is_some()
+    }
+
     pub(crate) fn private_intel(&self) -> bool {
         self.state.players.len() > 2
             || self
@@ -1979,6 +1984,12 @@ impl GameSession {
     ) -> Result<(), ValidationError> {
         let conflict_order = self.config.balance.conflict().is_some()
             && matches!(kind, TransitKind::Raid | TransitKind::Assault);
+        if conflict_order && self.is_solo_match() {
+            return Err(ValidationError::new(
+                "conflict_unavailable",
+                "Raids and assaults are unavailable in solo play.",
+            ));
+        }
         if self.config.balance.skirmish.is_some()
             && (conflict_order || matches!(kind, TransitKind::Claim | TransitKind::Pacification))
             && !self
@@ -3044,7 +3055,7 @@ impl GameSession {
     }
 
     fn advance_command_collapse(&mut self) -> Vec<EventRecord> {
-        if self.state.victory != crate::VictoryState::Ongoing {
+        if self.state.victory != crate::VictoryState::Ongoing || self.is_solo_match() {
             return Vec::new();
         }
 
@@ -3483,6 +3494,9 @@ impl GameSession {
     }
 
     fn military_conquest_winner(&self) -> Option<PlayerId> {
+        if self.is_solo_match() {
+            return None;
+        }
         let surviving_players: Vec<PlayerId> = self
             .state
             .players

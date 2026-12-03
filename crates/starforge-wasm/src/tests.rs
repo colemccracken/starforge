@@ -352,6 +352,76 @@ fn first_wear_at_500_and_repair_resets_condition() {
 }
 
 #[test]
+fn solo_matches_use_the_duel_layout_and_resume_in_flight() {
+    let mut sim = Simulator::default();
+    assert_eq!(
+        request(
+            &mut sim,
+            json!({"op":"new_game","mode":"opening","seed":42,"rivals":[]})
+        )["code"],
+        "invalid_rival"
+    );
+    for mode in ["skirmish", "full"] {
+        ok(&mut sim, json!({"op":"new_game","mode":mode,"seed":42}));
+        let duel = sim
+            .session
+            .as_ref()
+            .unwrap()
+            .scenario()
+            .starting_locations
+            .clone();
+        assert_eq!(sim.session.as_ref().unwrap().state().players.len(), 2);
+        ok(
+            &mut sim,
+            json!({"op":"new_game","mode":mode,"seed":42,"rival":"aggressor","rivals":[]}),
+        );
+        let solo = sim.session.as_ref().unwrap();
+        assert_eq!(solo.scenario().player_ids, [PLAYER]);
+        assert!(
+            solo.config()
+                .balance
+                .skirmish
+                .as_ref()
+                .unwrap()
+                .bot_players
+                .is_empty()
+        );
+        let bodies = &solo.scenario().starting_locations;
+        assert_eq!(bodies[0], duel[0]);
+        assert_eq!(bodies[2..], duel[2..]);
+        assert_eq!(bodies[1].orbit, duel[1].orbit);
+        assert_eq!(bodies[1].territory, starforge_core::TerritoryState::Neutral);
+        assert!(bodies[1].controller.is_none() && bodies[1].homeworld_of.is_none());
+        assert!(bodies[1].starting_infrastructure.is_empty());
+        ok(
+            &mut sim,
+            json!({"op":"command","command":{"type":"survey","target":2}}),
+        );
+        ok(&mut sim, json!({"op":"step","ticks":1}));
+        let checkpoint = ok(&mut sim, json!({"op":"save"}))["snapshot"].clone();
+        ok(&mut sim, json!({"op":"step","ticks":110}));
+        let view = json!({"op":"frame","events_from":0});
+        let expected = ok(&mut sim, view.clone());
+        assert!(expected["frame"]["match"]["outcome"].is_null());
+        assert_eq!(expected["frame"]["bodies"][1]["claim"]["enabled"], true);
+        for command in [
+            json!({"type":"raid","target":2}),
+            json!({"type":"assault","target":2}),
+            json!({"type":"launch_strike","origin":1,"target":2,"warheads":1,"yield":"cripple"}),
+        ] {
+            let preview = ok(&mut sim, json!({"op":"preview","command":command}));
+            assert_eq!(preview["preview"]["enabled"], false);
+            let reason = preview["preview"]["reason"].as_str().unwrap();
+            assert!(!reason.is_empty() && !reason.to_lowercase().contains("rival"));
+        }
+        ok(&mut sim, json!({"op":"load","snapshot":checkpoint}));
+        assert_eq!(ok(&mut sim, json!({"op":"save"}))["snapshot"], checkpoint);
+        ok(&mut sim, json!({"op":"step","ticks":110}));
+        assert_eq!(ok(&mut sim, view), expected);
+    }
+}
+
+#[test]
 fn all_ops_errors_and_save_load_continue_are_deterministic() {
     let mut a = Simulator::default();
     assert_eq!(request(&mut a, json!({"op":"save"}))["code"], "no_game");

@@ -1,5 +1,6 @@
 //! Two equal starting districts and a shared, faster-moving inner system.
 use super::*;
+use solar::Settlement;
 use starforge_core::{config::SingularSite, orbit::Orbit};
 
 pub(super) fn generate(
@@ -12,10 +13,14 @@ pub(super) fn generate(
     if (3..=4).contains(&scenario.players.len()) {
         return districts(ruleset, scenario, skirmish);
     }
-    let [first, second] = scenario.players.as_slice() else {
-        return Err(ContentError::Validation(
-            "A skirmish needs two players".into(),
-        ));
+    let (first, second) = match scenario.players.as_slice() {
+        [first] => (first, None),
+        [first, second] => (first, Some(second)),
+        _ => {
+            return Err(ContentError::Validation(
+                "Choose one to four players.".into(),
+            ));
+        }
     };
     let (minimum, maximum) = if ruleset.balance.is_full_match() {
         (18, 22)
@@ -26,14 +31,22 @@ pub(super) fn generate(
         || world.body_count_min < minimum
         || world.body_count_max > maximum
         || world.body_count_min > world.body_count_max
-        || first.id == second.id
+        || second.is_some_and(|p| first.id == p.id)
     {
+        let seats = if second.is_some() {
+            "two distinct players"
+        } else {
+            "one player"
+        };
         return Err(ContentError::Validation(format!(
-            "This match needs two distinct players and {minimum}–{maximum} orbiting bodies."
+            "This match needs {seats} and {minimum}–{maximum} orbiting bodies."
         )));
     }
     let bots = &skirmish.bot_players;
-    if bots.iter().any(|id| *id != first.id && *id != second.id)
+    if (second.is_none() && !bots.is_empty())
+        || bots
+            .iter()
+            .any(|id| !scenario.players.iter().any(|p| p.id == *id))
         || bots.iter().collect::<std::collections::BTreeSet<_>>().len() != bots.len()
     {
         return Err(ContentError::Validation(
@@ -52,15 +65,15 @@ pub(super) fn generate(
 
     let mut bodies = Vec::with_capacity(count.into());
     // Keep home IDs 1 and 2. Mirror the moon and the common-materials neighbour.
-    for (side, player) in [first, second].into_iter().enumerate() {
+    for (side, player) in [Some(first), second].into_iter().enumerate() {
         bodies.push(solar::spatial_body(
             world,
             &mut rng,
             side as u32 + 1,
             HabitablePlanet,
-            "Prime",
+            if player.is_some() { "Prime" } else { "Antares" },
             orbit(760, side as u32 * 180_000),
-            Some(player),
+            Settlement::Home(player),
         ));
     }
     for (side, names) in [["Spark", "Flint"], ["Ember", "Chert"]]
@@ -84,7 +97,7 @@ pub(super) fn generate(
                 kind,
                 name,
                 orbit,
-                None,
+                Settlement::Neutral,
             );
             if body.kind == Moon {
                 body.energy_potential = EnergyPotential::High;
@@ -141,7 +154,7 @@ pub(super) fn generate(
             kind,
             name,
             orbit,
-            None,
+            Settlement::Neutral,
         ));
     }
 
@@ -221,7 +234,7 @@ fn districts(
             HabitablePlanet,
             "Prime",
             orbit(760, angle(sector)),
-            Some(seat),
+            Settlement::Home(Some(seat)),
         ));
     }
     for (kind, name, radius, offset) in [
@@ -243,7 +256,7 @@ fn districts(
             kind,
             name,
             orbit(radius, offset),
-            None,
+            Settlement::Neutral,
         );
         match prototype.kind {
             Moon => {
@@ -300,7 +313,7 @@ fn districts(
             kind,
             name,
             orbit(radius, angle),
-            None,
+            Settlement::Neutral,
         );
         b.site = Some(site);
         if site == SingularSite::DormantArray {

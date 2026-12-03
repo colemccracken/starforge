@@ -141,7 +141,7 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             }
         );
     }
-    let skirmish = f.rival.is_some();
+    let skirmish = f.rival.is_some() || (f.r#match.players == 1 && f.opening.is_none());
     if let Some(rival) = &f.rival {
         println!(
             "Rival {}    {}    worlds held {}    home {}",
@@ -163,12 +163,12 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             }
             println!();
         }
-        if let Some(outcome) = &f.r#match.outcome {
-            println!(
-                "Winner {:?} by {} at tick {}",
-                outcome.winner, outcome.path, outcome.tick
-            );
-        }
+    }
+    if skirmish && let Some(outcome) = &f.r#match.outcome {
+        println!(
+            "Winner {:?} by {} at tick {}",
+            outcome.winner, outcome.path, outcome.tick
+        );
     }
     for a in f.agents {
         println!(

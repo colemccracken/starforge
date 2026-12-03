@@ -640,7 +640,9 @@ impl GameSession {
             },
             Command::RelocateCapital { body } => CommandKind::RelocateCapital { body },
 
-            Command::Assault { target } if self.config().balance.war().is_some() => {
+            Command::Assault { target }
+                if self.config().balance.war().is_some() && !self.is_solo_match() =>
+            {
                 let p = self.player_state(player)?;
                 if !p.visibility.surveyed_location_ids.contains(&target) {
                     return Err(ValidationError::new(
@@ -1603,6 +1605,9 @@ impl GameSession {
     }
 
     fn player_name(&self, id: PlayerId) -> String {
+        if self.is_solo_match() {
+            return "You".into();
+        }
         self.config()
             .balance
             .skirmish
@@ -2271,6 +2276,11 @@ impl GameSession {
                 "good",
                 format!("{} level {achieved_level} is now in effect.", t.name()),
             ),
+            AscensionStarted { location_id, .. } if self.is_solo_match() => (
+                "ascension_started",
+                "good",
+                format!("Ascension began on {}.", world(*location_id)),
+            ),
             AscensionStarted { location_id, .. } => (
                 if rival {
                     "rival_ascension_started"
@@ -2494,8 +2504,9 @@ impl GameSession {
                         "match_won",
                         "good",
                         format!(
-                            "Your model reached {} first",
-                            tier_name(self.config().balance.final_tier)
+                            "Your model reached {}{}",
+                            tier_name(self.config().balance.final_tier),
+                            if self.is_solo_match() { "" } else { " first" }
                         ),
                     )
                 } else {

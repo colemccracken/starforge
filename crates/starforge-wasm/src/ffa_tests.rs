@@ -55,9 +55,9 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
         for n in if mode == MatchMode::Opening {
             1..=1
         } else {
-            2..=4
+            1..=4
         } {
-            let g = if n == 1 {
+            let g = if mode == MatchMode::Opening {
                 new_game(42, mode).unwrap()
             } else {
                 game(mode, n)
@@ -67,7 +67,7 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
                 assert_eq!(f["you"], viewer);
                 assert_eq!(f["match"]["players"], n);
                 keys(&f["match"], "players mode winning_tier outcome strikes");
-                assert_eq!(f["match"]["strikes"], mode == MatchMode::Full);
+                assert_eq!(f["match"]["strikes"], mode == MatchMode::Full && n > 1);
                 let mut colour = 0;
                 for (i, p) in f["players"].as_array().unwrap().iter().enumerate() {
                     keys(
@@ -93,7 +93,7 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
                     assert_eq!(b["owner"].is_null(), b["owner_id"].is_null());
                     assert!(b["last_salvo"].is_null());
                     assert_eq!(b["crippled"], false);
-                    if mode != MatchMode::Full {
+                    if mode != MatchMode::Full || n == 1 {
                         for field in ["interception", "strike", "arsenal"] {
                             assert!(b[field].is_null(), "{mode:?} {n} {viewer} {field}");
                         }
@@ -113,11 +113,13 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
                     assert_eq!(event.get("strike"), Some(&serde_json::Value::Null));
                 }
                 if n == 1 {
-                    assert!(
-                        f["exchange"].is_null() && f["rival"].is_null() && f["collapse"].is_null()
-                    );
+                    assert!(f["rival"].is_null() && f["collapse"].is_null());
                 } else {
                     assert_eq!(f["rival"]["id"], if viewer == 1 { 2 } else { 1 });
+                }
+                if mode == MatchMode::Opening {
+                    assert!(f["exchange"].is_null());
+                } else {
                     let offers = f["exchange"].as_array().unwrap();
                     assert_eq!(offers.len(), 6);
                     for o in offers {
@@ -131,7 +133,6 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
     }
     let mut sim = Simulator::default();
     for rivals in [
-        json!([]),
         json!(["easy", "easy", "easy", "easy"]),
         json!(["no_agents"]),
     ] {

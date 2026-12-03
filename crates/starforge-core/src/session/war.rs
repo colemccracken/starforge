@@ -1047,6 +1047,7 @@ impl GameSession {
                 ));
             }
         }
+        let solo = self.is_solo_match();
         for p in &mut self.state.players {
             if let Some((body, t)) = p.relocating {
                 if !self
@@ -1065,7 +1066,12 @@ impl GameSession {
                             WarEvent::CapitalRelocated,
                             body,
                             None,
-                            "The sovereign nexus moved to its new capital.".into(),
+                            if solo {
+                                "Your nexus moved to its new capital."
+                            } else {
+                                "The sovereign nexus moved to its new capital."
+                            }
+                            .into(),
                         ),
                     ));
                 }

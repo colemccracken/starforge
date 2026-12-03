@@ -108,8 +108,10 @@ pub fn configure_seats(
     scenario: &mut ScenarioDocument,
     seats: &[Option<starforge_core::config::Personality>],
 ) -> Result<(), ContentError> {
-    if !(2..=4).contains(&seats.len()) {
-        return Err(ContentError::Validation("Choose two to four seats.".into()));
+    if !(1..=4).contains(&seats.len()) || matches!(seats, [Some(_)]) {
+        return Err(ContentError::Validation(
+            "Choose one command-driven seat or two to four seats.".into(),
+        ));
     }
     let config = rules
         .balance
@@ -191,8 +193,18 @@ pub fn compile_scenario_bundle(
             body.has_environmental_hazard |= role.forced_hazard;
         }
     }
+    let mut game_config = compile_game_config(ruleset);
+    if scenario.players.len() == 1 && game_config.balance.skirmish.is_some() {
+        if let Some(friction) = &mut game_config.balance.friction {
+            friction.ordnance = None;
+        }
+        if let Some(mind) = &mut game_config.balance.mind {
+            mind.tracks
+                .remove(&starforge_core::mind::Track::StrategicOrdnance);
+        }
+    }
     Ok(CompiledScenario {
-        game_config: compile_game_config(ruleset),
+        game_config,
         scenario_config: ScenarioConfig {
             name: scenario.name.clone(),
             player_ids: scenario.players.iter().map(|player| player.id).collect(),

@@ -64,7 +64,11 @@ pub(super) fn generate(
                 phase_mdeg,
                 period_ticks,
             },
-            home.then_some(player),
+            if home {
+                Settlement::Home(Some(player))
+            } else {
+                Settlement::Neutral
+            },
         ));
     }
     let pos = |i: usize| {
@@ -94,6 +98,12 @@ pub(super) fn generate(
     Ok(bodies)
 }
 
+/// A vacant home site uses the same terrain and random draws as an occupied one.
+pub(super) enum Settlement<'a> {
+    Neutral,
+    Home(Option<&'a PlayerSlotDocument>),
+}
+
 pub(super) fn spatial_body(
     world: &WorldGenerationDocument,
     rng: &mut SeededRng,
@@ -101,9 +111,13 @@ pub(super) fn spatial_body(
     kind: LocationKind,
     name: &str,
     orbit: Orbit,
-    player: Option<&PlayerSlotDocument>,
+    settlement: Settlement<'_>,
 ) -> StartingLocation {
-    let home = player.is_some();
+    let home = matches!(settlement, Settlement::Home(_));
+    let player = match settlement {
+        Settlement::Home(player) => player,
+        Settlement::Neutral => None,
+    };
     let attributes = roll_world_attributes(rng, &kind);
     StartingLocation {
         site: None,
@@ -130,14 +144,14 @@ pub(super) fn spatial_body(
             attributes.build_capacity
         },
         strategic_position: roll_strategic_position(rng, home),
-        territory: if home {
+        territory: if player.is_some() {
             TerritoryState::Owned
         } else {
             TerritoryState::Neutral
         },
         controller: player.map(|p| p.id),
         homeworld_of: player.map(|p| p.id),
-        relay_status: if home {
+        relay_status: if player.is_some() {
             RelayStatus::Connected
         } else {
             RelayStatus::Disconnected
@@ -152,7 +166,7 @@ pub(super) fn spatial_body(
         },
         has_environmental_hazard: false,
         hostile_remnant: None,
-        starting_infrastructure: if home {
+        starting_infrastructure: if player.is_some() {
             [
                 InfrastructureKind::CommandNexus,
                 InfrastructureKind::MiningSite,
