@@ -1,9 +1,9 @@
 /**
  * The start screen: one game. The title, one statement of what the game is,
- * the table you will sit at (you and one to three rivals, each with a
- * personality), the seed, New game, Continue for the latest save, and the
- * quiet way into a hosted match. The system behind it is the one this seed
- * and this table will make.
+ * the table you will sit at (you and up to three rivals, each with a
+ * personality; none at all is the same game, alone with the star), the seed,
+ * New game, Continue for the latest save, and the quiet way into a hosted
+ * match. The system behind it is the one this seed and this table will make.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import { MAX_RIVALS, type Game } from "../game/game";
@@ -11,6 +11,7 @@ import { earlierRules, recordMode, type SaveRecord } from "../game/save";
 import type { MatchMode, Personality } from "../sim/contract";
 import { randomSeed } from "../sim/client";
 import { countWord, fmtAgo, fmtClock, fmtSeed } from "../lib/format";
+import { tierName } from "../lib/text";
 import type { Slot } from "../lib/players";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
@@ -71,6 +72,8 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
         <p class="start__premise">
           {mode === "opening" ? (
             <>One star{worlds ? `, ${worlds} worlds,` : ""} and a mind that can think only as fast as it can power itself.</>
+          ) : rivals === 0 ? (
+            <>One star{worlds ? `, ${worlds} worlds,` : ""} and one mind, racing only the clock.</>
           ) : (
             <>
               One star{worlds ? `, ${worlds} worlds,` : ""} and {countWord(rivals + 1)} minds racing to ascend.
@@ -80,12 +83,16 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
         <p class="start__sub">
           Your model runs on <span class="t-throughput">throughput</span>: the lesser of your <span class="t-energy">energy</span> and
           your <span class="t-capacity">datacenter capacity</span>. Survey, claim, balance the two, and train it tier by tier.
-          {mode === "full" ? <> The first mind to complete its ascension wins; so does the last sovereign standing.</> : null}
+          {mode === "opening" ? null : rivals === 0 ? (
+            <> {mode === "full" ? "Completing its ascension wins" : `Reaching ${tierName(3)} wins`}; the clock keeps the score.</>
+          ) : mode === "full" ? (
+            <> The first mind to complete its ascension wins; so does the last sovereign standing.</>
+          ) : null}
         </p>
 
         {mode !== "full" ? <DevRulesNote game={game} mode={mode} /> : null}
 
-        {mode !== "opening" ? <TableSetter game={game} list={table} /> : null}
+        {mode !== "opening" ? <TableSetter game={game} list={table} alone={game.solo.value} /> : null}
 
         <div class="start__actions">
           <button class="btn btn--primary btn--large" onClick={start} autoFocus>
@@ -155,7 +162,7 @@ function Continue({ game, save }: { game: Game; save: SaveRecord }) {
         <span class="num">
           {save.worlds} {save.worlds === 1 ? "world" : "worlds"} · {fmtClock(save.tick)}
         </span>
-        {recordMode(save) !== "opening" && save.rivalTierName ? (
+        {recordMode(save) !== "opening" && rivals > 0 && save.rivalTierName ? (
           <span class="continue__rival num">
             {rivals > 1 ? `${countWord(rivals)} rivals · leader` : save.rival ? `${RIVAL_COPY[save.rival].name.toLowerCase()} rival ·` : "rival"}{" "}
             {save.rivalTierName.toLowerCase()} · {save.rivalWorlds ?? 0}
@@ -276,16 +283,19 @@ function slotOf(i: number): Slot {
 /**
  * The table: one hairline row per seat, as in the lobby, in the colour and
  * mark each will wear. You first; then each rival with its personality (a
- * choice of three, the chosen one's line beneath) and a way to drop it while
- * more than one remains; then a quiet way to add one, up to three.
+ * choice of three, the chosen one's line beneath) and a way to drop it; then
+ * a quiet way to add one, up to three. Every rival can go (`alone`, where the
+ * build plays solo games): the table is then you, with the system to
+ * yourself, and the same game.
  */
-function TableSetter({ game, list }: { game: Game; list: readonly Personality[] }) {
+function TableSetter({ game, list, alone }: { game: Game; list: readonly Personality[]; alone: boolean }) {
+  const least = alone ? 0 : 1;
   const add = () => {
     if (list.length >= MAX_RIVALS) return;
     game.setRivals([...list, list[list.length - 1] ?? "standard"]);
   };
   const remove = (i: number) => {
-    if (list.length <= 1) return;
+    if (list.length <= least) return;
     game.setRivals(list.filter((_, j) => j !== i));
   };
   const next = list.length + 1;
@@ -296,7 +306,7 @@ function TableSetter({ game, list }: { game: Game; list: readonly Personality[] 
           The table
         </span>
         {list.length < MAX_RIVALS ? (
-          <button class="tableset__add" onClick={add} data-tip={`Play against ${countWord(next)} rivals, every one for itself`}>
+          <button class="tableset__add" onClick={add} data-tip={next === 1 ? "Play against one rival" : `Play against ${countWord(next)} rivals, every one for itself`}>
             + Add a rival
           </button>
         ) : null}
@@ -308,8 +318,9 @@ function TableSetter({ game, list }: { game: Game; list: readonly Personality[] 
           <span class="tseat__tag">Sovereign 1</span>
         </li>
         {list.map((p, i) => (
-          <RivalSeat key={i} game={game} p={p} i={i} onRemove={list.length > 1 ? () => remove(i) : null} />
+          <RivalSeat key={i} game={game} p={p} i={i} onRemove={list.length > least ? () => remove(i) : null} />
         ))}
+        {list.length === 0 ? <li class="tseat tseat--alone">No rivals: every world here is yours to take.</li> : null}
       </ol>
     </section>
   );

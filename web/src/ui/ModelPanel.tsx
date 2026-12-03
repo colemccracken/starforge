@@ -1,5 +1,5 @@
 import type { Frame, Player, TierStep } from "../sim/contract";
-import { asSlot, isTable, playerOf, standing } from "../lib/players";
+import { asSlot, isSolo, isTable, playerOf, standing } from "../lib/players";
 import { Mark } from "./Mark";
 import type { Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, fmtPercent } from "../lib/format";
@@ -95,7 +95,9 @@ function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; p
         <Label>Training</Label>
         <p class="muted small">
           {frame.match.outcome
-            ? "The match is decided."
+            ? isSolo(frame)
+              ? "The game is won."
+              : "The match is decided."
             : frame.model.tier >= (match ? frame.match.winning_tier : OPENING_TIERS)
               ? "The model is at its final tier."
               : "No further training run is offered yet."}
@@ -308,7 +310,7 @@ function TrainingRun({ game, frame }: { game: Game; frame: Frame }) {
 /** What this run means in the match: it wins, or it is one step on the way. */
 function RunStakes({ frame, target }: { frame: Frame; target: number }) {
   const goal = frame.match.winning_tier;
-  if (target >= goal) return <span class="stakes stakes--wins">wins the match</span>;
+  if (target >= goal) return <span class="stakes stakes--wins">{isSolo(frame) ? "wins the game" : "wins the match"}</span>;
   const left = goal - target;
   return (
     <span class="stakes">
@@ -322,6 +324,8 @@ function RunStakes({ frame, target }: { frame: Frame; target: number }) {
  * The race on one line: tier stations from the first to the winning one,
  * you above the line in brass, the rival below in its colour. Positions
  * come from the frame: tiers reached, plus a run's progress where known.
+ * Alone (an empty table) it is your path only: no one below the line, no
+ * legend, nothing to compare.
  *
  * At a table the line below belongs to the opponent closest to winning
  * (`frame.rival`, the one the top bar follows): its run bar and its mark, in
@@ -336,7 +340,8 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
   const run = f.training;
   const frac = run && !run.stalled ? Math.max(0, Math.min(1, t - f.tick)) : 0;
   const you = Math.min(span, f.model.tier - 1 + (run ? Math.min(1, (run.progress_ticks + frac) / Math.max(1, run.required_ticks)) : 0));
-  const r = f.rival;
+  const alone = isSolo(f);
+  const r = alone ? null : f.rival;
   const table = isTable(f);
   const lead = table ? playerOf(f, r?.id) : null;
   const leadSlot = lead ? asSlot(lead.colour) : null;
@@ -364,7 +369,10 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
   }
   // the step after the next run: the panel already shows the next one in full
   const later = f.path.filter((p) => p.tier > f.model.tier + 1);
-  const tip = `To win: ${tierName(goal)}. You: ${f.model.tier_name}${run ? `, training for ${run.target_name}` : ""}. ${r?.name ?? "Rival"}${table ? " (closest to winning)" : ""}: ${r?.model.tier_name ?? "unknown"}${rr ? `, training for ${rr.target_name}${known ? "" : " (progress unknown)"}` : ""}.${rest.map((p) => ` ${raceLine(p)}`).join("")}`;
+  const yours = `To win: ${tierName(goal)}. You: ${f.model.tier_name}${run ? `, training for ${run.target_name}` : ""}.`;
+  const tip = alone
+    ? yours
+    : `${yours} ${r?.name ?? "Rival"}${table ? " (closest to winning)" : ""}: ${r?.model.tier_name ?? "unknown"}${rr ? `, training for ${rr.target_name}${known ? "" : " (progress unknown)"}` : ""}.${rest.map((p) => ` ${raceLine(p)}`).join("")}`;
   const posOf = (p: Player) => {
     const t = p.training;
     const k = !!t && t.progress_ticks !== null && t.required_ticks !== null;
@@ -374,7 +382,7 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
     <div class={`path${long ? " path--long" : ""}`} data-tip={tip} role="img" aria-label={tip}>
       <div class="path__head">
         <span class="label">Path to win</span>
-        {table ? (
+        {alone ? null : table ? (
           <span class="path__legend">
             <span class="path__key path__key--you">you</span>
             {lead && leadSlot !== null ? (

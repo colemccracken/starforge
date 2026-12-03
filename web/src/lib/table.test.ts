@@ -375,6 +375,8 @@ describe("game: per-opponent news and the remembered table", () => {
 
   it("reads the remembered rivals, refusing anything it does not know", () => {
     expect(parseRivals('["easy","aggressor"]')).toEqual(["easy", "aggressor"]);
+    // an empty table is a table: the player set it to play alone
+    expect(parseRivals("[]")).toEqual([]);
     expect(parseRivals('["easy","easy","easy","easy"]')).toBeNull();
     expect(parseRivals('["nobody"]')).toBeNull();
     expect(parseRivals("not json")).toBeNull();

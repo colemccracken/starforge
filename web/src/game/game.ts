@@ -9,11 +9,13 @@
  * those, and the loop only polls its frames. Every place that would step,
  * save, load or start asks first.
  */
-import { batch, computed, signal } from "@preact/signals";
+import { batch, computed, effect, signal } from "@preact/signals";
 import type { Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Material, Outcome, Owner, Personality, Player, StrikeYield } from "../sim/contract";
 import type { PreviewResult, SimClient } from "../sim/client";
 import { normalizeFrame } from "../sim/normalize";
 import { isMatch } from "../lib/mode";
+import { isSolo } from "../lib/players";
+import { glossaryAlone } from "../lib/text";
 import { availableAt, clampFleet, defaultOrigin, incoming, isCapital, purposeOf } from "../lib/war";
 import { arsenals, clampWarheads, incomingSalvos, interceptCount, openingCount, optionFor } from "../lib/strike";
 import { localSaveStore, saveKey, type SaveRecord, type SaveStore } from "./save";
@@ -227,8 +229,10 @@ export class Game {
   readonly mind = signal<MindTab | null>(null);
   readonly stats = signal<Stats>({ peakThroughput: 0, probes: 0, colonies: 0 });
   readonly error = signal<string | null>(null);
-  /** The table set on the start screen: one personality per opponent, one to three. Remembered. */
+  /** The table set on the start screen: one personality per opponent, none to three (none where the build plays solo games). Remembered. */
   readonly rivals = signal<readonly Personality[]>(DEFAULT_TABLE);
+  /** Whether this sim build plays a game with no opponents (an empty table). Older wasm builds play one rival instead. */
+  readonly solo = signal(false);
   /** The fleet order being composed, or null. */
   readonly composer = signal<Composer | null>(null);
   /** The relocation remembered from the order, for engines whose frames do not carry it. */
@@ -286,7 +290,15 @@ export class Game {
     // a client that cannot start a match (a hosted one) plays the one it has: nothing to probe
     this.modes.value = sim.capabilities.canStart ? probeModes(sim) : [];
     this.mode.value = this.initialMode();
-    this.rivals.value = rememberedTable(safeLocalStorage());
+    this.solo.value = sim.capabilities.canStart && probeSolo(sim, gameRules(this.modes.peek()));
+    const table = rememberedTable(safeLocalStorage());
+    // an empty table remembered from a build that plays alone, on one that cannot: the default, unremembered
+    this.rivals.value = table.length || this.solo.peek() ? table : DEFAULT_TABLE;
+    // glossary terms speak to the game on screen: alone, they say nothing of rivals
+    effect(() => {
+      const f = this.frame.value;
+      glossaryAlone.value = !!f && isSolo(f);
+    });
     this.readSaves();
     this.hosted = sim instanceof RemoteSim ? sim : null;
     if (this.hosted) {
@@ -305,9 +317,9 @@ export class Game {
     return mode === "opening" ? undefined : this.rivals.peek();
   }
 
-  /** Set the table (one to three opponents); remembered for next time. */
+  /** Set the table (none to three opponents; none only where the build plays alone); remembered for next time. */
   setRivals(list: readonly Personality[]): void {
-    if (list.length === 0) return;
+    if (list.length === 0 && !this.solo.peek()) return;
     const next = list.slice(0, MAX_RIVALS);
     this.rivals.value = next;
     try {
@@ -393,7 +405,7 @@ export class Game {
    */
   newGame(seed: number, mode: MatchMode = this.mode.peek(), rivals?: readonly Personality[]): void {
     if (!this.sim.capabilities.canStart) return;
-    if (rivals && rivals.length && mode !== "opening") this.setRivals(rivals);
+    if (rivals && mode !== "opening") this.setRivals(rivals);
     this.guard(() => {
       this.sim.newGame(seed, mode, this.rivalsFor(mode));
       this.resetSession();
@@ -1369,7 +1381,8 @@ export class Game {
         rec.rivalWorlds = f.rival.worlds;
         if (f.rival.personality) rec.rival = f.rival.personality;
       }
-      if (isMatch(mode)) rec.rivals = Math.max(1, f.match.players - 1);
+      // a solo game saves 0: its label never invents a rival
+      if (isMatch(mode)) rec.rivals = Math.max(0, Math.max(f.match.players, f.players.length) - 1);
       if (f.match.outcome) rec.winner = f.match.outcome.winner;
       // only an engine whose frames do not carry the relocation needs it remembered
       const rel = this.ordered.peek();
@@ -1444,6 +1457,23 @@ export function probeModes(sim: SimClient): readonly MatchMode[] {
   return modes;
 }
 
+/**
+ * Whether a sim plays a game with an empty table (stage 9): one seat, no
+ * opponents. An older build refuses the empty list, or ignores it and seats
+ * a rival; either way its frame says more than one player. Starts a
+ * throwaway session, like `probeModes`.
+ */
+export function probeSolo(sim: SimClient, mode: MatchMode): boolean {
+  if (mode === "opening") return false;
+  try {
+    sim.newGame(1, mode, []);
+    const f = normalizeFrame(sim.frame(0));
+    return f.match.mode === mode && f.match.players === 1 && f.players.length === 1 && f.rival === null;
+  } catch {
+    return false;
+  }
+}
+
 /** The rules a new game starts with: the game's own where the build can play them (an old wasm learnt them late). */
 export function gameRules(modes: readonly MatchMode[]): MatchMode {
   return modes.includes("full") ? "full" : modes.includes("skirmish") ? "skirmish" : "opening";
@@ -1491,12 +1521,12 @@ function safeLocalStorage(): Storage | null {
   }
 }
 
-/** A remembered list of opponents, or null when it is not one. */
+/** A remembered list of opponents (empty: a table set to play alone), or null when it is not one. */
 export function parseRivals(raw: string | null): Personality[] | null {
   if (!raw) return null;
   try {
     const v: unknown = JSON.parse(raw);
-    if (!Array.isArray(v) || v.length === 0 || v.length > MAX_RIVALS) return null;
+    if (!Array.isArray(v) || v.length > MAX_RIVALS) return null;
     const out = v.map((x) => PERSONALITIES.find((p) => p === x));
     return out.every((p): p is Personality => !!p) ? out : null;
   } catch {

@@ -14,7 +14,7 @@ export interface PresetInfo {
   note: string;
   mode: MatchMode;
   /** The dev panel's heading. */
-  group: "opening" | "skirmish" | "mind" | "war" | "full" | "escalation" | "friction" | "table";
+  group: "opening" | "skirmish" | "mind" | "war" | "full" | "escalation" | "friction" | "table" | "solo";
 }
 
 const OPENING_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
@@ -136,6 +136,14 @@ const TABLE_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
   { name: "tb-relocating", label: "Relocating", note: "Four seats: capital lost, relocation under way" },
 ];
 
+/** The game with an empty table (stage 9): you alone with the star. */
+const SOLO_PRESETS: readonly Omit<PresetInfo, "mode" | "group">[] = [
+  { name: "solo-start", label: "Empty table", note: "Start screen with every rival removed" },
+  { name: "solo-fresh", label: "Alone, tick 0", note: "A solo game, first second: the first steps" },
+  { name: "solo-midgame", label: "Alone, mid-game", note: "Analytical, five worlds, agents and research, a force pacifying the remnant" },
+  { name: "solo-won", label: "Won alone", note: "The ascension completes: the solo result card" },
+];
+
 export const PRESETS: readonly PresetInfo[] = [
   ...OPENING_PRESETS.map((p) => ({ ...p, mode: "opening" as const, group: "opening" as const })),
   ...SKIRMISH_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "skirmish" as const })),
@@ -145,6 +153,7 @@ export const PRESETS: readonly PresetInfo[] = [
   ...ESCALATION_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "escalation" as const })),
   ...FRICTION_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "friction" as const })),
   ...TABLE_PRESETS.map((p) => ({ ...p, mode: "skirmish" as const, group: "table" as const })),
+  ...SOLO_PRESETS.map((p) => ({ ...p, mode: "full" as const, group: "solo" as const })),
 ];
 
 export interface PresetResult {
@@ -184,6 +193,7 @@ export function applyPreset(sim: MockSim, name: string, seed = PRESET_SEED): Pre
   if (name.startsWith("full-")) return applyFull(sim, name, seed);
   if (name.startsWith("esc-") || name.startsWith("fr-")) return applyEscalation(sim, name, seed);
   if (name.startsWith("tb-")) return applyTable(sim, name, seed);
+  if (name.startsWith("solo-")) return applySolo(sim, name, seed);
   sim.newGame(seed);
   const st = () => sim.debugState;
   const home = st().bodies.find((b) => b.is_home)!;
@@ -1121,4 +1131,56 @@ function tableUnknown(sim: MockSim, seed: number): PresetResult {
   sim.debugLaunch("claim", from.id, target.id, 2, "rival");
   sim.step(3);
   return { select: target.id, composer: { origin: m.home.id, target: target.id, forces: { ships: 4, troops: 6 } } };
+}
+
+// -------------------------------------------------------------------- solo
+
+type SoloPreset = (typeof SOLO_PRESETS)[number]["name"];
+
+/**
+ * A game with an empty table: the full rules, one seat. The mid-game is a
+ * few minutes of quiet expansion (five worlds, Analytical, two agents, a
+ * research under way) with a pacification force closing on the remnant
+ * world, since neutral-world play is all a solo game has to fight.
+ */
+function applySolo(sim: MockSim, name: string, seed: number): PresetResult {
+  const preset = name as SoloPreset;
+  sim.newGame(seed, "full", []);
+  if (preset === "solo-start") return { select: null, start: "full", rivals: [] };
+  if (preset === "solo-fresh") return { select: null };
+  const st = () => sim.debugState;
+  const home = st().bodies.find((b) => b.is_home)!;
+  const inner = st()
+    .bodies.filter((b) => b.orbit.parent === null && b.orbit.radius < 500 && !b.traits.remnant)
+    .sort((a, b) => a.orbit.radius - b.orbit.radius);
+  const moon = st().bodies.find((b) => b.orbit.parent === home.id)!;
+  const colony = inner.find((b) => b.kind === "ice_world") ?? inner[0]!;
+  const forge = inner.find((b) => b.kind === "volcanic_world") ?? inner[1]!;
+  const giant = inner.find((b) => b.kind === "gas_giant") ?? inner[2]!;
+  for (const b of [moon, colony, forge, giant]) sim.debugGive(b.id, "you");
+  sim.debugLevel(home.id, "energy_producer", 2);
+  sim.debugLevel(home.id, "datacenter", 2);
+  sim.debugLevel(colony.id, "datacenter", 3);
+  sim.debugLevel(forge.id, "energy_producer", 2);
+  for (const b of inner) if (b.intel === "obscured" && b.orbit.radius <= 255) b.intel = "surveyed";
+  sim.debugTier(2);
+  sim.debugDeploy(["maintenance_overseer", "economic_optimizer"]);
+  sim.grant({ common: 1400, volatiles: 600, rare: 260 });
+  if (preset === "solo-won") {
+    // the climb took a while: the card's time is a believable one
+    sim.step(1500);
+    sim.debugTier(5);
+    sim.debugOutcome("you", "model");
+    return { select: colony.id, showEndCard: true };
+  }
+  // the remnant world, surveyed, with a pacification force on its way from home
+  const remnant = st().bodies.find((b) => b.traits.remnant)!;
+  remnant.intel = "surveyed";
+  sim.debugForces(home.id, { ships: 6, troops: 8 });
+  sim.command({ type: "start_research", track: "propulsion_and_logistics" });
+  sim.step(150);
+  const pacify = sim.command({ type: "pacify", target: remnant.id });
+  if (!pacify.ok) sim.command({ type: "send_fleet", origin: home.id, target: remnant.id, ships: 4, troops: 6 });
+  sim.step(2);
+  return { select: remnant.id };
 }

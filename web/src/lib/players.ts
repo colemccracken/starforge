@@ -68,6 +68,15 @@ export function isTable(f: Pick<Frame, "players" | "match">): boolean {
 }
 
 /**
+ * A game with no opponents at all (the table was set empty): the same game,
+ * alone with the star. Not the opening fixture, and not a table whose
+ * opponents have all fallen (they are still listed, defeated).
+ */
+export function isSolo(f: Pick<Frame, "players" | "match">): boolean {
+  return f.match.mode !== "opening" && Math.max(f.match.players, f.players.length) <= 1;
+}
+
+/**
  * The colour slot of a player id. An id the roster does not list (a frame
  * that lost a player) falls back to the duel's slots: you 0, anyone else 1.
  */

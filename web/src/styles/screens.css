@@ -168,6 +168,13 @@ button.tseat__drop:focus-visible {
   font: italic 500 15px / 1.25 var(--font-serif);
   color: var(--ivory-2);
 }
+/* an empty table: no seat, one quiet line where the rivals would sit */
+.tseat--alone {
+  display: block;
+  padding-left: calc(16px + var(--sp-3));
+  font: italic 500 15px / 1.25 var(--font-serif);
+  color: var(--ivory-3);
+}
 
 /* a dev escape's fixture rules: dashed, mono, never in a player's way */
 .dev-rules {

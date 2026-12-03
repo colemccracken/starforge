@@ -27,7 +27,8 @@
  * ## Matches
  *
  * Two modes share this contract. The opening is the solo tutorial slice. A
- * skirmish is the player against one scripted rival; see
+ * skirmish is the player against one scripted rival (later: one to three, or
+ * none at all, a solo game: see `NewGame` and `Match.players`); see
  * `docs/rivals-and-worlds-proposal.md`. Every frame is the player's
  * fog-of-war view: nothing about the rival appears here unless the player is
  * entitled to know it.
@@ -61,6 +62,15 @@ export type Request =
  *
  * new_game gains `rivals`: one to three opponents, each with a personality.
  * `rival` (one opponent) remains as shorthand for `rivals: [rival]`.
+ *
+ * Stage 9, the solo game: an EMPTY `rivals` is valid in `full` and
+ * `skirmish` and means one seat (the player) and no bots.
+ *   - `rivals` absent and `rival` absent: one rival, as before.
+ *   - `rivals: []`: solo. `rival` is ignored when `rivals` is given.
+ *   - `opening` still refuses `rivals` (it is already a solo fixture).
+ *   - One to three rivals: exactly as before.
+ * An engine from before stage 9 refuses or ignores the empty list and plays
+ * one rival; `match.players` says which (the client probes for it).
  */
 export type NewGame = {
   op: "new_game";
@@ -281,7 +291,7 @@ export interface Frame {
   opening: Opening | null;
   /** Which match this is, what wins it, and the result once decided. */
   match: Match;
-  /** What the player knows about the rival. Null in the opening. */
+  /** What the player knows about the rival. Null in the opening and in a solo game. */
   rival: Rival | null;
   /** Every agent role, deployed or not. Empty where agents do not exist (the opening). */
   agents: Agent[];
@@ -407,7 +417,22 @@ export interface Match {
   winning_tier: number;
   /** Null while the match is undecided. The sim stops advancing once set. */
   outcome: Outcome | null;
-  /** The number of players the match started with. */
+  /**
+   * The number of players the match started with: 2 to 4 at a table, 1 in a
+   * solo game (stage 9) and in the opening.
+   *
+   * A solo frame is a whole frame like any other: `frame.players` has one
+   * entry (you), `frame.rival` is null, every per-rival list is empty (never
+   * missing), and the only outcome is `{ winner: "you", path: "model",
+   * winner_id: you, worlds: [{ id: you, worlds: n }] }`; there is no way to
+   * lose. Nothing that needs another player fires (strikes, hostile fleets,
+   * intel on rivals, capital capture and collapse); options that only make
+   * sense against another player are absent as in a mode without them, or
+   * present and disabled with a `reason`. No sim sentence (events, reasons,
+   * blockers) mentions a rival, an enemy, another sovereign or a table.
+   * Neutral-world play is unchanged: surveying, claiming, pacifying,
+   * incidents, agents, research, the exchange, tiers and ascension.
+   */
   players: number;
   /** Whether strategic strikes exist in this mode. Where false, `Body.interception`, `Body.strike` and `Body.arsenal` are null. */
   strikes: boolean;
@@ -417,7 +442,8 @@ export interface Outcome {
   winner: Owner;
   /**
    * "model": reached the winning tier. "conquest": took the other homeworld.
-   * `path: "conquest"` now means the last sovereign standing.
+   * `path: "conquest"` now means the last sovereign standing. A solo game
+   * ends only by "model", won.
    */
   path: "model" | "conquest";
   tick: number;

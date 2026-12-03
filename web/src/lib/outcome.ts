@@ -3,6 +3,9 @@
  * model or by conquest). Names and tiers come from the frame; losing is
  * brief and plain.
  *
+ * Alone (an empty table) it says how long the climb took and on how many
+ * worlds; there is no losing.
+ *
  * At a table (three or four players) the card says who won and how, tells
  * the story in a sentence or two, and lists the standings with each
  * player's worlds as the outcome recorded them. Your own defeat ends your
@@ -53,6 +56,21 @@ export interface ResultCopy {
   title: string;
   /** One line under it. */
   line: string;
+}
+
+/**
+ * The end of a game played alone (an empty table): it ends only when the
+ * model gets there, so the card tells that, with the time it took and what
+ * it was built on. No race, no "first".
+ */
+export function soloResultCopy(outcome: Outcome, f: Pick<Frame, "model" | "match" | "you">): ResultCopy {
+  const worlds = outcome.worlds.find((w) => w.id === f.you)?.worlds ?? null;
+  const on = worlds !== null ? `, on ${worlds} ${worlds === 1 ? "world" : "worlds"}` : "";
+  const took = fmtDuration(outcome.tick);
+  if (f.match.mode === "full") {
+    return { won: true, kicker: "Won · the ascension, alone", title: `${f.model.tier_name}.`, line: `Alone with the star, your mind ascended in ${took}${on}.` };
+  }
+  return { won: true, kicker: "Won · the model, alone", title: `${f.model.tier_name}.`, line: `Alone with the star, your model reached ${f.model.tier_name} in ${took}${on}.` };
 }
 
 export function resultCopy(

@@ -3,6 +3,7 @@
  * Copy explains what the sim reports; it never states a rule the sim does
  * not, so numbers always come from the frame.
  */
+import { signal } from "@preact/signals";
 import type { Body, EventTone, Frame, GameEvent, Level3, SiteKind, Traits, Transit } from "../sim/contract";
 import { INFRA_NAME, fmtDuration } from "./format";
 import { its } from "./players";
@@ -171,6 +172,27 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
     text: "A world out of your network runs on its own: it banks its own extraction and pays for its own orders. On reconnection the rest joins your pool; if it is captured, the captor takes it.",
   },
 };
+
+/**
+ * The same terms for a game played alone (an empty table), where a line
+ * about rivals, captors or attackers would describe something that cannot
+ * happen. Only the terms a solo game can show; the rest keep their words.
+ */
+export const SOLO_GLOSSARY: Partial<Record<GlossaryKey, string>> = {
+  ascension:
+    "The last run of the game, channelled through an ascension complex. It stops while the site is cut or throughput is short. Completing it wins.",
+  sensors: "What your worlds can see now. Elsewhere you know what your last survey or sighting showed.",
+  garrison: "A world's defence as last known: what a pacification force must beat.",
+  cutoff: "A world out of your network runs on its own: it banks its own extraction and pays for its own orders. On reconnection the rest joins your pool.",
+};
+
+/** Whether the game on screen is played alone; set by the game, read by glossary terms. */
+export const glossaryAlone = signal(false);
+
+/** A term's explanation: its solo wording when the game on screen is played alone. */
+export function glossaryText(k: GlossaryKey, alone: boolean = glossaryAlone.value): string {
+  return (alone ? SOLO_GLOSSARY[k] : undefined) ?? GLOSSARY[k].text;
+}
 
 /** Tier names, for naming a tier the frame has not reached yet (the winning tier). The frame's own name wins. */
 export const TIER_NAME: Record<number, string> = {
@@ -570,6 +592,9 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
     case "match_lost": {
       const o = frame?.match.outcome;
       if (!o) return e.kind === "match_won" ? "Match won." : "Match lost.";
+      // alone there is no race: the climb simply ended
+      if (frame && frame.match.mode !== "opening" && Math.max(frame.match.players, frame.players?.length ?? 0) <= 1 && o.winner === "you")
+        return frame.match.mode === "full" ? "Won: your ascension completed." : `Won: your model reached ${tierName(frame.match.winning_tier)}.`;
       if (table) {
         const winner = named(frame, o.winner_id) ?? (o.winner === "you" ? "you" : "a rival");
         if (o.winner === "you") return o.path === "model" ? "Match won: your model got there first." : "Match won: the last sovereign standing.";

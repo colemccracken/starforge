@@ -113,6 +113,47 @@ describe("WasmSim ABI", () => {
     ]);
   });
 
+  it("sends an empty table as an explicit empty list, never as an omitted one (which means one rival)", () => {
+    const m = new StubModule();
+    const sim = new WasmSim(m);
+    sim.newGame(7, "full", []);
+    sim.newGame(8, "skirmish", []);
+    sim.newGame(9, "full", ["easy"]);
+    sim.newGame(10, "full", ["easy", "aggressor"]);
+    // the opening fixture is solo already and refuses the list
+    sim.newGame(11, "opening", []);
+    expect(m.requests).toEqual([
+      { op: "new_game", seed: 7, mode: "full", rivals: [] },
+      { op: "new_game", seed: 8, mode: "skirmish", rivals: [] },
+      { op: "new_game", seed: 9, mode: "full", rival: "easy" },
+      { op: "new_game", seed: 10, mode: "full", rivals: ["easy", "aggressor"] },
+      { op: "new_game", seed: 11, mode: "opening" },
+    ]);
+  });
+
+  it("falls back to the one-rival game when an older engine refuses the empty table", () => {
+    const m = new StubModule();
+    m.respond = (req) =>
+      req.op === "new_game" && "rivals" in req ? { ok: false, code: "invalid_request", message: "rivals must name one to three opponents" } : { ok: true };
+    const sim = new WasmSim(m);
+    sim.newGame(7, "full", []);
+    expect(m.requests).toEqual([
+      { op: "new_game", seed: 7, mode: "full", rivals: [] },
+      { op: "new_game", seed: 7, mode: "full" },
+    ]);
+    // the stage-8 module's own refusal of an empty list
+    m.requests.length = 0;
+    m.respond = (req) =>
+      req.op === "new_game" && "rivals" in req ? { ok: false, code: "invalid_rival", message: "rivals must name one to three opponents" } : { ok: true };
+    sim.newGame(8, "skirmish", []);
+    expect(m.requests).toEqual([
+      { op: "new_game", seed: 8, mode: "skirmish", rivals: [] },
+      { op: "new_game", seed: 8, mode: "skirmish" },
+    ]);
+    m.respond = () => ({ ok: false, code: "engine_panic", message: "boom" });
+    expect(() => sim.newGame(8, "full", [])).toThrow(SimError);
+  });
+
   it("throws SimError on a failed call, but returns failed commands as data", () => {
     const m = new StubModule();
     m.respond = () => ({ ok: false, code: "not_available", message: "Not enough volatiles." });

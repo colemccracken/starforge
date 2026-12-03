@@ -97,6 +97,19 @@ export class WasmSim implements SimClient {
 
   newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void {
     const base = mode ? { op: "new_game" as const, seed, mode } : { op: "new_game" as const, seed };
+    const match = mode !== undefined && mode !== "opening";
+    // An empty table is a solo game, and goes as an explicit `rivals: []`:
+    // omitted, it would mean one rival. An engine from before solo games
+    // refuses it (`invalid_rival`, or `invalid_request` from one older
+    // still); it then plays its one rival, `match.players` says so, and the
+    // game's solo probe keeps the start screen from offering an empty table.
+    if (rivals && rivals.length === 0 && match) {
+      const res = this.call<object>({ ...base, rivals: [] });
+      if (res.ok) return;
+      if (res.code !== "invalid_request" && res.code !== "invalid_rival") throw new SimError(res.code, res.message);
+      this.expect<object>(base);
+      return;
+    }
     const rival = rivals?.[0];
     if (!rival) {
       this.expect<object>(base);

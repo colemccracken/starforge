@@ -8,7 +8,7 @@ import { Term } from "./bits";
 import { Sigil } from "./Sigil";
 import { isMatch } from "../lib/mode";
 import { overdriven } from "../lib/friction";
-import { isTable, slotOf } from "../lib/players";
+import { isSolo, isTable, slotOf } from "../lib/players";
 import { Mark } from "./Mark";
 import { TableStrip } from "./Table";
 import { AWAY_TIP, HostedSpeed, Watching, awayIds } from "./Hosted";
@@ -126,7 +126,7 @@ export function TopBar({ game }: { game: Game }) {
         <button
           class={`over over--${outcome.winner === "you" ? "won" : "lost"}`}
           onClick={() => game.showResult()}
-          data-tip="The match is decided. Show the result."
+          data-tip={isSolo(f) ? "The game is won. Show the result." : "The match is decided. Show the result."}
         >
           <span class="label">{outcome.winner === "you" ? "Won" : "Lost"}</span>
           <span class="over__what">Result</span>

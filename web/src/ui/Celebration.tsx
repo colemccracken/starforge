@@ -9,8 +9,8 @@ import { randomSeed } from "../sim/client";
 import { hostName } from "../sim/remote/remote";
 import { countWord, fmtClock, fmtInt } from "../lib/format";
 import { TIER_LINE } from "../lib/text";
-import { resultCopy, tableResultCopy } from "../lib/outcome";
-import { asSlot, isTable } from "../lib/players";
+import { resultCopy, soloResultCopy, tableResultCopy } from "../lib/outcome";
+import { asSlot, isSolo, isTable } from "../lib/players";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
 import { Sigil } from "./Sigil";
@@ -149,7 +149,8 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
   const stats = game.stats.value;
   if (!f || !c.outcome) return null;
   if (isTable(f)) return <TableResultCard game={game} c={c} />;
-  const copy = resultCopy(c.outcome, f, game.log.value);
+  // alone: the time it took and what it stood on, never a race
+  const copy = isSolo(f) ? soloResultCopy(c.outcome, f) : resultCopy(c.outcome, f, game.log.value);
   const rival = f.rival;
   // the outcome's counts where it has them (a defeated side's is 0 by definition, shown as a dash)
   const counted = (id: number | undefined) => (id === undefined ? undefined : c.outcome!.worlds.find((w) => w.id === id)?.worlds);

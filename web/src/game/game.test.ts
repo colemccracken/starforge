@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { MatchMode } from "../sim/contract";
+import type { MatchMode, Personality } from "../sim/contract";
 import { MockSim } from "../sim/mock/mock";
-import { DEFAULT_TABLE, Game, gameRules, latestSave, rememberedTable } from "./game";
+import type { SimClient } from "../sim/client";
+import { DEFAULT_TABLE, Game, gameRules, latestSave, probeSolo, rememberedTable } from "./game";
 import { earlierRules, localSaveStore, type SaveRecord, type SaveStore } from "./save";
 
 function memoryStorage(init: Record<string, string> = {}) {
@@ -84,6 +85,96 @@ describe("one game", () => {
     const b = saved("full", 3);
     expect(latestSave({ opening: a, skirmish: null, full: b })).toBe(b);
     expect(latestSave({ opening: null, skirmish: null, full: null })).toBeNull();
+  });
+});
+
+/** The mock, recording every table it is asked to seat. */
+class SeatingSim extends MockSim {
+  readonly seated: Array<readonly Personality[] | undefined> = [];
+  override newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void {
+    this.seated.push(rivals);
+    super.newGame(seed, mode, rivals);
+  }
+}
+
+/** An engine from before solo games: an empty table is refused, and it seats its one rival. */
+class OldEngineSim extends MockSim {
+  override newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void {
+    super.newGame(seed, mode, rivals && rivals.length === 0 ? ["easy"] : rivals);
+  }
+}
+
+describe("a table of none", () => {
+  it("learns that the build plays alone, and lets the last rival go", () => {
+    const game = new Game(new MockSim(1), stores());
+    expect(game.solo.value).toBe(true);
+    game.setRivals([]);
+    expect(game.rivals.value).toEqual([]);
+  });
+
+  it("hands the sim an empty list, not an omitted one, and plays one seat", () => {
+    const sim = new SeatingSim(1);
+    const game = new Game(sim, stores());
+    game.setRivals([]);
+    sim.seated.length = 0;
+    game.newGame(21);
+    expect(sim.seated).toEqual([[]]);
+    const f = game.frame.value!;
+    expect([f.match.mode, f.match.players, f.players.length, f.rival]).toEqual(["full", 1, 1, null]);
+    // the start screen's preview is the same table
+    game.toMenu();
+    sim.seated.length = 0;
+    game.preview(21);
+    expect(sim.seated).toEqual([[]]);
+    // and a dev call with an explicit empty table means alone too
+    game.setRivals(["easy"]);
+    game.newGame(22, "full", []);
+    expect(game.rivals.value).toEqual([]);
+    expect(game.frame.value!.match.players).toBe(1);
+  });
+
+  it("remembers the empty table and restores it", () => {
+    const keep = new Map<string, string>();
+    const storage = { getItem: (k: string) => keep.get(k) ?? null };
+    keep.set("starforge.table", "[]");
+    expect(rememberedTable(storage)).toEqual([]);
+    keep.set("starforge.table", '["aggressor"]');
+    expect(rememberedTable(storage)).toEqual(["aggressor"]);
+  });
+
+  it("keeps at least one rival where the build cannot play alone", () => {
+    expect(probeSolo(new OldEngineSim(1), "full")).toBe(false);
+    expect(probeSolo(new MockSim(1), "full")).toBe(true);
+    expect(probeSolo(new MockSim(1), "opening")).toBe(false);
+    const game = new Game(new OldEngineSim(1), stores());
+    expect(game.solo.value).toBe(false);
+    game.setRivals([]);
+    expect(game.rivals.value).toEqual(DEFAULT_TABLE);
+    // a refusing engine is no solo engine either
+    const refusing: SimClient = Object.assign(new MockSim(1), {
+      newGame(this: MockSim, seed: number, mode?: MatchMode, rivals?: readonly Personality[]) {
+        if (rivals && rivals.length === 0) throw new Error("invalid_request");
+        MockSim.prototype.newGame.call(this, seed, mode, rivals);
+      },
+    });
+    expect(probeSolo(refusing, "full")).toBe(false);
+  });
+
+  it("saves a solo game with no rival in its label, and continues it alone", () => {
+    const st = stores();
+    const game = new Game(new MockSim(1), st);
+    game.setRivals([]);
+    game.newGame(33);
+    game.stepNow(30);
+    game.autosave(true);
+    const rec = game.save!;
+    expect(rec.rivals).toBe(0);
+    expect(rec.rival).toBeUndefined();
+    expect(rec.rivalTierName).toBeUndefined();
+    const again = new Game(new MockSim(2), st);
+    expect(again.continueGame()).toBe(true);
+    const f = again.frame.value!;
+    expect([f.match.players, f.rival, f.tick >= 30]).toEqual([1, null, true]);
   });
 });
 

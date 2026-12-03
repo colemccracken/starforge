@@ -15,7 +15,7 @@ import type { ComponentChildren } from "preact";
 import type { Game } from "../game/game";
 import type { Body, Frame, InfraKind } from "../sim/contract";
 import { capitalMove, fallenCapital, fallenCapitalOf, hasForces, manifest, origins } from "../lib/war";
-import { asSlot, isTable, playerOf, standing } from "../lib/players";
+import { asSlot, isSolo, isTable, playerOf, standing } from "../lib/players";
 import { Mark } from "./Mark";
 import { Advisor as Picker, type Observation } from "../lib/advisor";
 import { INFRA_NAME, KIND_NAME, MATERIAL_LONG, MATERIAL_WORD, fmtDuration, fmtEta, fmtInt } from "../lib/format";
@@ -584,6 +584,18 @@ function cap(s: string): string {
 /** What wins, when there is nothing more pressing to say. */
 function objective(f: Frame): ComponentChildren {
   const goal = tierName(f.match.winning_tier);
+  // alone: nothing to be first against, and nobody to outlast
+  if (isSolo(f)) {
+    return f.match.mode === "full" ? (
+      <>
+        Complete the <Term k="ascension">ascension</Term> to win; the clock keeps the score.
+      </>
+    ) : (
+      <>
+        Reach <strong>{goal}</strong> to win; the clock keeps the score.
+      </>
+    );
+  }
   if (isTable(f)) {
     // at a table there is no one homeworld to take: conquest is being the last sovereign standing
     const left = standing(f).length;
@@ -655,10 +667,20 @@ export function Advisor({ game }: { game: Game }) {
  * Both sides' tier sigils, side by side; a run's strokes fill as it
  * progresses. At a table the second sigil is the opponent closest to winning
  * (`frame.rival`), in its colour and with its mark; the rest are on the table.
+ * Alone, your sigil only.
  */
 function Race({ f }: { f: Frame }) {
   const goal = f.match.winning_tier;
   const you = f.model.tier;
+  const mineRun = f.training;
+  if (isSolo(f)) {
+    const tip = `You: ${tierName(you)}. ${f.match.mode === "full" ? "The ascension" : tierName(goal)} wins.`;
+    return (
+      <span class="race race--alone" data-tip={tip} aria-label={tip} role="img">
+        <Sigil tier={you} size={18} next={mineRun ? { tier: mineRun.target_tier, progress: mineRun.progress_ticks / Math.max(1, mineRun.required_ticks) } : null} />
+      </span>
+    );
+  }
   const them = f.rival?.model.tier ?? 1;
   const mine = f.training;
   const theirs = f.rival?.training ?? null;

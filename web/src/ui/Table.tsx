@@ -15,7 +15,7 @@ import type { ComponentChild } from "preact";
 import type { Game } from "../game/game";
 import type { Frame, Player } from "../sim/contract";
 import { fmtClock, fmtEta } from "../lib/format";
-import { asSlot, isHuman, its, pressingOrder } from "../lib/players";
+import { asSlot, isHuman, isSolo, its, pressingOrder } from "../lib/players";
 import { AWAY_TIP, awayIds } from "./Hosted";
 import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
@@ -100,7 +100,8 @@ export function seatLine(f: Frame, p: Player, falling: number | null = p.collaps
 /** The full table: every player, in seat order. */
 export function TablePanel({ game }: { game: Game }) {
   const f = game.frame.value;
-  if (!game.table.value || !f) return null;
+  // alone there is no table to open: you are the only seat
+  if (!game.table.value || !f || isSolo(f)) return null;
   const lead = f.rival?.id ?? null;
   const close = () => (game.table.value = false);
   return (

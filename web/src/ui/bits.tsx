@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Level3, Resources } from "../sim/contract";
 import { MATERIAL_LONG, costEntries, fmtInt, isFree, level3Value, type Material } from "../lib/format";
-import { GLOSSARY, type GlossaryKey } from "../lib/text";
+import { GLOSSARY, glossaryText, type GlossaryKey } from "../lib/text";
 import { Glyph } from "./Glyph";
 
 export function Label({ children, class: cls }: { children: ComponentChildren; class?: string }) {
@@ -14,7 +14,7 @@ export function Label({ children, class: cls }: { children: ComponentChildren; c
 export function Term({ k, children }: { k: GlossaryKey; children?: ComponentChildren }) {
   const g = GLOSSARY[k];
   return (
-    <span class="term" tabIndex={0} data-tip={g.text} data-tip-title={g.term}>
+    <span class="term" tabIndex={0} data-tip={glossaryText(k)} data-tip-title={g.term}>
       {children ?? g.term}
     </span>
   );

@@ -196,8 +196,8 @@ function checkOption(o: ExpeditionOption | null, where: string): void {
 export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = "skirmish"): void {
   expect(f.match.mode, label).toBe(mode);
   expect(f.match.winning_tier, label).toBe(mode === "full" ? 5 : 3);
-  // the mock offers arsenals and salvos in the full match only
-  expect(f.match.strikes, `${label}: strikes exist in the full match`).toBe(mode === "full");
+  // the mock offers arsenals and salvos in the full match only, and only with someone to strike
+  expect(f.match.strikes, `${label}: strikes exist in the full match with opponents`).toBe(mode === "full" && f.match.players > 1);
   expect(f.you, label).toBe(1);
   checkPlayers(f, label);
   expect(f.opening, label).toBeNull();
@@ -402,9 +402,55 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
     } else expect(e.strike, `${label}: ${e.kind} carries no salvo`).toBeNull();
   }
 
+  if (f.match.players === 1) checkSolo(f, label);
+
   // normalising a whole frame changes nothing (normalize.ts does not carry match.players yet: see the dedicated test)
   const n = normalizeFrame(f);
   expect({ ...n, match: { ...n.match, players: f.match.players } }).toEqual(f);
+}
+
+/** Words no sim sentence in a solo game may use: a rival, an enemy, another sovereign, a table. */
+const NOT_ALONE = /\b(rivals?|enem(y|ies)|opponents?|table)\b|\bSovereign [2-4]\b/i;
+
+/**
+ * Stage 9, a solo game: one seat, no rival, empty per-rival lists, the only
+ * outcome a win by the model, nothing that needs another player, and no
+ * sentence that mentions one.
+ */
+function checkSolo(f: Frame, label: string): void {
+  const say = (where: string, text: string | null | undefined) => {
+    if (text) expect(text, `${label}: ${where} says nothing of another player`).not.toMatch(NOT_ALONE);
+  };
+  expect(f.players.map((p) => p.id), `${label}: one seat`).toEqual([1]);
+  expect(f.rival, `${label}: no rival`).toBeNull();
+  expect(f.match.strikes, `${label}: nobody to strike`).toBe(false);
+  expect(f.collapse, `${label}: nobody takes a capital`).toBeNull();
+  if (f.match.outcome) {
+    const o = f.match.outcome;
+    expect([o.winner, o.path, o.winner_id], `${label}: the only outcome`).toEqual(["you", "model", 1]);
+    expect(o.worlds.map((w) => w.id), `${label}: one count`).toEqual([1]);
+  }
+  for (const b of f.bodies) {
+    const where = `${b.name}`;
+    expect(b.owner, `${label} · ${where}: never another's`).not.toBe("rival");
+    expect([b.arsenal, b.strike, b.interception], `${label} · ${where}: no strike machinery`).toEqual([null, null, null]);
+    expect(b.feeds_rival_compute ?? null, `${label} · ${where}: feeds no rival`).toBeNull();
+    for (const i of b.infrastructure ?? []) {
+      expect(i.kind, `${label} · ${where}: no arsenal`).not.toBe("strategic_arsenal");
+      say(`${where} ${i.kind}`, i.upgrade?.reason);
+      say(`${where} ${i.kind}`, i.description);
+    }
+    for (const o of [b.survey, b.claim, b.pacify]) say(`${where} option`, o?.reason);
+    expect([b.raid, b.assault], `${label} · ${where}: nothing to raid or assault`).toEqual([null, null]);
+  }
+  for (const t of f.transits) expect(t.owner, `${label}: only your craft`).toBe("you");
+  expect(f.research?.tracks.some((t) => t.kind === "strategic_ordnance") ?? false, `${label}: no ordnance to research`).toBe(false);
+  for (const s of f.training_option?.blockers ?? []) say("training blocker", s);
+  for (const o of f.exchange ?? []) say("exchange", o.reason);
+  for (const e of f.events) {
+    expect(e.kind.startsWith("rival_"), `${label}: no ${e.kind} alone`).toBe(false);
+    say(`event ${e.kind}`, e.text);
+  }
 }
 
 /** frame.players and frame.exchange, as the contract states them. */

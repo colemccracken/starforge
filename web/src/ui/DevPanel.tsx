@@ -116,7 +116,7 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
           </div>
           {note ? <p class="dev__note">{note}</p> : null}
           {mock || hostedMock
-            ? (["opening", "skirmish", "mind", "war", "full", "escalation", "friction", "table"] as const).map((group) => (
+            ? (["opening", "skirmish", "mind", "war", "full", "escalation", "friction", "table", "solo"] as const).map((group) => (
                 <div key={group}>
                   <div class="dev__group label">{group}</div>
                   <div class="dev__grid">

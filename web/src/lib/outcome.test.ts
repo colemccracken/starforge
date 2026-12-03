@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { Frame } from "../sim/contract";
 import { MockSim } from "../sim/mock/mock";
 import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
-import { resultCopy } from "./outcome";
+import { resultCopy, soloResultCopy } from "./outcome";
+import { isSolo, isTable } from "./players";
+import { GLOSSARY, glossaryText, SOLO_GLOSSARY } from "./text";
 
 function decided(preset: string): Frame {
   const sim = new MockSim(PRESET_SEED);
@@ -46,5 +48,35 @@ describe("result copy", () => {
     const f = structuredClone(decided("sk-won-conquest"));
     f.rival!.home = null;
     expect(resultCopy(f.match.outcome!, f).title).toBe("The rival homeworld has fallen.");
+  });
+});
+
+describe("a game played alone", () => {
+  it("is told apart from the opening, a duel, a table, and a table whose rivals have all fallen", () => {
+    const alone = decided("solo-won");
+    expect(isSolo(alone)).toBe(true);
+    expect(isTable(alone)).toBe(false);
+    expect(isSolo(decided("sk-won-model"))).toBe(false);
+    expect(isSolo(decided("tb-won-sovereign"))).toBe(false);
+    expect(isSolo(new MockSim(1).frame(0))).toBe(false);
+  });
+
+  it("ends on the time it took and what it stood on, with no race and no rival", () => {
+    const f = decided("solo-won");
+    const c = soloResultCopy(f.match.outcome!, f);
+    expect(c.won).toBe(true);
+    expect(c.kicker).toBe("Won · the ascension, alone");
+    expect(c.title).toBe(`${f.model.tier_name}.`);
+    const worlds = f.match.outcome!.worlds[0]!.worlds;
+    expect(c.line).toMatch(new RegExp(`^Alone with the star, your mind ascended in .+, on ${worlds} worlds\\.$`));
+    for (const text of [c.kicker, c.title, c.line]) expect(text).not.toMatch(/rival|first|match/i);
+  });
+
+  it("explains its terms without rivals, captors or raids", () => {
+    for (const k of Object.keys(SOLO_GLOSSARY) as Array<keyof typeof SOLO_GLOSSARY>) {
+      expect(glossaryText(k, true)).not.toMatch(/rival|captor|captured|raid|taken/i);
+      expect(glossaryText(k, false)).toBe(GLOSSARY[k].text);
+    }
+    expect(glossaryText("throughput", true)).toBe(GLOSSARY.throughput.text);
   });
 });

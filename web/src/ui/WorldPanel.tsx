@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import type { AssaultOption, Body, ExpeditionOption, Frame, Infra, RaidOption, Transit } from "../sim/contract";
+import type { AssaultOption, Body, ExpeditionOption, Frame, Infra, InfraKind, RaidOption, Transit } from "../sim/contract";
 import type { Game } from "../game/game";
 import {
   CONDITION_NAME,
@@ -24,7 +24,7 @@ import { Bar, Cost, Label, LevelPips, Pips, Term } from "./bits";
 import { isMatch } from "../lib/mode";
 import { ascensionOf } from "../lib/ascension";
 import { defenceIntel, hasForces, known, purposeOf, type Purpose } from "../lib/war";
-import { asSlot, holderOf, isTable, opponents, playerOf } from "../lib/players";
+import { asSlot, holderOf, isSolo, isTable, opponents, playerOf } from "../lib/players";
 import { Mark } from "./Mark";
 import { ForcesInline } from "./Forecast";
 import { AssaultPlan, Berths, ContestBlock, ForcesBlock, RaidVersus, RelocateBlock, WarChips } from "./War";
@@ -241,6 +241,8 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
 function DefenceChip({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const d = defenceIntel(body, frame.tick);
   if (!d) return null;
+  // alone nothing attacks your worlds; elsewhere a defence matters only where a remnant holds out (pacification beats it)
+  if (isSolo(frame) && !soloDefenceMatters(body, d)) return null;
   if (d.kind === "legacy")
     return (
       <span class="world__garrison" data-tip="Defence against an assault, as last seen.">
@@ -277,6 +279,14 @@ function DefenceChip({ game, frame, body }: { game: Game; frame: Frame; body: Bo
       ) : null}
     </span>
   );
+}
+
+/** In a solo game, whether a world's defence is worth a chip: a neutral world that has one (a remnant), never your own. */
+function soloDefenceMatters(body: Body, d: NonNullable<ReturnType<typeof defenceIntel>>): boolean {
+  if (body.owner === "you" || body.intel === "owned") return false;
+  if (d.kind === "legacy") return d.garrison > 0;
+  if (d.kind === "unknown") return !!body.traits?.remnant;
+  return d.defence.orbital + d.defence.surface > 0;
 }
 
 // ---------------------------------------------------------------- obscured
@@ -349,7 +359,13 @@ function SurveyedView({ game, frame, body }: { game: Game; frame: Frame; body: B
       {body.owner === "rival" ? <InterceptionLine frame={frame} body={body} /> : null}
       <LastSalvo frame={frame} body={body} />
       <RivalCutLine body={body} />
-      <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} strike={body.strike && !frame.match.outcome ? <StrikeBlock game={game} frame={frame} body={body} /> : null} />
+      <Actions
+        game={game}
+        frame={frame}
+        body={body}
+        acts={actionsFor(frame, body)}
+        strike={body.strike && !frame.match.outcome && !isSolo(frame) ? <StrikeBlock game={game} frame={frame} body={body} /> : null}
+      />
     </>
   );
 }
@@ -657,8 +673,9 @@ function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body
       ) : null}
       <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} />
       <OverdriveBlock game={game} frame={frame} body={body} />
-      <ArsenalBlock game={game} frame={frame} body={body} />
-      <InterceptionLine frame={frame} body={body} />
+      {/* alone there is nothing to strike and nothing that strikes: the arsenal and interception stay folded away */}
+      {isSolo(frame) ? null : <ArsenalBlock game={game} frame={frame} body={body} />}
+      {isSolo(frame) ? null : <InterceptionLine frame={frame} body={body} />}
       <LastSalvo frame={frame} body={body} />
       <ForcesBlock game={game} frame={frame} body={body} />
       <RelocateBlock game={game} frame={frame} body={body} />
@@ -677,7 +694,12 @@ function InfraLists({ game, frame, body, active, passive }: { game: Game; frame:
   const split = !!body.orbital_slots || all.some((r) => r.orbital);
   // families the sim keeps for later (a tier or a research to reach first) stay one quiet line each, at the foot
   const later = active.filter(isLater);
-  const now = active.filter((r) => !isLater(r));
+  // alone, families that only answer another player fold away below everything (still there, still buildable)
+  const alone = isSolo(frame);
+  const guard = alone ? active.filter((r) => !isLater(r) && foldsAlone(r)) : [];
+  const now = active.filter((r) => !isLater(r) && !guard.includes(r));
+  const quiet = alone ? passive.filter(foldsAlone) : [];
+  const still = quiet.length ? passive.filter((r) => !quiet.includes(r)) : passive;
   const list = (rows: Infra[], cls: string) =>
     rows.length ? (
       <ul class={cls}>
@@ -702,13 +724,25 @@ function InfraLists({ game, frame, body, active, passive }: { game: Game; frame:
       </ul>
     </>
   ) : null;
+  const folded = guard.length + quiet.length ? (
+    <details class="infra-fold">
+      <summary class="infra-fold__head label">
+        <Glyph name="ground_defense_site" size={12} />
+        Defences <span class="num">{guard.length + quiet.length}</span>
+        <span class="infra-fold__why">no one else is here to attack</span>
+      </summary>
+      {list(guard, "infra-list")}
+      {list(quiet, "infra-list infra-list--passive")}
+    </details>
+  ) : null;
   if (!split) {
     return (
       <>
         <Label class="section-label">Infrastructure</Label>
         {list(now, "infra-list")}
-        {list(passive, "infra-list infra-list--passive")}
+        {list(still, "infra-list infra-list--passive")}
         {laterList}
+        {folded}
       </>
     );
   }
@@ -722,13 +756,27 @@ function InfraLists({ game, frame, body, active, passive }: { game: Game; frame:
       </Label>
       <Berths body={body} rows={all} />
       {list(now.filter(orbit), "infra-list")}
-      {list(passive.filter(orbit), "infra-list infra-list--passive")}
+      {list(still.filter(orbit), "infra-list infra-list--passive")}
       <Label class="section-label">Surface</Label>
       {list(now.filter(ground), "infra-list")}
-      {list(passive.filter(ground), "infra-list infra-list--passive")}
+      {list(still.filter(ground), "infra-list infra-list--passive")}
       {laterList}
+      {folded}
     </>
   );
+}
+
+/**
+ * Alone (an empty table), the families that exist only to answer another
+ * player: the defence lattice, ground defences and the strategic arsenal.
+ * They fold into one closed group at the foot unless work is under way on
+ * one. Sensors stay (they still date what you know of a remnant), and so do
+ * the shipyard and military works: pacifying a remnant takes a fleet.
+ */
+const ANSWERS_OTHERS: ReadonlySet<InfraKind> = new Set<InfraKind>(["defense_lattice", "ground_defense_site", "strategic_arsenal"]);
+
+function foldsAlone(r: Infra): boolean {
+  return ANSWERS_OTHERS.has(r.kind) && !r.project && !r.repair;
 }
 
 /**

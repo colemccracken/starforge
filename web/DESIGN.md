@@ -383,24 +383,36 @@ mode: no mode cards, no "skirmish", no "full match".
   paragraph that says what the game is: the model runs on throughput, the
   lesser of energy and datacenter capacity; survey, claim, balance the two,
   train it tier by tier; the first mind to complete its ascension wins, and
-  so does the last sovereign standing. Then the table, then **New game**
+  so does the last sovereign standing. With an empty table the line is "One
+  star, 21 worlds, and one mind, racing only the clock." and the paragraph
+  ends "Completing its ascension wins; the clock keeps the score." Then the
+  table, then **New game**
   with the seed, Continue, the quiet "Join a hosted match", and the keys.
 - **The table** is the centre of the screen and is drawn as the lobby draws
   one: hairline rows, each seat in the colour and mark it will wear, the
   name in serif. You first ("You", "Sovereign 1" on the right). Each rival
   is named as the game will name it (Sovereign 2 to 4) with its personality
   as a three-way segmented choice (Easy, Standard, Aggressor) in its colour
-  and that personality's line beneath in italic serif; × drops it while more
-  than one remains, and "+ Add a rival" adds one, up to three. The table is
-  remembered (one list, `starforge.table`; a first visit after the per-mode
-  lists carries over the one last used). A first visit is set with **one
+  and that personality's line beneath in italic serif; × drops it, the last
+  one too, and "+ Add a rival" adds one, up to three. An **empty table** is
+  the same game alone: You, then one italic line where the rivals would sit
+  ("No rivals: every world here is yours to take."). Never "solo mode": it
+  is a table with no one else at it. A build that cannot play alone (an
+  engine from before stage 9, found by a probe at load) keeps the last ×
+  away, and a remembered empty table there falls back to the default. The
+  table is remembered (one list, `starforge.table`, `[]` included; a first
+  visit after the per-mode lists carries over the one last used). A first
+  visit is set with **one
   Standard rival**: it defends, relieves its sieges and takes weak
   colonies, so a newcomer meets a rival that plays the whole game without
   coming for their capital in the first minutes, as an Aggressor would, or
   never contesting anything, as Easy would.
 - **The system behind it** is the one this seed and this table make: the
   preview is the same `newGame(seed, "full", table)` that New game runs, so
-  adding a rival grows the system (21, 27, 35 worlds) where it is drawn.
+  adding a rival grows the system (21, 27, 35 worlds) where it is drawn. An
+  empty table goes to the sim as `rivals: []`, never omitted (omitted means
+  one rival); alone, the system is the duel's, its second home an ordinary
+  unclaimed world.
 - **Continue** offers the most recent save, whatever its rules. One kept
   under rules the game no longer starts (an opening or a skirmish from
   before there was one game) loads and plays as it was and says "earlier
@@ -418,7 +430,7 @@ mode: no mode cards, no "skirmish", no "full match".
 
 ## The game
 
-One human, one to three scripted rivals, one system, and the whole climb:
+One human, none to three scripted rivals, one system, and the whole climb:
 five tiers, agents and research, fleets and strikes, the exchange, and the
 ascension as the last run. The opening and the skirmish survive only as
 fixture rulesets (the mock, presets, tests, the dev escape) and in saves
@@ -435,6 +447,22 @@ made under them; they look as they always did.
   rival's ordinary run, which the plate and the top bar already say) waits
   until the model is Analytical. While one side of the coupling is already
   being raised and the two are level, "Show" points at the other.
+- **Alone** (an empty table; `isSolo` in `src/lib/players.ts`): everything
+  that answers another player goes. No rival strip or table in the top bar
+  and no table panel; the path to win is your line only, without legend or
+  comparison; the advisor's race is your sigil alone and its objective is
+  "Complete the ascension to win; the clock keeps the score."; the defence
+  chip shows only on a world where a remnant holds out (pacifying is the one
+  fight left); the arsenal, interception and strike blocks stay hidden; the
+  defence lattice and ground defences fold into one closed **Defences** group
+  at the foot of a world ("no one else is here to attack"), still there and
+  still buildable. Shipyard, military works, sensors and fleets stay:
+  pacifying a remnant takes a fleet. Glossary terms that speak of captors,
+  raids or rivals (ascension, sensors, garrison, cut off) have solo wording.
+  The result card is the climb: "Won · the ascension, alone", the tier as
+  title, "Alone with the star, your mind ascended in 25 min, on 5 worlds.",
+  and Time, Worlds, Tier and Peak throughput with no second column. A solo
+  save's Continue line names no rival.
 - **Quiet until it matters.** Agents and research are listed in the frame
   from the first tick, locked; until one can be deployed or started (or
   the model is past Foundation) the gauge keeps the plain Upkeep · Training
@@ -1007,3 +1035,4 @@ Terse, concrete, a little dry, like an engineer's log.
 | Offer the engine's suggested seat first in a collapse, and the exchange when it would pay for the move | Leave a collapsing player to find which world they can afford |
 | Offer one game, "New game", and say rules in plain words only where they differ ("Short rules: no agents, research or strikes") | Name a mode ("skirmish", "full match", "opening") anywhere a player reads |
 | Keep locked agents, research and later families quiet until something in them can be done | Show a newcomer every locked feature with its reason in the first minute |
+| Let the table empty to You alone, and fold away what only answers another player | Call it "solo mode", or leave a rival's empty plate, standings or a "vs" in a game played alone |

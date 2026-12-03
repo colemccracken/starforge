@@ -523,7 +523,12 @@ export class MockSim implements SimClient {
     this.s = MockSim.initialState(seed, mode, rivals);
   }
 
-  /** A new match. `rivals` sets the opponents: one gives the two-seat skirmish, two or three a free-for-all of three or four. The opening ignores it. */
+  /**
+   * A new match. `rivals` sets the opponents: one gives the two-seat
+   * skirmish, two or three a free-for-all of three or four, none a solo game
+   * (stage 9: one seat, the duel's system with the second home left as an
+   * ordinary unclaimed world). The opening ignores it.
+   */
   static initialState(seed: number, mode: MatchMode = "opening", rivals: readonly Personality[] = ["easy"]): MockState {
     if (mode === "skirmish" || mode === "full") return MockSim.skirmishState(seed, mode, rivals);
     const gen = generateSystem(seed);
@@ -558,7 +563,7 @@ export class MockSim implements SimClient {
     };
   }
 
-  private static homeInfra(kind: BodyKind, full: boolean): MInfra[] {
+  private static homeInfra(kind: BodyKind, full: boolean, strikes = full): MInfra[] {
     const list = [
       infra("command_nexus", 1),
       infra("mining_site", 1, kind),
@@ -567,7 +572,9 @@ export class MockSim implements SimClient {
       infra("relay_uplink", 1, kind),
     ];
     MockSim.addWarFamilies(list, kind);
-    if (full) list.push(arsenalInfra(), complexInfra());
+    // the arsenal exists where strikes do (not in a solo game: nobody to strike)
+    if (strikes) list.push(arsenalInfra());
+    if (full) list.push(complexInfra());
     return list;
   }
 
@@ -599,11 +606,18 @@ export class MockSim implements SimClient {
 
   private static skirmishState(seed: number, mode: "skirmish" | "full" = "skirmish", rivals: readonly Personality[] = ["easy"]): MockState {
     const full = mode === "full";
-    const list: readonly Personality[] = rivals.length ? rivals.slice(0, 3) : ["easy"];
+    const list: readonly Personality[] = rivals.slice(0, 3);
     const seats = list.length + 1;
-    // two seats keep the mock's own system; three and four take the engine's districts
+    // two seats keep the mock's own system; three and four take the engine's districts; alone, the duel's
+    // system with the second home an ordinary unclaimed world (no garrison: it was nobody's)
     const gen: TableGenBody[] =
-      seats > 2 ? generateTable(seed, seats, full) : generateSkirmish(seed).map((g) => ({ ...g, home_of: g.owner === "you" ? YOU : g.owner === "rival" ? 2 : null }));
+      seats > 2
+        ? generateTable(seed, seats, full)
+        : generateSkirmish(seed).map((g) =>
+            seats === 1 && g.owner === "rival"
+              ? { ...g, owner: null, garrison: 0, home_of: null }
+              : { ...g, home_of: g.owner === "you" ? YOU : g.owner === "rival" ? 2 : null },
+          );
     const bodies: MBody[] = gen.map((g) => {
       const mine = g.owner === "you";
       return {
@@ -615,7 +629,7 @@ export class MockSim implements SimClient {
         is_home: g.is_home,
         intel: mine ? "owned" : "obscured",
         connected: g.owner !== null,
-        infra: g.owner ? MockSim.homeInfra(g.kind, full) : [],
+        infra: g.owner ? MockSim.homeInfra(g.kind, full, full && seats > 1) : [],
         owner: g.owner,
         owner_id: g.home_of,
         home_of: g.home_of,
@@ -911,7 +925,7 @@ export class MockSim implements SimClient {
       }
       case "build_warhead": {
         const b = this.body(command.body);
-        if (!this.full || !this.esc()) return fail("unavailable", "Strategic strikes exist only in the full match.");
+        if (!this.strikes || !this.esc()) return fail("unavailable", "Strategic strikes exist only in the full match.");
         if (!b || b.intel !== "owned" || this.level(b, "strategic_arsenal", false) === 0) return fail("not_available", "Build a strategic arsenal here first.");
         const why = this.warheadBlocker(b);
         if (why) return fail("not_available", why);
@@ -1619,7 +1633,8 @@ export class MockSim implements SimClient {
       infra("relay_uplink", 1, b.kind),
     ];
     MockSim.addWarFamilies(list, b.kind);
-    if (this.full) list.push(arsenalInfra(), complexInfra());
+    if (this.strikes) list.push(arsenalInfra());
+    if (this.full) list.push(complexInfra());
     return list;
   }
 
@@ -1972,7 +1987,9 @@ export class MockSim implements SimClient {
     const text =
       path === "model"
         ? winner === YOU
-          ? `Your model reached ${top} first`
+          ? this.seats() < 2
+            ? `Your model reached ${top}.`
+            : `Your model reached ${top} first`
           : `${this.who(winner)} reached ${top} first`
         : "Sovereign command fell. The match ended by conquest.";
     this.emit(winner === YOU ? "match_won" : "match_lost", winner === YOU ? "good" : "bad", null, null, text, winner);
@@ -2053,6 +2070,8 @@ export class MockSim implements SimClient {
   }
 
   private checkLastSovereign(): void {
+    // alone there is no one to outlast: a solo game ends only at the top of the model path
+    if (this.seats() < 2) return;
     const o = this.s.sk?.outcome;
     if (o && !o.elimination) return;
     const live = this.liveBots();
@@ -2192,6 +2211,8 @@ export class MockSim implements SimClient {
   }
 
   private ascensionStartText(site: MBody): string {
+    // alone, nobody raids the site: the sentence says only what is true
+    if (this.seats() < 2) return `Ascension began on ${site.name}.`;
     return `Ascension began on ${site.name}. The relay is exposed to strength ${M.ASCENSION_RAID_STRENGTH} raids until the first successful cut.`;
   }
 
@@ -2407,9 +2428,9 @@ export class MockSim implements SimClient {
     };
   }
 
-  /** The tracks this match offers: a full match adds strategic ordnance. */
+  /** The tracks this match offers: a full match adds strategic ordnance, where strikes exist (absent alone, as in a mode without them). */
   private tracks(): readonly M.TrackRule[] {
-    return this.full ? [...M.TRACKS, M.ORDNANCE] : M.TRACKS;
+    return this.strikes ? [...M.TRACKS, M.ORDNANCE] : M.TRACKS;
   }
 
   private complexOption(b: MBody, f: MInfra): ProjectOption | null {
@@ -3089,7 +3110,7 @@ export class MockSim implements SimClient {
   /** Infra.description: an incident outage says so; a full match adds what each defence intercepts. */
   private describe(f: MInfra): string | undefined {
     if (f.outage_until != null && f.outage_until > this.s.tick) return E.OUTAGE_DESCRIPTION;
-    return (this.full ? E.INTERCEPT_DESCRIPTION[f.kind] : undefined) ?? DESCRIPTION[f.kind];
+    return (this.strikes ? E.INTERCEPT_DESCRIPTION[f.kind] : undefined) ?? DESCRIPTION[f.kind];
   }
 
   private forcesView(b: MBody, ownerKnown: Owner | null): Forces | null {
@@ -4304,7 +4325,7 @@ export class MockSim implements SimClient {
     if (!s.sk) return null;
     if (!s.esc) {
       s.esc = { incidents: [], next_incident: 1, quiet_until: 0 };
-      if (this.full) {
+      if (this.strikes) {
         for (const b of s.bodies) {
           if (b.owner && !b.destroyed && b.infra.length && !b.infra.some((f) => f.kind === "strategic_arsenal")) {
             const at = b.infra.findIndex((f) => f.kind === "ascension_complex");
@@ -4316,9 +4337,13 @@ export class MockSim implements SimClient {
     return s.esc;
   }
 
-  /** Strategic strikes exist in this mode (Match.strikes): the full match, where the mock offers arsenals and salvos. */
+  /**
+   * Strategic strikes exist in this match (Match.strikes): the full match,
+   * where the mock offers arsenals and salvos, with someone to strike (not
+   * a solo game, as the engine is expected to report).
+   */
   private get strikes(): boolean {
-    return !!this.s.sk && this.full;
+    return !!this.s.sk && this.full && this.seats() > 1;
   }
 
   private ordnance(): number {
@@ -4335,7 +4360,7 @@ export class MockSim implements SimClient {
 
   /** Building or raising the arsenal: Strategic Ordnance and a working level-three datacenter on the same world. */
   private arsenalOption(b: MBody, f: MInfra): ProjectOption | null {
-    if (!this.full || f.level >= f.max_level) return null;
+    if (!this.strikes || f.level >= f.max_level) return null;
     const lv = f.level + 1;
     const cost = { ...E.ESC.arsenal.cost[lv - 1]! };
     const ticks = Math.round(E.ESC.arsenal.ticks[lv - 1]! * R.buildSpeedFactor(b.traits.build_capacity, b.traits.hazard));
@@ -4358,7 +4383,7 @@ export class MockSim implements SimClient {
   }
 
   private arsenalView(b: MBody): Arsenal | null {
-    if (!this.full || b.intel !== "owned" || this.level(b, "strategic_arsenal", false) === 0) return null;
+    if (!this.strikes || b.intel !== "owned" || this.level(b, "strategic_arsenal", false) === 0) return null;
     const a = this.arsenalOf(b);
     const reason = this.warheadBlocker(b);
     return {
@@ -4407,7 +4432,7 @@ export class MockSim implements SimClient {
   }
 
   private strikeOptions(b: MBody): StrikeOptions | null {
-    if (!this.full || b.destroyed || b.intel !== "surveyed" || this.knownFoe(b) === null) return null;
+    if (!this.strikes || b.destroyed || b.intel !== "surveyed" || this.knownFoe(b) === null) return null;
     const origin = this.arsenalBases(b)[0];
     if (!origin) return null;
     const ticks = E.flightTicks(this.cruiseTicks(origin, b));
@@ -4428,7 +4453,7 @@ export class MockSim implements SimClient {
   /** A launch as the engine judges it, with the forecast from what the player knows now. */
   private strikePlan(c: Extract<Command, { type: "launch_strike" }>): CommandPreview {
     const no = (reason: string, ticks: number | null = null): CommandPreview => ({ enabled: false, reason, cost: zero(), ticks, forecast: null });
-    if (!this.full) return no("Strategic strikes exist only in the full match.");
+    if (!this.strikes) return no("Strategic strikes exist only in the full match.");
     if (this.s.sk?.outcome) return no(ENDED);
     const origin = this.body(c.origin);
     const target = this.body(c.target);
