@@ -137,7 +137,7 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line-2
   <div class="meta">STARFORGE · FIELD MANUAL · THE FULL GAME</div>
   <h1>Conquest</h1>
   <p class="lede">A rival is out the moment they hold no worlds. The last player holding one wins.</p>
-  <p>There is no capital and no countdown. Every world is taken by the same two fights, orbit then surface, followed by a hold. This page is the whole military side of the game: what unlocks when, what each thing costs, and two calculators that use the game's own formulas so you can try an attack before you build it.</p>
+  <p>There is no capital and no countdown. Every world is taken by the same two fights, orbit then surface, followed by a hold. Each fight runs in rounds, and both sides can act while it lasts. This page is the whole military side of the game: what unlocks when, what each thing costs, and two calculators that use the game's own formulas so you can try an attack before you build it.</p>
   <p class="meta">One tick is one second at 1× speed. Costs are common · volatiles · rare.</p>
   <nav aria-label="Sections">
     <a href="#sequence">Taking a world</a><a href="#tree">Tech tree</a><a href="#battle">Battle calculator</a><a href="#strikes">Strike calculator</a><a href="#rules">Rules in full</a><a href="#bots">What the bots do</a>
@@ -146,12 +146,12 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line-2
 
 <section id="sequence">
   <h2>Taking a world</h2>
-  <p class="sub">Six steps, always in this order. Each fight is decided once, at the moment of arrival.</p>
+  <p class="sub">Six steps, always in this order. The two fights run in rounds of five seconds, and you can press, reinforce or retreat while they last.</p>
   <ol class="seq">
     <li><span class="k">1</span><div class="t">Survey</div><div class="d">You cannot send a fleet, raid or strike at a world you have not surveyed or do not have in sensor range.<span class="w">probe 30 · 5 · 0</span></div></li>
-    <li><span class="k">2</span><div class="t">Muster</div><div class="d">Send at least one warship; troops ride with it. The fleet cannot be recalled, and the defender sees it coming.<span class="w">40 s warning, minimum</span></div></li>
-    <li><span class="k">3</span><div class="t">Orbit</div><div class="d">Your warships against their warships plus the defence lattice. Lose and everything aboard dies.<span class="w">attack must exceed defence</span></div></li>
-    <li><span class="k">4</span><div class="t">Landing</div><div class="d">Your ground forces against theirs plus the ground defence site. Win orbit only and you hold a blockade.<span class="w">ties go to the defender</span></div></li>
+    <li><span class="k">2</span><div class="t">Muster</div><div class="d">Send at least one warship; troops ride with it. The flight cannot be recalled, and the defender sees it coming.<span class="w">40 s warning, minimum</span></div></li>
+    <li><span class="k">3</span><div class="t">Orbit</div><div class="d">Your warships against theirs plus the defence lattice, a round every 5 s. The world stays connected until orbit falls.<span class="w">even fights last about 30 s</span></div></li>
+    <li><span class="k">4</span><div class="t">Landing</div><div class="d">Troops land by themselves once orbit is won and fight the same way. Win orbit only and you hold a blockade.<span class="w">ties go to the defender</span></div></li>
     <li><span class="k">5</span><div class="t">Hold</div><div class="d">Keep ships in orbit and troops on the surface. A relief fleet can break the occupation or freeze its clock.<span class="w">96 s</span></div></li>
     <li><span class="k">6</span><div class="t">Capture</div><div class="d">The world is yours with its buildings degraded and its defences offline. It runs at half output while it settles.<span class="w">90 s at half strength</span></div></li>
   </ol>
@@ -167,7 +167,7 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line-2
 
 <section id="battle">
   <h2>Battle calculator</h2>
-  <p class="sub">Set both sides and read the result the game would give. Losses use the game's rule: the winner loses half the loser's total, measured in the winner's own units.</p>
+  <p class="sub">Set both sides and their stances and read the fight the game would give if nobody intervened. It runs the engine's own round rule, so rounds, time and losses are the real ones for a straight fight.</p>
   <div class="inst">
     <div class="side you">
       <h3>Your fleet</h3>
@@ -176,6 +176,7 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line-2
       <div class="f"><label for="aOW">Orbital Warfare</label><select id="aOW"><option value="0">none</option><option value="1">level 1 · +25%</option><option value="2">level 2 · +50%</option></select></div>
       <div class="f"><label for="aPW">Planetary Warfare</label><select id="aPW"><option value="0">none</option><option value="1">level 1 · +25%</option><option value="2">level 2 · +50%</option></select></div>
       <div class="f"><label for="aBC">Battle Coordinator</label><select id="aBC"><option value="0">not deployed</option><option value="20">Analytical · +20%</option><option value="35">Strategic · +35%</option><option value="50">Transcendent · +50%</option></select></div>
+      <div class="f"><label for="aSt">Stance</label><select id="aSt"><option value="steady">steady</option><option value="press">press · +35% dealt, +25% taken</option></select></div>
       <div class="after" id="bill"></div>
     </div>
     <div class="side them">
@@ -184,14 +185,14 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line-2
       <div class="f"><label for="dT">Stationed ground forces</label><input id="dT" type="number" min="0" max="80" value="2"></div>
       <div class="f"><label for="dL">Defence lattice level</label><input id="dL" type="number" min="0" max="5" value="1"></div>
       <div class="f"><label for="dG">Ground defence site level</label><input id="dG" type="number" min="0" max="5" value="2"></div>
-      <div class="f"><label for="dOW">Orbital Warfare</label><select id="dOW"><option value="0">none</option><option value="1">level 1 · +25%</option><option value="2">level 2 · +50%</option></select></div>
-      <div class="f"><label for="dPW">Planetary Warfare</label><select id="dPW"><option value="0">none</option><option value="1">level 1 · +25%</option><option value="2">level 2 · +50%</option></select></div>
-      <div class="f"><label for="dBC">Battle Coordinator</label><select id="dBC"><option value="0">not deployed</option><option value="20">Analytical · +20%</option><option value="35">Strategic · +35%</option><option value="50">Transcendent · +50%</option></select></div>
-      <label class="chk" for="dCut"><input id="dCut" type="checkbox"><span>Cut off by a raid or blockade. Its units and defences lose every research and agent bonus.</span></label>
+      <div class="f"><label for="dOW">Their Orbital Warfare</label><select id="dOW"><option value="0">none</option><option value="1">level 1 · +25%</option><option value="2">level 2 · +50%</option></select></div>
+      <div class="f"><label for="dBC">Their Battle Coordinator</label><select id="dBC"><option value="0">not deployed</option><option value="20">Analytical · +20%</option><option value="35">Strategic · +35%</option><option value="50">Transcendent · +50%</option></select></div>
+      <div class="f"><label for="dSt">Stance</label><select id="dSt"><option value="steady">steady</option><option value="press">press · +35% dealt, +25% taken</option></select></div>
+      <label class="chk" for="dCut"><input id="dCut" type="checkbox"><span>Cut off by a raid before you arrive. Its units and defences lose every research and agent bonus in orbit too.</span></label>
     </div>
     <div class="side out" id="battleOut" aria-live="polite"></div>
   </div>
-  <p class="meta" style="margin-top:10px">The game works in whole numbers, so a fight within a point of a tie can fall either way. Fixed defences are never damaged by a battle.</p>
+  <p class="meta" style="margin-top:10px">Fixed defences fire every round and are never damaged. Once orbit falls the world is cut off, so its surface fights without research or agent bonuses. A stance change, a reinforcement or a retreat mid-fight changes the result; this shows the fight left alone.</p>
 </section>
 
 <section id="strikes">
@@ -232,10 +233,18 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line-2
       <li>Flight time is 14 s plus distance, between 15 and 100 s. Worlds move, so the same trip is shorter at some moments; the game offers to wait when waiting saves at least 9%.</li>
       <li>Any attack takes at least <strong>40 s</strong> in total. If the trip is shorter, the fleet musters first, and the units have already left their world's defence.</li>
       <li>The target's owner always sees an attack for its last 40 s. Anyone else sees a fleet inside four times their sensor range.</li>
-      <li><strong>Flights cannot be recalled.</strong> A fleet sent to your own world joins its garrison with no muster. A fleet sent to a neutral world surveys it and flies home.</li>
+      <li><strong>Flights cannot be recalled</strong>, but once a fleet is fighting it can retreat. A fleet sent to your own world joins its garrison with no muster. A fleet sent to a neutral world surveys it and flies home.</li>
+    </ul></article>
+    <article><h3>Fighting in rounds</h3><ul>
+      <li>A round resolves every <strong>5 s</strong>. Both sides fire at once, each dealing about a fifth of its current strength. Fixed defences fire every round and are never damaged.</li>
+      <li>The stronger side always takes at least one unit off the weaker each round. At three times the strength, the weaker line breaks in a single round. An even fight of six against six lasts about 30 s.</li>
+      <li><strong>Stance.</strong> Steady is the default. <strong>Press</strong> deals 35% more and takes 25% more, from the next round. Either side can switch at any time.</li>
+      <li><strong>Retreat.</strong> The attacker can break off: one parting round of fire, then the ships and any troops aboard fly to their nearest world with no muster.</li>
+      <li><strong>Reinforce.</strong> A fleet that arrives joins the fight in progress. For the defender, units finishing in the queue and defence levels finishing mid-fight count from the next round. The defender can also send units away.</li>
+      <li>Troops land by themselves on the first orbital win. If that landing fails, fresh troops wait aboard until you order them down.</li>
     </ul></article>
     <article><h3>Blockade</h3><ul>
-      <li>Win orbit without landing, or with a landing that fails, and your surviving ships hold a blockade.</li>
+      <li>Win orbit without landing, or with a landing that fails, and your surviving ships hold a blockade. While the orbit fight is still running the world is not yet blockaded.</li>
       <li>A blockaded world leaves its owner's pool: its compute stops counting, its materials pile up locally, and it no longer counts toward the worlds a training run needs.</li>
       <li>Its orbital installations stop working: shipyard, lattice, sensor array, compute platform, harvest platform.</li>
       <li>Its units and defences lose every research and agent bonus, so the second wave fights a weaker world.</li>
@@ -243,7 +252,7 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line-2
     </ul></article>
     <article><h3>Occupation and relief</h3><ul>
       <li>A won landing starts a <strong>96 s</strong> hold. The world changes hands when it ends, if you still have ships in orbit.</li>
-      <li>The owner's relief fleet fights your ships with no lattice to help it, then your troops with no ground site. If it clears both, the occupation is broken.</li>
+      <li>The owner's relief fleet fights your ships in rounds with no lattice to help it, then your troops with no ground site. If it clears both, the occupation is broken. The hold clock can keep running during that fight.</li>
       <li>If relief wins orbit but your troops survive, the clock freezes until you bring ships back.</li>
       <li>Reinforcing a hold keeps the original deadline. Withdrawing all your troops cancels it.</li>
       <li>The defender can keep training units on a besieged world, but they do not fight on their own, and they are lost at capture unless flown out.</li>
@@ -305,13 +314,14 @@ footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line-2
     <tbody>
       <tr><td>Easy</td><td>A level 1 lattice at home; from about 16 minutes, one warship and one ground force.</td><td>Never raids or invades.</td><td>Sends relief to its besieged worlds and reacts to incoming salvos.</td></tr>
       <tr><td>Standard</td><td>Lattice and ground sites when threatened, Orbital Warfare, the Battle Coordinator.</td><td>Raids a rival's final run. Invades only when the forecast says the world will fall, with about the smallest fleet that does it. Builds warheads mainly to cripple an ascension site.</td><td>Protects its most developed worlds.</td></tr>
+      <tr><td>All three</td><td></td><td>In a battle, compare stances and retreat when that saves units. Standard and Aggressor reinforce fights they can turn.</td><td>Easy reacts more slowly.</td></tr>
       <tr><td>Aggressor</td><td>4 warships and 6 ground forces early, up to 12 and 14 if that is not enough.</td><td>Assaults any world it forecasts it can take, starting with the most developed. Blockades a rival who is training. Uses destroying strikes on fortified compute worlds.</td><td>As Standard.</td></tr>
     </tbody>
   </table></div>
-  <p style="margin-top:18px">How long it takes: a scripted player taking every world from an Easy rival finishes at about <strong>58 minutes</strong> at 1× speed. In bot games, an Aggressor beats an Easy rival by conquest in 9 duels out of 10, and no three- or four-player bot game has ended by conquest. Conquest is a campaign, and the ascension is usually faster.</p>
+  <p style="margin-top:18px">How long it takes: a scripted player taking every world from an Easy rival finishes at about <strong>60 minutes</strong> at 1× speed. In the latest 24 bot games on these rules, at two to four players, every one ended by an ascension and none by conquest. Most bot fights are lopsided and over in one round; an even fight is where stance and retreat matter. Conquest is a campaign, and the ascension is usually faster.</p>
 </section>
 
-<footer class="meta">Numbers from the full ruleset and engine at commit 04a638b (2 December 2026). The calculators reproduce the engine's battle and interception rules with real-number arithmetic.</footer>
+<footer class="meta">Numbers from the full ruleset and engine at commit b2e145a (3 December 2026). The battle calculator runs a copy of the engine's round rule; unit strengths with bonuses are rounded down to whole numbers as an assumption.</footer>
 </div>
 
 <script>
@@ -342,7 +352,7 @@ const N = [
   { id: "works", t: 2, g: "Production", name: "Military works", tag: "surface · 6 troops per level", cost: [520, 135, 115], time: "20 s", does: "Trains ground forces, one at a time. Each working level lets you field 6 more.", fight: "No berth needed. Keeps training even while the world is cut off.", needs: [] },
   { id: "warship", t: 2, g: "Units", name: "Warship", tag: "strength 10", cost: [135, 85, 85], time: "28 s", does: "Fights in orbit, escorts troops, holds blockades.", fight: "Strength 10, raised by Orbital Warfare and the Battle Coordinator. Every fleet needs at least one.", needs: ["shipyard"] },
   { id: "troops", t: 2, g: "Units", name: "Ground force", tag: "strength 12", cost: [85, 30, 45], time: "19 s", does: "Lands once orbit is won, then holds the surface for the 96 s occupation.", fight: "Strength 12, raised by Planetary Warfare and the Battle Coordinator. Dies with the fleet if orbit is lost.", needs: ["works"] },
-  { id: "fleet", t: 2, g: "Orders", name: "Send a fleet", tag: "free · no recall", cost: null, time: "14 s plus distance; 40 s at least for an attack", does: "Moves warships, with or without troops, from one of your worlds to any surveyed world.", fight: "Orbit, then landing, then a 96 s hold. Try it in the battle calculator below.", needs: ["warship", "probe"] },
+  { id: "fleet", t: 2, g: "Orders", name: "Send a fleet", tag: "free · no recall", cost: null, time: "14 s plus distance; 40 s at least for an attack", does: "Moves warships, with or without troops, from one of your worlds to any surveyed world.", fight: "Orbit, then landing, each fought in 5 s rounds, then a 96 s hold. While it fights you can press, reinforce or retreat. Try it in the battle calculator below.", needs: ["warship", "probe"] },
   { id: "ow1", t: 2, g: "Research", name: "Orbital Warfare I", tag: "+25% ships and lattice", ...R1, does: "Warships and the defence lattice are 25% stronger.", fight: "Applies to attack and defence alike, and to how well your worlds resist raids.", needs: [] },
   { id: "pw1", t: 2, g: "Research", name: "Planetary Warfare I", tag: "+25% troops and sites", ...R1, does: "Ground forces and ground defence sites are 25% stronger.", fight: "Applies to landings on both sides.", needs: [] },
   { id: "pl1", t: 2, g: "Research", name: "Propulsion and Logistics I", tag: "−12% flight time", ...R1, does: "Every flight takes 12% less time: fleets, raids, probes, convoys and salvos.", fight: "Shorter trips, though an attack still gives 40 s of warning.", needs: [] },
@@ -430,40 +440,67 @@ $("costRows").innerHTML = FAM.map(([n, c, m, t, per]) => `<tr><td>${n}</td><td>$
 const TRACK = [0, 25, 50];
 const val = (id) => Math.max(0, Number($(id).value) || 0);
 const f1 = (x) => (Math.round(x * 10) / 10).toLocaleString("en-US");
-function stage(title, atk, def, note) {
-  const max = Math.max(atk, def, 1) * 1.15; const win = atk > def;
-  return `<div class="stage"><div class="h"><span>${title}</span><span style="color:var(${win ? "--success" : "--hostile"})">${win ? "won" : "lost"}</span></div><div class="bar"><span style="width:${(atk / max) * 100}%"></span><em style="left:${(def / max) * 100}%"></em></div><div class="stat"><span>your attack <b>${f1(atk)}</b></span><span>their defence <b>${f1(def)}</b></span></div><div class="stat" style="margin-top:4px">${note}</div></div>`;
+const FIRE = { steady: 100, press: 135 }, EXPO = { steady: 100, press: 125 };
+// A copy of the engine's volley (war_rounds.rs): whole numbers, losses in thousandths carried between rounds.
+function fight(a, d) {
+  const rem = [0, 0], start = [a.units, d.units], startStr = [a.units * a.unit + a.fixed, d.units * d.unit + d.fixed];
+  const strength = (l) => l.units * l.unit + l.fixed, weight = (s, o) => FIRE[s.stance] * EXPO[o.stance], fire = (s, o) => strength(s) * weight(s, o);
+  const hits = (s, t, i) => { const amt = Math.floor(fire(s, t) / (50 * Math.max(1, t.unit))) + rem[i]; rem[i] = amt % 1000; return Math.min(Math.floor(amt / 1000), t.units); };
+  if (startStr[1] === 0) return { win: true, rounds: 0, aLost: 0, dLost: 0, startStr };
+  let rounds = 0;
+  while (rounds < 400) {
+    rounds++;
+    const power = [fire(a, d), fire(d, a)], win = power[0] > power[1], w = win ? 0 : 1, l = 1 - w, lines = [a, d];
+    const losses = [hits(d, a, 0), hits(a, d, 1)], weak = lines[l], strong = lines[w];
+    losses[l] = Math.min(Math.max(losses[l], 1), weak.units);
+    if (power[w] >= 3 * power[l] || d.units === 0 || a.units === 0) losses[l] = weak.units;
+    const left = weak.units - losses[l], terminal = left === 0 || d.units === 0 || a.units === 0;
+    let required;
+    if (terminal) required = strong.units > 0 && (win || strong.fixed === 0) ? 1 : 0;
+    else { const remaining = (left * weak.unit + weak.fixed) * weight(weak, strong); required = Math.ceil(Math.max(0, Math.ceil((remaining + (win ? 1 : 0)) / weight(strong, weak)) - strong.fixed) / Math.max(1, strong.unit)); }
+    losses[w] = Math.min(losses[w], Math.max(0, strong.units - required));
+    a.units -= losses[0]; d.units -= losses[1];
+    if (terminal) return { win, rounds, aLost: start[0] - a.units, dLost: start[1] - d.units, startStr };
+  }
+  return { win: false, rounds, aLost: start[0] - a.units, dLost: start[1] - d.units, startStr };
+}
+function stage(title, r, note) {
+  const [atk, def] = r.startStr, max = Math.max(atk, def, 1) * 1.15;
+  const time = r.rounds ? `${r.rounds} round${r.rounds > 1 ? "s" : ""} · ${r.rounds * 5} s` : "undefended";
+  return `<div class="stage"><div class="h"><span>${title} <span class="num" style="color:var(--ivory-3);font-weight:400">${time}</span></span><span style="color:var(${r.win ? "--success" : "--hostile"})">${r.win ? "won" : "lost"}</span></div><div class="bar"><span style="width:${(atk / max) * 100}%"></span><em style="left:${(def / max) * 100}%"></em></div><div class="stat"><span>your strength <b>${f1(atk)}</b></span><span>theirs <b>${f1(def)}</b></span></div><div class="stat" style="margin-top:4px">${note}</div></div>`;
 }
 function battle() {
   const aS = val("aS"), aT = val("aT"), dS = val("dS"), dT = val("dT"), dL = Math.min(5, val("dL")), dG = Math.min(5, val("dG"));
-  const aBC = val("aBC"), cut = $("dCut").checked, dBC = cut ? 0 : val("dBC");
-  const dOW = cut ? 0 : TRACK[val("dOW")], dPW = cut ? 0 : TRACK[val("dPW")];
-  const sA = 10 * (100 + TRACK[val("aOW")] + aBC) / 100, gA = 12 * (100 + TRACK[val("aPW")] + aBC) / 100;
-  const sD = 10 * (100 + dOW + dBC) / 100, gD = 12 * (100 + dPW + dBC) / 100;
-  const oAtk = aS * sA, oDef = dS * sD + dL * 22 * (100 + dOW + dBC) / 100;
-  const lAtk = aT * gA, lDef = dT * gD + dG * 12 * (100 + dPW + dBC) / 100;
+  const aBC = val("aBC"), cut = $("dCut").checked, dBC = cut ? 0 : val("dBC"), aSt = $("aSt").value, dSt = $("dSt").value;
+  const dOW = cut ? 0 : TRACK[val("dOW")];
+  const u = (base, pct) => Math.floor(base * (100 + pct) / 100);
+  const sA = u(10, TRACK[val("aOW")] + aBC), gA = u(12, TRACK[val("aPW")] + aBC), sD = u(10, dOW + dBC);
   $("bill").innerHTML = `<div class="stat"><span>To build</span></div><div style="margin-top:6px">${cost(aS * 135 + aT * 85, aS * 85 + aT * 30, aS * 85 + aT * 45)}</div><div class="stat" style="margin-top:8px"><span>shipyard levels <b>${Math.ceil(aS / 4)}</b></span><span>works levels <b>${Math.ceil(aT / 6)}</b></span></div><div class="stat" style="margin-top:4px"><span>from one world <b>${aS * 28 + aT * 19} s</b></span></div>`;
   let h = "", v, cls, after;
   if (aS < 1) { v = "No fleet"; cls = "lose"; after = "A fleet needs at least one warship. Ground forces cannot fly alone."; }
-  else if (!(oAtk > oDef)) {
-    const k = Math.min(dS, Math.floor(oAtk / (2 * sD)));
-    v = "Repelled in orbit"; cls = "lose";
-    h = stage("Orbit", oAtk, oDef, `<span>you lose <b>all ${aS} warships${aT ? ` and ${aT} ground forces` : ""}</b></span><span>they lose <b>${k}</b> warships</span>`);
-    after = `You need more than <b class="num">${f1(oDef)}</b> in orbit: ${Math.floor(oDef / sA) + 1} warships at your current strength of ${f1(sA)} each.`;
-  } else {
-    const lostS = Math.floor(oDef / (2 * sA));
-    h = stage("Orbit", oAtk, oDef, `<span>you lose <b>${lostS}</b> of ${aS} warships</span><span>they lose <b>all ${dS}</b></span>`);
-    if (aT < 1) { v = "Blockade"; cls = "part"; after = `Your ${aS - lostS} surviving warships hold orbit. The world is cut from its owner's pool and its orbital installations stop. Bring ground forces to take it.`; }
-    else if (!(lAtk > lDef)) {
-      const k = Math.min(dT, Math.floor(lAtk / (2 * gD)));
-      v = "Landing repelled, blockade holds"; cls = "part";
-      h += stage("Landing", lAtk, lDef, `<span>you lose <b>all ${aT} ground forces</b></span><span>they lose <b>${k}</b></span>`);
-      after = `Your ${aS - lostS} surviving warships keep the blockade, which strips the world's bonuses for the next wave. You need more than <b class="num">${f1(lDef)}</b> on the surface: ${Math.floor(lDef / gA) + 1} ground forces at ${f1(gA)} each.`;
+  else {
+    const o = fight({ units: aS, unit: sA, fixed: 0, stance: aSt }, { units: dS, unit: sD, fixed: u(dL * 22, dOW + dBC), stance: dSt });
+    if (!o.win) {
+      v = "Repelled in orbit"; cls = "lose";
+      h = stage("Orbit", o, `<span>you lose <b>all ${aS} warships${aT ? ` and ${aT} ground forces` : ""}</b></span><span>they lose <b>${o.dLost}</b> of ${dS}</span>`);
+      after = `Their orbit holds <b class="num">${f1(o.startStr[1])}</b>. You need more than that: ${Math.floor(o.startStr[1] / sA) + 1} warships at ${sA} each, or retreat after a round and keep what is left.`;
     } else {
-      const lostT = Math.floor(lDef / (2 * gA));
-      v = "Occupation"; cls = "win";
-      h += stage("Landing", lAtk, lDef, `<span>you lose <b>${lostT}</b> of ${aT} ground forces</span><span>they lose <b>all ${dT}</b></span>`);
-      after = `Hold for <b class="num">96 s</b> with ${aS - lostS} warships and ${aT - lostT} ground forces and the world is yours. A relief fleet would need more than <b class="num">${f1((aS - lostS) * sA)}</b> in orbit to break it.`;
+      const shipsLeft = aS - o.aLost;
+      h = stage("Orbit", o, `<span>you lose <b>${o.aLost}</b> of ${aS} warships</span><span>they lose <b>all ${dS}</b></span>`);
+      if (aT < 1) { v = "Blockade"; cls = "part"; after = `Your ${shipsLeft} surviving warships hold orbit. The world is cut from its owner's pool and its orbital installations stop. Bring ground forces to take it.`; }
+      else {
+        // orbit has fallen: the world is cut off, so the surface fights at base strength
+        const s = fight({ units: aT, unit: gA, fixed: 0, stance: aSt }, { units: dT, unit: 12, fixed: dG * 12, stance: dSt });
+        if (!s.win) {
+          v = "Landing repelled, blockade holds"; cls = "part";
+          h += stage("Landing", s, `<span>you lose <b>all ${aT} ground forces</b></span><span>they lose <b>${s.dLost}</b> of ${dT}</span>`);
+          after = `Your ${shipsLeft} surviving warships keep the blockade. The surface holds <b class="num">${f1(s.startStr[1])}</b>: you need ${Math.floor(s.startStr[1] / gA) + 1} ground forces at ${gA} each. Fresh troops wait aboard until you order them down.`;
+        } else {
+          v = "Occupation"; cls = "win";
+          h += stage("Landing", s, `<span>you lose <b>${s.aLost}</b> of ${aT} ground forces</span><span>they lose <b>all ${dT}</b></span>`);
+          after = `Fighting takes <b class="num">${(o.rounds + s.rounds) * 5} s</b>. Then hold for <b class="num">96 s</b> with ${shipsLeft} warships and ${aT - s.aLost} ground forces and the world is yours. A relief fleet would need more than <b class="num">${f1(shipsLeft * sA)}</b> in orbit to break it.`;
+        }
+      }
     }
   }
   $("battleOut").innerHTML = `<h3>Result</h3><div class="verdict ${cls}">${v}</div>${h}<div class="after">${after}</div>`;
