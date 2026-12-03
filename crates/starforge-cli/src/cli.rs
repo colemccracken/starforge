@@ -132,13 +132,21 @@ pub(crate) enum Command {
         #[arg(long)]
         amount: u32,
     },
-    SetOverdrive {
+    Recycle {
         #[command(flatten)]
         args: SessionPlayerArgs,
         #[arg(long)]
         body: u32,
-        #[arg(long, action=clap::ArgAction::Set)]
-        on: bool,
+        #[arg(long, value_parser = parse_infrastructure_kind)]
+        infra: InfrastructureKind,
+    },
+    SetMining {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(long)]
+        body: u32,
+        #[arg(long)]
+        material: starforge_core::session::exchange::Material,
     },
     RespondIncident {
         #[command(flatten)]

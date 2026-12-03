@@ -142,7 +142,6 @@ pub struct MindRules {
     pub agents: BTreeMap<AgentKind, AgentRule>,
     pub tracks: BTreeMap<Track, [u32; 2]>,
     pub levels: [ResearchLevel; 2],
-    pub home_mine: ResourceStockpiles,
     pub mine_marginal_percent: u32,
     pub ascension_raid_strength: u32,
     pub efficiency: [u32; 4],

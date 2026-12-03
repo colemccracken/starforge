@@ -86,38 +86,6 @@ fn useful_affordable(f: &Frame) -> bool {
         })
 }
 
-// A toggle only counts as useful downtime activity if an available burst can resume the run.
-fn overdrive_can_resume(game: &GameSession, side: PlayerId, f: &Frame) -> bool {
-    if !f.training.as_ref().is_some_and(|r| r.stalled) {
-        return false;
-    }
-    let mut projected = game.clone();
-    for b in f.bodies.iter().filter(|b| {
-        b.connected == Some(true) && b.overdrive.as_ref().is_some_and(|o| o.enabled && !o.on)
-    }) {
-        if projected
-            .issue_frame_command(
-                side,
-                starforge_core::frame::Command::SetOverdrive {
-                    body: b.id,
-                    on: true,
-                },
-            )
-            .is_ok()
-            && projected
-                .state()
-                .players
-                .iter()
-                .find(|p| p.player_id == side)
-                .and_then(|p| p.training.as_ref())
-                .is_some_and(|r| !r.stalled)
-        {
-            return true;
-        }
-    }
-    false
-}
-
 #[derive(Default)]
 struct MaterialSamples {
     above: [u32; 3],
@@ -278,7 +246,7 @@ fn measure(
         false
     } else {
         let f = game.frame(side, usize::MAX)?;
-        !useful_affordable(&f) && !overdrive_can_resume(game, side, &f)
+        !useful_affordable(&f)
     };
     stretches[0].observe(idle, seed, tick);
     stretches[1].observe(!work && training, seed, tick);
@@ -297,6 +265,7 @@ pub(super) fn bot_matches(
     if !(2..=4).contains(&seats) || usize::from(side.0) > seats {
         return Err("Choose two to four personalities and an occupied measurement seat.".into());
     }
+    let mut focus_changes = vec![0; seats];
     let mut defeats = vec![0; seats];
     let mut seat_counts = vec![[0; 6]; seats];
     let last = first
@@ -562,6 +531,11 @@ pub(super) fn bot_matches(
                 }
                 _ => {}
             }
+            if let EventKind::MiningChanged { .. } = event.kind
+                && let Some(owner) = event.player_id
+            {
+                focus_changes[usize::from(owner.0 - 1)] += 1;
+            }
             let metric = match event.kind {
                 EventKind::AgentDeployed { .. } => Some(0),
                 EventKind::ResearchProjectCompleted { .. } => Some(1),
@@ -694,7 +668,7 @@ pub(super) fn bot_matches(
         );
     }
     println!(
-        "Wins {wins:?} conquest {conquests:?} defeated {defeats:?} unfinished {}",
+        "Mining focus changes {focus_changes:?}\nWins {wins:?} conquest {conquests:?} defeated {defeats:?} unfinished {}",
         count - wins.iter().sum::<u32>()
     );
     println!(

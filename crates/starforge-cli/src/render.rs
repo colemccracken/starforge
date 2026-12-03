@@ -323,6 +323,21 @@ pub(crate) fn render_event(event: &EventKind) -> String {
             "infrastructure condition changed at #{} {:?} -> {:?}",
             location_id, kind, condition
         ),
+        EventKind::MiningChanged {
+            location_id,
+            material,
+        } => format!("mine at #{location_id} now works {material:?}"),
+        EventKind::RecycleStarted { location_id, kind } => {
+            format!("recycling {kind:?} at #{location_id}")
+        }
+        EventKind::InfraRecycled {
+            location_id,
+            kind,
+            refund,
+        } => format!(
+            "recycled {kind:?} at #{location_id}, recovered {}",
+            format_stockpiles(refund)
+        ),
         EventKind::InfrastructureRepairQueued {
             location_id,
             kind,
@@ -575,6 +590,7 @@ fn render_infrastructure_family(family: &starforge_core::InfrastructureFamilyVie
 
 fn render_infrastructure_project(project: &starforge_core::InfrastructureProjectView) -> String {
     let project_kind = match project.project_kind {
+        InfrastructureProjectViewKind::Recycle => "recycle",
         InfrastructureProjectViewKind::Repair => "repair",
         InfrastructureProjectViewKind::Development => "develop",
     };

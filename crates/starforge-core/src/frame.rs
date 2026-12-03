@@ -224,6 +224,7 @@ pub struct TrainingOption {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Traits {
+    pub yields: crate::mining::Yields,
     pub richness: String,
     pub energy_potential: String,
     pub build_capacity: String,
@@ -245,7 +246,7 @@ pub struct Body {
     pub known_rival_arsenal: Option<bool>,
     pub arsenal: Option<crate::escalation::Arsenal>,
     pub strike: Option<crate::escalation::StrikeOptions>,
-    pub overdrive: Option<crate::escalation::Overdrive>,
+    pub mining: Option<Vec<MiningOption>>,
     pub is_capital: bool,
     pub forces: Option<Forces>,
     pub orbital_slots: Option<Slots>,
@@ -294,6 +295,7 @@ pub struct Infra {
     pub condition: Option<String>,
     pub effect: Option<InfraEffect>,
     pub upgrade: Option<ProjectOption>,
+    pub recycle: Option<RecycleOption>,
     pub repair: Option<ProjectOption>,
     pub project: Option<Project>,
 }
@@ -302,6 +304,21 @@ pub struct InfraEffect {
     pub stat: String,
     pub current: u32,
     pub next: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MiningOption {
+    pub material: crate::session::exchange::Material,
+    pub income: Resources,
+    pub active: bool,
+    pub enabled: bool,
+    pub reason: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecycleOption {
+    pub refund: Resources,
+    pub ticks: u32,
+    pub enabled: bool,
+    pub reason: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectOption {
@@ -347,7 +364,19 @@ pub struct Transit {
     pub arrive_tick: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum IndustryEventData {
+    Mining {
+        material: crate::session::exchange::Material,
+    },
+    Recycling {
+        refund: Resources,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<IndustryEventData>,
     pub strike: Option<crate::escalation::StrikeEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ticks: Option<u64>,
@@ -391,9 +420,14 @@ pub enum Command {
         warheads: u32,
         r#yield: crate::escalation::StrikeYield,
     },
-    SetOverdrive {
+    SetMining {
         body: u32,
-        on: bool,
+        material: crate::session::exchange::Material,
+    },
+    Recycle {
+        body: u32,
+        #[serde(with = "wire_infra")]
+        infra: InfrastructureKind,
     },
     RespondIncident {
         incident: u32,
@@ -619,7 +653,8 @@ impl GameSession {
                 warheads,
                 r#yield,
             },
-            Command::SetOverdrive { body, on } => CommandKind::SetOverdrive { body, on },
+            Command::SetMining { body, material } => CommandKind::SetMining { body, material },
+            Command::Recycle { body, infra } => CommandKind::Recycle { body, infra },
             Command::RespondIncident { incident, response } => {
                 CommandKind::RespondIncident { incident, response }
             }
@@ -1005,7 +1040,31 @@ impl GameSession {
                             intel_tick != Some(self.current_tick().0),
                         )
                     }),
-                overdrive: owned.then(|| self.overdrive(l)).flatten(),
+                mining: (owned
+                    && l.infrastructure
+                        .iter()
+                        .any(|i| i.kind == InfrastructureKind::MiningSite))
+                .then(|| {
+                    crate::session::exchange::Material::ALL
+                        .into_iter()
+                        .map(|material| {
+                            let reason = self.mining_blocker(l, material);
+                            MiningOption {
+                                material,
+                                active: l.mining_material() == Some(material),
+                                enabled: reason.is_none(),
+                                reason: reason.map(str::to_owned),
+                                income: (&l.mine_output(
+                                    Some(material),
+                                    &self.config().balance,
+                                    Some(p),
+                                    l.economy.connected_to_empire,
+                                ))
+                                    .into(),
+                            }
+                        })
+                        .collect()
+                }),
                 is_capital,
                 forces: observed.map(|i| i.forces),
                 orbital_slots: (surveyed || owned).then(|| Slots {
@@ -1077,7 +1136,12 @@ impl GameSession {
                         output_pct: l.furnace_pct_for(site, self.current_tick().0),
                     }),
                 relay: (owned || (surveyed && owner == Some(Owner::Rival))).then(|| Relay {
-                    status: if siege.is_some_and(|s| s.forces.ships > 0)
+                    status: if (owned && !l.economy.connected_to_empire)
+                        || (!owned
+                            && intel
+                                .as_ref()
+                                .is_some_and(|i| !i.connected && i.restore_at.is_none()))
+                        || siege.is_some_and(|s| s.forces.ships > 0)
                         || intel
                             .as_ref()
                             .map_or_else(
@@ -1179,12 +1243,11 @@ impl GameSession {
                 .into(),
                 is_home: l.homeworld_of == Some(id),
                 traits: (surveyed || owned).then(|| Traits {
-                    richness: match l.resource_richness {
-                        ResourceRichness::Sparse => "low",
-                        ResourceRichness::Moderate => "medium",
-                        ResourceRichness::Rich => "high",
-                    }
-                    .into(),
+                    yields: l.yields(),
+                    richness: {
+                        let y = l.yields();
+                        <&str>::from(y.common.max(y.rare).max(y.volatiles)).into()
+                    },
                     energy_potential: match l.energy_potential {
                         EnergyPotential::Low => "low",
                         EnergyPotential::Moderate => "medium",
@@ -1830,6 +1893,7 @@ impl GameSession {
                 kind: match s.kind {
                     InfrastructureProjectKind::Development { .. } => "upgrade",
                     InfrastructureProjectKind::Repair { .. } => "repair",
+                    InfrastructureProjectKind::Recycle { .. } => "recycle",
                 }
                 .into(),
                 remaining_ticks: if s.started_at.is_some() {
@@ -1851,7 +1915,7 @@ impl GameSession {
                 };
             let reason = if self.skirmish_finished() {
                 Some("The match has ended".into())
-            } else if project.is_some() && !cut_repair {
+            } else if project.is_some() && (!cut_repair || l.recycling(kind)) {
                 Some("Work is already underway on this family".into())
             } else {
                 available.shortfall(&preview.cost).map(|e| e.message)
@@ -1920,6 +1984,7 @@ impl GameSession {
             .filter(|(family, _)| family == kind)
             .map(|(_, ticks)| *ticks);
         Some(Infra {
+            recycle: self.recycle_option(p, l, kind),
             outage_ticks,
             orbital: kind.orbital(),
             description: if outage_ticks.is_some() {
@@ -2575,6 +2640,43 @@ impl GameSession {
                 "bad",
                 format!("Claim at {} failed: {reason}", world(*location_id)),
             ),
+            MiningChanged {
+                location_id,
+                material,
+            } => (
+                "mining_changed",
+                "info",
+                format!(
+                    "{} now mines {}.",
+                    world(*location_id),
+                    <&str>::from(*material)
+                ),
+            ),
+            RecycleStarted { location_id, kind } => (
+                "project_started",
+                "info",
+                format!(
+                    "{} began recycling its {}.",
+                    world(*location_id),
+                    family(kind)
+                ),
+            ),
+            InfraRecycled {
+                location_id,
+                kind,
+                refund,
+            } => (
+                "infra_recycled",
+                "good",
+                format!(
+                    "{} recycled its {} and recovered {} common, {} volatiles and {} rare.",
+                    world(*location_id),
+                    family(kind),
+                    refund.common_materials,
+                    refund.volatiles,
+                    refund.rare_materials
+                ),
+            ),
             InfrastructureDevelopmentQueued {
                 location_id,
                 kind,
@@ -2780,6 +2882,15 @@ impl GameSession {
             text
         };
         Some(GameEvent {
+            data: match &record.kind {
+                MiningChanged { material, .. } => Some(IndustryEventData::Mining {
+                    material: *material,
+                }),
+                InfraRecycled { refund, .. } => Some(IndustryEventData::Recycling {
+                    refund: refund.into(),
+                }),
+                _ => None,
+            },
             strike: match &record.kind {
                 War { strike, .. } => strike.map(|s| s.data),
                 _ => None,
@@ -2848,20 +2959,20 @@ fn effect(
             ("capacity", |e| e.datacenter_capacity)
         }
         InfrastructureKind::HarvestPlatform => ("volatiles", |e| e.extraction_output.volatiles),
-        InfrastructureKind::MiningSite => {
-            let role = balance.world_roles.get(&l.kind);
-            if l.homeworld_of.is_some() && balance.mind.is_some() {
-                ("common", |e| e.extraction_output.common_materials)
-            } else if role
-                .is_some_and(|r| r.rare_percent > r.common_percent.max(r.volatiles_percent))
-            {
-                ("rare", |e| e.extraction_output.rare_materials)
-            } else if role.is_some_and(|r| r.volatiles_percent > r.common_percent) {
-                ("volatiles", |e| e.extraction_output.volatiles)
-            } else {
+        InfrastructureKind::MiningSite => match l
+            .mining_material()
+            .unwrap_or(crate::session::exchange::Material::Common)
+        {
+            crate::session::exchange::Material::Common => {
                 ("common", |e| e.extraction_output.common_materials)
             }
-        }
+            crate::session::exchange::Material::Volatiles => {
+                ("volatiles", |e| e.extraction_output.volatiles)
+            }
+            crate::session::exchange::Material::Rare => {
+                ("rare", |e| e.extraction_output.rare_materials)
+            }
+        },
         _ => return None,
     };
     let current = measure(&l.economy);
@@ -2872,6 +2983,9 @@ fn effect(
         if let Some(s) = upgraded.infrastructure.iter_mut().find(|s| &s.kind == kind) {
             s.tier = level + 1;
         } else {
+            if *kind == InfrastructureKind::MiningSite {
+                upgraded.mining_focus = Some(upgraded.best_material());
+            }
             upgraded.infrastructure.push(InfrastructureState {
                 kind: kind.clone(),
                 tier: 1,

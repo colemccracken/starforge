@@ -47,6 +47,7 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
         assert_eq!(homes.len(), 2);
         assert!(distance(pos(homes[0].location_id), pos(homes[1].location_id)) >= 1515);
 
+        let game = session(bundle.clone());
         let mut accessible_value = Vec::new();
         for home in homes {
             let origin = pos(home.location_id);
@@ -86,17 +87,21 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
                 .filter(|b| b.orbit.unwrap().parent.is_none() && b.orbit.unwrap().radius < 500)
                 .map(|b| {
                     let role = &bundle.game_config.balance.world_roles[&b.kind];
-                    let rare = role.rare_percent
-                        * if b.site == Some(SingularSite::DeepVein) {
-                            3
-                        } else {
-                            1
-                        };
-                    let value = role.common_percent
-                        + rare
-                        + role.volatiles_percent
-                        + role.energy_percent
-                        + role.capacity_percent;
+                    let yields = game.state().locations[b.location_id as usize - 1].yields();
+                    let grade = |y| match y {
+                        starforge_core::mining::Yield::Low => 1,
+                        starforge_core::mining::Yield::Medium => 2,
+                        starforge_core::mining::Yield::High => 3,
+                    };
+                    let rare_factor = if b.site == Some(SingularSite::DeepVein) {
+                        bundle.game_config.balance.deep_vein_multiplier
+                    } else {
+                        1
+                    };
+                    let minerals = grade(yields.common)
+                        + grade(yields.volatiles)
+                        + grade(yields.rare) * rare_factor;
+                    let value = role.energy_percent + role.capacity_percent + 25 * minerals;
                     u64::from(value) * 100
                         / u64::from(14 + distance(origin, pos(b.location_id)) / 15)
                 })
@@ -238,7 +243,7 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
     let effect = family(gas, "mining_site").unwrap().effect.unwrap();
     assert_eq!(
         (effect.stat.as_str(), effect.current, effect.next),
-        ("volatiles", 1, 1)
+        ("volatiles", 2, 2)
     );
     let ice = body("ice_world");
     assert_eq!(family(ice, "datacenter").unwrap().effect.unwrap().next, 128);
@@ -280,7 +285,7 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
         .map(|b| b.output.as_ref().unwrap().income.rare)
         .collect();
     belts.sort();
-    assert_eq!(belts, [1, 3]);
+    assert_eq!(belts, [2, 6]);
 
     for (kind, name) in [
         (Family::EnergyProducer, "energy_producer"),

@@ -1,6 +1,5 @@
 use super::*;
 use crate::{
-    PlayerState,
     escalation::*,
     frame::ProjectOption,
     mind::{AgentKind, Track},
@@ -63,6 +62,8 @@ impl GameSession {
         let capacity = u32::from(level) * r.capacity_per_level;
         let reason = if self.skirmish_finished() {
             Some("The match has ended.".into())
+        } else if l.recycling(&K::StrategicArsenal) {
+            Some("This arsenal is being recycled.".into())
         } else if l.working_level(K::StrategicArsenal) == 0 {
             Some("Repair this arsenal.".into())
         } else if self.ordnance_level(id) == 0 {
@@ -380,151 +381,10 @@ impl GameSession {
             l.military.forces.ships /= 2;
             l.military.forces.troops /= 2;
             l.infrastructure_projects.clear();
-            l.friction.overdrive = false;
             l.friction.damaged_until = now + 120;
             log(self, WarEvent::WorldCrippled, "Every installation except the relay went offline. Half the stationed forces survived.".into());
         }
         self.state.recompute_economy(&self.config.balance);
-    }
-    pub(crate) fn overdrive(&self, l: &LocationState) -> Option<Overdrive> {
-        let r = self.config.balance.friction.as_ref()?;
-        let reason = if self.skirmish_finished() {
-            Some("The match has ended.".into())
-        } else if !l.friction.overdrive
-            && l.working_level(K::EnergyProducer) + l.working_level(K::Datacenter) == 0
-        {
-            Some("Build or repair an energy producer or datacenter.".into())
-        } else {
-            None
-        };
-        let p = self.player_state(l.controller?).ok()?;
-        let delta = reason.is_none().then(|| self.overdrive_delta(p, l));
-        let would_unstall = !l.friction.overdrive
-            && delta.as_ref().is_some_and(|d| {
-                d.throughput > 0
-                    && self.would_unstall(p, i64::from(p.economy.usable_throughput) + d.throughput)
-            });
-        Some(Overdrive {
-            delta,
-            would_unstall,
-            on: l.friction.overdrive,
-            enabled: reason.is_none(),
-            reason,
-            effect: format!(
-                "Overdrive raises local producer energy and datacenter capacity by {}%. Their wear rises to {} times normal. Each overdriven family adds 12 incident risk points per check.",
-                r.boost_percent, r.wear_multiplier
-            ),
-        })
-    }
-    fn overdrive_delta(&self, p: &PlayerState, l: &LocationState) -> OverdriveDelta {
-        let mut delta = OverdriveDelta {
-            energy: 0,
-            capacity: 0,
-            throughput: 0,
-        };
-        if !l.economy.connected_to_empire {
-            return delta;
-        }
-        let mut switched = l.clone();
-        switched.friction.overdrive = !l.friction.overdrive;
-        let after = crate::state::compute_location_economy(
-            &switched,
-            &self.config.balance,
-            self.current_tick().0,
-            Some(p),
-        );
-        delta.energy = i64::from(after.generated_energy) - i64::from(l.economy.generated_energy);
-        delta.capacity =
-            i64::from(after.datacenter_capacity) - i64::from(l.economy.datacenter_capacity);
-        delta.throughput = if self.config.balance.pooled_compute {
-            let energy = i64::from(p.economy.total_connected_energy) + delta.energy;
-            let capacity =
-                i64::from(p.economy.total_connected_datacenter_capacity) + delta.capacity;
-            energy.min(capacity) - i64::from(p.economy.usable_throughput)
-        } else {
-            i64::from(after.empire_usable_throughput)
-                - i64::from(l.economy.empire_usable_throughput)
-        };
-        delta
-    }
-
-    fn would_unstall(&self, p: &PlayerState, throughput: i64) -> bool {
-        let run = p.training.as_ref();
-        let project = p.research.active_project.as_ref().filter(|job| job.paused);
-        if !run.is_some_and(|r| r.stalled) && project.is_none() {
-            return false;
-        }
-        let upkeep = self
-            .config
-            .balance
-            .upkeep_by_tier
-            .get(usize::from(p.model_tier.saturating_sub(1)))
-            .copied()
-            .unwrap_or(0);
-        let training = run.map_or(0, |r| r.required_training_throughput);
-        let free = throughput - i64::from(upkeep) - i64::from(training);
-        if free < 0 {
-            return false;
-        }
-        let site = self.player_has_research_site(p.player_id);
-        if let Some(r) = run.filter(|r| r.stalled) {
-            let ready = match r.ascension_site_location_id {
-                Some(world) => self.is_valid_ascension_site(p.player_id, world),
-                None => {
-                    site && self.training_worlds(p.player_id)
-                        >= self
-                            .config
-                            .balance
-                            .training(r.target_tier, p.research.models_level)
-                            .minimum_worlds
-                }
-            };
-            if ready {
-                return true;
-            }
-        }
-        // Research receives what remains after training and every deployed agent.
-        site && project.is_some_and(|job| {
-            let agents: i64 = p
-                .agents
-                .iter()
-                .map(|a| i64::from(a.reserved_throughput))
-                .sum();
-            free - agents >= i64::from(job.required_research_throughput)
-        })
-    }
-    pub(super) fn set_overdrive(
-        &mut self,
-        id: PlayerId,
-        body: u32,
-        on: bool,
-    ) -> Result<Vec<EventKind>, ValidationError> {
-        let l = self.controlled_location_state(id, body)?;
-        let offer = self
-            .overdrive(l)
-            .ok_or_else(|| invalid("Overdrive is unavailable in this scenario."))?;
-        if offer.on == on {
-            return Err(invalid("Overdrive is already in the requested state."));
-        }
-        if let Some(r) = offer.reason {
-            return Err(invalid(r));
-        }
-        self.location_state_mut(body)?.friction.overdrive = on;
-        self.state.recompute_economy(&self.config.balance);
-        Ok(vec![notice(
-            if on {
-                WarEvent::OverdriveOn
-            } else {
-                WarEvent::OverdriveOff
-            },
-            body,
-            None,
-            if on {
-                "Overdrive engaged."
-            } else {
-                "Normal operation restored."
-            },
-        )])
     }
     pub(crate) fn interruption(&self, p: &crate::PlayerState) -> Option<String> {
         let r = p.training.as_ref().filter(|r| r.stalled)?;
@@ -852,25 +712,22 @@ impl GameSession {
                 .filter(|l| l.controller == Some(owner))
             {
                 for i in &l.infrastructure {
-                    if fault(&i.kind).is_none()
+                    if l.recycling(&i.kind)
+                        || fault(&i.kind).is_none()
                         || i.condition == InfrastructureCondition::Offline
                         || l.friction.outage(&i.kind)
                     {
                         continue;
                     }
                     let worn = i.condition == InfrastructureCondition::Degraded;
-                    let pushed =
-                        l.friction.overdrive && matches!(i.kind, K::Datacenter | K::EnergyProducer);
                     let damage = l.friction.damaged_until > now.0;
                     let deferred = worn
                         && !has_queued_infrastructure_family_project(
                             &l.infrastructure_projects,
                             i.kind.clone(),
                         );
-                    let weight = 3 * u32::from(worn)
-                        + 3 * u32::from(deferred)
-                        + 12 * u32::from(pushed)
-                        + 6 * u32::from(damage);
+                    let weight =
+                        3 * u32::from(worn) + 3 * u32::from(deferred) + 6 * u32::from(damage);
                     if weight == 0 {
                         continue;
                     }
@@ -879,9 +736,7 @@ impl GameSession {
                         total,
                         l.location_id,
                         i.kind.clone(),
-                        if pushed {
-                            "Sustained overdrive strained the installation."
-                        } else if damage {
+                        if damage {
                             "Recent fighting damaged the installation."
                         } else if deferred {
                             "Wear has accumulated while repairs were deferred."

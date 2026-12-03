@@ -20,34 +20,34 @@ order() {
     "$cli" "$action" -s "$session" -p 1 "$@"
 }
 order 0 survey --target 2
-order 42 upgrade --body 1 --infra datacenter
-order 78 upgrade --body 1 --infra energy_producer
-order 102 survey --target 3
-order 120 claim --target 3
-order 126 survey --target 4
-order 144 upgrade --body 3 --infra datacenter
-order 150 claim --target 4
-order 156 survey --target 9
-order 174 upgrade --body 3 --infra energy_producer
-order 180 upgrade --body 4 --infra energy_producer
-order 210 start-training
-order 264 upgrade --body 1 --infra mining_site
-order 324 upgrade --body 1 --infra mining_site
-order 450 upgrade --body 1 --infra shipyard_ring
-order 456 upgrade --body 1 --infra military_works
-order 480 build-unit --body 1 --unit ground_force --count 1
-order 486 build-unit --body 1 --unit ground_force --count 1
-order 498 build-unit --body 1 --unit ground_force --count 1
-order 510 build-unit --body 1 --unit ground_force --count 1
-order 528 build-unit --body 1 --unit ground_force --count 1
-order 540 build-unit --body 1 --unit ground_force --count 1
-order 582 build-unit --body 1 --unit warship --count 1
-order 624 build-unit --body 1 --unit warship --count 1
-order 666 build-unit --body 1 --unit warship --count 1
-"$cli" step -s "$session" --ticks "$((696-tick))"
-tick=696
+order 30 survey --target 3
+order 36 claim --target 3
+order 42 survey --target 4
+order 48 claim --target 4
+order 54 survey --target 7
+order 60 upgrade --body 3 --infra datacenter
+order 72 upgrade --body 4 --infra datacenter
+order 84 upgrade --body 3 --infra energy_producer
+order 90 upgrade --body 4 --infra energy_producer
+order 108 start-training
+order 120 upgrade --body 1 --infra mining_site
+order 192 upgrade --body 1 --infra mining_site
+order 348 upgrade --body 1 --infra shipyard_ring
+order 354 upgrade --body 1 --infra military_works
+order 372 build-unit --body 1 --unit warship --count 1
+order 378 build-unit --body 1 --unit warship --count 1
+order 396 build-unit --body 1 --unit ground_force --count 1
+order 408 build-unit --body 1 --unit ground_force --count 1
+order 426 build-unit --body 1 --unit ground_force --count 1
+order 438 build-unit --body 1 --unit ground_force --count 1
+order 456 build-unit --body 1 --unit ground_force --count 1
+order 468 build-unit --body 1 --unit ground_force --count 1
+order 510 build-unit --body 1 --unit warship --count 1
+order 552 build-unit --body 1 --unit warship --count 1
+"$cli" step -s "$session" --ticks "$((570-tick))"
+tick=570
 "$cli" preview -s "$session" -p 1 --command '{"type":"assault","target":2}'
-order 696 assault --target 2
+order 570 assault --target 2
 "$cli" step -s "$session" --ticks 550
 "$cli" frame -s "$session" -p 1
 echo "Session saved at $session"

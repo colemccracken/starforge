@@ -384,3 +384,27 @@ entries:
     status: implemented
     implementation_keys:
       - event_kind.training_relay_located
+  - id: events.mining_changed
+    title: MiningChanged
+    kind: event
+    parent_id: events
+    summary: Records the material selected for a mine.
+    status: implemented
+    implementation_keys:
+      - event_kind.mining_changed
+  - id: events.recycle_started
+    title: RecycleStarted
+    kind: event
+    parent_id: events
+    summary: Records the start of a teardown.
+    status: implemented
+    implementation_keys:
+      - event_kind.recycle_started
+  - id: events.infra_recycled
+    title: InfraRecycled
+    kind: event
+    parent_id: events
+    summary: Records the removed installation and its material refund.
+    status: implemented
+    implementation_keys:
+      - event_kind.infra_recycled

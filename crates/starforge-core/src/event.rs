@@ -140,6 +140,19 @@ pub enum EventKind {
         kind: InfrastructureKind,
         condition: InfrastructureCondition,
     },
+    MiningChanged {
+        location_id: u32,
+        material: crate::session::exchange::Material,
+    },
+    RecycleStarted {
+        location_id: u32,
+        kind: InfrastructureKind,
+    },
+    InfraRecycled {
+        location_id: u32,
+        kind: InfrastructureKind,
+        refund: ResourceStockpiles,
+    },
     InfrastructureRepairQueued {
         location_id: u32,
         kind: InfrastructureKind,
@@ -315,6 +328,9 @@ pub enum EventDiscriminant {
     LocationRegistered,
     RelayStatusChanged,
     InfrastructureConditionChanged,
+    MiningChanged,
+    RecycleStarted,
+    InfraRecycled,
     InfrastructureRepairQueued,
     InfrastructureRepairCompleted,
     InfrastructureDevelopmentQueued,
@@ -388,6 +404,9 @@ impl From<&EventKind> for EventDiscriminant {
             EventKind::InfrastructureConditionChanged { .. } => {
                 Self::InfrastructureConditionChanged
             }
+            EventKind::MiningChanged { .. } => Self::MiningChanged,
+            EventKind::RecycleStarted { .. } => Self::RecycleStarted,
+            EventKind::InfraRecycled { .. } => Self::InfraRecycled,
             EventKind::InfrastructureRepairQueued { .. } => Self::InfrastructureRepairQueued,
             EventKind::InfrastructureRepairCompleted { .. } => Self::InfrastructureRepairCompleted,
             EventKind::InfrastructureDevelopmentQueued { .. } => {

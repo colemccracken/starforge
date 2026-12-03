@@ -7,7 +7,7 @@ use crate::{
     CommandEnvelope, EventRecord, GameConfig, GameState, ReplayLog, ScenarioConfig, SessionId,
 };
 
-pub const SNAPSHOT_VERSION: u32 = 2;
+pub const SNAPSHOT_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -35,6 +35,9 @@ impl fmt::Display for SnapshotError {
         match self {
             Self::Json(error) => write!(f, "{error}"),
             Self::MissingVersion => write!(f, "snapshot is missing a version field"),
+            Self::UnsupportedVersion(version) if *version < SNAPSHOT_VERSION => {
+                f.write_str("This save is from an earlier version of the game.")
+            }
             Self::UnsupportedVersion(version) => write!(
                 f,
                 "snapshot version {version} is unsupported; expected version {SNAPSHOT_VERSION}"

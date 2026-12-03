@@ -347,10 +347,14 @@ fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
                 Track::PlanetaryWarfare => {
                     assert!(f.bodies[0].garrison > before.bodies[0].garrison)
                 }
-                Track::PropulsionAndLogistics => assert!(
-                    f.bodies[2].survey.as_ref().unwrap().ticks
-                        < before.bodies[2].survey.as_ref().unwrap().ticks
-                ),
+                Track::PropulsionAndLogistics => {
+                    assert!(f.bodies.iter().zip(&before.bodies).any(|(now, old)| {
+                        now.survey
+                            .as_ref()
+                            .zip(old.survey.as_ref())
+                            .is_some_and(|(a, b)| a.ticks < b.ticks)
+                    }))
+                }
                 Track::ReliabilitySystems => {
                     s.advance_ticks(100);
                     let current = s.state().locations[0]
@@ -1101,6 +1105,8 @@ fn standard_finishes_under_continuous_ascension_site_raids() {
         )
         .unwrap()
         .snapshot();
+        // A defended staging base keeps these matches exercising ascension under raids.
+        snap.state.locations[0].military.forces.troops = 24;
         snap.state.players[0].treasury = Stock {
             common_materials: 100000,
             volatiles: 100000,

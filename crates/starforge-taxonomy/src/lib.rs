@@ -1012,7 +1012,7 @@ mod tests {
                 },
             )
             .expect("survey transit should dispatch");
-        session.advance_tick();
+        session.advance_ticks(3);
 
         let player_view = session
             .player_view(PlayerId::new(1))
@@ -1076,7 +1076,7 @@ mod tests {
                 },
             )
             .expect("survey transit should dispatch");
-        session.advance_tick();
+        session.advance_ticks(3);
         session
             .issue_command_now(
                 PlayerId::new(1),

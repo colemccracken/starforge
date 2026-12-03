@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FrictionRules {
-    pub boost_percent: u32,
-    pub wear_multiplier: u32,
     pub incident_interval: std::num::NonZeroU32,
     pub incident_cooldown: u32,
     pub incident_window: std::num::NonZeroU32,
@@ -156,24 +154,8 @@ pub struct Arsenal {
     pub build: ProjectOption,
     pub remaining_ticks: Option<u32>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OverdriveDelta {
-    pub energy: i64,
-    pub capacity: i64,
-    pub throughput: i64,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Overdrive {
-    pub delta: Option<OverdriveDelta>,
-    pub would_unstall: bool,
-    pub on: bool,
-    pub effect: String,
-    pub enabled: bool,
-    pub reason: Option<String>,
-}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalState {
-    pub overdrive: bool,
     pub isolated: bool,
     pub warheads: u32,
     pub warhead_work: Option<u32>,
@@ -255,6 +237,8 @@ impl LocationState {
         self.relay_status = crate::RelayStatus::Disconnected;
         self.relay_restore_at = None;
         self.infrastructure.clear();
+        self.installed_cost.clear();
+        self.mining_focus = None;
         self.crippled_families.clear();
         self.infrastructure_projects.clear();
         self.stockpiles = Default::default();

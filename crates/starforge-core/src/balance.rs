@@ -351,7 +351,7 @@ pub(crate) fn percent(value: u32, factor: u32) -> u32 {
     (u64::from(value) * u64::from(factor) / 100).min(u64::from(u32::MAX)) as u32
 }
 
-fn scale_cost_by_percent(cost: ResourceStockpiles, factor: u32) -> ResourceStockpiles {
+pub(crate) fn scale_cost_by_percent(cost: ResourceStockpiles, factor: u32) -> ResourceStockpiles {
     ResourceStockpiles {
         common_materials: percent(cost.common_materials, factor),
         volatiles: percent(cost.volatiles, factor),

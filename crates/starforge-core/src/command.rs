@@ -33,9 +33,13 @@ pub enum CommandKind {
         warheads: u32,
         r#yield: crate::escalation::StrikeYield,
     },
-    SetOverdrive {
+    SetMining {
         body: u32,
-        on: bool,
+        material: crate::session::exchange::Material,
+    },
+    Recycle {
+        body: u32,
+        infra: InfrastructureKind,
     },
     RespondIncident {
         incident: u32,
@@ -154,7 +158,8 @@ pub enum CommandDiscriminant {
     BuildWarhead,
     CancelWarhead,
     LaunchStrike,
-    SetOverdrive,
+    SetMining,
+    Recycle,
     RespondIncident,
     BuildUnit,
     CancelUnits,
@@ -199,7 +204,8 @@ impl From<&CommandKind> for CommandDiscriminant {
             CommandKind::BuildWarhead { .. } => Self::BuildWarhead,
             CommandKind::CancelWarhead { .. } => Self::CancelWarhead,
             CommandKind::LaunchStrike { .. } => Self::LaunchStrike,
-            CommandKind::SetOverdrive { .. } => Self::SetOverdrive,
+            CommandKind::SetMining { .. } => Self::SetMining,
+            CommandKind::Recycle { .. } => Self::Recycle,
             CommandKind::RespondIncident { .. } => Self::RespondIncident,
             CommandKind::BuildUnit { .. } => Self::BuildUnit,
             CommandKind::CancelUnits { .. } => Self::CancelUnits,

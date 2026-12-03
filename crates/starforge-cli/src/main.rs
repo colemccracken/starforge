@@ -142,10 +142,19 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             args,
             starforge_core::frame::Command::Exchange { give, get, amount },
         ),
-        CliCommand::SetOverdrive { args, body, on } => opening::command(
+        CliCommand::Recycle { args, body, infra } => opening::command(
             None,
             args,
-            starforge_core::frame::Command::SetOverdrive { body, on },
+            starforge_core::frame::Command::Recycle { body, infra },
+        ),
+        CliCommand::SetMining {
+            args,
+            body,
+            material,
+        } => opening::command(
+            None,
+            args,
+            starforge_core::frame::Command::SetMining { body, material },
         ),
         CliCommand::RespondIncident {
             args,
@@ -384,10 +393,19 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
             args,
             starforge_core::frame::Command::Exchange { give, get, amount },
         ),
-        CliCommand::SetOverdrive { args, body, on } => opening::command(
+        CliCommand::Recycle { args, body, infra } => opening::command(
             Some(api_base),
             args,
-            starforge_core::frame::Command::SetOverdrive { body, on },
+            starforge_core::frame::Command::Recycle { body, infra },
+        ),
+        CliCommand::SetMining {
+            args,
+            body,
+            material,
+        } => opening::command(
+            Some(api_base),
+            args,
+            starforge_core::frame::Command::SetMining { body, material },
         ),
         CliCommand::RespondIncident {
             args,

@@ -2,6 +2,7 @@ mod cognition;
 mod conflict;
 mod escalation;
 pub mod exchange;
+mod industry;
 mod war;
 
 use std::{
@@ -317,6 +318,11 @@ impl GameSession {
         if !completions.is_empty() {
             for completion in completions {
                 let kind = match &completion.project_kind {
+                    InfrastructureProjectKind::Recycle { refund, .. } => EventKind::InfraRecycled {
+                        location_id: completion.location_id,
+                        kind: completion.kind.clone(),
+                        refund: refund.clone(),
+                    },
                     InfrastructureProjectKind::Repair { .. } => {
                         EventKind::InfrastructureRepairCompleted {
                             location_id: completion.location_id,
@@ -342,11 +348,9 @@ impl GameSession {
                 self.event_log.push(EventRecord {
                     tick_id: self.state.tick_id,
                     player_id: self
-                        .config
-                        .balance
-                        .skirmish
-                        .as_ref()
-                        .and_then(|_| self.location_state(completion.location_id).ok()?.controller),
+                        .location_state(completion.location_id)
+                        .ok()
+                        .and_then(|l| l.controller),
                     kind,
                 });
             }
@@ -719,7 +723,8 @@ impl GameSession {
             }
             CommandKind::BuildWarhead { body } => self.order_warhead(player_id, body, false),
             CommandKind::CancelWarhead { body } => self.order_warhead(player_id, body, true),
-            CommandKind::SetOverdrive { body, on } => self.set_overdrive(player_id, body, on),
+            CommandKind::SetMining { body, material } => self.set_mining(player_id, body, material),
+            CommandKind::Recycle { body, infra } => self.recycle(player_id, body, infra),
             CommandKind::LaunchStrike {
                 origin,
                 target,
@@ -997,6 +1002,8 @@ impl GameSession {
         }
 
         self.state.locations.push(LocationState {
+            mining_focus: None,
+            installed_cost: Default::default(),
             crippled_families: Vec::new(),
             last_impact: None,
             friction: Default::default(),
@@ -1066,6 +1073,15 @@ impl GameSession {
         location_id: u32,
         infrastructure_kind: InfrastructureKind,
     ) -> Result<Vec<EventKind>, ValidationError> {
+        if self
+            .controlled_location_state(player_id, location_id)?
+            .recycling(&infrastructure_kind)
+        {
+            return Err(ValidationError::new(
+                "recycle_underway",
+                "Work is already underway on this family",
+            ));
+        }
         if infrastructure_kind == InfrastructureKind::RelayUplink
             && self
                 .controlled_location_state(player_id, location_id)?
@@ -1326,6 +1342,7 @@ impl GameSession {
             .push(InfrastructureProjectState {
                 started_at,
                 kind: InfrastructureProjectKind::Development {
+                    paid: cost.clone(),
                     infrastructure_kind: infrastructure_kind.clone(),
                 },
                 remaining_ticks: duration_ticks,
@@ -3705,6 +3722,9 @@ impl GameSession {
             | EventKind::ThroughputBudgetSet { .. }
             | EventKind::EconomyUpdated { .. }
             | EventKind::AgentAssigned { .. }
+            | EventKind::InfraRecycled { .. }
+            | EventKind::RecycleStarted { .. }
+            | EventKind::MiningChanged { .. }
             | EventKind::InfrastructureRepairQueued { .. }
             | EventKind::InfrastructureDevelopmentQueued { .. }
             | EventKind::TransitDispatched { .. }
@@ -3938,6 +3958,10 @@ impl GameSession {
         distance: u32,
         kind: &TransitKind,
     ) -> u32 {
+        if *kind == TransitKind::Survey {
+            let convoy = self.flight_ticks(owner, distance, &TransitKind::Claim);
+            return self.config.balance.travel.probe_ticks(convoy);
+        }
         let ticks = self.config.balance.travel_ticks(distance, kind);
         let Some(p) = owner.and_then(|id| self.player_state(id).ok()) else {
             return ticks;
@@ -3978,9 +4002,9 @@ impl GameSession {
             ));
         }
         match kind {
-            TransitKind::Survey => {
-                self.network_travel_time_between(origin_location_id, destination_location_id)
-            }
+            TransitKind::Survey => self
+                .network_travel_time_between(origin_location_id, destination_location_id)
+                .map(|ticks| self.config.balance.travel.probe_ticks(ticks)),
             TransitKind::Pacification
             | TransitKind::Claim
             | TransitKind::Assault
@@ -4293,6 +4317,7 @@ fn project_infrastructure_projects(location: &LocationState) -> Vec<Infrastructu
                     remaining_ticks: project.remaining_ticks,
                     total_ticks: project.total_ticks,
                     target_level: match project.kind {
+                        InfrastructureProjectKind::Recycle { .. } => 0,
                         InfrastructureProjectKind::Repair { .. } => {
                             infrastructure_family_level(&location.infrastructure, kind.clone())
                         }
@@ -4370,6 +4395,9 @@ fn ensure_colony_infrastructure(location: &mut LocationState, wear: &crate::Wear
             .iter()
             .all(|infrastructure| infrastructure.kind != kind)
         {
+            if kind == InfrastructureKind::MiningSite && location.homeworld_of.is_some() {
+                location.mining_focus = Some(location.best_material());
+            }
             location.infrastructure.push(crate::InfrastructureState {
                 kind,
                 tier: 1,

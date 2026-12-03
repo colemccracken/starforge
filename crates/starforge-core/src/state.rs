@@ -214,6 +214,13 @@ impl GameState {
                     )
                 });
             for project in &mut location.infrastructure_projects {
+                if matches!(project.kind, InfrastructureProjectKind::Recycle { .. })
+                    && (location.military.siege.is_some()
+                        || location.territory != TerritoryState::Owned
+                        || !location.contesting_players.is_empty())
+                {
+                    continue;
+                }
                 let work = if matches!(project.kind, InfrastructureProjectKind::Development { .. })
                 {
                     crate::mind::work(self.tick_id.0, 1, 100 + bonus)
@@ -223,7 +230,8 @@ impl GameState {
                 project.remaining_ticks = project.remaining_ticks.saturating_sub(work);
             }
 
-            let mut added_family = false;
+            let mut changed_families = false;
+            let mut removed = Vec::new();
             let mut remaining_projects = Vec::with_capacity(location.infrastructure_projects.len());
             for project in std::mem::take(&mut location.infrastructure_projects) {
                 if project.remaining_ticks == 0 {
@@ -252,9 +260,45 @@ impl GameState {
                                 });
                             }
                         }
+                        InfrastructureProjectKind::Recycle {
+                            ref infrastructure_kind,
+                            ref refund,
+                        } => {
+                            removed.push(infrastructure_kind.clone());
+                            location.installed_cost.remove(infrastructure_kind);
+                            location
+                                .crippled_families
+                                .retain(|k| k != infrastructure_kind);
+                            if location.friction.outage(infrastructure_kind) {
+                                location.friction.outage = None;
+                            }
+                            match infrastructure_kind {
+                                InfrastructureKind::RelayUplink => {
+                                    location.relay_status = RelayStatus::Disconnected;
+                                    location.relay_restore_at = None;
+                                }
+                                InfrastructureKind::StrategicArsenal => {
+                                    location.friction.warheads = 0
+                                }
+                                InfrastructureKind::MiningSite => location.mining_focus = None,
+                                _ => {}
+                            }
+                            location.stockpiles.add_assign(refund);
+                            completions.push(InfrastructureProjectCompletion {
+                                location_id: location.location_id,
+                                kind: infrastructure_kind.clone(),
+                                project_kind: project.kind,
+                            });
+                        }
                         InfrastructureProjectKind::Development {
                             infrastructure_kind,
+                            paid,
                         } => {
+                            let mut total = location.invested(balance, &infrastructure_kind);
+                            total.add_assign(&paid);
+                            location
+                                .installed_cost
+                                .insert(infrastructure_kind.clone(), total);
                             if let Some(infrastructure) = location
                                 .infrastructure
                                 .iter_mut()
@@ -271,13 +315,20 @@ impl GameState {
                                     condition: InfrastructureCondition::Operational,
                                     wear: 0,
                                 });
-                                added_family = true;
+                                changed_families = balance.spatial;
+                                if infrastructure_kind == InfrastructureKind::MiningSite {
+                                    location.mining_focus = Some(location.best_material());
+                                }
+                                if infrastructure_kind == InfrastructureKind::RelayUplink {
+                                    location.relay_status = RelayStatus::Connected;
+                                }
                             }
                             completions.push(InfrastructureProjectCompletion {
                                 location_id: location.location_id,
                                 kind: infrastructure_kind.clone(),
                                 project_kind: InfrastructureProjectKind::Development {
                                     infrastructure_kind,
+                                    paid,
                                 },
                             });
                         }
@@ -288,7 +339,13 @@ impl GameState {
             }
 
             location.infrastructure_projects = remaining_projects;
-            if added_family && balance.spatial {
+            if !removed.is_empty() {
+                location
+                    .infrastructure
+                    .retain(|i| !removed.contains(&i.kind));
+                changed_families = true;
+            }
+            if changed_families {
                 // Reindex pending repairs after all of this tick's completions.
                 normalize_location_infrastructure(location, &balance.wear);
             }
@@ -339,17 +396,7 @@ impl GameState {
                         &infrastructure.kind,
                         &balance.wear,
                     ),
-                    100u32.saturating_sub(reduction)
-                        * if location.friction.overdrive
-                            && matches!(
-                                infrastructure.kind,
-                                InfrastructureKind::EnergyProducer | InfrastructureKind::Datacenter
-                            )
-                        {
-                            balance.friction.as_ref().map_or(1, |r| r.wear_multiplier)
-                        } else {
-                            1
-                        },
+                    100u32.saturating_sub(reduction),
                 ));
                 infrastructure.condition = condition_for_wear(infrastructure.wear, &balance.wear);
 
@@ -439,6 +486,10 @@ impl PlayerState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocationState {
+    pub mining_focus: Option<crate::session::exchange::Material>,
+    /// Cumulative price of installed levels, including the original value of seeded installations.
+    #[serde(default)]
+    pub installed_cost: BTreeMap<InfrastructureKind, ResourceStockpiles>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub crippled_families: Vec<InfrastructureKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -517,6 +568,8 @@ impl LocationState {
         );
 
         Self {
+            mining_focus: None,
+            installed_cost: Default::default(),
             crippled_families: Vec::new(),
             last_impact: None,
             friction: Default::default(),
@@ -888,12 +941,17 @@ pub struct InfrastructureProjectState {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum InfrastructureProjectKind {
+    Recycle {
+        infrastructure_kind: InfrastructureKind,
+        refund: ResourceStockpiles,
+    },
     Repair {
         infrastructure_kind: InfrastructureKind,
         #[serde(default)]
         target_index: usize,
     },
     Development {
+        paid: ResourceStockpiles,
         infrastructure_kind: InfrastructureKind,
     },
 }
@@ -902,6 +960,10 @@ impl InfrastructureProjectKind {
     pub fn infrastructure_kind(&self) -> &InfrastructureKind {
         match self {
             Self::Repair {
+                infrastructure_kind,
+                ..
+            }
+            | Self::Recycle {
                 infrastructure_kind,
                 ..
             }
@@ -916,6 +978,7 @@ impl InfrastructureProjectKind {
         match self {
             Self::Repair { .. } => InfrastructureProjectViewKind::Repair,
             Self::Development { .. } => InfrastructureProjectViewKind::Development,
+            Self::Recycle { .. } => InfrastructureProjectViewKind::Recycle,
         }
     }
 }
@@ -954,6 +1017,7 @@ pub struct InfrastructureProjectView {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum InfrastructureProjectViewKind {
+    Recycle,
     Repair,
     Development,
 }
@@ -1142,7 +1206,18 @@ pub struct LocationEconomyState {
     pub connected_to_empire: bool,
 }
 
-#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    schemars::JsonSchema,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+)]
 pub struct ResourceStockpiles {
     pub common_materials: u32,
     pub volatiles: u32,
@@ -1406,35 +1481,16 @@ pub(crate) fn compute_location_economy(
         .sum::<u32>()
         .saturating_mul(pacification_modifier_percent)
         .saturating_div(100);
-    let mut extraction_output = resource_extraction_output(
-        location,
-        balance
-            .mind
-            .as_ref()
-            .map_or(100, |m| m.mine_marginal_percent),
-        balance.war().is_none(),
-    );
-    let (generated_energy, datacenter_capacity) = if let Some(role) =
-        balance.world_roles.get(&location.kind)
-    {
-        use crate::balance::percent;
-        extraction_output.common_materials =
-            percent(extraction_output.common_materials, role.common_percent);
-        extraction_output.volatiles = percent(extraction_output.volatiles, role.volatiles_percent);
-        extraction_output.rare_materials =
-            percent(extraction_output.rare_materials, role.rare_percent);
-        (
-            percent(generated_energy, role.energy_percent),
-            percent(datacenter_capacity, role.capacity_percent),
-        )
-    } else {
-        (generated_energy, datacenter_capacity)
-    };
-    if location.site == Some(crate::config::SingularSite::DeepVein) {
-        extraction_output.rare_materials = extraction_output
-            .rare_materials
-            .saturating_mul(balance.deep_vein_multiplier);
-    }
+    let (generated_energy, datacenter_capacity) =
+        if let Some(role) = balance.world_roles.get(&location.kind) {
+            use crate::balance::percent;
+            (
+                percent(generated_energy, role.energy_percent),
+                percent(datacenter_capacity, role.capacity_percent),
+            )
+        } else {
+            (generated_energy, datacenter_capacity)
+        };
     let generated_energy = location
         .furnace_output_pct(tick)
         .map_or(generated_energy, |pct| {
@@ -1448,6 +1504,12 @@ pub(crate) fn compute_location_economy(
             infrastructure.kind == InfrastructureKind::RelayUplink
                 && infrastructure.condition != InfrastructureCondition::Offline
         });
+    let mut extraction_output = location.mine_output(
+        location.mining_material(),
+        balance,
+        owner,
+        connected_to_empire,
+    );
     if let (Some(m), Some(p)) = (&balance.mind, owner) {
         use crate::{balance::percent, mind::Track};
         let network = connected_to_empire || balance.friction.is_none();
@@ -1465,40 +1527,8 @@ pub(crate) fn compute_location_economy(
             datacenter_capacity,
             100 + efficiency + tech(Track::DatacenterSystems),
         );
-        let yield_pct = 100 + tech(Track::ExtractionAndIndustry);
-        // The home deposit can support a small empire. Specialized colonies scale the supply.
-        if location.homeworld_of.is_some()
-            && let Some(mine) = location
-                .infrastructure
-                .iter()
-                .find(|i| i.kind == InfrastructureKind::MiningSite)
-        {
-            let gain = 100 + u32::from(mine.tier.saturating_sub(1)) * m.mine_marginal_percent;
-            let output = |base| {
-                percent(
-                    percent(base, gain),
-                    condition_modifier_percent(&mine.condition),
-                )
-            };
-            extraction_output = ResourceStockpiles {
-                common_materials: output(m.home_mine.common_materials),
-                volatiles: percent(
-                    (m.home_mine.volatiles * gain).div_ceil(100),
-                    condition_modifier_percent(&mine.condition),
-                ),
-                rare_materials: output(m.home_mine.rare_materials),
-            };
-        }
-        extraction_output.common_materials = percent(extraction_output.common_materials, yield_pct);
-        extraction_output.volatiles = percent(extraction_output.volatiles, yield_pct);
-        extraction_output.rare_materials = percent(extraction_output.rare_materials, yield_pct);
     }
-    if let Some(r) = &balance.friction {
-        if location.friction.overdrive {
-            generated_energy = crate::balance::percent(generated_energy, 100 + r.boost_percent);
-            datacenter_capacity =
-                crate::balance::percent(datacenter_capacity, 100 + r.boost_percent);
-        }
+    if balance.friction.is_some() {
         if location
             .friction
             .outage(&InfrastructureKind::EnergyProducer)
@@ -1507,9 +1537,6 @@ pub(crate) fn compute_location_economy(
         }
         if location.friction.outage(&InfrastructureKind::Datacenter) {
             datacenter_capacity = 0;
-        }
-        if location.friction.outage(&InfrastructureKind::MiningSite) {
-            extraction_output = Default::default();
         }
     }
     if let Some(w) = balance.war() {
@@ -1525,7 +1552,9 @@ pub(crate) fn compute_location_economy(
             * factor(InfrastructureKind::ComputePlatform)
             * pacification_modifier_percent
             / 10000;
-        let harvest = w.harvest * factor(InfrastructureKind::HarvestPlatform) / 100;
+        let harvest = w.harvest * factor(InfrastructureKind::HarvestPlatform) / 100
+            * pacification_modifier_percent
+            / 100;
         extraction_output.volatiles += harvest
             * if location.kind == LocationKind::GasGiant {
                 2
@@ -1533,11 +1562,6 @@ pub(crate) fn compute_location_economy(
                 1
             };
         extraction_output.common_materials += harvest;
-        if location.pacification_ticks_remaining > 0 {
-            extraction_output.common_materials /= 2;
-            extraction_output.volatiles /= 2;
-            extraction_output.rare_materials /= 2;
-        }
         if owner.is_some_and(|p| matches!(p.collapse, CommandCollapseState::Collapsing { .. })) {
             generated_energy = generated_energy * 3 / 4;
             datacenter_capacity = datacenter_capacity * 3 / 4;
@@ -1610,77 +1634,12 @@ const fn build_capacity_modifier(build_capacity: BuildCapacity) -> u32 {
     }
 }
 
-const fn condition_modifier_percent(condition: &InfrastructureCondition) -> u32 {
+pub(crate) const fn condition_modifier_percent(condition: &InfrastructureCondition) -> u32 {
     match condition {
         InfrastructureCondition::Operational => 100,
         InfrastructureCondition::Degraded => 50,
         InfrastructureCondition::Offline => 0,
     }
-}
-
-fn resource_extraction_output(
-    location: &LocationState,
-    marginal: u32,
-    local_pacification: bool,
-) -> ResourceStockpiles {
-    let mut output = location
-        .infrastructure
-        .iter()
-        .filter(|infrastructure| infrastructure.kind == InfrastructureKind::MiningSite)
-        .fold(
-            ResourceStockpiles::default(),
-            |mut total, infrastructure| {
-                let tier = u32::from(infrastructure.tier);
-                let condition_percent = condition_modifier_percent(&infrastructure.condition);
-                let tier = 100 + (tier.saturating_sub(1)) * marginal;
-
-                total.common_materials = total.common_materials.saturating_add(
-                    extraction_common_materials(location.resource_richness.clone())
-                        .saturating_mul(tier)
-                        .saturating_mul(condition_percent)
-                        .saturating_div(10000),
-                );
-                total.volatiles = total.volatiles.saturating_add(
-                    extraction_volatiles(location.energy_potential.clone())
-                        .saturating_mul(tier)
-                        .saturating_mul(condition_percent)
-                        .saturating_div(10000),
-                );
-                total.rare_materials = total.rare_materials.saturating_add(
-                    extraction_rare_materials(location.resource_richness.clone())
-                        .saturating_mul(tier)
-                        .saturating_mul(condition_percent)
-                        .saturating_div(10000),
-                );
-
-                total
-            },
-        );
-
-    if location.has_environmental_hazard {
-        output.common_materials /= 2;
-        output.volatiles /= 2;
-    }
-
-    let pacification_modifier_percent = if local_pacification {
-        pacification_modifier_percent(location)
-    } else {
-        100
-    };
-    output.common_materials = output
-        .common_materials
-        .saturating_mul(pacification_modifier_percent)
-        .saturating_div(100);
-    output.volatiles = output
-        .volatiles
-        .saturating_mul(pacification_modifier_percent)
-        .saturating_div(100);
-    output.rare_materials = output
-        .rare_materials
-        .saturating_mul(pacification_modifier_percent)
-        .saturating_div(100);
-
-    output
 }
 
 const fn pacification_modifier_percent(location: &LocationState) -> u32 {
@@ -1744,30 +1703,6 @@ fn infrastructure_wear_rate(
         base_rate.saturating_add(config.hazard_extra)
     } else {
         base_rate
-    }
-}
-
-const fn extraction_common_materials(resource_richness: ResourceRichness) -> u32 {
-    match resource_richness {
-        ResourceRichness::Sparse => 4,
-        ResourceRichness::Moderate => 8,
-        ResourceRichness::Rich => 12,
-    }
-}
-
-const fn extraction_volatiles(energy_potential: EnergyPotential) -> u32 {
-    match energy_potential {
-        EnergyPotential::Low => 1,
-        EnergyPotential::Moderate => 2,
-        EnergyPotential::High => 3,
-    }
-}
-
-const fn extraction_rare_materials(resource_richness: ResourceRichness) -> u32 {
-    match resource_richness {
-        ResourceRichness::Sparse => 0,
-        ResourceRichness::Moderate => 1,
-        ResourceRichness::Rich => 2,
     }
 }
 

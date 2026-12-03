@@ -77,7 +77,7 @@ impl GameSession {
                 w.harvest, w.harvest
             ),
             StrategicArsenal => format!(
-                "Requires Strategic Ordnance and a working level-three datacenter. Each arsenal level stores {} warheads.",
+                "Requires Strategic Ordnance and a working level-three datacenter. Each arsenal level stores {} warheads. Recycling scraps any stored warheads.",
                 ordnance?.capacity_per_level
             ),
             _ => return None,
@@ -397,6 +397,15 @@ impl GameSession {
                     }
                 {
                     quote(&o.cost, o.ticks);
+                }
+            }
+            Command::Recycle { body: n, infra } => {
+                if let Some(o) = body(*n)
+                    .and_then(|b| b.infrastructure.as_ref())
+                    .and_then(|rows| rows.iter().find(|i| i.kind == <&str>::from(infra)))
+                    .and_then(|i| i.recycle.as_ref())
+                {
+                    p.ticks = Some(o.ticks);
                 }
             }
             Command::StartResearch { track } => {

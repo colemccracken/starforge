@@ -19,7 +19,9 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     {
         return None;
     }
-    let order = choose_order(frame, tuning).or_else(|| shortage_exchange(frame))?;
+    let order = choose_order(frame, tuning)
+        .or_else(|| mining_order(frame))
+        .or_else(|| shortage_exchange(frame))?;
     if let Command::Raid { target }
     | Command::Assault { target }
     | Command::SendFleet { target, .. } = order
@@ -37,6 +39,51 @@ pub fn decide_with(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             .map(|_| Command::Survey { target });
     }
     Some(order)
+}
+
+// During a saving interval, reassign a mine if it brings the next training bill closer.
+fn mining_order(f: &Frame) -> Option<Command> {
+    use crate::session::exchange::Material;
+    let cost = &f.training_option.as_ref()?.cost;
+    let wait = |income: &Resources| {
+        Material::ALL
+            .into_iter()
+            .map(|m| {
+                let short = m.units(cost).saturating_sub(m.units(&f.stockpiles));
+                if short == 0 {
+                    0
+                } else {
+                    short.checked_div(m.units(income)).unwrap_or(u32::MAX)
+                }
+            })
+            .max()
+            .unwrap_or(0)
+    };
+    let mut best = wait(&f.income);
+    let mut choice = None;
+    for b in f.bodies.iter().filter(|b| b.connected == Some(true)) {
+        let Some(options) = &b.mining else { continue };
+        // Preserve mixed production at the original home mine.
+        let Some(active) = options.iter().find(|o| o.active) else {
+            continue;
+        };
+        for o in options.iter().filter(|o| o.enabled) {
+            let income = Resources {
+                common: f.income.common - active.income.common + o.income.common,
+                volatiles: f.income.volatiles - active.income.volatiles + o.income.volatiles,
+                rare: f.income.rare - active.income.rare + o.income.rare,
+            };
+            let ticks = wait(&income);
+            if ticks.saturating_add(3) < best {
+                best = ticks;
+                choice = Some(Command::SetMining {
+                    body: b.id,
+                    material: o.material,
+                });
+            }
+        }
+    }
+    choice
 }
 
 // Buy only the missing component of a productive order, when extraction cannot supply it.
@@ -2105,49 +2152,6 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
                 troops: 0,
             });
         }
-    }
-    let running = owned().find(|b| b.overdrive.as_ref().is_some_and(|o| o.on));
-    let last_burst = f.events.iter().rev().find(|e| {
-        e.actor == Some(Owner::You) && matches!(e.kind.as_str(), "overdrive_on" | "overdrive_off")
-    });
-    let burst = f.training.as_ref().filter(|r| {
-        r.required_ticks - r.progress_ticks <= 65
-            && last_burst.is_none_or(|e| {
-                if e.kind == "overdrive_on" {
-                    f.tick - e.tick <= 75
-                } else {
-                    f.tick - e.tick >= 120
-                }
-            })
-    });
-    if let Some(b) = running
-        && burst.is_none()
-    {
-        return Some(Command::SetOverdrive {
-            body: b.id,
-            on: false,
-        });
-    }
-    if running.is_none()
-        && burst.is_some_and(|r| r.stalled)
-        && let Some(b) = owned()
-            .filter(|b| {
-                b.connected == Some(true) && b.overdrive.as_ref().is_some_and(|o| o.enabled)
-            })
-            .max_by_key(|b| {
-                b.output.as_ref().map(|o| {
-                    if f.compute.energy <= f.compute.capacity {
-                        o.energy
-                    } else {
-                        o.capacity
-                    }
-                })
-            })
-    {
-        return Some(Command::SetOverdrive {
-            body: b.id,
-            on: true,
-        });
     }
     if !t.defend_contacts || f.r#match.mode != crate::frame::MatchMode::Full {
         return None;

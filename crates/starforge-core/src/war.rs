@@ -326,8 +326,6 @@ pub enum WarEvent {
     StrikeLanded,
     WorldCrippled,
     WorldDestroyed,
-    OverdriveOn,
-    OverdriveOff,
     IncidentOpened,
     IncidentResolved,
     IncidentDefaulted,

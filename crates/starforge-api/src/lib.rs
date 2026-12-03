@@ -1289,7 +1289,7 @@ mod tests {
         .await;
         assert_eq!(frame.bodies[3].intel, "obscured");
         assert_eq!(frame.events[0].kind, "survey_launched");
-        assert_eq!(frame.transits[0].arrive_tick, 17);
+        assert_eq!(frame.transits[0].arrive_tick, 5);
     }
 
     #[tokio::test]

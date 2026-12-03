@@ -8,6 +8,8 @@ fn command_message(order: &Command) -> &'static str {
         Command::Assault { .. } => "assault expedition queued",
         Command::Survey { .. } => "survey expedition queued",
         Command::Claim { .. } => "claim expedition queued",
+        Command::SetMining { .. } => "mining focus changed",
+        Command::Recycle { .. } => "teardown started",
         Command::StartTraining => "training run started",
         Command::StartResearch { .. } => "research started",
         Command::CancelTraining => "run cancelled",
@@ -261,9 +263,6 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
             if let Some(n) = a.remaining_ticks {
                 print!(" · next in {n} ticks");
             }
-        }
-        if b.overdrive.as_ref().is_some_and(|o| o.on) {
-            print!("    overdrive");
         }
         if let Some(s) = &b.local_stock {
             print!(

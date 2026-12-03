@@ -92,6 +92,8 @@ entries:
     content_bindings:
       - ruleset.balance.spatial
       - ruleset.balance.allow_pacification
+      - ruleset.balance.travel.probe_min
+      - ruleset.balance.travel.probe_divisor
       - ruleset.balance.travel.base
       - ruleset.balance.travel.claim_extra
       - ruleset.balance.travel.speed
@@ -117,6 +119,8 @@ entries:
       - ruleset.balance.home_stockpiles.rare_materials
       - ruleset.balance.buildable[]
       - ruleset.balance.level_scaling
+      - ruleset.balance.recycle_ticks
+      - ruleset.balance.recycle_refund_percent
       - ruleset.balance.build_cost_multiplier
       - ruleset.balance.build_duration_multiplier
       - ruleset.balance.wear.degraded

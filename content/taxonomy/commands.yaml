@@ -76,7 +76,6 @@ entries:
     summary: Queues a repair project for damaged infrastructure at an owned location.
     status: implemented
     implementation_keys:
-      - command_kind.set_overdrive
       - command_kind.respond_incident
       - command_kind.queue_infrastructure_repair
     related_ids:
@@ -185,3 +184,19 @@ entries:
     status: implemented
     implementation_keys:
       - command_kind.exchange
+  - id: commands.set_mining
+    title: SetMining
+    kind: command
+    parent_id: commands
+    summary: Selects the material an owned mine works.
+    status: implemented
+    implementation_keys:
+      - command_kind.set_mining
+  - id: commands.recycle
+    title: Recycle
+    kind: command
+    parent_id: commands
+    summary: Starts dismantling one owned infrastructure family.
+    status: implemented
+    implementation_keys:
+      - command_kind.recycle

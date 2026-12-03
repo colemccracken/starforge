@@ -98,16 +98,6 @@ fn every_mode_and_seat_serializes_identities_and_exchange_keys() {
                             assert!(b[field].is_null(), "{mode:?} {n} {viewer} {field}");
                         }
                     }
-                    if b["overdrive"].is_object() {
-                        keys(
-                            &b["overdrive"],
-                            "on effect enabled reason delta would_unstall",
-                        );
-                        if b["overdrive"]["enabled"] == true {
-                            keys(&b["overdrive"]["delta"], "energy capacity throughput");
-                        }
-                        assert_eq!(b["overdrive"]["would_unstall"], false);
-                    }
                 }
                 for event in f["events"].as_array().unwrap() {
                     assert_eq!(event.get("strike"), Some(&serde_json::Value::Null));
@@ -352,8 +342,8 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
 #[test]
 fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
     for (mode, hash) in [
-        (MatchMode::Skirmish, 0xf8764e1c392b18e6),
-        (MatchMode::Full, 0x5061fe2a27312d60),
+        (MatchMode::Skirmish, 0xd979c32db959b8c8),
+        (MatchMode::Full, 0x663f9ffedcd6bacd),
     ] {
         let mut g = game(mode, 2);
         g.advance_ticks(700);
@@ -1112,6 +1102,13 @@ fn crowded_matches_are_deterministic_and_all_bot_commands_validate() {
                     !g.event_log()
                         .iter()
                         .any(|e| matches!(e.kind, EventKind::CommandRejected { .. }))
+                );
+            }
+            if mode == MatchMode::Full {
+                assert!(
+                    a.event_log()
+                        .iter()
+                        .any(|e| matches!(e.kind, EventKind::MiningChanged { .. }))
                 );
             }
             assert_eq!(a.state_hash(), b.state_hash());

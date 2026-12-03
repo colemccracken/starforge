@@ -67,7 +67,7 @@ session=opening.json
 "$cli" scenario-run --ruleset content/ruleset.opening.yaml --scenario scenarios/opening.yaml -s "$session"
 "$cli" frame -s "$session" -p 1                 # add --json for the browser Frame
 "$cli" survey -s "$session" -p 1 --target 4
-"$cli" step -s "$session" --ticks 17
+"$cli" step -s "$session" --ticks 5
 "$cli" claim -s "$session" -p 1 --target 4
 "$cli" step -s "$session" --ticks 33
 "$cli" upgrade -s "$session" -p 1 --body 1 --infra datacenter
@@ -143,9 +143,21 @@ a home relay while it hosts an announced sequence. Harness comparisons also
 accept `training-only`, `no-agents`, `no-research` and `agents-first`. Use `make wasm-smoke` to test the
 packaged module under `target/` without publishing the live browser asset.
 
+## Mining and recycling
+
+The home mine starts with mixed production. Use `set-mining --body ID --material rare`
+with the session and player flags to switch immediately. The JSON frame includes
+each surveyed world's yields and all three income quotes for each owned mine.
+A harvest platform adds its own output alongside the mine.
+
+Use `recycle --body ID --infra FAMILY` to dismantle an installation. The
+frame quotes its refund and teardown time. Once the five seconds are up, the
+site or berth frees and half its construction materials return locally, entering
+the pool if the world is connected. A siege suspends a teardown in progress.
+
 ## Strategic strikes and local orders
 
-Both competitive modes support overdrive and incidents. A disconnected colony
+Both competitive modes have incidents from wear and combat damage. A disconnected colony
 banks extraction and pays for construction, units and relay repairs locally.
 Use `frame --json` to read its local balance and each incident's response IDs.
 In full mode, reach Strategic, research `strategic_ordnance` and build a
@@ -155,13 +167,12 @@ In full mode, reach Strategic, research `strategic_ordnance` and build a
 "$cli" build-warhead -s full.json -p 1 --body 1
 "$cli" preview -s full.json -p 1 --command '{"type":"launch_strike","origin":1,"target":2,"warheads":3,"yield":"cripple"}'
 "$cli" launch-strike -s full.json -p 1 --origin 1 --target 2 --warheads 3 --yield cripple
-"$cli" set-overdrive -s full.json -p 1 --body 1 --on true
+"$cli" set-mining -s full.json -p 1 --body 1 --material rare
 "$cli" respond-incident -s full.json -p 1 --incident 1 --response shutdown
 ```
 
 Build warheads individually and wait for completion. Each launch is public.
-Interception is checked on arrival. Use `make wasm-smoke` for the five
-escalation playthroughs alongside the ten opening, model and military checks.
+Interception is checked on arrival. Use `make wasm-smoke` for the strike, local production and isolated relocation playthroughs alongside the opening, model and military checks.
 
 ## Three- and four-seat matches
 
@@ -183,7 +194,7 @@ cli=target/release/starforge-cli
 
 The browser accepts `rivals: ["easy", "standard", "aggressor"]`. The harness
 stops at 3,600 ticks in skirmish and 4,800 in full. Use `make wasm-smoke` for
-the 19 packaged playthroughs, including relocation while the capital is blockaded.
+the packaged playthroughs, including relocation while the capital is blockaded.
 
 ## Hosting a browser match
 

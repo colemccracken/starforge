@@ -293,7 +293,8 @@ impl GameSession {
     }
     pub(super) fn working_complex(&self, player: PlayerId, site: u32) -> bool {
         self.location_state(site).is_ok_and(|l| {
-            l.controller == Some(player)
+            !l.recycling(&InfrastructureKind::AscensionComplex)
+                && l.controller == Some(player)
                 && l.territory == TerritoryState::Owned
                 && l.infrastructure.iter().any(|i| {
                     i.kind == InfrastructureKind::AscensionComplex

@@ -97,7 +97,6 @@ fn every_mode_serializes_the_additions_and_dispatches_the_new_orders() {
         json!({"type":"build_warhead","body":1}),
         json!({"type":"cancel_warhead","body":1}),
         json!({"type":"launch_strike","origin":1,"target":2,"yield":"destroy","warheads":2}),
-        json!({"type":"set_overdrive","body":1,"on":true}),
         json!({"type":"respond_incident","incident":1,"response":"continue"}),
     ];
     for mode in ["opening", "skirmish", "full"] {
@@ -116,21 +115,12 @@ fn every_mode_serializes_the_additions_and_dispatches_the_new_orders() {
             "disconnected",
             "destroyed",
             "feeds_rival_compute",
-            "overdrive",
             "known_rival_arsenal",
         ] {
             assert!(b.get(k).is_some(), "{mode} {k}")
         }
         assert_eq!(fr["frame"]["incidents"], json!([]));
         assert_eq!(b["destroyed"], false);
-        if mode == "opening" {
-            assert!(b["overdrive"].is_null())
-        } else {
-            keys(
-                &b["overdrive"],
-                "on enabled reason effect delta would_unstall",
-            )
-        }
         for c in &orders {
             let quote = request(&mut sim, json!({"op":"preview","command":c}));
             let q = &quote["preview"];
@@ -451,60 +441,6 @@ fn isolated_world_pays_locally_delivers_once_and_changes_hands_with_its_stock() 
         0
     );
     assert_eq!(f(&recut, PLAYER).stockpiles.common, back.stockpiles.common);
-}
-#[test]
-fn overdrive_scales_output_and_wear_and_seeded_faults_survive_save() {
-    let mut g = armed();
-    let mut normal = g.clone();
-    order(&mut g, PLAYER, Command::SetOverdrive { body: 1, on: true });
-    let b = f(&g, PLAYER).bodies.remove(0).output.unwrap();
-    let base = f(&normal, PLAYER).bodies.remove(0).output.unwrap();
-    assert_eq!(
-        (b.energy, b.capacity),
-        (base.energy * 125 / 100, base.capacity * 125 / 100)
-    );
-    normal.advance_ticks(10);
-    g.advance_ticks(10);
-    let wear = |g: &GameSession| {
-        g.state().locations[0]
-            .infrastructure
-            .iter()
-            .find(|i| i.kind == K::Datacenter)
-            .unwrap()
-            .wear
-    };
-    assert_eq!(wear(&g), 3 * wear(&normal));
-    let mut twin = g.clone();
-    loop {
-        assert!(g.current_tick().0 < 1500);
-        g.advance_tick();
-        twin.advance_tick();
-        if !f(&g, PLAYER).incidents.is_empty() {
-            break;
-        }
-    }
-    assert_eq!(g.state(), twin.state());
-    let i = f(&g, PLAYER).incidents.remove(0);
-    assert!(i.text.contains("overdrive"));
-    assert_eq!(i.remaining_ticks, 24);
-    let mut snap = g.snapshot();
-    let l = &mut snap.state.locations[2];
-    l.relay_status = RelayStatus::Disconnected;
-    l.stockpiles.rare_materials = 17;
-    let mut g = GameSession::from_snapshot(snap);
-    order(&mut g, PLAYER, shoot(1, Yield::Cripple));
-    assert_eq!(
-        f(&g, PLAYER).bodies[2].local_stock.as_ref().unwrap().rare,
-        17
-    );
-    same(&g, 250);
-    g.advance_ticks(24);
-    assert!(
-        f(&g, PLAYER)
-            .events
-            .iter()
-            .any(|e| e.kind == "incident_defaulted")
-    );
 }
 #[test]
 fn every_fault_has_a_costed_response_and_a_bounded_default_and_obeys_agent_scope() {
@@ -940,154 +876,6 @@ fn a_disarmed_salvo_has_no_hits_or_interceptions() {
 }
 
 #[test]
-fn overdrive_delta_matches_the_compute_gauges_in_both_directions() {
-    for connected in [true, false] {
-        let mut snap = scene().snapshot();
-        if !connected {
-            snap.state.locations[0].relay_status = RelayStatus::Disconnected;
-        }
-        let mut game = GameSession::from_snapshot(snap);
-        for on in [true, false] {
-            let before = f(&game, PLAYER);
-            let offer = before.bodies[0].overdrive.as_ref().unwrap();
-            let delta = offer.delta.as_ref().unwrap();
-            assert!(!offer.would_unstall);
-            order(&mut game, PLAYER, Command::SetOverdrive { body: 1, on });
-            let after = f(&game, PLAYER).compute;
-            for (quoted, old, new) in [
-                (delta.energy, before.compute.energy, after.energy),
-                (delta.capacity, before.compute.capacity, after.capacity),
-                (
-                    delta.throughput,
-                    before.compute.throughput,
-                    after.throughput,
-                ),
-            ] {
-                assert_eq!(quoted, i64::from(new) - i64::from(old));
-                if !connected {
-                    assert_eq!(quoted, 0);
-                }
-            }
-        }
-    }
-    let mut snap = scene().snapshot();
-    snap.state.locations[0]
-        .infrastructure
-        .retain(|i| !matches!(i.kind, K::Datacenter | K::EnergyProducer));
-    let offer = f(&GameSession::from_snapshot(snap), PLAYER).bodies[0]
-        .overdrive
-        .clone()
-        .unwrap();
-    assert!(!offer.enabled && !offer.would_unstall && offer.delta.is_none());
-}
-
-#[test]
-fn overdrive_predicts_when_training_ascension_and_research_resume() {
-    use starforge_core::{AgentAssignment, ResearchProjectState, TrainingRunState};
-    let mut snap = scene().snapshot();
-    let third = &mut snap.state.locations[3];
-    third.territory = TerritoryState::Owned;
-    third.controller = Some(PLAYER);
-    third.relay_status = RelayStatus::Connected;
-    third.infrastructure = vec![installation(K::RelayUplink, 1)];
-    let baseline = GameSession::from_snapshot(snap);
-    let normal = f(&baseline, PLAYER).compute;
-    let mut boosted = baseline.clone();
-    order(
-        &mut boosted,
-        PLAYER,
-        Command::SetOverdrive { body: 1, on: true },
-    );
-    let boosted = f(&boosted, PLAYER).compute;
-    assert!(boosted.free > normal.free);
-    for kind in ["training", "ascension", "research"] {
-        for enough in [true, false] {
-            let mut snap = baseline.snapshot();
-            let p = &mut snap.state.players[0];
-            let required = boosted.free + u32::from(!enough);
-            if kind == "research" {
-                p.agents.push(AgentAssignment {
-                    role: "maintenance_overseer".into(),
-                    scope: "empire".into(),
-                    reserved_throughput: 8,
-                    suspended: false,
-                });
-                p.research.active_project = Some(ResearchProjectState {
-                    branch: ResearchBranch::Technology(Track::DatacenterSystems),
-                    target_level: 1,
-                    progress_ticks: 0,
-                    required_ticks: 200,
-                    required_research_throughput: required - 8,
-                    paused: false,
-                });
-            } else {
-                if kind == "ascension" {
-                    snap.state.locations[0]
-                        .infrastructure
-                        .push(installation(K::AscensionComplex, 1));
-                }
-                p.training = Some(TrainingRunState {
-                    exposure_used: false,
-                    target_tier: if kind == "ascension" { 5 } else { 2 },
-                    ascension_site_location_id: (kind == "ascension").then_some(1),
-                    progress_ticks: 0,
-                    required_ticks: 200,
-                    required_training_throughput: required,
-                    stalled: false,
-                });
-            }
-            let mut g = GameSession::from_snapshot(snap);
-            let stalled = |g: &GameSession| {
-                let p = &g.state().players[0];
-                p.training.as_ref().is_some_and(|r| r.stalled)
-                    || p.research.active_project.as_ref().is_some_and(|r| r.paused)
-            };
-            assert!(stalled(&g));
-            let before = f(&g, PLAYER);
-            assert_eq!(
-                before.bodies[0].overdrive.as_ref().unwrap().would_unstall,
-                enough,
-                "{kind}"
-            );
-            order(&mut g, PLAYER, Command::SetOverdrive { body: 1, on: true });
-            assert_eq!(stalled(&g), !enough, "{kind}");
-            assert!(
-                !f(&g, PLAYER).bodies[0]
-                    .overdrive
-                    .as_ref()
-                    .unwrap()
-                    .would_unstall
-            );
-        }
-    }
-
-    let mut snap = baseline.snapshot();
-    snap.state.locations[2].relay_status = RelayStatus::Disconnected;
-    snap.state.locations[2]
-        .infrastructure
-        .push(installation(K::AscensionComplex, 1));
-    snap.state.players[0].training = Some(TrainingRunState {
-        exposure_used: false,
-        target_tier: 5,
-        ascension_site_location_id: Some(3),
-        progress_ticks: 0,
-        required_ticks: 200,
-        required_training_throughput: 1,
-        stalled: false,
-    });
-    let mut g = GameSession::from_snapshot(snap);
-    assert!(
-        !f(&g, PLAYER).bodies[0]
-            .overdrive
-            .as_ref()
-            .unwrap()
-            .would_unstall
-    );
-    order(&mut g, PLAYER, Command::SetOverdrive { body: 1, on: true });
-    assert!(f(&g, PLAYER).training.unwrap().stalled);
-}
-
-#[test]
 fn blockade_defaults_an_open_incident_on_arrival_without_payment_or_cascade() {
     let mut snap = scene().snapshot();
     snap.state.locations[1].military.forces.ships = 20;
@@ -1149,7 +937,6 @@ fn incidents_cannot_open_under_blockade_or_occupation_without_ships() {
         let mut snap = scene().snapshot();
         let b = &mut snap.state.locations[0];
         b.friction.damaged_until = 5000;
-        b.friction.overdrive = true;
         b.military.siege = Some(Siege {
             hold_ticks: None,
             attacker: RIVAL,
@@ -1261,4 +1048,491 @@ fn aggressor_stops_ordering_a_salvo_its_public_result_shows_cannot_penetrate() {
         starforge_core::bot::decide_with(&frame, policy),
         Some(Command::LaunchStrike { target: 2, .. })
     ));
+}
+
+fn infrastructure(fr: &Frame, body: u32, kind: K) -> &starforge_core::frame::Infra {
+    fr.bodies
+        .iter()
+        .find(|b| b.id == body)
+        .unwrap()
+        .infrastructure
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|i| i.kind == <&str>::from(&kind))
+        .unwrap()
+}
+
+#[test]
+fn recycling_prices_completed_levels_and_releases_the_berth_at_completion() {
+    let mut g = scene();
+    let body = 1;
+    let infra = K::ComputePlatform;
+    let mut spent = Stock::default();
+    for level in 1..=2 {
+        let mut snap = g.snapshot();
+        snap.state.players[0].research.industry_level = level;
+        g = GameSession::from_snapshot(snap);
+        let build = Command::Upgrade {
+            body,
+            infra: infra.clone(),
+        };
+        let quote = g.preview(PLAYER, build.clone()).unwrap();
+        spent.add_assign(&Stock {
+            common_materials: quote.cost.common,
+            volatiles: quote.cost.volatiles,
+            rare_materials: quote.cost.rare,
+        });
+        order(&mut g, PLAYER, build);
+        g.advance_ticks(quote.ticks.unwrap());
+    }
+    let before = f(&g, PLAYER);
+    let option = infrastructure(&before, body, infra.clone())
+        .recycle
+        .as_ref()
+        .unwrap();
+    let refund = &option.refund;
+    assert_eq!(
+        (refund.common, refund.volatiles, refund.rare),
+        (
+            spent.common_materials / 2,
+            spent.volatiles / 2,
+            spent.rare_materials / 2
+        )
+    );
+    assert!(option.enabled);
+    let teardown = Command::Recycle {
+        body,
+        infra: infra.clone(),
+    };
+    assert_eq!(g.preview(PLAYER, teardown.clone()).unwrap().ticks, Some(5));
+    order(&mut g, PLAYER, teardown);
+    let pending = f(&g, PLAYER);
+    assert_eq!(pending.stockpiles, before.stockpiles);
+    assert_eq!(
+        infrastructure(&pending, body, infra.clone())
+            .project
+            .as_ref()
+            .unwrap()
+            .kind,
+        "recycle"
+    );
+    same(&g, 5);
+    g.advance_ticks(4);
+    let last = f(&g, PLAYER);
+    assert_eq!(last.bodies[0].orbital_slots, before.bodies[0].orbital_slots);
+    assert_eq!(infrastructure(&last, body, infra.clone()).level, 2);
+    g.advance_tick();
+    let done = f(&g, PLAYER);
+    assert_eq!(
+        done.stockpiles.common,
+        last.stockpiles.common + done.income.common + refund.common
+    );
+    assert_eq!(
+        done.stockpiles.rare,
+        last.stockpiles.rare + done.income.rare + refund.rare
+    );
+    assert_eq!(
+        done.stockpiles.volatiles,
+        last.stockpiles.volatiles + done.income.volatiles + refund.volatiles
+    );
+    let slots = |f: &Frame| f.bodies[0].orbital_slots.as_ref().unwrap().used;
+    assert_eq!(slots(&done) + 1, slots(&before));
+    let row = infrastructure(&done, body, infra);
+    assert_eq!(row.level, 0);
+    assert!(row.recycle.is_none() && row.upgrade.as_ref().unwrap().enabled);
+    let event = done
+        .events
+        .iter()
+        .find(|e| e.kind == "infra_recycled")
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(event).unwrap()["data"]["refund"],
+        json!(refund)
+    );
+    assert!(
+        !f(&g, RIVAL)
+            .events
+            .iter()
+            .any(|e| e.kind == "infra_recycled")
+    );
+}
+
+#[test]
+fn mining_quotes_match_production_and_probe_quotes_match_flights_in_every_mode() {
+    use starforge_core::session::exchange::Material::{Common, Rare, Volatiles};
+    for mode in [MatchMode::Opening, MatchMode::Skirmish, MatchMode::Full] {
+        let mut g = new_game(42, mode).unwrap();
+        let start = f(&g, PLAYER);
+        assert!(
+            start.bodies[0]
+                .mining
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|o| !o.active)
+        );
+        for b in &start.bodies[1..] {
+            assert!(b.mining.is_none());
+        }
+        let destination = &start.bodies[3];
+        let survey = destination.survey.as_ref().unwrap();
+        let mut surveyed = g.snapshot();
+        surveyed.state.players[0]
+            .visibility
+            .mark_surveyed(destination.id);
+        let convoy = f(&GameSession::from_snapshot(surveyed), PLAYER).bodies[3]
+            .claim
+            .as_ref()
+            .unwrap()
+            .ticks;
+        assert_eq!(survey.ticks, convoy.div_ceil(4).max(3));
+        order(
+            &mut g,
+            PLAYER,
+            Command::Survey {
+                target: destination.id,
+            },
+        );
+        assert_eq!(
+            f(&g, PLAYER).transits[0].arrive_tick,
+            u64::from(survey.ticks)
+        );
+        for material in [Common, Volatiles, Rare] {
+            let before = f(&g, PLAYER);
+            let options = before.bodies[0].mining.as_ref().unwrap();
+            assert_eq!(
+                options.iter().map(|o| o.material).collect::<Vec<_>>(),
+                [Common, Volatiles, Rare]
+            );
+            let quote = options.iter().find(|o| o.material == material).unwrap();
+            assert!(quote.enabled && quote.reason.is_none());
+            order(&mut g, PLAYER, Command::SetMining { body: 1, material });
+            let after = f(&g, PLAYER);
+            assert_eq!(after.stockpiles, before.stockpiles);
+            assert_eq!(after.tick, before.tick);
+            assert_eq!(after.income, quote.income);
+            assert_ne!(after.income, before.income);
+            assert!(
+                after.bodies[0]
+                    .mining
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .any(|o| o.active && o.material == material)
+            );
+            assert_eq!(
+                serde_json::to_value(after.events.last().unwrap()).unwrap()["data"]["material"],
+                json!(material)
+            );
+        }
+        let mut snap = g.snapshot();
+        for world in &mut snap.state.locations {
+            if world.territory == TerritoryState::Destroyed {
+                continue;
+            }
+            world.territory = TerritoryState::Owned;
+            world.controller = Some(PLAYER);
+            world.infrastructure = vec![installation(K::MiningSite, 1)];
+        }
+        for b in f(&GameSession::from_snapshot(snap), PLAYER).bodies {
+            assert!(
+                b.mining
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .all(|o| o.material.units(&o.income) > 0)
+            );
+            let t = b.traits.unwrap();
+            assert_eq!(
+                t.richness,
+                <&str>::from(t.yields.common.max(t.yields.volatiles).max(t.yields.rare))
+            );
+        }
+    }
+}
+
+#[test]
+fn recycle_refuses_protected_sites_sieges_and_unfinished_work() {
+    let original = armed().snapshot();
+    for case in [
+        "nexus",
+        "unbuilt",
+        "foreign",
+        "contested",
+        "siege",
+        "ascension",
+        "upgrade",
+        "units",
+        "warhead",
+    ] {
+        let mut snap = original.clone();
+        let l = &mut snap.state.locations[0];
+        let (body, infra) = match case {
+            "nexus" => (1, K::CommandNexus),
+            "unbuilt" => (1, K::ComputePlatform),
+            "foreign" => (2, K::MiningSite),
+            "contested" => {
+                l.territory = TerritoryState::Contested;
+                (1, K::MiningSite)
+            }
+            "siege" => {
+                l.military.siege = Some(Siege {
+                    attacker: RIVAL,
+                    forces: Forces {
+                        ships: 1,
+                        troops: 0,
+                    },
+                    hold_ticks: None,
+                    capture_at: None,
+                });
+                (1, K::MiningSite)
+            }
+            "ascension" => {
+                l.infrastructure.push(installation(K::AscensionComplex, 1));
+                snap.state.players[0].training = Some(starforge_core::TrainingRunState {
+                    target_tier: 5,
+                    ascension_site_location_id: Some(1),
+                    exposure_used: false,
+                    stalled: false,
+                    progress_ticks: 1,
+                    required_ticks: 240,
+                    required_training_throughput: 120,
+                });
+                (1, K::AscensionComplex)
+            }
+            "units" => {
+                l.infrastructure.push(installation(K::ShipyardRing, 1));
+                l.military.queue.push(UnitKind::Warship);
+                (1, K::ShipyardRing)
+            }
+            "warhead" => {
+                l.friction.warhead_work = Some(5);
+                (1, K::StrategicArsenal)
+            }
+            _ => (1, K::MiningSite),
+        };
+        let mut g = GameSession::from_snapshot(snap);
+        if case == "upgrade" {
+            order(
+                &mut g,
+                PLAYER,
+                Command::Upgrade {
+                    body,
+                    infra: infra.clone(),
+                },
+            );
+        }
+        let cmd = Command::Recycle {
+            body,
+            infra: infra.clone(),
+        };
+        let preview = g.preview(PLAYER, cmd.clone()).unwrap();
+        assert!(!preview.enabled, "{case}");
+        assert_eq!(
+            g.issue_frame_command(PLAYER, cmd).unwrap_err().message,
+            preview.reason.unwrap()
+        );
+        if !matches!(case, "foreign" | "contested") {
+            let fr = f(&g, PLAYER);
+            let opt = &infrastructure(&fr, body, infra).recycle;
+            if matches!(case, "nexus" | "unbuilt") {
+                assert!(opt.is_none());
+            } else {
+                assert!(!opt.as_ref().unwrap().enabled && opt.as_ref().unwrap().reason.is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn recycling_changes_income_compute_training_and_relay_accounting_on_completion() {
+    for infra in [
+        K::EnergyProducer,
+        K::Datacenter,
+        K::RelayUplink,
+        K::MiningSite,
+    ] {
+        let mut g = new_game(42, MatchMode::Opening).unwrap();
+        let mut snap = g.snapshot();
+        snap.state.locations[2].controller = Some(PLAYER);
+        snap.state.locations[2].territory = TerritoryState::Owned;
+        snap.state.locations[2].relay_status = RelayStatus::Connected;
+        snap.state.locations[2].infrastructure = vec![installation(K::RelayUplink, 1)];
+        for i in &mut snap.state.locations[0].infrastructure {
+            if matches!(i.kind, K::EnergyProducer | K::Datacenter) {
+                i.tier = 3;
+            }
+        }
+        let l = &mut snap.state.locations[0];
+        l.stockpiles = Stock {
+            common_materials: 5000,
+            volatiles: 5000,
+            rare_materials: 5000,
+        };
+        g = GameSession::from_snapshot(snap);
+        order(&mut g, PLAYER, Command::StartTraining);
+        order(
+            &mut g,
+            PLAYER,
+            Command::Recycle {
+                body: 1,
+                infra: infra.clone(),
+            },
+        );
+        g.advance_ticks(4);
+        assert!(!f(&g, PLAYER).training.unwrap().stalled);
+        g.advance_tick();
+        let after = f(&g, PLAYER);
+        assert_eq!(infrastructure(&after, 1, infra.clone()).level, 0);
+        if infra == K::MiningSite {
+            assert_eq!(
+                after.income.common + after.income.rare + after.income.volatiles,
+                0
+            );
+            assert!(after.bodies[0].mining.is_none());
+        } else {
+            assert_eq!(after.compute.throughput, 0);
+            assert!(after.training.unwrap().stalled);
+        }
+        if infra == K::RelayUplink {
+            assert_eq!(after.bodies[0].connected, Some(false));
+            assert_eq!(after.bodies[0].relay.as_ref().unwrap().status, "cut");
+            let quote = g
+                .preview(
+                    PLAYER,
+                    Command::Upgrade {
+                        body: 1,
+                        infra: infra.clone(),
+                    },
+                )
+                .unwrap();
+            order(&mut g, PLAYER, Command::Upgrade { body: 1, infra });
+            g.advance_ticks(quote.ticks.unwrap());
+            let rebuilt = f(&g, PLAYER);
+            assert_eq!(rebuilt.bodies[0].connected, Some(true));
+            assert!(!rebuilt.training.unwrap().stalled);
+        }
+    }
+}
+
+#[test]
+fn older_saves_and_removed_orders_are_refused_at_the_abi() {
+    let mut sim = Simulator::default();
+    request(&mut sim, json!({"op":"new_game","mode":"full","seed":42}));
+    let old = request(&mut sim, json!({"op":"load","snapshot":r#"{"version":2}"#}));
+    assert_eq!(old["code"], "invalid_snapshot");
+    assert_eq!(
+        old["message"],
+        "This save is from an earlier version of the game."
+    );
+    let legacy = "overdrive";
+    let rejected = request(
+        &mut sim,
+        json!({"op":"command","command":{"type":format!("set_{legacy}"),"body":1,"on":true}}),
+    );
+    assert_eq!(rejected["code"], "invalid_request");
+    assert!(
+        !request(&mut sim, json!({"op":"frame","events_from":0}))
+            .to_string()
+            .contains(legacy)
+    );
+}
+
+#[test]
+fn dismantling_a_full_game_relay_banks_salvage_locally_and_rebuild_delivers_it_once() {
+    let mut game = scene();
+    let body = 3;
+    let before = f(&game, PLAYER);
+    let world = &before.bodies[2];
+    let refund = infrastructure(&before, body, K::RelayUplink)
+        .recycle
+        .as_ref()
+        .unwrap()
+        .refund
+        .clone();
+    order(
+        &mut game,
+        PLAYER,
+        Command::Recycle {
+            body,
+            infra: K::RelayUplink,
+        },
+    );
+    game.advance_ticks(5);
+    let cut = f(&game, PLAYER);
+    let local = cut.bodies[2].local_stock.as_ref().unwrap();
+    // The first four seconds of output entered the treasury. The fifth stayed here.
+    let output = &cut.bodies[2].output.as_ref().unwrap().income;
+    assert_eq!(local.common, refund.common + output.common);
+    assert_eq!(local.volatiles, refund.volatiles + output.volatiles);
+    assert_eq!(local.rare, refund.rare + output.rare);
+    assert_eq!(
+        cut.compute.capacity + world.output.as_ref().unwrap().capacity,
+        before.compute.capacity
+    );
+    // Supply the reconstruction cost locally, then resume from the isolated save.
+    let mut snap = game.snapshot();
+    snap.state.locations[2].stockpiles.add_assign(&Stock {
+        common_materials: 2000,
+        volatiles: 2000,
+        rare_materials: 2000,
+    });
+    let mut game = GameSession::from_snapshot(snap);
+    let cmd = Command::Upgrade {
+        body,
+        infra: K::RelayUplink,
+    };
+    let quote = game.preview(PLAYER, cmd.clone()).unwrap();
+    let pool = f(&game, PLAYER).stockpiles;
+    order(&mut game, PLAYER, cmd);
+    assert_eq!(f(&game, PLAYER).stockpiles, pool);
+    game.advance_ticks(quote.ticks.unwrap());
+    let restored = f(&game, PLAYER);
+    assert_eq!(restored.bodies[2].connected, Some(true));
+    assert!(restored.bodies[2].local_stock.is_none());
+    assert_eq!(
+        restored
+            .events
+            .iter()
+            .filter(|e| e.body == Some(body) && e.kind == "local_stock_delivered")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_siege_suspends_pending_teardown_and_protects_the_installation() {
+    let mut game = scene();
+    order(
+        &mut game,
+        PLAYER,
+        Command::Recycle {
+            body: 1,
+            infra: K::Datacenter,
+        },
+    );
+    game.advance_ticks(4);
+    let mut snap = game.snapshot();
+    snap.state.locations[0].military.siege = Some(Siege {
+        hold_ticks: None,
+        attacker: RIVAL,
+        forces: Forces {
+            ships: 1,
+            troops: 0,
+        },
+        capture_at: None,
+    });
+    let mut game = GameSession::from_snapshot(snap);
+    game.advance_ticks(6);
+    let held = f(&game, PLAYER);
+    let row = infrastructure(&held, 1, K::Datacenter);
+    assert_eq!(row.level, 4);
+    assert_eq!(row.project.as_ref().unwrap().remaining_ticks, 1);
+    assert!(!held.events.iter().any(|e| e.kind == "infra_recycled"));
+    let mut snap = game.snapshot();
+    snap.state.locations[0].military.siege = None;
+    let mut game = GameSession::from_snapshot(snap);
+    game.advance_tick();
+    assert_eq!(infrastructure(&f(&game, PLAYER), 1, K::Datacenter).level, 0);
 }

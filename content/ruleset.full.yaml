@@ -14,8 +14,6 @@ world:
 balance:
   deep_vein_multiplier: 2
   friction:
-    boost_percent: 25
-    wear_multiplier: 3
     incident_interval: 32
     incident_cooldown: 200
     incident_window: 24
@@ -26,7 +24,6 @@ balance:
       capacity_per_level: 4
       flight_warning: 48
   mind:
-    home_mine: { common_materials: 3, volatiles: 1, rare_materials: 2 }
     mine_marginal_percent: 48
     ascension_raid_strength: 52
     efficiency: [0, 0, 8, 12]
@@ -108,7 +105,9 @@ balance:
     3: { required_throughput: 620, required_ticks: 65, minimum_worlds: 5 }
     4: { required_throughput: 690, required_ticks: 270, minimum_worlds: 5 }
     5: { required_throughput: 775, required_ticks: 365, minimum_worlds: 5 }
-  travel: { base: 14, claim_extra: 3, speed: 15, min: 15, max: 100 }
+  recycle_refund_percent: 50
+  recycle_ticks: 5
+  travel: { probe_divisor: 4, probe_min: 3, base: 14, claim_extra: 3, speed: 15, min: 15, max: 100 }
   home_stockpiles: { common_materials: 520, volatiles: 180, rare_materials: 90 }
   survey_cost: { common_materials: 30, volatiles: 5, rare_materials: 0 }
   claim_cost: { common_materials: 150, volatiles: 40, rare_materials: 10 }
@@ -132,10 +131,10 @@ balance:
   wear: { relay_rate: 0, degraded: 1600, offline: 2600, light_rate: 1, industrial_rate: 1, datacenter_rate: 2, hazard_extra: 2 }
   # Percentages multiply trait-adjusted output. Unspecified percentages are 100.
   world_roles:
-    HabitablePlanet: { level_cap: 5, common_percent: 18, volatiles_percent: 30, rare_percent: 40 }
-    GasGiant: { level_cap: 3, volatiles_percent: 59, common_percent: 10, rare_percent: 0, forbidden: [Datacenter] }
-    AsteroidCluster: { level_cap: 2, rare_percent: 51, common_percent: 10, volatiles_percent: 0, claim_percent: 50 }
-    VolcanicWorld: { level_cap: 3, family_caps: { EnergyProducer: 5 }, common_percent: 12, volatiles_percent: 30, energy_percent: 180, forced_hazard: true, rare_percent: 0 }
-    IceWorld: { level_cap: 3, family_caps: { Datacenter: 5 }, common_percent: 12, volatiles_percent: 30, capacity_percent: 160, energy_percent: 50, rare_percent: 0 }
-    BarrenWorld: { level_cap: 3, family_caps: { Datacenter: 1 }, common_percent: 34, volatiles_percent: 0, claim_percent: 75, rare_percent: 0 }
-    Moon: { common_percent: 12, level_cap: 2, claim_percent: 50, rare_percent: 0, volatiles_percent: 20 }
+    HabitablePlanet: { level_cap: 5 }
+    GasGiant: { level_cap: 3, forbidden: [Datacenter] }
+    AsteroidCluster: { level_cap: 2, claim_percent: 50 }
+    VolcanicWorld: { level_cap: 3, family_caps: { EnergyProducer: 5 }, energy_percent: 180, forced_hazard: true }
+    IceWorld: { level_cap: 3, family_caps: { Datacenter: 5 }, capacity_percent: 160, energy_percent: 50 }
+    BarrenWorld: { level_cap: 3, family_caps: { Datacenter: 1 }, claim_percent: 75 }
+    Moon: { level_cap: 2, claim_percent: 50 }

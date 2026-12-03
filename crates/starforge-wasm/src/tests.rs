@@ -25,7 +25,7 @@ fn upgrade(body: u32, infra: Kind) -> Command {
 }
 fn colony(s: &mut GameSession) {
     issue(s, Command::Survey { target: 4 });
-    s.advance_ticks(17);
+    s.advance_ticks(5);
     issue(s, Command::Claim { target: 4 });
     s.advance_ticks(20);
 }
@@ -106,16 +106,16 @@ fn dispatch_charges_once_and_locks_distance_and_origin_at_launch() {
     let mut s = new_game(42, MatchMode::Opening).unwrap();
     let before = frame(&s);
     let survey = before.bodies[3].survey.as_ref().unwrap();
-    assert_eq!((survey.ticks, survey.origin), (17, 1));
+    assert_eq!((survey.ticks, survey.origin), (5, 1));
     assert_eq!(survey.cost.common, 30);
     issue(&mut s, Command::Survey { target: 4 });
-    assert_eq!(frame(&s).stockpiles.common, 570);
+    assert_eq!(frame(&s).stockpiles.common, 730);
     assert!(
         s.issue_frame_command(PLAYER, Command::Survey { target: 4 })
             .is_err()
     );
-    assert_eq!(frame(&s).stockpiles.common, 570);
-    s.advance_ticks(17);
+    assert_eq!(frame(&s).stockpiles.common, 730);
+    s.advance_ticks(5);
     issue(&mut s, Command::Claim { target: 4 });
     let f = frame(&s);
     assert_eq!(
@@ -124,11 +124,11 @@ fn dispatch_charges_once_and_locks_distance_and_origin_at_launch() {
             f.stockpiles.volatiles,
             f.stockpiles.rare
         ),
-        (406, 104, 47)
+        (445, 140, 40)
     );
     assert_eq!(
         (f.transits[0].depart_tick, f.transits[0].arrive_tick),
-        (17, 37)
+        (5, 25)
     );
     s.advance_ticks(20);
     let f = frame(&s);
@@ -139,14 +139,16 @@ fn dispatch_charges_once_and_locks_distance_and_origin_at_launch() {
         .unwrap();
     let o = target.survey.as_ref().unwrap();
     let pos = |id| {
-        position(id, 37, f.bodies.len(), |id| {
+        position(id, 25, f.bodies.len(), |id| {
             f.bodies.iter().find(|b| b.id == id).map(|b| b.orbit)
         })
         .unwrap()
     };
     assert_eq!(
         o.ticks,
-        (14 + distance(pos(4), pos(target.id)) / 15).clamp(15, 100)
+        (17 + distance(pos(4), pos(target.id)) / 15)
+            .clamp(15, 100)
+            .div_ceil(4)
     );
     let old = before
         .bodies
@@ -156,10 +158,10 @@ fn dispatch_charges_once_and_locks_distance_and_origin_at_launch() {
         .survey
         .as_ref()
         .unwrap();
-    assert_ne!(o.ticks, old.ticks);
+    assert_ne!(o.origin, old.origin);
     issue(&mut s, Command::Survey { target: target.id });
     let arrival = frame(&s).transits[0].arrive_tick;
-    s.advance_ticks(5);
+    s.advance_ticks(1);
     assert_eq!(frame(&s).transits[0].arrive_tick, arrival);
 }
 
@@ -253,7 +255,7 @@ fn economy_options_fog_and_failed_launch_agree_with_commands() {
         && b.claim.is_none()));
     let infra = f.bodies[0].infrastructure.as_ref().unwrap();
     assert_eq!(infra.len(), 5);
-    assert_eq!(infra.iter().filter(|i| i.upgrade.is_some()).count(), 3);
+    assert_eq!(infra.iter().filter(|i| i.upgrade.is_some()).count(), 4);
     let dc = infra.iter().find(|i| i.kind == "datacenter").unwrap();
     let opt = dc.upgrade.as_ref().unwrap();
     assert_eq!((opt.cost.common, opt.ticks), (480, 32));
@@ -450,7 +452,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
             sim,
             json!({"op":"command","command":{"type":"survey","target":4}}),
         );
-        ok(sim, json!({"op":"step","ticks":9}));
+        ok(sim, json!({"op":"step","ticks":2}));
     }
     assert_eq!(
         a.session.as_ref().unwrap().state_hash(),
@@ -459,7 +461,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
     let snapshot = ok(&mut a, json!({"op":"save"}))["snapshot"].clone();
     ok(&mut b, json!({"op":"load","snapshot":snapshot}));
     for sim in [&mut a, &mut b] {
-        ok(sim, json!({"op":"step","ticks":8}));
+        ok(sim, json!({"op":"step","ticks":3}));
         ok(
             sim,
             json!({"op":"command","command":{"type":"claim","target":4}}),
@@ -483,7 +485,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
     let snapshot = ok(&mut b, json!({"op":"save"}))["snapshot"].clone();
     ok(&mut b, json!({"op":"load","snapshot":snapshot}));
     for sim in [&mut a, &mut b] {
-        assert_eq!(ok(sim, json!({"op":"step","ticks":120}))["tick"], 210);
+        assert_eq!(ok(sim, json!({"op":"step","ticks":120}))["tick"], 198);
     }
     assert_eq!(
         ok(&mut a, json!({"op":"frame","events_from":0})),
@@ -499,7 +501,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
     );
 }
 
-pub(super) const BODY_KEYS: &str = "crippled last_salvo intel_tick defence owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute overdrive forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault";
+pub(super) const BODY_KEYS: &str = "crippled last_salvo intel_tick defence owner_id known_rival_arsenal arsenal strike interception local_stock disconnected destroyed feeds_rival_compute mining forces units contest relocate is_capital orbital_slots pacifying_ticks id name kind orbit intel is_home traits connected output infrastructure survey claim owner in_sensor_range sensor_radius site relay garrison pacify raid assault";
 
 pub(super) fn keys(v: &Value, names: &str) {
     let mut expected: Vec<_> = names.split_whitespace().collect();
@@ -541,13 +543,13 @@ fn contract_round_trip_and_golden_keys() {
     keys(&b["orbit"], "parent radius phase_mdeg period_ticks");
     keys(
         &b["traits"],
-        "richness energy_potential build_capacity hazard remnant",
+        "yields richness energy_potential build_capacity hazard remnant",
     );
     keys(&b["output"], "energy capacity income");
     let i = &b["infrastructure"][1];
     keys(
         i,
-        "orbital kind level max_level condition effect upgrade repair project",
+        "orbital kind level max_level condition effect upgrade repair recycle project",
     );
     keys(&i["effect"], "stat current next");
     keys(&i["upgrade"], "cost ticks enabled reason");
@@ -631,13 +633,21 @@ fn opening_pacing_keeps_the_player_busy() {
             ) <= 30
         );
     }
-    // One colony is affordable at the start; two are not.
+    // A colony is affordable at the start, but two colonies would delay the datacenter.
     let claim = &balance.claim_cost;
     assert!(starting.stockpiles.common >= claim.common_materials);
     assert!(starting.stockpiles.volatiles >= claim.volatiles);
-    assert!(starting.stockpiles.volatiles < 2 * claim.volatiles);
-    let floor = 2 * balance.travel.min + balance.training(2, 0).required_ticks;
-    assert!(floor >= 150, "opening floor is {floor} ticks");
+    assert!(
+        starting.stockpiles.common
+            < 2 * claim.common_materials
+                + balance
+                    .construction(&Kind::Datacenter, BuildCapacity::Standard, false, 0, 2)
+                    .cost
+                    .common_materials
+    );
+    let floor =
+        balance.travel.probe_min + balance.travel.min + balance.training(2, 0).required_ticks;
+    assert!(floor >= 138, "opening floor is {floor} ticks");
 }
 
 #[test]
@@ -674,6 +684,12 @@ fn adding_a_family_preserves_an_active_repair_through_a_save() {
         .find(|i| i.kind == Kind::RelayUplink)
         .unwrap();
     relay.wear = 2000;
+    // Isolated construction is paid from local stores.
+    colony.stockpiles = starforge_core::ResourceStockpiles {
+        common_materials: 500,
+        volatiles: 250,
+        rare_materials: 100,
+    };
     let mut session = GameSession::from_snapshot(snapshot);
     issue(&mut session, upgrade(4, Kind::Datacenter));
     session.advance_ticks(12);
@@ -891,7 +907,7 @@ fn skirmish_dispatch_save_load_and_terminal_step_match_uninterrupted_run() {
     keys(&f["match"]["outcome"], "worlds winner_id winner path tick");
     assert_eq!(
         f["match"]["outcome"],
-        json!({"winner":"rival","winner_id":2,"path":"model","tick":f["tick"],"worlds":[{"id":1,"worlds":1},{"id":2,"worlds":10}]})
+        json!({"winner":"rival","winner_id":2,"path":"model","tick":f["tick"],"worlds":[{"id":1,"worlds":1},{"id":2,"worlds":13}]})
     );
     assert!(
         f["events"]
@@ -912,11 +928,11 @@ fn explicit_opening_keeps_stepping_after_analytical_with_neutral_fields() {
     issue(&mut session, Command::StartTraining);
     session.advance_ticks(120);
     let f = frame(&session);
-    assert_eq!(f.tick, 210);
+    assert_eq!(f.tick, 198);
     assert!(f.opening.unwrap().finished && f.r#match.outcome.is_none());
     assert!(f.events.iter().all(|e| e.actor.is_none()));
     session.advance_tick();
-    assert_eq!(frame(&session).tick, 211);
+    assert_eq!(frame(&session).tick, 199);
     // The launch that led to this colony carries the same neutral opening fields.
     let mut start = new_game(42, MatchMode::Opening).unwrap();
     issue(&mut start, Command::Survey { target: 4 });
@@ -964,6 +980,14 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
         |sim: &mut Simulator| ok(sim, json!({"op":"frame","events_from":0}))["frame"].clone();
     let f = read(&mut sim);
     assert!(f["bodies"][1]["raid"].is_object());
+    // Refresh the survey now that the rival colony has landed.
+    let eta = f["bodies"][4]["survey"]["ticks"].as_u64().unwrap();
+    ok(
+        &mut sim,
+        json!({"op":"command","command":{"type":"survey","target":5}}),
+    );
+    ok(&mut sim, json!({"op":"step","ticks":eta}));
+    let f = read(&mut sim);
     let colony = &f["bodies"][4];
     assert_eq!(colony["owner"], "rival");
     keys(

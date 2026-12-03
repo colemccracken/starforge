@@ -7,6 +7,7 @@ pub mod event;
 pub mod frame;
 pub mod ids;
 pub mod mind;
+pub mod mining;
 pub mod orbit;
 pub mod replay;
 mod sensors;
@@ -1502,8 +1503,8 @@ mod tests {
         assert_eq!(
             session.state().locations[0].economy.extraction_output,
             ResourceStockpiles {
-                common_materials: 12,
-                volatiles: 3,
+                common_materials: 3,
+                volatiles: 1,
                 rare_materials: 2,
             }
         );
@@ -1513,16 +1514,16 @@ mod tests {
         assert_eq!(
             session.state().locations[0].stockpiles,
             ResourceStockpiles {
-                common_materials: 512,
-                volatiles: 123,
+                common_materials: 503,
+                volatiles: 121,
                 rare_materials: 62,
             }
         );
         assert_eq!(
             session.state().players[0].economy.connected_stockpiles,
             ResourceStockpiles {
-                common_materials: 512,
-                volatiles: 123,
+                common_materials: 503,
+                volatiles: 121,
                 rare_materials: 62,
             }
         );
@@ -2011,7 +2012,7 @@ mod tests {
         assert_eq!(initial_view.transits.len(), 1);
         assert_eq!(initial_view.transits[0].origin_id, 1);
         assert_eq!(initial_view.transits[0].destination_id, 2);
-        assert_eq!(initial_view.transits[0].eta_tick, TickId::new(12));
+        assert_eq!(initial_view.transits[0].eta_tick, TickId::new(3));
         assert!(session.event_log().iter().any(|event| matches!(
             &event.kind,
             EventKind::TransitDispatched {
@@ -2019,10 +2020,10 @@ mod tests {
                 destination_id: 2,
                 eta_tick,
                 ..
-            } if *eta_tick == TickId::new(12)
+            } if *eta_tick == TickId::new(3)
         )));
 
-        for _ in 0..12 {
+        for _ in 0..3 {
             session.advance_tick();
         }
 
@@ -2098,7 +2099,7 @@ mod tests {
         assert_eq!(initial_view.transits.len(), 1);
         assert_eq!(initial_view.transits[0].origin_id, 1);
         assert_eq!(initial_view.transits[0].destination_id, 3);
-        assert_eq!(initial_view.transits[0].eta_tick, TickId::new(18));
+        assert_eq!(initial_view.transits[0].eta_tick, TickId::new(5));
         assert!(session.event_log().iter().any(|event| matches!(
             &event.kind,
             EventKind::TransitDispatched {
@@ -2107,7 +2108,7 @@ mod tests {
                 eta_tick,
                 kind: TransitKind::Survey,
                 ..
-            } if *eta_tick == TickId::new(18)
+            } if *eta_tick == TickId::new(5)
         )));
     }
 
@@ -2239,7 +2240,7 @@ mod tests {
                 },
             )
             .expect("survey transit should be accepted");
-        session.advance_ticks(12);
+        session.advance_ticks(3);
 
         let indexed_events = session
             .player_events_from_index(PlayerId::new(1), 1)
@@ -2263,7 +2264,7 @@ mod tests {
         assert_eq!(
             indexed_events
                 .iter()
-                .filter(|event| event.record.tick_id == TickId::new(12))
+                .filter(|event| event.record.tick_id == TickId::new(3))
                 .count(),
             3
         );
@@ -2494,7 +2495,7 @@ mod tests {
                 },
             )
             .expect("survey transit should be accepted");
-        session.advance_ticks(1);
+        session.advance_ticks(3);
         session
             .issue_command_now(
                 PlayerId::new(1),
@@ -2557,6 +2558,16 @@ mod tests {
 
         session
             .issue_command_now(
+                PlayerId::new(1),
+                CommandKind::DispatchSurveyTransit {
+                    origin_location_id: 1,
+                    destination_location_id: 2,
+                },
+            )
+            .expect("survey transit should be accepted");
+        session.advance_ticks(3);
+        session
+            .issue_command_now(
                 PlayerId::new(2),
                 CommandKind::QueueInfrastructureDevelopment {
                     location_id: 2,
@@ -2573,16 +2584,6 @@ mod tests {
                 },
             )
             .expect("major construction should queue");
-        session
-            .issue_command_now(
-                PlayerId::new(1),
-                CommandKind::DispatchSurveyTransit {
-                    origin_location_id: 1,
-                    destination_location_id: 2,
-                },
-            )
-            .expect("survey transit should be accepted");
-        session.advance_ticks(1);
         session
             .issue_command_now(
                 PlayerId::new(1),

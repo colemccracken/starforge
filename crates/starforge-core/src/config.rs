@@ -96,6 +96,8 @@ pub struct BalanceConfig {
     pub world_roles: BTreeMap<LocationKind, WorldRole>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub build_costs: BTreeMap<crate::InfrastructureKind, crate::ResourceStockpiles>,
+    pub recycle_refund_percent: u32,
+    pub recycle_ticks: u32,
     pub deep_vein_multiplier: u32,
     pub spatial: bool,
     pub pooled_compute: bool,
@@ -123,6 +125,8 @@ impl Default for BalanceConfig {
             mind: None,
             world_roles: BTreeMap::new(),
             build_costs: BTreeMap::new(),
+            recycle_refund_percent: 50,
+            recycle_ticks: 5,
             deep_vein_multiplier: 3,
             spatial: false,
             pooled_compute: false,
@@ -147,6 +151,8 @@ impl Default for BalanceConfig {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct TravelConfig {
+    pub probe_divisor: u32,
+    pub probe_min: u32,
     pub base: u32,
     pub claim_extra: u32,
     pub speed: u32,
@@ -155,7 +161,15 @@ pub struct TravelConfig {
 }
 
 impl TravelConfig {
+    pub fn probe_ticks(&self, convoy: u32) -> u32 {
+        convoy
+            .div_ceil(self.probe_divisor.max(1))
+            .max(self.probe_min.max(1))
+    }
     pub fn ticks(&self, distance: u32, kind: &crate::TransitKind) -> u32 {
+        if *kind == crate::TransitKind::Survey {
+            return self.probe_ticks(self.ticks(distance, &crate::TransitKind::Claim));
+        }
         let extra = if *kind == crate::TransitKind::Claim {
             self.claim_extra
         } else {
@@ -172,6 +186,8 @@ impl TravelConfig {
 impl Default for TravelConfig {
     fn default() -> Self {
         Self {
+            probe_divisor: 4,
+            probe_min: 3,
             base: 12,
             claim_extra: 3,
             speed: 15,
@@ -441,9 +457,6 @@ impl BotTuning {
 pub struct WorldRole {
     pub energy_percent: u32,
     pub capacity_percent: u32,
-    pub common_percent: u32,
-    pub volatiles_percent: u32,
-    pub rare_percent: u32,
     pub claim_percent: u32,
     pub level_cap: u8,
     pub family_caps: BTreeMap<crate::InfrastructureKind, u8>,
@@ -456,9 +469,6 @@ impl Default for WorldRole {
         Self {
             energy_percent: 100,
             capacity_percent: 100,
-            common_percent: 100,
-            volatiles_percent: 100,
-            rare_percent: 100,
             claim_percent: 100,
             level_cap: crate::MAX_INFRASTRUCTURE_LEVEL,
             family_caps: BTreeMap::new(),

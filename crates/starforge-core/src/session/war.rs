@@ -235,6 +235,8 @@ impl GameSession {
             Some("The match has ended".into())
         } else if self.player_state(id).unwrap().model_tier < 2 {
             Some("Reach Analytical to build forces.".into())
+        } else if l.recycling(&unit.factory()) {
+            Some("This factory is being recycled.".into())
         } else if l.factory_level(unit) == 0 {
             Some(format!(
                 "Needs a working {}.",
@@ -995,7 +997,6 @@ impl GameSession {
                 continue;
             }
             let s = l.military.siege.take().unwrap();
-            l.friction.overdrive = false;
             l.friction.incident = None;
             l.friction.warhead_work = None;
             l.controller = Some(s.attacker);
