@@ -1,7 +1,7 @@
 /*
  * Escalation and friction: the arsenal and its rack, interception, the strike
  * composer, the salvo plate and its countdown rows, what a salvo did, dead
- * worlds; incidents, overdrive and worlds cut off on their own stock. Same
+ * worlds; incidents and worlds cut off on their own stock. Same
  * tokens, lines and motion as everything else; see web/DESIGN.md
  * ("Escalation" and "Friction").
  */
@@ -948,126 +948,6 @@
 /* an incident outage on the installation itself */
 .infra__warn--outage {
   color: var(--incident);
-}
-
-/* ---- overdrive: a switch that states the bargain first ------------------------------ */
-
-.overdrive {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: var(--sp-2);
-  padding: var(--sp-2) 0 0;
-  border-top: var(--hair) solid var(--line-1);
-}
-.overdrive--on {
-  padding: var(--sp-2);
-  border: var(--hair) solid var(--overdrive-soft);
-  border-left: 2px solid var(--overdrive);
-  border-radius: var(--radius);
-  background:
-    repeating-linear-gradient(135deg, var(--overdrive-hatch) 0 2px, transparent 2px 9px) top / 100% 2px no-repeat,
-    linear-gradient(90deg, var(--overdrive-soft), transparent 70%);
-}
-.overdrive__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-}
-.overdrive__name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-small);
-  color: var(--ivory-1);
-}
-.overdrive__name > .glyph {
-  color: var(--overdrive);
-}
-.chip--overdrive {
-  color: var(--overdrive);
-  border-color: var(--overdrive);
-  background: var(--overdrive-soft);
-}
-.overdrive__effect {
-  margin: 0;
-  font-size: var(--fs-small);
-  line-height: 1.4;
-  color: var(--ivory-1);
-  transition: color var(--dur-1) var(--ease-out);
-}
-.overdrive__delta {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px var(--sp-2);
-  font-size: var(--fs-small);
-  color: var(--ivory-1);
-  transition: color var(--dur-1) var(--ease-out);
-}
-.overdrive__delta.is-quiet {
-  color: var(--ivory-3);
-}
-.overdrive__d--main .num {
-  color: var(--overdrive);
-}
-.overdrive__delta.is-quiet .overdrive__d--main .num {
-  color: inherit;
-}
-.overdrive__d--neg .num {
-  color: var(--ivory-2);
-}
-.overdrive__unstall {
-  color: var(--overdrive);
-}
-.overdrive__effect.is-quiet {
-  color: var(--ivory-3);
-}
-.btn--overdrive {
-  border-color: var(--overdrive);
-  color: var(--overdrive);
-}
-/* the lasting sign: in the top bar beside throughput, for as long as any world runs it */
-.topbar__overdrive {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  height: 26px;
-  padding: 0 8px;
-  border: var(--hair) solid var(--overdrive);
-  border-radius: var(--radius);
-  background:
-    repeating-linear-gradient(135deg, var(--overdrive-hatch) 0 2px, transparent 2px 7px) bottom / 100% 2px no-repeat,
-    var(--overdrive-soft);
-  color: var(--overdrive);
-  font: inherit;
-  cursor: pointer;
-}
-.topbar__overdrive:hover {
-  background: var(--overdrive-soft);
-  border-color: var(--ivory-1);
-}
-.topbar__overdrive:focus-visible {
-  outline: 1px solid var(--ivory-1);
-  outline-offset: 2px;
-}
-.topbar__overdrive .label {
-  color: var(--overdrive);
-}
-.topbar__overdrive .num {
-  color: var(--ivory-0);
-}
-/* the bar is full at laptop widths: the glyph and the count carry it there */
-@media (max-width: 1499px) {
-  .topbar__overdrive-word {
-    display: none;
-  }
-}
-.btn--overdrive-off {
-  border-color: var(--line-3);
 }
 
 /* ---- cut off: a world running on its own stock -------------------------------------- */

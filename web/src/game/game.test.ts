@@ -3,7 +3,7 @@ import type { MatchMode, Personality } from "../sim/contract";
 import { MockSim } from "../sim/mock/mock";
 import type { SimClient } from "../sim/client";
 import { DEFAULT_TABLE, Game, gameRules, latestSave, probeSolo, rememberedTable } from "./game";
-import { earlierRules, localSaveStore, type SaveRecord, type SaveStore } from "./save";
+import { RULES, earlierRules, fromEarlierVersion, localSaveStore, type SaveRecord, type SaveStore } from "./save";
 
 function memoryStorage(init: Record<string, string> = {}) {
   const m = new Map<string, string>(Object.entries(init));
@@ -28,7 +28,7 @@ function saved(mode: MatchMode, savedAt: number): SaveRecord {
   const sim = new MockSim(7);
   sim.newGame(7, mode, mode === "opening" ? undefined : ["easy"]);
   sim.step(5);
-  return { v: 1, sim: "mock", mode, seed: 7, tick: 5, tierName: "Foundation", worlds: 1, finished: false, savedAt, snapshot: sim.save() };
+  return { v: 1, sim: "mock", rules: RULES, mode, seed: 7, tick: 5, tierName: "Foundation", worlds: 1, finished: false, savedAt, snapshot: sim.save() };
 }
 
 describe("one game", () => {
@@ -85,6 +85,47 @@ describe("one game", () => {
     const b = saved("full", 3);
     expect(latestSave({ opening: a, skirmish: null, full: b })).toBe(b);
     expect(latestSave({ opening: null, skirmish: null, full: null })).toBeNull();
+  });
+});
+
+describe("a save from an earlier version of the game", () => {
+  it("is known from its record and never tried: no error, no game, still listed to be cleared", () => {
+    const st = stores();
+    const { rules: _rules, ...old } = saved("full", 100);
+    st.full.write(old);
+    const game = new Game(new MockSim(1), st);
+    expect(fromEarlierVersion(game.save!)).toBe(true);
+    expect(game.continueGame()).toBe(false);
+    expect(game.phase.value).toBe("start");
+    expect(game.error.value).toBeNull();
+    game.discardSave("full");
+    expect(game.save).toBeNull();
+  });
+
+  it("is marked when the engine refuses it, and stays shown as such", () => {
+    const st = stores();
+    const rec = saved("full", 100);
+    // a snapshot the engine refuses: the mock's own earlier version
+    const snap = JSON.parse(rec.snapshot) as { version: number };
+    snap.version = 9;
+    st.full.write({ ...rec, snapshot: JSON.stringify(snap) });
+    const game = new Game(new MockSim(1), st);
+    expect(fromEarlierVersion(game.save!)).toBe(false);
+    expect(game.continueGame()).toBe(false);
+    expect(game.error.value).toBeNull();
+    expect(game.phase.value).toBe("start");
+    expect(game.save?.refused).toBe(true);
+    expect(fromEarlierVersion(game.save!)).toBe(true);
+    // remembered across a reload
+    expect(new Game(new MockSim(1), st).save?.refused).toBe(true);
+  });
+
+  it("marks every new save with the rules it was made under", () => {
+    const st = stores();
+    const game = new Game(new MockSim(1), st);
+    game.newGame(4);
+    game.autosave(true);
+    expect(st.full.read()?.rules).toBe(RULES);
   });
 });
 

@@ -1,14 +1,12 @@
 /**
- * Reading the war from the frame: forces, forecasts, sieges, capitals and
- * collapse. Pure. Every number comes from the frame or a preview; these
+ * Reading the war from the frame: forces, forecasts and sieges. Pure. Every number comes from the frame or a preview; these
  * functions only choose which of the sim's numbers to show and say what a
  * forecast means for the order it belongs to.
  *
  * Unknown stays unknown: NaN (normalize's "not stated") and null read as
  * nothing to say, never as zero.
  */
-import type { BattleForecast, Body, Contest, Forces, Frame, Owner, StageForecast, StrikeForecast, Transit } from "../sim/contract";
-import { exchangeCover, type Cover } from "./exchange";
+import type { BattleForecast, Body, Contest, Forces, Frame, StageForecast, StrikeForecast, Transit } from "../sim/contract";
 
 export const known = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
 
@@ -237,135 +235,10 @@ export function holdProgress(c: Contest, holdTicks: number | null): number | nul
   return Math.max(0, Math.min(1, 1 - c.remaining_ticks / holdTicks));
 }
 
-/** The hold's full length: longer at a capital. The sim gives the remaining ticks; the length is the largest remaining seen, so callers pass what they remember. */
+/** The hold's full length. The sim gives the remaining ticks; the length is the largest remaining seen, so callers pass what they remember. */
 export function holdLength(c: Contest, seen: number | undefined): number | null {
   if (c.stage !== "hold" || c.remaining_ticks === null) return null;
   return Math.max(seen ?? 0, c.remaining_ticks);
-}
-
-// ------------------------------------------------------------------ capitals
-
-/**
- * The world that seats an owner's sovereign nexus. An engine that predates
- * the war sends no capitals at all: then the homeworlds are the seats.
- */
-export function capitalOf(f: Pick<Frame, "bodies" | "rival">, owner: Owner): Body | null {
-  const any = f.bodies.some((b) => b.is_capital);
-  if (any) return f.bodies.find((b) => b.is_capital && b.owner === owner) ?? null;
-  if (owner === "you") return f.bodies.find((b) => b.is_home && b.owner !== "rival") ?? null;
-  const home = f.rival?.home;
-  return home == null ? null : f.bodies.find((b) => b.id === home && b.owner === "rival") ?? null;
-}
-
-/**
- * Whether a world is a seat worth marking: only where there is someone to take
- * it (never in the opening). At a table `frame.rival` is null once every
- * opponent is out, so the match's seat count decides, not the rival.
- */
-export function isCapital(f: Pick<Frame, "bodies" | "rival"> & { match?: Pick<Frame["match"], "players"> }, b: Body): boolean {
-  if (f.match ? f.match.players < 2 : !f.rival) return false;
-  const any = f.bodies.some((x) => x.is_capital);
-  if (any) return b.is_capital;
-  return (b.is_home && b.owner !== "rival") || (b.owner === "rival" && f.rival?.home === b.id);
-}
-
-/** Worlds the capital can move to now, cheapest wait first (all cost the same). */
-/**
- * Worlds of yours that could take the capital: the engine's suggestion first
- * (`collapse.suggested`, stage 8), then those you can move to now.
- */
-export function relocations(f: Pick<Frame, "bodies"> & { collapse?: Frame["collapse"] }): Body[] {
-  const pick = f.collapse?.suggested ?? null;
-  const rank = (b: Body) => (b.id === pick ? 2 : 0) + Number(b.relocate!.enabled);
-  return f.bodies.filter((b) => b.owner === "you" && b.relocate).sort((a, b) => rank(b) - rank(a));
-}
-
-export interface CapitalMove {
-  body: Body;
-  /** The engine's own pick (`collapse.suggested`). */
-  suggested: boolean;
-  /** Refused for want of one material the exchange could buy. */
-  cover: Cover | null;
-}
-
-/**
- * Where to move a fallen capital: the engine's suggestion; else a world you
- * can move to now; else one the exchange could make affordable; else the
- * first, whose panel says why not.
- */
-export function capitalMove(f: Pick<Frame, "bodies" | "collapse" | "exchange" | "stockpiles">): CapitalMove | null {
-  const seats = relocations(f);
-  if (!seats.length) return null;
-  const pick = suggestedSeat(f);
-  if (pick) return { body: pick, suggested: true, cover: null };
-  const ready = seats.find((b) => b.relocate!.enabled);
-  if (ready) return { body: ready, suggested: false, cover: null };
-  for (const b of seats) {
-    const cover = exchangeCover(f, b.relocate!);
-    if (cover) return { body: b, suggested: false, cover };
-  }
-  return { body: seats[0]!, suggested: false, cover: null };
-}
-
-/** The world the engine suggests for the capital, when it is still one of yours that can take it. */
-export function suggestedSeat(f: Pick<Frame, "bodies" | "collapse">): Body | null {
-  const id = f.collapse?.suggested ?? null;
-  if (id === null) return null;
-  const b = f.bodies.find((x) => x.id === id);
-  return b && b.owner === "you" && b.relocate ? b : null;
-}
-
-type CapitalEvent = { kind: string; actor: Owner | null; target_id?: number | null };
-
-/**
- * Whose capital a `capital_lost` event took. The event is only ever about the
- * viewer and one opponent (a fall between two others is
- * `foreign_capital_fell`). Engines with more players name the captor as the
- * actor and the loser in `target_id`; older ones named the loser as the actor
- * and sent no target.
- */
-export function capitalLoser(e: CapitalEvent): Owner | null {
-  if (e.target_id === undefined || e.target_id === null) return e.actor;
-  return e.actor === "you" ? "rival" : "you";
-}
-
-/** Where your fallen capital is (a world of yours the rival now holds that was your seat), from the log. */
-export function fallenCapital(f: Pick<Frame, "bodies">, events: ReadonlyArray<CapitalEvent & { body: number | null }>, side: Owner): Body | null {
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i]!;
-    const loser = e.kind === "capital_lost" ? capitalLoser(e) : null;
-    if (e.kind === "capital_lost" && e.body !== null && (loser === side || loser === null)) {
-      const b = f.bodies.find((x) => x.id === e.body);
-      if (b && b.owner !== side) return b;
-      return null;
-    }
-    if ((e.kind === "capital_relocated" || (side === "you" ? e.kind === "collapse_averted" : e.kind === "rival_collapse_averted")) && (e.actor === side || e.actor === null)) return null;
-  }
-  return null;
-}
-
-type TableCapitalEvent = CapitalEvent & { body: number | null; actor_id?: number | null };
-
-/**
- * Where an opponent's capital fell, at a table, and who took it: the latest
- * `capital_lost` or `foreign_capital_fell` whose `target_id` is that player,
- * unless they have since moved their seat or recovered. Null when the log
- * does not say (an older engine without `target_id`).
- */
-export function fallenCapitalOf(
-  f: Pick<Frame, "bodies">,
-  events: ReadonlyArray<TableCapitalEvent>,
-  player: number,
-): { body: Body; by: number | null } | null {
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i]!;
-    if ((e.kind === "capital_lost" || e.kind === "foreign_capital_fell") && e.target_id === player && e.body !== null) {
-      const b = f.bodies.find((x) => x.id === e.body);
-      return b && b.owner_id !== player ? { body: b, by: e.actor_id ?? null } : null;
-    }
-    if ((e.kind === "capital_relocated" || e.kind === "rival_collapse_averted") && e.actor_id === player) return null;
-  }
-  return null;
 }
 
 /**

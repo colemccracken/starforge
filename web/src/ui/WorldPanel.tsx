@@ -1,24 +1,27 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef } from "preact/hooks";
-import type { AssaultOption, Body, ExpeditionOption, Frame, Infra, InfraKind, RaidOption, Transit } from "../sim/contract";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { signal } from "@preact/signals";
+import type { AssaultOption, Body, ExpeditionOption, Frame, Infra, InfraKind, Material, MiningOption, RaidOption, RecycleOption, Transit } from "../sim/contract";
 import type { Game } from "../game/game";
 import {
   CONDITION_NAME,
   INFRA_NAME,
-  INTEL_NAME,
   KIND_NAME,
   LEVEL3_NAME,
+  MATERIALS,
+  MATERIAL_NAME,
+  MATERIAL_WORD,
   STAT_NAME,
   fmtDuration,
   fmtEta,
   fmtInt,
   fmtRate,
+  fmtWindow,
 } from "../lib/format";
-import { HAZARD_LINE, REMNANT_LINE, REMNANT_LINE_SKIRMISH, SITE_LINE, SITE_NAME, TRAIT_NAME, traitMeaning, verdict } from "../lib/text";
-import { HOSTILE, assaultVerdict, projectAction, type ExpeditionKind, type PreviewAction } from "../lib/previewMath";
+import { HAZARD_LINE, REMNANT_LINE, REMNANT_LINE_SKIRMISH, SITE_LINE, SITE_NAME, TRAIT_NAME, traitMeaning, verdict, yieldMeaning, yieldsLine, POTENTIAL_NAME } from "../lib/text";
+import { HOSTILE, assaultVerdict, costBlocked, payment, projectAction, type ExpeditionKind, type PreviewAction } from "../lib/previewMath";
 import { INFRA_PURPOSE, ROLE, capsLine, familyCaps } from "../lib/roles";
-import { fmtWindow } from "../lib/format";
-import { ActionReason, PreviewButton } from "./PreviewButton";
+import { ActionReason, PreviewButton, reasonId } from "./PreviewButton";
 import { Glyph } from "./Glyph";
 import { Bar, Cost, Label, LevelPips, Pips, Term } from "./bits";
 import { isMatch } from "../lib/mode";
@@ -27,11 +30,14 @@ import { defenceIntel, hasForces, known, purposeOf, type Purpose } from "../lib/
 import { asSlot, holderOf, isSolo, isTable, opponents, playerOf } from "../lib/players";
 import { Mark } from "./Mark";
 import { ForcesInline } from "./Forecast";
-import { AssaultPlan, Berths, ContestBlock, ForcesBlock, RaidVersus, RelocateBlock, WarChips } from "./War";
+import { AssaultPlan, ContestBlock, ForcesBlock, RaidVersus, WarChips, forcesShown } from "./War";
 import { ArsenalBlock, DeadView, InterceptionLine, LastSalvo, StrikeBlock } from "./Strike";
-import { LocalStockBlock, OverdriveBlock, RivalCutLine } from "./Friction";
+import { LocalStockBlock, RivalCutLine } from "./Friction";
 import { isOutage, purseFor } from "../lib/friction";
-import { YIELD_NAME } from "../lib/strike";
+import { YIELD_NAME, strikesExist } from "../lib/strike";
+import { activeMaterial, shortOf, yieldRank } from "../lib/mining";
+import { MaterialFix } from "./MaterialFix";
+import { Portrait } from "./Portrait";
 
 export function WorldPanel({ game }: { game: Game }) {
   const f = game.frame.value;
@@ -56,39 +62,22 @@ export function WorldPanel({ game }: { game: Game }) {
     <section class={`panel world${holder === "rival" ? " world--rival" : ""}`} aria-labelledby="world-title" key={body.id}>
       <BodyHeader game={game} frame={f} body={body} />
       <div class="panel__body">
-        {isMatch(f.match.mode) ? <RoleBlock frame={f} body={body} /> : null}
-        <ContestBlock game={game} frame={f} body={body} />
-        {body.site ? <SiteBlock body={body} /> : null}
-        {body.intel === "obscured" ? <ObscuredView game={game} frame={f} body={body} /> : null}
-        {body.intel === "surveyed" ? <SurveyedView game={game} frame={f} body={body} /> : null}
-        {body.intel === "owned" ? <OwnedView game={game} frame={f} body={body} /> : null}
+        {body.intel === "owned" ? (
+          <OwnedView game={game} frame={f} body={body} />
+        ) : (
+          <>
+            <ContestBlock game={game} frame={f} body={body} />
+            {body.site ? <SiteBlock body={body} /> : null}
+            {body.intel === "obscured" ? <ObscuredView game={game} frame={f} body={body} /> : null}
+            {body.intel === "surveyed" ? <SurveyedView game={game} frame={f} body={body} /> : null}
+          </>
+        )}
       </div>
     </section>
   );
 }
 
-// ------------------------------------------------------------------ roles
-
-/** What the world is for (copy), and its rules as the frame states them (numbers). */
-function RoleBlock({ frame, body }: { frame: Frame; body: Body }) {
-  const role = ROLE[body.kind];
-  const caps = body.intel === "owned" ? familyCaps(body) : null;
-  const claim = body.claim;
-  return (
-    <div class="role">
-      <p class="role__line">
-        <span class="role__name">{role.name}.</span> {role.line}
-      </p>
-      {caps ? (
-        <p class="role__rule">{capsLine(caps, INFRA_NAME)}</p>
-      ) : claim && !frame.match.outcome ? (
-        <p class="role__rule">
-          Claim costs <Cost cost={claim.cost} />
-        </p>
-      ) : null}
-    </div>
-  );
-}
+// ------------------------------------------------------------------ head
 
 function SiteBlock({ body }: { body: Body }) {
   const site = body.site!;
@@ -110,126 +99,165 @@ function SiteBlock({ body }: { body: Body }) {
   );
 }
 
+/** A world's role in a match, on the kicker's hover: what its kind is for, and (yours) the families it allows. */
+function roleTip(body: Body): string {
+  const role = ROLE[body.kind];
+  const caps = body.intel === "owned" ? familyCaps(body) : null;
+  return `${role.name}. ${role.line}${caps ? ` ${capsLine(caps, INFRA_NAME)}` : ""}`;
+}
+
 function parentName(frame: Frame, body: Body): string | null {
   if (body.orbit.parent === null) return null;
   return frame.bodies.find((b) => b.id === body.orbit.parent)?.name ?? null;
 }
 
+/**
+ * The card's head: the world's portrait beside its name and standing, then
+ * what it brings in. The relay is quiet while it holds (it is built in) and
+ * loud only when cut or cut off.
+ */
 function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const parent = parentName(frame, body);
-  const status = body.is_home ? "Homeworld" : INTEL_NAME[body.intel];
   const skirmish = isMatch(frame.match.mode);
   const theirs = body.owner === "rival";
+  const owned = body.intel === "owned";
   const table = isTable(frame);
   // at a table, which opponent: their name, mark and colour on the chip
   const holder = theirs && table ? holderOf(frame, body) : null;
   const theirHome = theirs && (holder ? holder.home === body.id : frame.rival?.home === body.id);
+  const link = body.destroyed ? null : body.relay?.status === "cut" ? (
+    <span class="world__link world__link--cut">
+      <Glyph name="relay_cut" size={13} />
+      <Term k="relay">Relay</Term> cut
+      {body.relay.restore_ticks !== null ? (
+        <>
+          {" "}
+          · back in <span class="num">{fmtEta(body.relay.restore_ticks - (game.clock.value - frame.tick))}</span>
+        </>
+      ) : null}
+    </span>
+  ) : owned && body.disconnected ? (
+    <span class="world__link world__link--off">
+      <Glyph name="isolated" size={13} />
+      <Term k="cutoff">Cut off</Term>: on its own stock
+    </span>
+  ) : owned && !body.connected ? (
+    <span class="world__link world__link--off">
+      <Glyph name="relay" size={13} />
+      Disconnected: local only
+    </span>
+  ) : null;
+  const dark = skirmish && !owned && !body.in_sensor_range;
+  // your own world's defence reads with its forces (the Forces tab); anyone else's stays in sight
+  const defence = owned ? null : <DefenceChip game={game} frame={frame} body={body} />;
   return (
     <header class={`panel__head world__head world__head--${body.intel}`}>
-      <div class="world__kicker">
-        <span class="world__class">
-          <Glyph name={body.kind} size={14} />
-          {KIND_NAME[body.kind]}
-          {parent ? <span class="muted"> of {parent}</span> : null}
-        </span>
-        <button class="icon-btn" onClick={() => game.select(null)} aria-label="Close world panel" data-tip="Close (Esc)">
-          <Glyph name="close" size={14} />
-        </button>
-      </div>
-      <h2 id="world-title" class="world__name">
-        {body.name}
-      </h2>
-      <div class="world__status">
-        {body.destroyed ? (
-          <span class="chip chip--dead">
-            <Glyph name="dead" size={12} />
-            Destroyed
-          </span>
-        ) : body.intel === "owned" ? (
-          <span class="chip chip--empire">
-            <Glyph name="mark" size={12} />
-            {status}
-          </span>
-        ) : (
-          <>
-            {theirs && holder ? (
-              <span class={`chip chip--rival pl-${asSlot(holder.colour)}`}>
-                <Mark slot={asSlot(holder.colour)} size={9} />
-                {theirHome ? `${holder.name}'s capital` : holder.name}
-              </span>
-            ) : theirs ? (
-              <span class="chip chip--rival">
-                <Glyph name="rival" size={12} />
-                {theirHome ? "Their homeworld" : frame.rival?.name ?? "Rival"}
-              </span>
-            ) : null}
-            <span class={`chip chip--${body.intel}`}>
-              {body.intel === "obscured" ? <Term k="obscured" /> : <Term k="surveyed" />}
+      <div class="world__top">
+        <Portrait game={game} bodyId={body.id} />
+        <div class="world__id">
+          <div class="world__kicker">
+            <span class="world__class" data-tip={skirmish ? roleTip(body) : undefined}>
+              <Glyph name={body.kind} size={13} />
+              {KIND_NAME[body.kind]}
+              {parent ? <span class="muted"> of {parent}</span> : null}
             </span>
-          </>
-        )}
-        <WarChips game={game} frame={frame} body={body} />
-        {body.traits?.remnant ? (
-          <span class="chip chip--remnant">
-            <Glyph name="remnant" size={12} />
-            <Term k="remnant">Remnant</Term>
-          </span>
-        ) : null}
-        <DefenceChip game={game} frame={frame} body={body} />
-        {body.crippled && !body.destroyed ? (
-          <span class="chip chip--crippled" data-tip={body.owner === "you" ? "A cripple strike knocked buildings offline here. Crippled until every one of them is repaired." : "A cripple strike knocked buildings offline here, not all repaired when last seen."}>
-            <Glyph name="salvo" size={12} />
-            Crippled
-          </span>
-        ) : null}
-        {body.overdrive?.on ? (
-          <span class="chip chip--overdrive" data-tip={body.overdrive.effect}>
-            <Glyph name="overdrive" size={12} />
-            Overdrive
-          </span>
-        ) : null}
-        {body.destroyed ? null : body.relay?.status === "cut" ? (
-          <span class="world__link world__link--cut">
-            <Glyph name="relay_cut" size={13} />
-            <Term k="relay">Relay</Term> cut
-            {body.relay.restore_ticks !== null ? (
+            <span class="world__tools">
+              <button class="icon-btn" onClick={() => game.showOnMap(body.id)} aria-label={`Show ${body.name} on the map`} data-tip="Show on map">
+                <Glyph name="recentre" size={14} />
+              </button>
+              <button class="icon-btn" onClick={() => game.select(null)} aria-label="Close world panel" data-tip="Close (Esc)">
+                <Glyph name="close" size={14} />
+              </button>
+            </span>
+          </div>
+          <h2 id="world-title" class="world__name">
+            {body.name}
+          </h2>
+          <div class="world__status">
+            {body.destroyed ? (
+              <span class="chip chip--dead">
+                <Glyph name="dead" size={12} />
+                Destroyed
+              </span>
+            ) : owned ? (
+              <span class="chip chip--empire" data-tip={body.connected ? "Yours, on your relay network." : undefined}>
+                <Glyph name="mark" size={12} />
+                {body.is_home ? "Homeworld" : "Yours"}
+              </span>
+            ) : (
               <>
-                {" "}
-                · back in <span class="num">{fmtEta(body.relay.restore_ticks - (game.clock.value - frame.tick))}</span>
+                {theirs && holder ? (
+                  <span class={`chip chip--rival pl-${asSlot(holder.colour)}`}>
+                    <Mark slot={asSlot(holder.colour)} size={9} />
+                    {theirHome ? `${holder.name}'s homeworld` : holder.name}
+                  </span>
+                ) : theirs ? (
+                  <span class="chip chip--rival">
+                    <Glyph name="rival" size={12} />
+                    {theirHome ? "Their homeworld" : frame.rival?.name ?? "Rival"}
+                  </span>
+                ) : null}
+                <span class={`chip chip--${body.intel}`}>
+                  {body.intel === "obscured" ? <Term k="obscured" /> : <Term k="surveyed" />}
+                </span>
               </>
+            )}
+            <WarChips game={game} frame={frame} body={body} />
+            {body.traits?.remnant ? (
+              <span class="chip chip--remnant">
+                <Glyph name="remnant" size={12} />
+                <Term k="remnant">Remnant</Term>
+              </span>
             ) : null}
-          </span>
-        ) : theirs && body.relay ? (
-          <span class="world__link world__link--theirs">
-            <Glyph name="relay" size={13} />
-            Relay online
-          </span>
-        ) : body.intel === "owned" ? (
-          body.connected ? (
-            <span class="world__link">
-              <Glyph name="relay" size={13} />
-              <Term k="relay">Relay</Term> connected
-            </span>
-          ) : body.disconnected ? (
-            <span class="world__link world__link--off">
-              <Glyph name="isolated" size={13} />
-              <Term k="cutoff">Cut off</Term>: on its own stock
-            </span>
-          ) : (
-            <span class="world__link world__link--off">
-              <Glyph name="relay" size={13} />
-              Disconnected: local only
-            </span>
-          )
-        ) : null}
-        {skirmish && body.intel !== "owned" && !body.in_sensor_range ? (
-          <span class="world__link world__link--dark" data-tip="Outside your sensor range: what you see here is as last seen.">
-            <Glyph name="sensor" size={13} />
-            Out of sensor range
-          </span>
-        ) : null}
+            {body.crippled && !body.destroyed ? (
+              <span class="chip chip--crippled" data-tip={body.owner === "you" ? "A cripple strike knocked buildings offline here. Crippled until every one of them is repaired." : "A cripple strike knocked buildings offline here, not all repaired when last seen."}>
+                <Glyph name="salvo" size={12} />
+                Crippled
+              </span>
+            ) : null}
+          </div>
+        </div>
       </div>
+      {link || defence || dark ? (
+        <div class="world__more">
+          {link}
+          {defence}
+          {dark ? (
+            <span class="world__link world__link--dark" data-tip="Outside your sensor range: what you see here is as last seen.">
+              <Glyph name="sensor" size={13} />
+              Out of sensor range
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {owned && body.output && !body.destroyed ? <Output body={body} /> : null}
     </header>
+  );
+}
+
+/** What this world adds per second: energy, capacity, and what its mine and platforms bring in. */
+function Output({ body }: { body: Body }) {
+  const out = body.output!;
+  const mined = activeMaterial(body);
+  return (
+    <div class="output" aria-label="This world's contribution per second">
+      <span class="output__item t-energy" data-tip="Energy from this world">
+        <Glyph name="energy" size={13} />
+        <span class="num">{fmtInt(out.energy)}</span>
+      </span>
+      <span class="output__item t-capacity" data-tip="Datacenter capacity on this world">
+        <Glyph name="capacity" size={13} />
+        <span class="num">{fmtInt(out.capacity)}</span>
+      </span>
+      {MATERIALS.map((m) =>
+        out.income[m] !== 0 ? (
+          <span key={m} class={`output__item t-${m}${mined === m ? " is-mined" : ""}`} data-tip={`${STAT_NAME[m]} per second${mined === m ? ": the mine works it" : ""}`}>
+            <Glyph name={m} size={13} />
+            <span class="num">{fmtRate(out.income[m])}</span>
+          </span>
+        ) : null,
+      )}
+    </div>
   );
 }
 
@@ -299,9 +327,9 @@ function ObscuredView({ game, frame, body }: { game: Game; frame: Frame; body: B
         Known only by its orbit and class. A survey reveals its deposits, energy potential, build capacity and hazards.
       </p>
       <dl class="unknowns" aria-label="Unknown traits">
-        {(["richness", "energy_potential", "build_capacity"] as const).map((k) => (
+        {["Yields", TRAIT_NAME.energy_potential, TRAIT_NAME.build_capacity].map((k) => (
           <div key={k}>
-            <dt>{TRAIT_NAME[k]}</dt>
+            <dt>{k}</dt>
             <dd>unknown</dd>
           </div>
         ))}
@@ -314,17 +342,34 @@ function ObscuredView({ game, frame, body }: { game: Game; frame: Frame; body: B
 
 // ---------------------------------------------------------------- surveyed
 
+/**
+ * The world's nature, as the survey found it: energy potential and build
+ * capacity, then its potential for each material (stage 10: every world
+ * yields all three, a mine works one). Compact keeps each meaning on hover.
+ */
 function Traits({ body, compact, skirmish }: { body: Body; compact?: boolean; skirmish?: boolean }) {
   const t = body.traits;
   if (!t) return null;
+  const mined = activeMaterial(body);
   return (
     <ul class={`traits${compact ? " traits--compact" : ""}`}>
-      {(["energy_potential", "build_capacity", "richness"] as const).map((k) => (
+      {(["energy_potential", "build_capacity"] as const).map((k) => (
         <li key={k} class={`trait trait--${k}`} data-tip={compact ? traitMeaning(k, t[k]) : undefined}>
           <span class="trait__name">{TRAIT_NAME[k]}</span>
           <LevelPips level={t[k]} />
           <span class={`trait__level trait__level--${t[k]}`}>{LEVEL3_NAME[t[k]]}</span>
           {compact ? null : <span class="trait__meaning">{traitMeaning(k, t[k])}</span>}
+        </li>
+      ))}
+      {MATERIALS.map((m) => (
+        <li key={m} class={`trait trait--yield trait--${m}`} data-tip={compact ? yieldMeaning(m, t.yields[m]) : undefined}>
+          <span class="trait__name">
+            {POTENTIAL_NAME[m]}
+            {mined === m ? <span class={`trait__mined t-${m}`}> · mined</span> : null}
+          </span>
+          <LevelPips level={t.yields[m]} />
+          <span class={`trait__level trait__level--${t.yields[m]}`}>{LEVEL3_NAME[t.yields[m]]}</span>
+          {compact ? null : <span class="trait__meaning">{yieldMeaning(m, t.yields[m])}</span>}
         </li>
       ))}
       {t.hazard ? (
@@ -348,7 +393,7 @@ function SurveyedView({ game, frame, body }: { game: Game; frame: Frame; body: B
   return (
     <>
       {body.traits ? <p class="verdict-line">{verdict(body.traits)}</p> : null}
-      <Traits body={body} skirmish={skirmish} />
+      <Traits body={body} compact skirmish={skirmish} />
       {body.owner === "rival" && body.forces && known(body.forces.ships) ? (
         <p class={`seen-forces${body.in_sensor_range ? "" : " seen-forces--stale"}`}>
           <span class="label">Forces here</span>
@@ -390,7 +435,7 @@ const EXP: Record<ExpeditionKind, ExpCopy> = {
   },
   claim: {
     title: "Colony package",
-    note: () => "Claims the world and links it to your relay network on arrival.",
+    note: () => "Claims the world on arrival.",
     action: (b) => `Claim ${b.name}`,
     glyph: "colony",
     btn: "btn--empire",
@@ -516,7 +561,7 @@ function ExpeditionCard(props: { game: Game; frame: Frame; body: Body; option: E
           {copy.action(body)}
         </PreviewButton>
       </div>
-      <ActionReason frame={frame} action={action} />
+      <ActionReason game={props.game} frame={frame} action={action} />
     </div>
   );
 }
@@ -559,7 +604,7 @@ const TRANSIT_TITLE: Record<Transit["kind"], string> = {
 
 const TRANSIT_NOTE: Record<Transit["kind"], string> = {
   survey: "Traits will be revealed on arrival.",
-  claim: "The relay link lights when it lands.",
+  claim: "The world is yours when it lands.",
   pacify: "The remnant is cleared when it lands.",
   raid: "The relay is cut when it lands.",
   assault: "Strength meets defence when it lands.",
@@ -633,65 +678,127 @@ function TransitCard({ game, frame, transit }: { game: Game; frame: Frame; trans
 
 // ------------------------------------------------------------------- owned
 
+/**
+ * The owned card (stage 10). Above the tabs, the world's nature (its
+ * potentials) and what is happening to it (a siege, its own stock, craft on
+ * the way); in them, what you can do with it: build on the surface, build in
+ * orbit, its forces. Every order is one click from the first view.
+ */
+type CardTab = "build" | "orbit" | "forces";
+
+/** The tab, kept from world to world: a player building keeps building. */
+const cardTab = signal<CardTab>("build");
+
 function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
-  const out = body.output;
   const rows = body.infrastructure ?? [];
-  const active = rows.filter((r) => r.upgrade || r.repair || r.project || featured(r));
-  const passive = rows.filter((r) => !(r.upgrade || r.repair || r.project || featured(r)));
+  const split = !!body.orbital_slots || rows.some((r) => r.orbital);
+  const solo = isSolo(frame);
+  const forces = forcesShown(frame, body) || (!solo && (!!body.arsenal || !!body.last_salvo || (known(body.interception) && strikesExist(frame))));
+  const tabs: CardTab[] = ["build"];
+  if (split) tabs.push("orbit");
+  if (forces) tabs.push("forces");
+  // a lit installation (a "Show" link, a log line) opens the tab it sits on
+  const hl = game.highlight.value;
+  useEffect(() => {
+    if (!hl || hl.body !== body.id || !hl.infra || performance.now() - hl.at > 4000) return;
+    const row = rows.find((r) => r.kind === hl.infra);
+    if (row) cardTab.value = split && row.orbital ? "orbit" : "build";
+  }, [hl?.at, body.id]);
+  const tab = tabs.includes(cardTab.value) ? cardTab.value : "build";
+  const surface = split ? rows.filter((r) => !r.orbital) : rows;
+  const orbit = rows.filter((r) => r.orbital);
   return (
     <>
-      {out ? (
-        <div class="output" aria-label="This world's contribution per second">
-          <span class="output__item t-energy" data-tip="Energy from this world">
-            <Glyph name="energy" size={13} />
-            <span class="num">{fmtInt(out.energy)}</span>
-          </span>
-          <span class="output__item t-capacity" data-tip="Datacenter capacity on this world">
-            <Glyph name="capacity" size={13} />
-            <span class="num">{fmtInt(out.capacity)}</span>
-          </span>
-          {(["common", "volatiles", "rare"] as const).map((m) =>
-            out.income[m] !== 0 ? (
-              <span key={m} class={`output__item t-${m}`} data-tip={`${STAT_NAME[m]} per second`}>
-                <Glyph name={m} size={13} />
-                <span class="num">{fmtRate(out.income[m])}</span>
-              </span>
-            ) : null,
-          )}
-        </div>
-      ) : null}
-      <LocalStockBlock game={game} frame={frame} body={body} />
       <Traits body={body} compact skirmish={isMatch(frame.match.mode)} />
-      {body.pacifying_ticks !== null ? (
-        <p class="settling">
-          <Glyph name="pacify" size={13} />
-          <span>
-            Taken recently and still settling: underproductive and vulnerable for{" "}
-            <span class="num">{fmtEta(Math.max(0, body.pacifying_ticks - (game.clock.value - frame.tick)))}</span>.
-          </span>
-        </p>
-      ) : null}
+      {body.site ? <SiteBlock body={body} /> : null}
+      <ContestBlock game={game} frame={frame} body={body} />
+      <LocalStockBlock game={game} frame={frame} body={body} />
       <Actions game={game} frame={frame} body={body} acts={actionsFor(frame, body)} />
-      <OverdriveBlock game={game} frame={frame} body={body} />
-      {/* alone there is nothing to strike and nothing that strikes: the arsenal and interception stay folded away */}
-      {isSolo(frame) ? null : <ArsenalBlock game={game} frame={frame} body={body} />}
-      {isSolo(frame) ? null : <InterceptionLine frame={frame} body={body} />}
-      <LastSalvo frame={frame} body={body} />
-      <ForcesBlock game={game} frame={frame} body={body} />
-      <RelocateBlock game={game} frame={frame} body={body} />
-      <InfraLists game={game} frame={frame} body={body} active={active} passive={passive} />
+      <CardTabs tabs={tabs} tab={tab} split={split} body={body} frame={frame} />
+      <div class="card-tab" role="tabpanel" id={`card-tab-${tab}`} aria-labelledby={`card-tab-${tab}-btn`}>
+        {tab === "build" ? <BuildList game={game} frame={frame} body={body} rows={surface} orbit={false} /> : null}
+        {tab === "orbit" ? <BuildList game={game} frame={frame} body={body} rows={orbit} orbit /> : null}
+        {tab === "forces" ? (
+          <>
+            <DefenceChip game={game} frame={frame} body={body} />
+            {/* alone there is nothing to strike and nothing that strikes: the arsenal and interception stay folded away */}
+            {solo ? null : <InterceptionLine frame={frame} body={body} />}
+            <LastSalvo frame={frame} body={body} />
+            <ForcesBlock game={game} frame={frame} body={body} />
+            {solo ? null : <ArsenalBlock game={game} frame={frame} body={body} />}
+          </>
+        ) : null}
+      </div>
     </>
   );
 }
 
+const TAB_NAME: Record<CardTab, string> = { build: "Surface", orbit: "Orbit", forces: "Forces" };
+
+/** Needs a look: something damaged or offline. Busy: work under way. */
+function rowsState(rows: Infra[]): { alert: boolean; busy: boolean } {
+  return {
+    alert: rows.some((r) => r.condition === "degraded" || r.condition === "offline"),
+    busy: rows.some((r) => !!r.project),
+  };
+}
+
+function CardTabs({ tabs, tab, split, body, frame }: { tabs: CardTab[]; tab: CardTab; split: boolean; body: Body; frame: Frame }) {
+  const rows = body.infrastructure ?? [];
+  const slots = body.orbital_slots;
+  const state: Partial<Record<CardTab, { alert: boolean; busy: boolean }>> = {
+    build: rowsState(split ? rows.filter((r) => !r.orbital) : rows),
+    orbit: rowsState(rows.filter((r) => r.orbital)),
+    forces: { alert: !!body.contest || frame.transits.some((t) => t.destination === body.id && t.owner === "rival" && (HOSTILE.has(t.kind) || t.kind === "fleet")), busy: (body.units ?? []).some((u) => u.queued > 0) },
+  };
+  const move = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const i = tabs.indexOf(tab);
+    const next = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length]!;
+    cardTab.value = next;
+    (e.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>(`#card-tab-${next}-btn`)?.focus();
+  };
+  return (
+    <div class="card-tabs" role="tablist" aria-label="World card">
+      {tabs.map((t) => {
+        const st = state[t];
+        return (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            id={`card-tab-${t}-btn`}
+            aria-selected={t === tab}
+            aria-controls={`card-tab-${t}`}
+            tabIndex={t === tab ? 0 : -1}
+            class={`card-tabs__tab${t === tab ? " is-on" : ""}`}
+            onClick={() => (cardTab.value = t)}
+            onKeyDown={move}
+          >
+            {t === "build" && !split ? "Build" : TAB_NAME[t]}
+            {t === "orbit" && slots && known(slots.total) ? (
+              <span class="num card-tabs__count" aria-label={`${slots.used} of ${slots.total} berths taken`}>
+                {slots.used}/{slots.total}
+              </span>
+            ) : null}
+            {st?.alert ? <i class="card-tabs__dot card-tabs__dot--alert" aria-label="needs attention" /> : st?.busy ? <i class="card-tabs__dot" aria-label="work under way" /> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
- * Infrastructure, split where the engine says a building sits: orbit (on
- * berths, as many as the world has slots) and the surface. An engine with no
- * orbital rules keeps one list.
+ * One tab's installations. Orbit leads with its berths. A refusal several
+ * rows share is said once at the head; a row short of a material keeps its
+ * marked cost and wait, and the head says where to get it.
  */
-function InfraLists({ game, frame, body, active, passive }: { game: Game; frame: Frame; body: Body; active: Infra[]; passive: Infra[] }) {
-  const all = [...active, ...passive];
-  const split = !!body.orbital_slots || all.some((r) => r.orbital);
+function BuildList({ game, frame, body, rows, orbit }: { game: Game; frame: Frame; body: Body; rows: Infra[]; orbit: boolean }) {
+  const over = !!frame.match.outcome;
+  const active = rows.filter((r) => r.upgrade || r.repair || r.project || r.recycle || featured(r));
+  const passive = rows.filter((r) => !active.includes(r));
   // families the sim keeps for later (a tier or a research to reach first) stay one quiet line each, at the foot
   const later = active.filter(isLater);
   // alone, families that only answer another player fold away below everything (still there, still buildable)
@@ -700,69 +807,140 @@ function InfraLists({ game, frame, body, active, passive }: { game: Game; frame:
   const now = active.filter((r) => !isLater(r) && !guard.includes(r));
   const quiet = alone ? passive.filter(foldsAlone) : [];
   const still = quiet.length ? passive.filter((r) => !quiet.includes(r)) : passive;
-  const list = (rows: Infra[], cls: string) =>
-    rows.length ? (
+
+  // refusals said once: the same sentence on two or more rows, and shortages by material
+  const counts = new Map<string, number>();
+  const short = new Map<Material, number>();
+  for (const r of [...now, ...guard]) {
+    const a = projectAction(body, r);
+    const why = a && !a.option.enabled ? a.option.reason : null;
+    if (!why || over) continue;
+    const m = shortOf(why);
+    if (m) short.set(m, (short.get(m) ?? 0) + 1);
+    else counts.set(why, (counts.get(why) ?? 0) + 1);
+  }
+  const shared = new Set([...counts].filter(([, n]) => n >= 2).map(([w]) => w));
+  const said = (why: string | null) => !!why && (shared.has(why) || shortOf(why) !== null);
+
+  const list = (items: Infra[], cls: string) =>
+    items.length ? (
       <ul class={cls}>
-        {rows.map((inf) => (
-          <InfraRow key={inf.kind} game={game} frame={frame} body={body} infra={inf} />
+        {items.map((inf) => (
+          <InfraRow key={inf.kind} game={game} frame={frame} body={body} infra={inf} said={said} />
         ))}
       </ul>
     ) : null;
-  const laterList = later.length ? (
-    <>
-      <Label class="section-label">Later</Label>
-      <ul class="infra-later">
-        {later.map((inf) => (
-          <li key={inf.kind} class="infra-later__row" id={`infra-${body.id}-${inf.kind}`}>
-            <span class="infra-later__glyph" aria-hidden="true">
-              <Glyph name={inf.kind} size={13} />
-            </span>
-            <span class="infra-later__name">{INFRA_NAME[inf.kind]}</span>
-            <span class="infra-later__why">{inf.upgrade?.reason}</span>
-          </li>
-        ))}
-      </ul>
-    </>
-  ) : null;
-  const folded = guard.length + quiet.length ? (
-    <details class="infra-fold">
-      <summary class="infra-fold__head label">
-        <Glyph name="ground_defense_site" size={12} />
-        Defences <span class="num">{guard.length + quiet.length}</span>
-        <span class="infra-fold__why">no one else is here to attack</span>
-      </summary>
-      {list(guard, "infra-list")}
-      {list(quiet, "infra-list infra-list--passive")}
-    </details>
-  ) : null;
-  if (!split) {
-    return (
-      <>
-        <Label class="section-label">Infrastructure</Label>
-        {list(now, "infra-list")}
-        {list(still, "infra-list infra-list--passive")}
-        {laterList}
-        {folded}
-      </>
-    );
-  }
-  const orbit = (r: Infra) => r.orbital;
-  const ground = (r: Infra) => !r.orbital;
   return (
     <>
-      <Label class="section-label section-label--orbit">
-        <Glyph name="orbit" size={12} />
-        Orbit
-      </Label>
-      <Berths body={body} rows={all} />
-      {list(now.filter(orbit), "infra-list")}
-      {list(still.filter(orbit), "infra-list infra-list--passive")}
-      <Label class="section-label">Surface</Label>
-      {list(now.filter(ground), "infra-list")}
-      {list(still.filter(ground), "infra-list infra-list--passive")}
-      {laterList}
-      {folded}
+      {orbit ? <BerthStrip game={game} body={body} rows={rows} /> : null}
+      {shared.size || short.size ? (
+        <div class="infra-notes">
+          {[...shared].map((w) => (
+            <p key={w} class="reason infra-note">
+              {w}
+              {/* a full orbit: the way out is a teardown */}
+              {orbit && /orbital slot|berth/i.test(w) && rows.some((r) => r.recycle?.enabled) ? (
+                <span class="infra-note__how">
+                  {" "}
+                  <Glyph name="recycle" size={11} /> Recycle one to free a berth.
+                </span>
+              ) : null}
+            </p>
+          ))}
+          {[...short].map(([m, n]) => (
+            <div key={m} class="infra-note infra-note--short">
+              <p class="reason">
+                Not enough {MATERIAL_WORD[m]} for {n === 1 ? "one build" : `${n} builds`} here.
+              </p>
+              <MaterialFix game={game} frame={frame} m={m} body={body} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {!rows.length ? <p class="muted small">Nothing to build {orbit ? "in orbit" : "here"}.</p> : null}
+      {list(now, "infra-list")}
+      {list(still, "infra-list infra-list--passive")}
+      {later.length ? (
+        <ul class="infra-later">
+          {later.map((inf) => (
+            <li key={inf.kind} class="infra-later__row" id={`infra-${body.id}-${inf.kind}`}>
+              <span class="infra-later__glyph" aria-hidden="true">
+                <Glyph name={inf.kind} size={13} />
+              </span>
+              <span class="infra-later__name">{INFRA_NAME[inf.kind]}</span>
+              <span class="infra-later__why">{inf.upgrade?.reason}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {guard.length + quiet.length ? (
+        <details class="infra-fold">
+          <summary class="infra-fold__head label">
+            <Glyph name="ground_defense_site" size={12} />
+            Defences <span class="num">{guard.length + quiet.length}</span>
+            <span class="infra-fold__why">no one else is here to attack</span>
+          </summary>
+          {list(guard, "infra-list")}
+          {list(quiet, "infra-list infra-list--passive")}
+        </details>
+      ) : null}
     </>
+  );
+}
+
+/**
+ * Orbital slots as objects: one berth per slot, taken ones carrying their
+ * installation's glyph, one being recycled marked as freeing, free ones
+ * dashed and inviting a build. "Four berths, one free."
+ */
+function BerthStrip({ game, body, rows }: { game: Game; body: Body; rows: Infra[] }) {
+  const s = body.orbital_slots;
+  if (!s || !known(s.total)) return null;
+  const built = rows.filter((r) => r.level > 0);
+  const tiles = Array.from({ length: Math.max(s.total, s.used) }, (_, i) => built[i] ?? (i < s.used ? null : undefined));
+  const free = Math.max(0, s.total - s.used);
+  const freeing = built.filter((r) => r.project?.kind === "recycle");
+  // what a free berth invites: the first family not yet in orbit that can be built now, else any not yet built
+  const unbuilt = rows.filter((r) => r.level === 0 && !r.project && r.upgrade && !isLater(r));
+  const invite = unbuilt.find((r) => r.upgrade!.enabled) ?? unbuilt[0] ?? null;
+  const words = ["no", "one", "two", "three", "four", "five", "six"];
+  const say = (n: number) => words[n] ?? String(n);
+  const light = () => {
+    if (invite) game.highlight.value = { body: body.id, infra: invite.kind, at: performance.now() };
+  };
+  return (
+    <div class={`berths${free === 0 ? " berths--full" : ""}`}>
+      <span class="berths__tiles" role="img" aria-label={`${say(s.total)} berths, ${say(free)} free`}>
+        {tiles.map((t, i) =>
+          t === undefined ? (
+            invite ? (
+              <button key={i} type="button" class="berth berth--free berth--invite" onClick={light} data-tip={`Free berth: build ${INFRA_NAME[invite.kind].toLowerCase()} or another below`}>
+                <Glyph name="plus" size={12} />
+              </button>
+            ) : (
+              <span key={i} class="berth berth--free" data-tip="Free berth" />
+            )
+          ) : (
+            <span
+              key={i}
+              class={`berth berth--taken${t?.project?.kind === "recycle" ? " berth--freeing" : ""}`}
+              data-tip={t ? `${INFRA_NAME[t.kind]}${t.project?.kind === "recycle" ? ": being recycled, frees when done" : ""}` : "Taken"}
+            >
+              {t ? <Glyph name={t.project?.kind === "recycle" ? "recycle" : t.kind} size={13} /> : <Glyph name="berth" size={13} />}
+            </span>
+          ),
+        )}
+      </span>
+      <span class="berths__say">
+        <span class="num">{s.total}</span> {s.total === 1 ? "berth" : "berths"}, <span class="num">{free}</span> free
+        {freeing.length ? (
+          <span class="muted">
+            {" "}
+            · {freeing.length === 1 ? "one freeing" : `${freeing.length} freeing`}
+          </span>
+        ) : null}
+      </span>
+    </div>
   );
 }
 
@@ -795,19 +973,23 @@ function featured(r: Infra): boolean {
   return r.kind === "ascension_complex" && r.level > 0;
 }
 
-function statClass(stat: string): string {
-  return `t-${stat}`;
-}
-
-function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body: Body; infra: Infra }) {
+/**
+ * One installation in two lines: what it is and does (its purpose on hover),
+ * then its order with cost and time. A mine adds its choice of material; a
+ * built installation can be recycled from here, after one confirming step
+ * that says what comes back.
+ */
+function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame; body: Body; infra: Infra; said: (why: string | null) => boolean }) {
   const ref = useRef<HTMLLIElement>(null);
+  const [confirming, setConfirming] = useState(false);
   const hl = game.highlight.value;
   const lit = !!hl && hl.body === body.id && hl.infra === infra.kind && performance.now() - hl.at < 4000;
   useEffect(() => {
     if (lit) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [lit, hl?.at]);
 
-  const passive = !infra.upgrade && !infra.repair && !infra.project && !featured(infra);
+  const over = !!frame.match.outcome;
+  const passive = !infra.upgrade && !infra.repair && !infra.project && !infra.recycle && !featured(infra);
   const channel = infra.kind === "ascension_complex" ? ascensionOf(frame, "you") : null;
   const here = channel && channel.site?.id === body.id ? channel : null;
   const cond = infra.condition;
@@ -815,40 +997,56 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
   const built = infra.level > 0;
   const action = projectAction(body, infra);
   const isRepair = !!infra.repair;
+  const purpose = infra.description && !isOutage(infra.description) ? infra.description : INFRA_PURPOSE[infra.kind];
+  const why = action && !action.option.enabled ? action.option.reason : null;
+  const quietWhy = said(why);
+  const purse = purseFor(frame, body.id);
+  const wait = action && quietWhy && costBlocked(action.option) ? payment(purse.have, purse.income, action.option.cost).wait : 0;
+  const recycle = infra.recycle && !over && !infra.project ? infra.recycle : null;
+  const mining = infra.kind === "mining_site" && built && body.mining && !over ? body.mining : null;
   return (
     <li
       ref={ref}
-      class={`infra${passive ? " infra--passive" : ""}${!built ? " infra--unbuilt" : ""}${cond && cond !== "operational" ? ` infra--${cond}` : ""}${lit ? " infra--lit" : ""}`}
+      class={`infra${passive ? " infra--passive" : ""}${!built ? " infra--unbuilt" : ""}${cond && cond !== "operational" ? ` infra--${cond}` : ""}${lit ? " infra--lit" : ""}${confirming ? " infra--confirming" : ""}`}
       id={`infra-${body.id}-${infra.kind}`}
     >
       <div class="infra__head">
-        <span class={`infra__glyph ${eff ? statClass(eff.stat) : ""}`}>
-          <Glyph name={infra.kind} size={15} />
+        <span class={`infra__glyph ${eff ? `t-${eff.stat}` : ""}`}>
+          <Glyph name={infra.kind} size={14} />
         </span>
-        <span class="infra__name">{INFRA_NAME[infra.kind]}</span>
+        <span class="infra__name" data-tip={purpose || undefined}>
+          {INFRA_NAME[infra.kind]}
+        </span>
         {cond && cond !== "operational" ? <span class={`chip chip--${cond}`}>{CONDITION_NAME[cond]}</span> : null}
-        <Pips value={infra.level} max={infra.max_level} class="pips--level" />
+        {eff && (built || eff.next !== eff.current) ? (
+          <span
+            class={`infra__effect t-${eff.stat}`}
+            data-tip={`${STAT_NAME[eff.stat]} ${fmtInt(eff.current)}${eff.next !== eff.current ? `, ${fmtInt(eff.next)} at level ${infra.level + 1}` : ""}`}
+          >
+            <Glyph name={eff.stat} size={11} />
+            <span class="num">{fmtInt(eff.current)}</span>
+            {eff.next !== eff.current && !passive ? (
+              <>
+                <Glyph name="arrow" size={10} class="infra__arrow" />
+                <span class="num">{fmtInt(eff.next)}</span>
+              </>
+            ) : null}
+          </span>
+        ) : null}
+        {built ? <Pips value={infra.level} max={infra.max_level} class="pips--level" /> : <span class="infra__unbuilt">not built</span>}
+        {recycle ? (
+          <button
+            type="button"
+            class={`icon-btn infra__recycle${confirming ? " is-on" : ""}`}
+            aria-expanded={confirming}
+            aria-label={`Recycle ${INFRA_NAME[infra.kind]}`}
+            data-tip={recycle.enabled ? "Recycle: tear it down for part of its cost back" : `Recycle: ${recycle.reason ?? "not now"}`}
+            onClick={() => setConfirming(!confirming)}
+          >
+            <Glyph name="recycle" size={13} />
+          </button>
+        ) : null}
       </div>
-      {eff ? (
-        <div class="infra__effect">
-          <span class={statClass(eff.stat)}>{STAT_NAME[eff.stat]}</span>
-          <span class="num">{fmtInt(eff.current)}</span>
-          {eff.next !== eff.current && !passive ? (
-            <>
-              <Glyph name="arrow" size={12} class="infra__arrow" />
-              <span class={`num ${statClass(eff.stat)}`}>{fmtInt(eff.next)}</span>
-              <span class="muted">at level {infra.level + 1}</span>
-            </>
-          ) : null}
-        </div>
-      ) : (infra.description || INFRA_PURPOSE[infra.kind]) && isMatch(frame.match.mode) && !isOutage(infra.description) ? (
-        <div class="infra__effect infra__purpose muted">
-          {!built ? "Not built. " : null}
-          {infra.description || INFRA_PURPOSE[infra.kind]}
-        </div>
-      ) : !built ? (
-        <div class="infra__effect muted">Not built</div>
-      ) : null}
       {here ? (
         <div class={`infra__channel${here.stalled ? " is-stalled" : ""}`}>
           <Bar value={here.progress ?? 0} tone="throughput" />
@@ -863,13 +1061,7 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
           </span>
         </div>
       ) : null}
-      {infra.kind === "relay_uplink" && body.relay?.status === "cut" ? (
-        <div class="infra__warn infra__warn--offline">
-          Cut by a raid. It comes back by itself
-          {body.relay.restore_ticks !== null ? <> in <span class="num">{fmtEta(body.relay.restore_ticks)}</span></> : null}
-          {infra.repair ? ", or can be repaired now." : "."}
-        </div>
-      ) : cond === "offline" && (isOutage(infra.description) || (infra.outage_ticks ?? null) !== null) ? (
+      {cond === "offline" && (isOutage(infra.description) || (infra.outage_ticks ?? null) !== null) ? (
         <div class="infra__warn infra__warn--offline infra__warn--outage">
           <Glyph name="incident" size={12} /> {infra.description || "An incident took this installation offline."}
           {/* the sim's sentence leaves the time to the field: the clock runs here */}
@@ -885,15 +1077,19 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
           {cond === "offline" ? "Offline: producing nothing until repaired." : "Degraded: output reduced until repaired."}
         </div>
       ) : null}
-      {infra.project ? (
+      {mining ? <MiningChoice game={game} body={body} options={mining} /> : null}
+      {confirming && recycle ? (
+        <RecycleConfirm game={game} body={body} infra={infra} option={recycle} onDone={() => setConfirming(false)} />
+      ) : infra.project ? (
         <ProjectProgress game={game} frame={frame} infra={infra} />
-      ) : action && !frame.match.outcome ? (
+      ) : action && !over ? (
         <div class="infra__action">
           <span class="infra__cost">
-            <Cost cost={action.option.cost} have={purseFor(frame, body.id).have} />
+            <Cost cost={action.option.cost} have={purse.have} />
             <span class="infra__time">
               <Glyph name="clock" size={11} />
               <span class="num">{fmtDuration(action.option.ticks)}</span>
+              {wait === null || wait > 0 ? <span class="action-wait">{wait === null ? "· no income" : `· in ${fmtInt(wait)} s`}</span> : null}
             </span>
           </span>
           <PreviewButton
@@ -906,8 +1102,94 @@ function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body
           </PreviewButton>
         </div>
       ) : null}
-      {action && !frame.match.outcome ? <ActionReason frame={frame} action={action} /> : null}
+      {action && !over && !confirming ? (
+        quietWhy ? (
+          <span class="sr-only" id={reasonId(action)}>
+            {why}
+          </span>
+        ) : (
+          <ActionReason game={game} frame={frame} action={action} />
+        )
+      ) : null}
     </li>
+  );
+}
+
+/**
+ * The mine's material: three choices, each with what it would bring in (the
+ * worked material in full, the other two as a trickle). Switching is
+ * immediate and free unless the sim says otherwise.
+ */
+function MiningChoice({ game, body, options }: { game: Game; body: Body; options: MiningOption[] }) {
+  const y = body.traits?.yields ?? null;
+  return (
+    <div class="mine" role="radiogroup" aria-label={`What ${body.name}'s mine works`}>
+      {options.map((o) => {
+        const m = o.material;
+        const rest = MATERIALS.filter((k) => k !== m && o.income[k] > 0).map((k) => `${MATERIAL_WORD[k]} +${fmtInt(o.income[k])}`);
+        const tip = o.reason ?? `${o.active ? "Working" : "Work"} ${MATERIAL_WORD[m]}: +${fmtInt(o.income[m])}/s${rest.length ? `, with ${rest.join(" and ")}` : ""}.${y ? ` ${yieldMeaning(m, y[m])}` : ""}`;
+        return (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={o.active}
+            aria-disabled={!o.active && !o.enabled}
+            class={`mine__opt mine__opt--${m}${o.active ? " is-on" : ""}`}
+            data-tip={tip}
+            onClick={() => {
+              if (!o.active && o.enabled) game.command({ type: "set_mining", body: body.id, material: m });
+            }}
+          >
+            <Glyph name={m} size={12} />
+            <span class="mine__name">{MATERIAL_NAME[m]}</span>
+            <span class="num mine__rate">+{fmtInt(o.income[m])}/s</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The one confirming step before a teardown: what comes back, how long, what frees. No modal. */
+function RecycleConfirm({ game, body, infra, option, onDone }: { game: Game; body: Body; infra: Infra; option: RecycleOption; onDone: () => void }) {
+  const eff = infra.effect;
+  return (
+    <div class="recycle" role="group" aria-label={`Recycle ${INFRA_NAME[infra.kind]}`}>
+      <p class="recycle__line">
+        <Term k="recycle">Recycle</Term> {infra.level > 1 ? `all ${infra.level} levels` : "it"}: <Cost cost={option.refund} /> back
+        {option.ticks > 0 ? (
+          <>
+            {" "}
+            in <span class="num">{fmtDuration(option.ticks)}</span>
+          </>
+        ) : null}
+        , and its {infra.orbital ? "berth" : "site"} frees{option.ticks > 0 ? " when it ends" : ""}.
+        {eff && eff.current > 0 ? (
+          <>
+            {" "}
+            Loses {STAT_NAME[eff.stat].toLowerCase()} <span class={`num t-${eff.stat}`}>{fmtInt(eff.current)}</span>.
+          </>
+        ) : null}
+      </p>
+      {!option.enabled && option.reason ? <p class="reason">{option.reason}</p> : null}
+      <div class="recycle__row">
+        <button type="button" class="btn btn--small btn--quiet" onClick={onDone}>
+          Keep
+        </button>
+        <button
+          type="button"
+          class="btn btn--small btn--alert"
+          aria-disabled={!option.enabled}
+          onClick={() => {
+            if (option.enabled && game.command({ type: "recycle", body: body.id, infra: infra.kind })) onDone();
+          }}
+        >
+          <Glyph name="recycle" size={13} />
+          Recycle
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -918,9 +1200,15 @@ function ProjectProgress({ game, frame, infra }: { game: Game; frame: Frame; inf
   const remaining = p.remaining_ticks - frac;
   const value = 1 - remaining / Math.max(1, p.total_ticks);
   const label =
-    p.kind === "repair" ? "Repairing" : infra.level === 0 ? "Building" : `Upgrading to level ${infra.level + 1}`;
+    p.kind === "recycle"
+      ? `Recycling: its ${infra.orbital ? "berth" : "site"} frees in`
+      : p.kind === "repair"
+        ? "Repairing"
+        : infra.level === 0
+          ? "Building"
+          : `Upgrading to level ${infra.level + 1}`;
   return (
-    <div class="project">
+    <div class={`project project--${p.kind}`}>
       <div class="project__head">
         <span>{label}</span>
         <span class="num">{fmtEta(remaining)}</span>
@@ -942,9 +1230,28 @@ const CRAFT: Record<Transit["kind"], string> = {
   strike: "salvo",
 };
 
+/** The directory's order: by what a world yields of one material, richest first (stage 10: "where can I get rare?"). */
+const dirSort = signal<Material | null>(null);
+
+/** Three small bars, one per material, as tall as the world yields it; the worked one underlined. */
+function YieldMarks({ body, focus }: { body: Body; focus: Material | null }) {
+  const y = body.traits?.yields;
+  if (!y) return <span class="ymarks ymarks--unknown" aria-hidden="true" />;
+  const mined = activeMaterial(body);
+  return (
+    <span class={`ymarks${focus ? " ymarks--focus" : ""}`} role="img" aria-label={`Yields: ${yieldsLine(y)}`} data-tip={yieldsLine(y)}>
+      {MATERIALS.map((m) => (
+        <i key={m} class={`ymarks__bar ymarks__bar--${m} ymarks__bar--${y[m]}${focus === m ? " is-focus" : ""}${mined === m ? " is-mined" : ""}`} />
+      ))}
+    </span>
+  );
+}
+
 function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
   const skirmish = isMatch(frame.match.mode);
+  const sort = dirSort.value;
   const unheld = (b: Body) => b.owner !== "rival" && b.intel !== "owned";
+  const order = (bodies: Body[]) => (sort ? [...bodies].sort((a, b) => yieldRank(b, sort) - yieldRank(a, sort)) : bodies);
   // at a table, one group per opponent, in seat order, with their mark
   const rivals: Array<{ key: string; title: ComponentChildren; bodies: Body[]; cls?: string }> = isTable(frame)
     ? opponents(frame).map((p) => ({
@@ -975,7 +1282,22 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
         <h2 id="dir-title" class="world__name">
           {frame.bodies.length} bodies
         </h2>
-        <p class="muted small">Select a world on the map or below.</p>
+        <div class="dir__sort" role="group" aria-label="Order by yield">
+          <span class="muted small">Richest in</span>
+          {MATERIALS.map((m) => (
+            <button
+              key={m}
+              type="button"
+              class={`dir__sortbtn t-${m}${sort === m ? " is-on" : ""}`}
+              aria-pressed={sort === m}
+              onClick={() => (dirSort.value = sort === m ? null : m)}
+              data-tip={sort === m ? "Back to the usual order" : `Worlds that yield the most ${MATERIAL_WORD[m]} first`}
+            >
+              <Glyph name={m} size={12} />
+              {MATERIAL_NAME[m]}
+            </button>
+          ))}
+        </div>
       </header>
       <div class="panel__body">
         {groups.map((g) =>
@@ -985,7 +1307,7 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                 {g.title} <span class="num muted">{g.bodies.length}</span>
               </Label>
               <ul>
-                {g.bodies.map((b) => {
+                {order(g.bodies).map((b) => {
                   const tr = mine.get(b.id);
                   const inbound = theirs.get(b.id);
                   return (
@@ -996,6 +1318,7 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                           <span class="dir__text">{b.name}</span>
                           {b.site ? <Glyph name="site" size={11} class="dir__site" /> : null}
                         </span>
+                        <YieldMarks body={b} focus={sort} />
                         <span class="dir__meta">
                           {b.destroyed ? (
                             <span class="t-dead">destroyed</span>
@@ -1010,9 +1333,9 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                           ) : tr ? (
                             <span class="t-ivory">{CRAFT[tr.kind]} en route</span>
                           ) : b.is_home ? (
-                            "home"
+                            "homeworld"
                           ) : (b.owner === "rival" && playerOf(frame, b.owner_id)?.home === b.id) || frame.rival?.home === b.id ? (
-                            b.owner === "you" ? "taken" : b.is_capital ? "capital" : "their home"
+                            b.owner === "you" ? "taken" : "their home"
                           ) : b.traits?.remnant ? (
                             "remnant"
                           ) : skirmish ? (

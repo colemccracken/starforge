@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Agent, Body, Frame, GameEvent, Incident } from "../sim/contract";
+import type { Agent, Frame, GameEvent, Incident } from "../sim/contract";
 import { MockSim } from "../sim/mock/mock";
 import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
-import { overdriveCandidate } from "./advisor";
 import { newestAgent } from "./allocation";
 import { runInterruption } from "./ascension";
-import { anyStock, covers, cutOff, defaultResponse, incidentLeft, isOutage, openIncident, overdriven, purseFor, responsesInOrder } from "./friction";
+import { anyStock, covers, cutOff, defaultResponse, incidentLeft, isOutage, openIncident, purseFor, responsesInOrder } from "./friction";
 import { agentOf } from "./log";
 
 const sim = new MockSim();
@@ -23,7 +22,7 @@ function incident(over: Partial<Incident> = {}): Incident {
     body: home.id,
     infra: "energy_producer",
     title: "Reactor fault",
-    text: "Sustained overdrive strained the installation.",
+    text: "Wear strained the installation.",
     remaining_ticks: 20,
     responses: [
       { id: "continue", label: "Continue operation", effect: "Keep working.", cost: none, enabled: true, reason: null },
@@ -64,17 +63,7 @@ describe("incidents", () => {
   });
 });
 
-describe("overdrive and cut-off worlds", () => {
-  it("lists only your worlds that run overdriven", () => {
-    const on = { on: true, enabled: true, reason: null, effect: "e", delta: null, would_unstall: false };
-    const bodies: Body[] = [
-      { ...home, overdrive: on },
-      { ...cut, overdrive: { ...on, on: false } },
-      { ...home, id: 999, owner: "rival", overdrive: on },
-    ];
-    expect(overdriven({ bodies }).map((b) => b.id)).toEqual([home.id]);
-  });
-
+describe("cut-off worlds", () => {
   it("finds the worlds cut off from your network", () => {
     expect(cutOff(f).map((b) => b.id)).toEqual([cut.id]);
   });
@@ -89,17 +78,6 @@ describe("overdrive and cut-off worlds", () => {
     expect(purseFor(f, null).local).toBe(false);
     // a cut-off world the frame gives no stock for falls back to the pool
     expect(purseFor({ ...f, bodies: [{ ...cut, local_stock: null }] }, cut.id).local).toBe(false);
-  });
-
-  it("suggests overdrive only where the frame offers the switch, and not while one runs or an incident is open", () => {
-    const off = { on: false, enabled: true, reason: null, effect: "e", delta: null, would_unstall: false };
-    const big = { ...home, id: 801, output: { energy: 300, capacity: 200, income: none }, overdrive: off };
-    const small = { ...home, id: 802, output: { energy: 20, capacity: 10, income: none }, overdrive: off };
-    const refused = { ...home, id: 803, output: { energy: 900, capacity: 900, income: none }, overdrive: { ...off, enabled: false, reason: "no" } };
-    expect(overdriveCandidate({ bodies: [small, big, refused], incidents: [] })!.id).toBe(801);
-    expect(overdriveCandidate({ bodies: [small, { ...big, overdrive: { ...off, on: true } }], incidents: [] })).toBeNull();
-    expect(overdriveCandidate({ bodies: [small, big], incidents: [incident()] })).toBeNull();
-    expect(overdriveCandidate({ bodies: [{ ...big, overdrive: null }], incidents: [] })).toBeNull();
   });
 
   it("checks a stock against a cost", () => {

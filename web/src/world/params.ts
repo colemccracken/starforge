@@ -66,7 +66,8 @@ const RUGGED: Record<Level3, number> = { low: 0.9, medium: 0.5, high: 0.12 };
 export function surfaceTraits(traits: Traits | null): SurfaceTraits {
   if (!traits) return NO_TRAITS;
   return {
-    ore: ORE[traits.richness],
+    // the richest of its yields shows in the ground
+    ore: Math.max(ORE[traits.yields.common], ORE[traits.yields.volatiles], ORE[traits.yields.rare]),
     energy: ENERGY[traits.energy_potential],
     rugged: RUGGED[traits.build_capacity],
     hazard: traits.hazard ? 1 : 0,

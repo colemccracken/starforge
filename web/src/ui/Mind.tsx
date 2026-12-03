@@ -149,7 +149,7 @@ function AgentRow({ game, f, a }: { game: Game; f: Frame; a: Agent }) {
           </p>
         ) : null}
         {a.suspended ? <p class="reason reason--alert">Suspended until more compute is available.</p> : null}
-        {action && !a.active ? <ActionReason frame={f} action={action} /> : null}
+        {action && !a.active ? <ActionReason game={game} frame={f} action={action} /> : null}
       </div>
       <div class="agent__act">
         {action ? (
@@ -287,7 +287,7 @@ function TrackRow({ game, f, t, open, active, onToggle }: { game: Game; f: Frame
                   <PreviewButton frame={f} action={action} class="btn btn--small btn--mind" onGo={() => game.command({ type: "start_research", track: t.kind })}>
                     Start level {t.level + 1}
                   </PreviewButton>
-                  <ActionReason frame={f} action={action} />
+                  <ActionReason game={game} frame={f} action={action} />
                 </div>
               ) : null}
             </>

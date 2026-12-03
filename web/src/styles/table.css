@@ -130,13 +130,6 @@
   color: var(--defeated);
   opacity: 0.7;
 }
-.seat-chip.is-falling {
-  border-color: var(--alert-line);
-}
-.seat-chip__clock {
-  font-size: var(--fs-num-s);
-  color: var(--alert);
-}
 .table-strip__open {
   display: inline-flex;
   align-items: center;
@@ -256,8 +249,7 @@
 .table-row__tier .sigil--rival {
   color: var(--pc);
 }
-.table-row__world,
-.table-row__fall {
+.table-row__world {
   padding: 0;
   border: 0;
   background: none;
@@ -269,12 +261,6 @@
   color: var(--ivory-0);
   text-decoration: underline;
   text-decoration-color: var(--line-3);
-}
-.table-row__fall {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--alert);
 }
 .table-row__run .glyph {
   color: var(--pc);
@@ -347,9 +333,6 @@
 }
 .exchange__title {
   color: var(--ivory-1);
-}
-.exchange__where {
-  font-size: var(--fs-small);
 }
 .exchange__close {
   margin-left: auto;
@@ -465,7 +448,7 @@
   cursor: not-allowed;
 }
 
-/* ---- Plates: a player defeated, a capital fallen elsewhere ------------------ */
+/* ---- Plates: a player defeated (they lost their last world) --------------- */
 /* A defeat is news, not an alarm: ink and ivory, the fallen player's mark
    struck through in their own colour, so whose it was still reads. */
 .announce--defeat {
@@ -502,23 +485,6 @@
 }
 .announce__remain > span {
   white-space: nowrap;
-}
-
-/* Another player's capital: their colour, lighter than your own collapse. */
-.announce--fell {
-  border-color: var(--rival-line);
-  border-top-color: var(--rival);
-}
-.announce--fell .announce__mark {
-  color: var(--rival-hi);
-}
-.announce--fell .announce__title {
-  font-size: var(--fs-h2);
-}
-
-/* Your collapse: what it costs while it runs, in the sim's words. */
-.announce__penalty {
-  color: var(--alert);
 }
 
 /* ---- A siege between two others (you are the third party) ------------------ */

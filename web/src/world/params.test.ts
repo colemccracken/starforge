@@ -3,7 +3,7 @@ import type { Body, BodyKind, Intel, Traits } from "../sim/contract";
 import { GLOBE_CLASS, NO_TRAITS, clusterRocks, ownerOf, rubble, surfaceTraits, worldParams, worldSeed } from "./params";
 
 const traits = (t: Partial<Traits> = {}): Traits => ({
-  richness: "medium",
+  yields: { common: "medium", volatiles: "medium", rare: "medium" },
   energy_potential: "medium",
   build_capacity: "medium",
   hazard: false,
@@ -33,7 +33,7 @@ describe("world seed", () => {
 
 describe("world params", () => {
   it("gives the same world for the same seed and body", () => {
-    const b = body(3, "habitable_planet", "owned", traits({ richness: "high" }));
+    const b = body(3, "habitable_planet", "owned", traits({ yields: { common: "high", volatiles: "low", rare: "low" } }));
     expect(worldParams(482913, b)).toEqual(worldParams(482913, b));
   });
 
@@ -46,8 +46,8 @@ describe("world params", () => {
   });
 
   it("does not let an obscured body's hidden traits change how it looks", () => {
-    const lo = worldParams(77, body(5, "barren_world", "obscured", traits({ richness: "low", hazard: false, remnant: false })));
-    const hi = worldParams(77, body(5, "barren_world", "obscured", traits({ richness: "high", hazard: true, remnant: true, energy_potential: "high" })));
+    const lo = worldParams(77, body(5, "barren_world", "obscured", traits({ yields: { common: "low", volatiles: "low", rare: "low" }, hazard: false, remnant: false })));
+    const hi = worldParams(77, body(5, "barren_world", "obscured", traits({ yields: { common: "low", volatiles: "low", rare: "high" }, hazard: true, remnant: true, energy_potential: "high" })));
     const none = worldParams(77, body(5, "barren_world", "obscured", null));
     expect(lo).toEqual(hi);
     expect(lo).toEqual(none);
@@ -87,9 +87,9 @@ describe("world params", () => {
 });
 
 describe("trait mapping", () => {
-  it("maps richness, energy and build capacity to strengths", () => {
-    expect(surfaceTraits(traits({ richness: "low" })).ore).toBe(0);
-    expect(surfaceTraits(traits({ richness: "high" })).ore).toBe(1);
+  it("maps the richest yield, energy and build capacity to strengths", () => {
+    expect(surfaceTraits(traits({ yields: { common: "low", volatiles: "low", rare: "low" } })).ore).toBe(0);
+    expect(surfaceTraits(traits({ yields: { common: "low", volatiles: "low", rare: "high" } })).ore).toBe(1);
     expect(surfaceTraits(traits({ energy_potential: "high" })).energy).toBeGreaterThan(surfaceTraits(traits({ energy_potential: "low" })).energy);
     // high build capacity means open plains: less rugged
     expect(surfaceTraits(traits({ build_capacity: "high" })).rugged).toBeLessThan(surfaceTraits(traits({ build_capacity: "low" })).rugged);

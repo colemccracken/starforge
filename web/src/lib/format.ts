@@ -109,11 +109,9 @@ export const KIND_NAME: Record<BodyKind, string> = {
 };
 
 export const INFRA_NAME: Record<InfraKind, string> = {
-  command_nexus: "Command nexus",
   mining_site: "Mining site",
   energy_producer: "Energy producer",
   datacenter: "Datacenter",
-  relay_uplink: "Relay uplink",
   shipyard_ring: "Shipyard ring",
   military_works: "Military works",
   ground_defense_site: "Ground defences",

@@ -1,15 +1,14 @@
 /**
- * Stage 8 in the mock: the engine's suggested relocation
- * (Collapse.suggested), the exchange kept open through a collapse, world
- * counts of 0 for the defeated, the captor on player_defeated, and sentences
- * that name the player at a table of more than two.
+ * Stage 8 in the mock, as stage 10 left it: the exchange is the player's and
+ * stays open while they hold any world, world counts of 0 for the defeated,
+ * the taker of the last world on player_defeated, and sentences that name
+ * the player at a table of more than two.
  */
 import { describe, expect, it } from "vitest";
 import type { Body, Frame, GameEvent, Personality } from "../contract";
 import { MockSim, type MockState } from "./mock";
 import { PRESET_SEED, applyPreset } from "./presets";
 import { checkFrame } from "./frameCheck";
-import * as W from "./war";
 
 type MBody = MockState["bodies"][number];
 
@@ -26,142 +25,48 @@ const homeOf = (sim: MockSim, player: number): MBody =>
 const held = (sim: MockSim, player: number) => sim.debugState.bodies.filter((b) => b.owner_id === player).length;
 const offer = (f: Frame, give: string, get: string) => f.exchange!.find((o) => o.give === give && o.get === get)!;
 const since = (sim: MockSim, from: number) => sim.frame(from).events;
-const SHORT = 440;
 
-describe("Collapse.suggested", () => {
-  it("war-collapse: short of common, nothing suggested; the exchange covers the move from rare, and the suggestion appears", () => {
-    const { sim } = preset("war-collapse");
-    let f = sim.frame(0);
-    checkFrame(f, "war-collapse");
-    const c = f.collapse!;
-    expect(c.suggested).toBeNull();
-    expect(f.stockpiles.common).toBe(W.WAR.relocateCost.common - SHORT);
-    expect(f.stockpiles.volatiles).toBeGreaterThanOrEqual(W.WAR.relocateCost.volatiles);
-    expect(f.stockpiles.rare).toBeGreaterThanOrEqual(W.WAR.relocateCost.rare + SHORT * 5);
-    const moves = f.bodies.filter((b) => b.owner === "you" && b.relocate);
-    expect(moves.length).toBeGreaterThan(1);
-    expect(moves.every((b) => !b.relocate!.enabled && /common/.test(b.relocate!.reason ?? ""))).toBe(true);
-    // the emergency exchange: open at the same rate, enough rare to buy the shortfall and keep the move's own rare
-    const rc = offer(f, "rare", "common");
-    expect(rc).toMatchObject({ enabled: true, rate: 5, reason: null });
-    expect(rc.max).toBeGreaterThanOrEqual(SHORT);
-    expect(sim.command({ type: "exchange", give: "rare", get: "common", amount: SHORT })).toEqual({ ok: true });
-    f = sim.frame(0);
-    checkFrame(f, "war-collapse, traded");
-    const pick = f.collapse!.suggested!;
-    expect(pick).not.toBeNull();
-    const b = view(f, pick);
-    expect(b.owner).toBe("you");
-    expect(b.relocate!.enabled).toBe(true);
-    // the fallen capital's moon can be moved to, but another choice exists: not suggested
-    const fallen = sim.debugState.war!.lost_capital.you!;
-    const moon = f.bodies.find((x) => x.owner === "you" && x.orbit.parent === fallen && x.relocate?.enabled);
-    expect(moon).toBeDefined();
-    expect(b.orbit.parent).not.toBe(fallen);
-    // moving there averts the collapse; nothing is suggested while the move runs
-    expect(sim.command({ type: "relocate_capital", body: pick })).toEqual({ ok: true });
-    expect(sim.frame(0).collapse!.suggested).toBeNull();
-    sim.step(W.WAR.relocateTicks + 1);
-    expect(sim.frame(0).collapse).toBeNull();
-    expect(raw(sim, pick).capital).toBe(true);
-  });
+/** The wargame with your homeworld taken by the rival; you hold your other worlds. */
+const homeFell = () => {
+  const { sim, res } = preset("war-slots-full");
+  const home = homeOf(sim, 1);
+  sim.debugForces(home.id, { ships: 0, troops: 0 });
+  sim.debugContest(home.id, "rival", "hold", { ships: 3, troops: 3 }, 1);
+  sim.step(2);
+  expect(raw(sim, home.id).owner_id).toBe(2);
+  return { sim, res };
+};
 
-  /** war-collapse with the shortfall covered. */
-  function affordable() {
-    const { sim } = preset("war-collapse");
-    sim.grant({ common: SHORT, volatiles: 0, rare: 0 });
+describe("the exchange is the player's (stage 10)", () => {
+  it("stays open after the homeworld falls, while you hold another world", () => {
+    const { sim } = homeFell();
     const f = sim.frame(0);
-    const fallen = sim.debugState.war!.lost_capital.you!;
-    return { sim, f, fallen };
-  }
-
-  it("keeps away from the fallen capital's moons even when one is the most built up; takes one when nothing else can", () => {
-    const { sim, fallen } = affordable();
-    const moon = sim.debugState.bodies.find((b) => b.owner_id === 1 && b.orbit.parent === fallen)!;
-    // the surface families to the top (orbital berths are few)
-    for (const i of moon.infra) if (!W.ORBITAL.has(i.kind)) sim.debugLevel(moon.id, i.kind, i.max_level);
-    // no hostile forces known anywhere, so distance cannot decide: only the moon rule keeps it off the moon
-    for (const b of sim.debugState.bodies) if (b.owner_id !== null && b.owner_id !== 1) sim.debugForces(b.id, { ships: 0, troops: 0 });
-    sim.debugState.transits = sim.debugState.transits.filter((t) => t.owner_id === 1);
-    const f = sim.frame(0);
-    const levels = (b: Body) => (b.infrastructure ?? []).reduce((n, i) => n + i.level, 0);
-    const others = f.bodies.filter((b) => b.owner === "you" && b.relocate?.enabled && b.id !== moon.id);
-    expect(others.length).toBeGreaterThan(0);
-    expect(others.every((b) => levels(b) < levels(view(f, moon.id)))).toBe(true);
-    expect(f.collapse!.suggested).not.toBe(moon.id);
-    expect(others.map((b) => b.id)).toContain(f.collapse!.suggested);
-    // every other world cut off: the moon is the only move, and it is suggested
-    for (const b of others) sim.debugCut(b.id, 200);
-    const g = sim.frame(0);
-    checkFrame(g, "only the moon");
-    expect(g.bodies.filter((b) => b.relocate?.enabled).map((b) => b.id)).toEqual([moon.id]);
-    expect(g.collapse!.suggested).toBe(moon.id);
-  });
-
-  it("moves away from known hostile forces: a fleet bound for the pick sends it elsewhere", () => {
-    const { sim, f } = affordable();
-    const first = f.collapse!.suggested!;
-    expect(first).not.toBeNull();
-    const enemy = sim.debugState.bodies.find((b) => b.owner_id === 2)!;
-    // nearly there, inside sensor cover
-    sim.debugFleet(enemy.id, first, { ships: 4, troops: 4 }, 100, "rival", 96);
-    const g = sim.frame(0);
-    expect(g.transits.some((t) => t.owner === "rival" && t.destination === first)).toBe(true);
-    const second = g.collapse!.suggested!;
-    expect(second).not.toBeNull();
-    expect(second).not.toBe(first);
-    expect(view(g, second).relocate!.enabled).toBe(true);
-  });
-
-  it("is null when no move ends before the collapse, while a move runs, and for another's collapse", () => {
-    const { sim, fallen } = affordable();
-    sim.debugCollapse("you", fallen, W.WAR.relocateTicks - 1);
-    const f = sim.frame(0);
-    expect(f.bodies.some((b) => b.relocate?.enabled)).toBe(true);
-    expect(f.collapse!.suggested).toBeNull();
-    expect(preset("war-relocating").sim.frame(0).collapse!.suggested).toBeNull();
-    const r = preset("war-rival-collapse").sim.frame(0);
-    expect(r.rival!.collapse).toMatchObject({ suggested: null });
-    expect(r.collapse).toBeNull();
-  });
-
-  it("survives a save", () => {
-    const { sim, f } = affordable();
-    const copy = new MockSim();
-    copy.load(sim.save());
-    expect(copy.frame(0).collapse).toEqual(f.collapse);
-  });
-});
-
-describe("the exchange through a collapse", () => {
-  it("is present wherever the brief looks: war-collapse, tb-capital-fell", () => {
-    for (const name of ["war-collapse", "tb-capital-fell"]) {
-      const f = preset(name).sim.frame(0);
-      expect(f.exchange, name).not.toBeNull();
-      expect(f.exchange!.length).toBe(6);
-      expect(f.exchange!.some((o) => o.enabled), name).toBe(true);
-    }
+    checkFrame(f, "home fell");
+    expect(f.players.find((p) => p.id === 1)!.defeated).toBe(false);
+    expect(f.match.outcome).toBeNull();
+    expect(f.exchange).not.toBeNull();
+    expect(f.exchange!.length).toBe(6);
+    expect(f.exchange!.some((o) => o.enabled)).toBe(true);
   });
 
   it("still needs Analytical, in the same words", () => {
-    const { sim } = preset("war-collapse");
+    const { sim } = homeFell();
     sim.debugTier(1);
     expect(sim.frame(0).exchange!.every((o) => !o.enabled && o.max === 0 && o.reason === "Reach Analytical to use the exchange.")).toBe(true);
   });
 
-  it("trades against the connected pool, at the lowest-id connected world", () => {
-    const { sim } = preset("war-collapse");
+  it("trades against the connected pool, at no world in particular", () => {
+    const { sim } = homeFell();
     const before = { ...sim.debugState.stockpiles };
-    const site = sim.debugState.bodies.filter((b) => b.owner_id === 1 && b.connected).sort((a, b) => a.id - b.id)[0]!;
     const from = sim.debugState.next_event;
     expect(sim.command({ type: "exchange", give: "volatiles", get: "common", amount: 3 })).toEqual({ ok: true });
     expect(sim.debugState.stockpiles).toEqual({ ...before, volatiles: before.volatiles - 15, common: before.common + 3 });
     const e = since(sim, from)[0]!;
-    expect([e.kind, e.body, e.actor_id, e.text]).toEqual(["exchange_made", site.id, 1, `${site.name}. Traded 15 volatiles for 3 common.`]);
+    expect([e.kind, e.body, e.actor_id, e.text]).toEqual(["exchange_made", null, 1, "Traded 15 volatiles for 3 common."]);
   });
 
   it("with every relay cut, trades against the richest colony's own stores", () => {
-    const { sim } = preset("war-collapse");
+    const { sim } = homeFell();
     const mine = sim.debugState.bodies.filter((b) => b.owner_id === 1);
     expect(mine.length).toBeGreaterThan(2);
     for (const b of mine) sim.debugCut(b.id, 300);
@@ -182,7 +87,7 @@ describe("the exchange through a collapse", () => {
     expect(since(sim, from)[0]!.body).toBe(rich!.id);
   });
 
-  it("with no world left, says so; once you are out, says that; once the match ends, says that", () => {
+  it("losing your last world puts you out at once, and the exchange says so; once the match ends, says that", () => {
     const quiet = new MockSim(PRESET_SEED, "skirmish", ["standard", "standard", "standard"]);
     quiet.debugQuietRival();
     quiet.debugHoldFire();
@@ -191,8 +96,11 @@ describe("the exchange through a collapse", () => {
     quiet.debugForces(home.id, { ships: 0, troops: 0 });
     quiet.debugContest(home.id, 2, "hold", { ships: 3, troops: 3 }, 1);
     quiet.step(2);
-    expect(quiet.frame(0).collapse).not.toBeNull();
-    expect(quiet.frame(0).exchange!.every((o) => o.reason === "Trade requires a world you control.")).toBe(true);
+    const gone = quiet.frame(0);
+    checkFrame(gone, "your last world taken");
+    expect(gone.players.find((p) => p.id === 1)!.defeated).toBe(true);
+    expect(gone.events.filter((e) => e.kind === "player_defeated").map((e) => [e.actor_id, e.target_id])).toEqual([[1, 2]]);
+    expect(gone.exchange!.every((o) => o.reason === "This sovereign was defeated.")).toBe(true);
     // others play on after your defeat: the engine's reason is the defeat
     const out = preset("tb-you-defeated").sim.frame(0);
     expect(out.exchange!.every((o) => o.reason === "This sovereign was defeated.")).toBe(true);
@@ -250,12 +158,13 @@ describe("outcome.worlds: the defeated count 0", () => {
 describe("player_defeated names the captor", () => {
   const defeats = (f: Frame) => f.events.filter((e) => e.kind === "player_defeated").map((e) => [e.actor_id, e.target_id, e.tone]);
 
-  it("tb-defeated: whoever holds the fallen capital", () => {
-    const f = preset("tb-defeated").sim.frame(0);
+  it("tb-defeated: whoever took the last world", () => {
+    const { sim } = preset("tb-defeated");
+    const f = sim.frame(0);
     const [e] = f.events.filter((x) => x.kind === "player_defeated");
-    const fell = f.events.find((x) => x.kind === "foreign_capital_fell" && x.target_id === e!.actor_id)!;
-    expect(e!.target_id).toBe(fell.actor_id);
-    expect(view(f, fell.body!).owner_id).toBe(e!.target_id);
+    expect(e!.target_id).not.toBeNull();
+    expect(raw(sim, homeOf(sim, e!.actor_id!).id).owner_id).toBe(e!.target_id);
+    expect(held(sim, e!.actor_id!)).toBe(0);
     expect(e!.text).toBe(`Sovereign ${e!.actor_id} was defeated.`);
   });
 
@@ -267,30 +176,31 @@ describe("player_defeated names the captor", () => {
     ]);
   });
 
-  it("tb-you-defeated: the player holding your capital", () => {
+  it("tb-you-defeated: the player who took your last world", () => {
     const f = preset("tb-you-defeated").sim.frame(0);
     expect(defeats(f)).toEqual([[1, 4, "bad"]]);
     expect(f.events.find((e) => e.kind === "world_lost")!.actor_id).toBe(4);
   });
 
-  it("null when the capital was destroyed", () => {
+  it("null when the last world was destroyed, at once", () => {
     const sim = new MockSim(PRESET_SEED, "full", ["standard", "standard"]);
     sim.debugQuietRival();
     sim.debugHoldFire();
-    const cap = homeOf(sim, 2);
-    sim.debugDestroy(cap.id, 1);
-    expect(sim.debugState.sk!.bots!.find((b) => b.id === 2)!.collapse).not.toBeNull();
-    sim.runUntil(() => sim.debugState.sk!.bots!.find((b) => b.id === 2)!.defeated_tick !== null, W.WAR.collapseTicks + 5);
+    const last = homeOf(sim, 2);
+    sim.debugStrip(2, last.id, 1);
+    sim.debugDestroy(last.id, 1);
+    expect(sim.debugState.sk!.bots!.find((b) => b.id === 2)!.defeated_tick).toBe(sim.debugState.tick);
     const f = sim.frame(0);
-    checkFrame(f, "destroyed capital", "full");
+    checkFrame(f, "last world destroyed", "full");
     expect(defeats(f)).toEqual([[2, null, "info"]]);
+    expect(f.match.outcome).toBeNull();
   });
 });
 
 describe("sentences name the player at a table", () => {
   /**
    * The same script at two and at four seats: opponent 2 raids a colony of
-   * yours and your capital, claims a world in your cover and flies a fleet
+   * yours and your homeworld, claims a world in your cover and flies a fleet
    * there; you raid and try to claim a world it holds; its run starts.
    */
   function script(rivals: readonly Personality[]): { sim: MockSim; events: GameEvent[]; colony: MBody; theirs: MBody; claimed: MBody } {
@@ -353,9 +263,9 @@ describe("sentences name the player at a table", () => {
     expect(text(events, "rival_training_started", null, 2)).toEqual(["The rival started training for Strategic."]);
   });
 
-  it("a fallen opponent's countdown, a lost world and a lost race name the player", () => {
-    const fell = preset("tb-capital-fell").sim.frame(0).events.find((e) => e.kind === "rival_collapse_started")!;
-    expect(fell.text).toBe(`Sovereign ${fell.actor_id} must retake its capital or relocate before command collapses.`);
+  it("a defeat, a lost world and a lost race name the player", () => {
+    const out = preset("tb-defeated").sim.frame(0).events.find((e) => e.kind === "player_defeated")!;
+    expect(out.text).toBe(`Sovereign ${out.actor_id} was defeated.`);
     const lost = preset("tb-you-defeated").sim.frame(0).events.find((e) => e.kind === "world_lost")!;
     expect(lost.text).toMatch(/^Sovereign 4 captured /);
     const race = preset("tb-lost-model").sim.frame(0).events.filter((e) => e.kind === "match_lost" || e.kind === "rival_training_completed");

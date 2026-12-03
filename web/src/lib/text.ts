@@ -4,9 +4,8 @@
  * not, so numbers always come from the frame.
  */
 import { signal } from "@preact/signals";
-import type { Body, EventTone, Frame, GameEvent, Level3, SiteKind, Traits, Transit } from "../sim/contract";
+import type { Body, EventTone, Frame, GameEvent, Level3, Material, SiteKind, Traits, Transit } from "../sim/contract";
 import { INFRA_NAME, fmtDuration } from "./format";
-import { its } from "./players";
 
 export type GlossaryKey =
   | "throughput"
@@ -37,10 +36,12 @@ export type GlossaryKey =
   | "interception"
   | "salvo"
   | "arsenal"
-  | "overdrive"
   | "incident"
   | "cutoff"
-  | "exchange";
+  | "exchange"
+  | "yields"
+  | "recycle"
+  | "berth";
 
 export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   throughput: {
@@ -93,7 +94,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   relay: {
     term: "Relay network",
-    text: "Links your worlds into one economy. Only connected worlds add to stockpiles, energy and capacity.",
+    text: "Links your worlds into one economy. Every world is linked from the moment it is yours; only a raid cuts one, for a while.",
   },
   tier: {
     term: "Model tier",
@@ -137,7 +138,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   assault: {
     term: "Assault",
-    text: "Takes a rival world when your strength exceeds its defence. Taking their homeworld wins the match.",
+    text: "Takes a rival world when your strength exceeds its defence. A player who loses their last world is out.",
   },
   rival: {
     term: "The rival",
@@ -157,11 +158,19 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   exchange: {
     term: "Exchange",
-    text: "Your capital trades one material for another at a poor fixed rate. For what you cannot make, not for what you can.",
+    text: "Trades one material for another at a poor fixed rate. Switching a mine is usually the better way to a material; the exchange is for when you cannot wait.",
   },
-  overdrive: {
-    term: "Overdrive",
-    text: "Pushes a world's energy producers and datacenters past their rating: more output now, faster wear and incident risk.",
+  yields: {
+    term: "Yields",
+    text: "How well a world gives up each material: low, medium or high. Every world yields all three; a mine works one at a time, and you can switch it.",
+  },
+  recycle: {
+    term: "Recycle",
+    text: "Tear an installation down to nothing: about half of what it cost comes back, and its berth or site is free again.",
+  },
+  berth: {
+    term: "Berth",
+    text: "A place in orbit for one installation. A world has a fixed number.",
   },
   incident: {
     term: "Incident",
@@ -226,20 +235,63 @@ export const TIER_LINE: Record<number, string> = {
   4: "The last tier before superintelligence.",
 };
 
-type TraitKey = "richness" | "energy_potential" | "build_capacity";
+export type TraitKey = "energy_potential" | "build_capacity";
 
 export const TRAIT_NAME: Record<TraitKey, string> = {
-  richness: "Richness",
   energy_potential: "Energy potential",
   build_capacity: "Build capacity",
 };
 
-const TRAIT_MEANING: Record<TraitKey, Record<Level3, string>> = {
-  richness: {
-    low: "Thin deposits. Mines here yield little.",
-    medium: "Workable deposits for mining.",
-    high: "Rich deposits. Mines here yield well.",
+/** A world's yield of each material, named as the card's potentials ("Rare potential"), beside energy potential and build capacity. */
+export const POTENTIAL_NAME: Record<Material, string> = {
+  common: "Common potential",
+  volatiles: "Volatiles potential",
+  rare: "Rare potential",
+};
+
+/** What a world's yield of one material means for a mine there (stage 10: every world yields all three; the mine works one). */
+const YIELD_MEANING: Record<Material, Record<Level3, string>> = {
+  common: {
+    low: "Thin common deposits. A mine working them brings in little.",
+    medium: "Workable common deposits.",
+    high: "Rich in common materials. A mine here works them well.",
   },
+  volatiles: {
+    low: "Few volatiles. A mine working them brings in little.",
+    medium: "Workable volatiles.",
+    high: "Rich in volatiles. A mine here works them well.",
+  },
+  rare: {
+    low: "Rare materials are scarce here. A mine working them brings in little.",
+    medium: "Workable rare deposits.",
+    high: "Rich in rare materials. A mine here works them well.",
+  },
+};
+
+export function yieldMeaning(m: Material, level: Level3): string {
+  return YIELD_MEANING[m][level];
+}
+
+/** The three yields in one line, richest first: "Rich in rare; common and volatiles workable." */
+export function yieldsLine(y: Record<Material, Level3>): string {
+  const mats: readonly Material[] = ["common", "volatiles", "rare"];
+  const at = (l: Level3) => mats.filter((m) => y[m] === l);
+  const and = (ms: Material[]) => (ms.length < 2 ? ms.join("") : `${ms.slice(0, -1).join(", ")} and ${ms[ms.length - 1]}`);
+  const parts: string[] = [];
+  const high = at("high");
+  const medium = at("medium");
+  const low = at("low");
+  if (high.length === 3) return "Rich in all three.";
+  if (low.length === 3) return "Thin in all three.";
+  if (medium.length === 3) return "Workable in all three.";
+  if (high.length) parts.push(`rich in ${and(high)}`);
+  if (medium.length) parts.push(`${and(medium)} workable`);
+  if (low.length) parts.push(`${and(low)} thin`);
+  const line = parts.join("; ");
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}.`;
+}
+
+const TRAIT_MEANING: Record<TraitKey, Record<Level3, string>> = {
   energy_potential: {
     low: "Poor for power. Each producer level yields less.",
     medium: "Ordinary energy yield per producer level.",
@@ -266,7 +318,8 @@ export function verdict(t: Traits): string {
   const strengths: string[] = [];
   if (t.energy_potential === "high") strengths.push("energy");
   if (t.build_capacity === "high") strengths.push("datacenters");
-  if (t.richness === "high") strengths.push("mining");
+  // an older engine's frame may lack yields until normalize fills them
+  for (const m of ["common", "volatiles", "rare"] as const) if (t.yields?.[m] === "high") strengths.push(`${m} mining`);
   let line: string;
   if (strengths.length === 0) line = "An ordinary world.";
   else if (strengths.length === 1) line = `A strong ${strengths[0]} site.`;
@@ -335,18 +388,10 @@ export function eventTone(
       if (body?.owner === "you") return "good";
       return theirs ? "bad" : "info";
     }
-    case "capital_lost":
-      return mine ? "bad" : theirs ? "good" : e.tone;
-    case "capital_relocated":
-      return mine ? "good" : "warn";
-    case "collapse_started":
     case "match_lost":
       return "bad";
-    case "collapse_averted":
-    case "rival_collapse_started":
     case "match_won":
       return "good";
-    case "rival_collapse_averted":
     case "rival_incoming":
       return "warn";
     // escalation: the sim's tone is plain for all of these; who acted says which way it went
@@ -396,7 +441,7 @@ function named(frame: Named | null | undefined, id: number | null | undefined): 
   return frame.players.find((p) => p.id === id)?.name ?? null;
 }
 
-function capital(s: string): string {
+function upFirst(s: string): string {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
@@ -428,7 +473,7 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
     case "claim_launched":
       return name ? `Colony package launched toward ${name}.` : fallback;
     case "claim_arrived":
-      return name ? `${name} claimed. Relay link established.` : fallback;
+      return name ? `${name} claimed. It joins your network.` : fallback;
     case "project_completed":
       return e.text ? sentence(e.text) : infra && name ? `${infra} on ${name} complete.` : "Project complete.";
     case "training_stalled":
@@ -474,11 +519,11 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
       return name ? `${name} lost to ${theRival}.` : fallback;
     case "rival_sighted":
       // the engine's own words say what was sighted (a colony, an expedition, a relay worth raiding)
-      if (name && frame?.rival?.home === e.body && /colony|homeworld/i.test(e.text)) return `${actor ? `${actor}'s capital` : "Rival homeworld"} found: ${name}.`;
+      if (name && frame?.rival?.home === e.body && /colony|homeworld/i.test(e.text)) return `${actor ? `${actor}'s homeworld` : "Rival homeworld"} found: ${name}.`;
       if (actor && e.text) return `${actor}: ${fallback}`;
       return e.text ? fallback : name ? `Rival sighted near ${name}.` : "Rival sighted.";
     case "rival_claimed":
-      return name ? `${capital(theRival)} claimed ${name}.` : fallback;
+      return name ? `${upFirst(theRival)} claimed ${name}.` : fallback;
     case "rival_incoming": {
       // the engine's line carries the raid's strength against your defence: keep it
       if (e.text) return actor ? `${actor}: ${fallback}` : fallback;
@@ -531,15 +576,17 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
       return name ? `${name} crippled. ${sentence(afterName(e.text, name))}` : fallback;
     case "world_destroyed": {
       if (!name) return fallback;
-      // the sim's sentence ("The capital was destroyed.") adds only what kind of world it was
+      // the sim's sentence adds what was lost there, if anything beyond the world
       const rest = afterName(e.text, name);
-      const extra = /capital/i.test(rest) ? " It was a capital." : /destroyed/i.test(rest) || !rest ? "" : ` ${sentence(rest)}`;
+      const extra = /destroyed/i.test(rest) || !rest ? "" : ` ${sentence(rest)}`;
       return `${name} destroyed${theirs ? ` by ${theRival}` : ""}.${extra}`;
     }
-    case "overdrive_on":
-      return name ? `Overdrive on at ${name}.` : fallback;
-    case "overdrive_off":
-      return name ? `${name} back to normal operation.` : fallback;
+    case "infra_recycled":
+      // the sim's sentence names the refund
+      return e.text ? fallback : infra && name ? `${infra} on ${name} recycled.` : "Installation recycled.";
+    case "mining_changed":
+      // the sim's sentence names the material
+      return e.text ? fallback : name ? `${name}'s mine switched.` : "Mine switched.";
     case "incident_opened":
       return name ? `Incident at ${name}: ${sentence(afterName(e.text, name))}` : fallback;
     case "incident_resolved":
@@ -554,26 +601,22 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
       return name ? `${name}: ${sentence(afterName(e.text, name))}` : fallback;
     // ---- the table ----
     case "player_defeated": {
+      // out the moment they hold no worlds; target_id is who took the last one (null: it was destroyed)
       const who = named(frame, e.actor_id);
-      if (who === "you") return "You are out of the match.";
-      const p = frame?.players?.find((x) => x.id === e.actor_id) ?? null;
-      return who ? `${who} is out of the match. ${capital(its(p))} worlds are remnants now.` : fallback;
-    }
-    case "foreign_capital_fell": {
-      if (!name) return fallback;
-      const loser = target && target !== "you" ? target : null;
-      return `${loser ? `${loser}'s capital, ${name},` : `The capital on ${name}`} fell${actor ? ` to ${actor}` : ""}.`;
+      const to = target ? ` to ${target}` : "";
+      if (who === "you") return `You lost your last world${to}. You are out of the match.`;
+      return who ? `${who} lost their last world${to} and is out of the match.` : fallback;
     }
     case "siege_withdrawn":
       if (!name) return fallback;
       if (e.actor === "you") return `Your fleet withdrew from the siege of ${name}.`;
-      return `${capital(actor ?? (theirs ? "the rival" : "the besieger"))} withdrew from the siege of ${name}.`;
+      return `${upFirst(actor ?? (theirs ? "the rival" : "the besieger"))} withdrew from the siege of ${name}.`;
     case "occupation_broken":
       // newer engines: the defender's side drove the occupiers out (a withdrawal is siege_withdrawn); older lines stand as written
       if (!name || e.actor_id === null || e.actor_id === undefined) return fallback;
       if (e.actor === "you") return `You drove the occupiers out of ${name}.`;
       if (target === "you") return `Your occupation of ${name} was broken.`;
-      return `${capital(actor ?? "the defenders")} drove ${target ?? "the occupiers"} out of ${name}.`;
+      return `${upFirst(actor ?? "the defenders")} drove ${target ?? "the occupiers"} out of ${name}.`;
     case "training_relay_located": {
       if (!name) return fallback;
       // the sim's sentence: the surveyed colony supplying the most compute that your raid can cut, and the raid's strength
@@ -582,12 +625,8 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
       return `Raid target: ${name} supplies the most compute of ${whose} surveyed colonies your raid can cut${strength ? ` (raid strength ${strength})` : ""}.`;
     }
     case "exchange_made":
-      return name ? `Exchange at ${name}: ${sentence(afterName(e.text, name))}` : fallback;
-    case "collapse_started":
-      return dur ? `${fallback} ${dur} to retake it or move it.` : fallback;
-    case "rival_collapse_started":
-      if (actor) return `${actor} lost its capital${dur ? `: ${dur} to retake it or move it` : ""}.`;
-      return dur ? `${fallback} ${dur} on the clock.` : fallback;
+      // the exchange is yours, not a place's: a world is named only when a cut-off world paid from its own stores
+      return name ? `Traded from ${name}'s own stores: ${sentence(afterName(e.text, name))}` : fallback;
     case "match_won":
     case "match_lost": {
       const o = frame?.match.outcome;
@@ -599,13 +638,13 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
         const winner = named(frame, o.winner_id) ?? (o.winner === "you" ? "you" : "a rival");
         if (o.winner === "you") return o.path === "model" ? "Match won: your model got there first." : "Match won: the last sovereign standing.";
         // your own defeat ends your match while the others may play on
-        if (frame?.players?.find((p) => p.you)?.defeated) return "Match lost: your sovereign command fell.";
+        if (frame?.players?.find((p) => p.you)?.defeated) return "Match lost: you lost your last world.";
         return o.path === "model" ? `Match lost: ${winner}'s model got there first.` : `Match lost: ${winner} is the last sovereign standing.`;
       }
       if (o.path === "model" && frame?.match.mode === "full")
         return o.winner === "you" ? "Match won: your ascension completed." : "Match lost: the rival's ascension completed.";
       if (o.path === "model") return o.winner === "you" ? "Match won: your model got there first." : "Match lost: the rival's model got there first.";
-      return o.winner === "you" ? "Match won: the rival's sovereign command fell." : "Match lost: your sovereign command fell.";
+      return o.winner === "you" ? "Match won: the rival lost their last world." : "Match lost: you lost your last world.";
     }
     default:
       return fallback;

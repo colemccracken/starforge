@@ -22,7 +22,7 @@
  *
  * And for escalation and friction: a build that predates them has no dead
  * worlds, arsenals, strike options, interception figures, local stockpiles,
- * overdrive or incidents, and no strike salvos in flight. `disconnected` is
+ * or incidents, and no strike salvos in flight. `disconnected` is
  * false unless the sim says otherwise: an older engine's cut world does not
  * run on its own, so the UI must not say it does (the cut relay still shows
  * through `relay` and `connected`). A forecast without the explicit raid and
@@ -36,23 +36,27 @@
  * rival's own id), so `owner_id`, `attacker_id`, transit `owner_id` and event
  * `actor_id` follow `owner`, `attacker` and `actor` exactly. `players` becomes
  * the two-seat roster the frame already describes (the viewer from its own
- * model, worlds and collapse; the rival from `rival`), or the viewer alone in
+ * model and worlds; the rival from `rival`), or the viewer alone in
  * the opening. There is no exchange and no `target_id`.
  *
  * And for the playtest additions: no stated defence or intel date (unknown),
  * every forecast stage observed (the old engines forecast every stage they
- * offered), no hold length, no relocation in the frame (game.ts keeps its own
- * tracking for those builds) and no penalty sentence.
+ * offered) and no hold length.
  *
  * And for stage 7: no salvo has arrived anywhere (`last_salvo` null), nothing
- * is crippled, strike events carry no numbers, and overdrive states no delta
- * and unstalls nothing. `match.strikes` is the one field with no neutral
+ * is crippled and strike events carry no numbers. `match.strikes` is the one field with no neutral
  * value: a build that predates it gets what the UI used to infer, which is
  * whether the frame shows any strike machinery at all (the ordnance track,
  * an arsenal built or offered, a strike option or a salvo).
  *
- * And for stage 8: a collapse suggests no world (`suggested` null; the UI
- * falls back to the first relocation the frame offers).
+ * And for stage 10, which removed more than it added: a build that predates
+ * it has no mining choice (`mining` null) and nothing to recycle (`recycle`
+ * null). Its one `richness` stood for every material its mines produced, so
+ * it becomes the yield of all three. Its installation lists still carry the
+ * two families stage 10 removed (the command nexus and the relay uplink, now
+ * built into every world); they are dropped, since nothing can be done with
+ * them any more. Whatever else it sends about a capital, a collapse or
+ * overdrive passes through unread: the contract no longer has those fields.
  */
 import type {
   Agent,
@@ -74,11 +78,11 @@ import type {
   Match,
   Model,
   Outcome,
-  Overdrive,
   Player,
   Owner,
   ProjectOption,
   RaidOption,
+  Traits,
   Rival,
   RivalTraining,
   StageForecast,
@@ -126,7 +130,6 @@ type RawProjectOption = Optional<ProjectOption, "reason">;
 type RawArsenal = Omit<Arsenal, "build" | "remaining_ticks"> & { build: RawProjectOption; remaining_ticks?: Maybe<number> };
 type RawStrikeOption = Optional<StrikeOption, "reason" | "stale">;
 type RawStrikeOptions = { cripple: RawStrikeOption; destroy: RawStrikeOption };
-type RawOverdrive = Optional<Overdrive, "reason" | "delta" | "would_unstall">;
 type RawResponse = Optional<IncidentResponse, "reason">;
 export type RawIncident = Omit<Incident, "infra" | "agent_note" | "responses"> & {
   infra?: Maybe<string>;
@@ -135,7 +138,11 @@ export type RawIncident = Omit<Incident, "infra" | "agent_note" | "responses"> &
 };
 type RawUnit = Optional<UnitOption, "remaining_ticks" | "supported" | "queued" | "reason">;
 type RawContest = Optional<Contest, "remaining_ticks" | "forces" | "attacker_id" | "hold_ticks">;
-type RawInfra = Optional<Infra, "orbital">;
+type RawInfra = Omit<Optional<Infra, "orbital" | "recycle">, "kind"> & { kind: Infra["kind"] | RemovedFamily };
+/** Families stage 10 removed; an older build still lists them. */
+type RemovedFamily = "command_nexus" | "relay_uplink";
+const REMOVED_FAMILIES: ReadonlySet<string> = new Set<RemovedFamily>(["command_nexus", "relay_uplink"]);
+type RawTraits = Omit<Traits, "yields"> & { yields?: Maybe<Traits["yields"]> };
 
 type SkirmishBodyKeys =
   | "owner"
@@ -150,11 +157,13 @@ type SkirmishBodyKeys =
   | "survey"
   | "claim"
   | "infrastructure"
+  | "traits"
+  | "mining"
   | WarBodyKeys
   | FrictionBodyKeys
   | TableBodyKeys;
 
-type WarBodyKeys = "is_capital" | "forces" | "orbital_slots" | "units" | "contest" | "relocate" | "pacifying_ticks";
+type WarBodyKeys = "forces" | "orbital_slots" | "units" | "contest" | "pacifying_ticks";
 type TableBodyKeys = "owner_id" | "defence" | "intel_tick" | "last_salvo" | "crippled";
 type FrictionBodyKeys =
   | "destroyed"
@@ -163,7 +172,6 @@ type FrictionBodyKeys =
   | "interception"
   | "disconnected"
   | "local_stock"
-  | "overdrive"
   | "feeds_rival_compute"
   | "known_rival_arsenal";
 
@@ -180,12 +188,12 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
   raid?: Maybe<RawRaid>;
   assault?: Maybe<RawAssault>;
   infrastructure: RawInfra[] | null;
-  is_capital?: Maybe<boolean>;
+  traits: Maybe<RawTraits>;
+  mining?: Maybe<Body["mining"]>;
   forces?: Maybe<Forces>;
   orbital_slots?: Maybe<Body["orbital_slots"]>;
   units?: Maybe<RawUnit[]>;
   contest?: Maybe<RawContest>;
-  relocate?: Maybe<Body["relocate"]>;
   pacifying_ticks?: Maybe<number>;
   destroyed?: Maybe<boolean>;
   arsenal?: Maybe<RawArsenal>;
@@ -193,7 +201,6 @@ export type RawBody = Omit<Body, SkirmishBodyKeys> & {
   interception?: Maybe<number>;
   disconnected?: Maybe<boolean>;
   local_stock?: Maybe<Body["local_stock"]>;
-  overdrive?: Maybe<RawOverdrive>;
   feeds_rival_compute?: Maybe<boolean>;
   known_rival_arsenal?: Maybe<boolean>;
   owner_id?: Maybe<number>;
@@ -214,13 +221,11 @@ export type RawCompute = Optional<Compute, "agents" | "research">;
 export type RawTrainingRun = Optional<TrainingRun, "kind" | "site" | "interruption">;
 export type RawTrainingOption = Optional<TrainingOption, "kind" | "site" | "cost">;
 export type RawRivalTraining = Optional<RivalTraining, "kind" | "site" | "interruption">;
-type RawCollapse = Optional<NonNullable<Frame["collapse"]>, "penalty" | "suggested">;
-export type RawRival = Omit<Rival, "model" | "training" | "personality" | "collapse" | "id"> & {
+export type RawRival = Omit<Rival, "model" | "training" | "personality" | "id"> & {
   id?: Maybe<number>;
   model: RawModel;
   training: Maybe<RawRivalTraining>;
   personality?: Maybe<Rival["personality"]>;
-  collapse?: Maybe<RawCollapse>;
 };
 export type RawPlayer = Omit<Player, "training"> & { training: Maybe<RawRivalTraining> };
 type RawOutcome = Optional<Outcome, "winner_id" | "worlds">;
@@ -241,13 +246,11 @@ export type RawFrame = Omit<
   | "training_option"
   | "agents"
   | "research"
-  | "collapse"
   | "path"
   | "incidents"
   | "you"
   | "players"
   | "exchange"
-  | "relocation"
 > & {
   bodies: RawBody[];
   transits: RawTransit[];
@@ -262,12 +265,10 @@ export type RawFrame = Omit<
   training_option: Maybe<RawTrainingOption>;
   agents?: Maybe<RawAgent[]>;
   research?: Maybe<Frame["research"]>;
-  collapse?: Maybe<RawCollapse>;
   path?: Maybe<RawStep[]>;
   you?: Maybe<number>;
   players?: Maybe<RawPlayer[]>;
   exchange?: Maybe<Frame["exchange"]>;
-  relocation?: Maybe<Frame["relocation"]>;
 };
 
 function option(o: Maybe<RawOption>): ExpeditionOption | null {
@@ -422,13 +423,13 @@ export function normalizeBody(b: RawBody, seats: Seats = TWO_SEATS): Body {
     pacify: option(b.pacify),
     raid: raid(b.raid),
     assault: assault(b.assault),
-    infrastructure: b.infrastructure ? b.infrastructure.map((i) => ({ ...i, orbital: i.orbital ?? false })) : null,
-    is_capital: b.is_capital ?? false,
+    infrastructure: b.infrastructure ? b.infrastructure.filter(current).map((i) => ({ ...i, orbital: i.orbital ?? false, recycle: i.recycle ?? null })) : null,
+    traits: traits(b.traits),
+    mining: b.mining ?? null,
     forces: b.forces ?? null,
     orbital_slots: b.orbital_slots ?? null,
     units: b.units ? b.units.map(unit) : null,
     contest: contest(b.contest, seats),
-    relocate: b.relocate ?? null,
     pacifying_ticks: b.pacifying_ticks ?? null,
     destroyed: b.destroyed ?? false,
     arsenal: arsenal(b.arsenal),
@@ -436,12 +437,21 @@ export function normalizeBody(b: RawBody, seats: Seats = TWO_SEATS): Body {
     interception: b.interception ?? null,
     disconnected: b.disconnected ?? false,
     local_stock: b.local_stock ?? null,
-    overdrive: b.overdrive
-      ? { ...b.overdrive, reason: b.overdrive.reason ?? null, delta: b.overdrive.delta ?? null, would_unstall: b.overdrive.would_unstall ?? false }
-      : null,
     feeds_rival_compute: b.feeds_rival_compute ?? null,
     known_rival_arsenal: b.known_rival_arsenal ?? null,
   };
+}
+
+function current(i: RawInfra): i is RawInfra & { kind: Infra["kind"] } {
+  return !REMOVED_FAMILIES.has(i.kind);
+}
+
+/** An older build's one `richness` was the yield of everything its mines produced. */
+function traits(t: Maybe<RawTraits>): Traits | null {
+  if (!t) return null;
+  if (t.yields) return { ...t, yields: t.yields };
+  const r = t.richness ?? "low";
+  return { ...t, yields: { common: r, volatiles: r, rare: r } };
 }
 
 function arsenal(a: Maybe<RawArsenal>): Arsenal | null {
@@ -489,10 +499,6 @@ function showsStrikes(f: RawFrame): boolean {
   return f.bodies.some((b) => !!b.arsenal || !!b.strike || !!b.infrastructure?.some((i) => i.kind === "strategic_arsenal"));
 }
 
-function collapse(c: Maybe<RawCollapse>): Frame["collapse"] {
-  return c ? { ...c, penalty: c.penalty ?? "", suggested: c.suggested ?? null } : null;
-}
-
 function model(m: RawModel): Model {
   return { ...m, benefits: m.benefits ?? [], next_benefits: m.next_benefits ?? [] };
 }
@@ -523,14 +529,13 @@ function rival(r: Maybe<RawRival>, seats: Seats): Rival | null {
     training: rivalTraining(r.training),
     // Absent: an engine from before personalities, whose rival played as easy. Null: a human.
     personality: r.personality === undefined ? "easy" : r.personality,
-    collapse: collapse(r.collapse),
   };
 }
 
 /** The roster a two-seat frame describes, in seat order: the viewer, then the rival when there is one. */
 function rosterOf(f: RawFrame, bodies: readonly Body[], you: Rival | null, seats: Seats): Player[] {
   const mine = bodies.filter((b) => b.owner === "you" && !b.destroyed);
-  const capital = mine.find((b) => b.is_capital) ?? mine.find((b) => b.is_home) ?? null;
+  const home = mine.find((b) => b.is_home) ?? null;
   const viewer: Player = {
     id: seats.you,
     name: "Sovereign " + seats.you,
@@ -539,9 +544,8 @@ function rosterOf(f: RawFrame, bodies: readonly Body[], you: Rival | null, seats
     personality: null,
     model: { tier: f.model.tier, name: f.model.tier_name },
     worlds: mine.length,
-    home: capital ? capital.id : null,
+    home: home ? home.id : null,
     training: null,
-    collapse: f.collapse ? { remaining_ticks: f.collapse.remaining_ticks } : null,
     defeated: false,
     defeated_tick: null,
   };
@@ -556,7 +560,6 @@ function rosterOf(f: RawFrame, bodies: readonly Body[], you: Rival | null, seats
     worlds: you.worlds,
     home: you.home,
     training: you.training,
-    collapse: you.collapse ? { remaining_ticks: you.collapse.remaining_ticks } : null,
     defeated: false,
     defeated_tick: null,
   };
@@ -600,11 +603,9 @@ export function normalizeFrame(raw: RawFrame | Frame): Frame {
     rival: r,
     agents: f.agents ? f.agents.map((a) => ({ ...a, deploy_order: a.deploy_order ?? null })) : [],
     research: f.research ?? null,
-    collapse: collapse(f.collapse),
     path: f.path ? f.path.map(step) : [],
     you,
     players: f.players ? f.players.map((p) => ({ ...p, training: rivalTraining(p.training) })) : rosterOf(f, bodies, r, seats),
     exchange: f.exchange ?? null,
-    relocation: f.relocation ?? null,
   };
 }

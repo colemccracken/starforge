@@ -117,7 +117,6 @@ describe("skirmish presets", () => {
       // the start screen's preset is the one game's; the rest play the skirmish fixture
       checkFrame(f, p.name, res.start === "full" ? "full" : "skirmish");
       const sel = f.bodies.find((b) => b.id === res.select) ?? null;
-      const home = f.bodies.find((b) => b.is_home)!;
       switch (p.name) {
         case "war-start":
           expect(res.start).toBe("full");
@@ -166,26 +165,16 @@ describe("skirmish presets", () => {
           expect(sel?.owner).toBe("you");
           expect(sel?.pacifying_ticks).not.toBeNull();
           break;
-        case "war-collapse":
-          expect(f.collapse).not.toBeNull();
-          expect(home.owner).toBe("rival");
-          break;
-        case "war-rival-collapse":
-          expect(f.rival!.collapse).not.toBeNull();
-          expect(sel?.owner).toBe("you");
-          break;
-        case "war-relocating":
-          expect(f.collapse).not.toBeNull();
-          expect(sel?.relocate?.enabled).toBe(false);
-          expect(res.relocation?.body).toBe(res.select);
-          break;
         case "war-won-conquest":
+          // stage 10: the rival lost its last world, and you hold every world either of you held
           expect(f.match.outcome).toMatchObject({ winner: "you", path: "conquest" });
-          expect(f.events.some((e) => e.kind === "rival_collapse_started")).toBe(true);
+          expect(f.events.some((e) => e.kind === "player_defeated" && e.actor_id === 2 && e.target_id === 1)).toBe(true);
+          expect(f.bodies.some((b) => b.owner === "rival")).toBe(false);
           break;
         case "war-lost-conquest":
           expect(f.match.outcome).toMatchObject({ winner: "rival", path: "conquest" });
-          expect(f.events.some((e) => e.kind === "collapse_started")).toBe(true);
+          expect(f.events.some((e) => e.kind === "player_defeated" && e.actor_id === 1 && e.target_id === 2)).toBe(true);
+          expect(f.bodies.some((b) => b.owner === "you")).toBe(false);
           break;
         default:
           throw new Error(`no expectations for ${p.name}`);

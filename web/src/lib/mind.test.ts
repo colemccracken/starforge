@@ -185,7 +185,7 @@ describe("the log", () => {
       ev(3, 35, "rival_sighted", "Rival colony sighted on Rime", 2),
       ev(4, 40, "rival_sighted", "Rival expedition sighted"),
       ev(5, 45, "rival_sighted", "Rival expedition sighted near home", 1),
-      ev(6, 50, "rival_sighted", "Rime supplies the most compute", 2, "relay_uplink"),
+      ev(6, 50, "rival_sighted", "Rime's relay supplies the most compute", 2),
     ];
     const out = logEntries(events, bodies, 40, 0);
     // newest first: relay target, your world, the fold of 4/2/1, the colony, first contact

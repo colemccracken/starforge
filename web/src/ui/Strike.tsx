@@ -7,7 +7,7 @@
  */
 import type { Body, Command, Frame, SalvoResult, StrikeForecast, StrikeOption, StrikeYield } from "../sim/contract";
 import type { Composer as ComposerState, Game } from "../game/game";
-import { KIND_NAME, fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
+import { KIND_NAME, MATERIALS, MATERIAL_WORD, fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
 import {
   YIELDS,
   YIELD_NAME,
@@ -24,7 +24,7 @@ import {
   type Salvo,
   type SalvoAnswer,
 } from "../lib/strike";
-import { isStrikeForecast, isCapital, known } from "../lib/war";
+import { isStrikeForecast, known } from "../lib/war";
 import { actorOf, asSlot, isTable, ownerName, playerOf } from "../lib/players";
 import { Mark } from "./Mark";
 import { purseFor } from "../lib/friction";
@@ -347,15 +347,13 @@ function StrikeRoute({ game, frame, c, origin, target }: { game: Game; frame: Fr
           <button class="route__world" onClick={() => game.setComposer({ picking: c.picking === "target" ? null : "target" })}>
             <span class="route__name">{target.name}</span>
             <span class="route__note">
-              {target.owner === "rival" && isTable(frame)
-                ? `${ownerName(frame, target.owner, target.owner_id)}${isCapital(frame, target) ? "'s capital" : ""}`
-                : isCapital(frame, target)
-                  ? "their capital"
-                  : target.owner === "rival"
-                    ? ownerName(frame, target.owner, target.owner_id, "rival")
-                    : target.owner === "you"
-                      ? "yours"
-                      : "unheld"}
+              {target.owner === "rival"
+                ? isTable(frame)
+                  ? ownerName(frame, target.owner, target.owner_id)
+                  : ownerName(frame, target.owner, target.owner_id, "rival")
+                : target.owner === "you"
+                  ? "yours"
+                  : "unheld"}
             </span>
           </button>
         ) : (
@@ -541,7 +539,8 @@ export function SalvoPlate({ game, f, transit, onDismiss }: { game: Game; f: Fra
   const body = s.target;
   const left = Math.max(0, s.transit.arrive_tick - game.clock.value);
   const odds = oddsAt(body, s.warheads);
-  const cap = isCapital(f, body);
+  // a player is out the moment they hold no worlds: a salvo at your last one is the gravest
+  const last = body.owner === "you" && f.bodies.filter((b) => b.owner === "you" && !b.destroyed).length === 1;
   const effect = s.yield ? yieldEffect(f, s.yield) : null;
   const answers = salvoAnswers(f, body);
   const over = !!f.match.outcome;
@@ -558,7 +557,7 @@ export function SalvoPlate({ game, f, transit, onDismiss }: { game: Game; f: Fra
         </div>
         <div class="announce__title">
           {body.name}
-          {cap ? <span class="announce__sub">, your capital</span> : null}
+          {last ? <span class="announce__sub">, your last world</span> : null}
           <span class="announce__eta">
             {" "}
             in <span class="num">{fmtEta(left)}</span>
@@ -764,6 +763,7 @@ export function DeadView({ game, frame, body }: { game: Game; frame: Frame; body
     by = ev?.actor === "you" ? "your strike" : ev?.actor === "rival" ? `${who?.name ?? frame.rival?.name ?? "the rival"}'s strike` : "a strategic strike";
   }
   const t = body.traits;
+  const rich = MATERIALS.filter((m) => t?.yields?.[m] === "high").map((m) => MATERIAL_WORD[m]);
   return (
     <div class="dead">
       <p class="dead__lede">
@@ -781,7 +781,7 @@ export function DeadView({ game, frame, body }: { game: Game; frame: Frame; body
       <Label class="section-label">What it was</Label>
       <p class="dead__was muted small">
         {KIND_NAME[body.kind]}
-        {t ? <> · {[t.richness && `${t.richness} deposits`, t.energy_potential && `${t.energy_potential} energy`, t.build_capacity && `${t.build_capacity} build capacity`].filter(Boolean).join(", ")}</> : null}
+        {t ? <> · {[rich.length > 0 && `rich in ${rich.join(" and ")}`, t.energy_potential && `${t.energy_potential} energy`, t.build_capacity && `${t.build_capacity} build capacity`].filter(Boolean).join(", ")}</> : null}
       </p>
     </div>
   );

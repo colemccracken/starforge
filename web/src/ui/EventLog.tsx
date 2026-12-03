@@ -13,15 +13,10 @@ const SHOWN = 40;
 /** Events about a salvo: they carry its craft id, so a line can lead to the salvo while it flies. */
 const SALVO_KINDS: ReadonlySet<string> = new Set(["strike_launched", "rival_strike_launched", "strike_intercepted", "strike_landed", "strike_disarmed", "world_crippled", "world_destroyed"]);
 
-/**
- * Kinds whose actor is the side it happened to, not the side that did it.
- * (Newer engines name the captor as `capital_lost`'s actor, with the loser in
- * `target_id`; then it is an act like any other.)
- */
-const ABOUT_RIVAL: ReadonlySet<string> = new Set(["capital_lost", "rival_collapse_started", "rival_collapse_averted", "player_defeated"]);
+/** Kinds whose actor is the side it happened to, not the side that did it: a defeat names the player who is out. */
+const ABOUT_RIVAL: ReadonlySet<string> = new Set(["player_defeated"]);
 
 function aboutThem(e: GameEvent): boolean {
-  if (e.kind === "capital_lost") return e.target_id === null || e.target_id === undefined;
   return ABOUT_RIVAL.has(e.kind);
 }
 

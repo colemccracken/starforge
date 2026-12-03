@@ -138,11 +138,7 @@
   --dead: #6d675e;
   --dead-line: rgba(160, 150, 136, 0.32);
 
-  /* ---- Friction: overdrive, incidents, cut-off worlds ------------------------ */
-  /* Overdrive is the energy amber run hot: the same hue, a stronger fill. */
-  --overdrive: var(--energy);
-  --overdrive-soft: rgba(237, 178, 90, 0.22);
-  --overdrive-hatch: rgba(237, 178, 90, 0.3);
+  /* ---- Friction: incidents, cut-off worlds ---------------------------------- */
   /* An incident's clock is alert; the card itself stays quiet ink. */
   --incident: var(--alert);
   --incident-soft: var(--alert-soft);

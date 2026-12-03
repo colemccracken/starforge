@@ -1,5 +1,5 @@
 /**
- * Reading friction from the frame: incidents, overdrive and worlds cut off
+ * Reading friction from the frame: incidents and worlds cut off
  * from the network that run on their own stock. Pure; the numbers and the
  * sentences are the sim's.
  */
@@ -23,11 +23,6 @@ export function defaultResponse(i: Incident): IncidentResponse | null {
 /** The answers in the order the card offers them: the ones that cost something first, the default last. */
 export function responsesInOrder(i: Incident): IncidentResponse[] {
   return [...i.responses].sort((a, b) => Number(a.id === i.default_response) - Number(b.id === i.default_response));
-}
-
-/** Your worlds running overdriven. */
-export function overdriven(f: Pick<Frame, "bodies">): Body[] {
-  return f.bodies.filter((b) => b.owner === "you" && !!b.overdrive?.on);
 }
 
 /** Your worlds cut off from the network and running on their own stock. */

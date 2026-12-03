@@ -6,10 +6,9 @@
  * win by the model.
  */
 import { describe, expect, it } from "vitest";
-import { normalizeFrame } from "../normalize";
 import { MockSim } from "./mock";
 import { PRESETS, applyPreset } from "./presets";
-import { checkFrame } from "./frameCheck";
+import { checkFrame, expectNormalizes } from "./frameCheck";
 
 function solo(seed = 42): MockSim {
   const sim = new MockSim(seed);
@@ -37,7 +36,7 @@ describe("a solo game in the mock", () => {
 
   it("is a whole frame through normalize, unchanged", () => {
     const f = solo().frame(0);
-    expect(normalizeFrame(f)).toEqual(f);
+    expectNormalizes(f);
   });
 
   it("plays on for twenty minutes with nothing that needs another player", () => {

@@ -7,7 +7,8 @@
  */
 import type { BodyKind, InfraKind, Level3, Orbit, Resources, SiteKind, Traits } from "../contract";
 import { mulberry32 } from "../../lib/rng";
-import type { GenBody } from "./system";
+import { PLAIN_YIELDS, probeTicks, withYields } from "./rules";
+import { spreadPhases, type GenBody } from "./system";
 
 export const SK = {
   rivalName: "Sovereign 2",
@@ -30,6 +31,8 @@ export const SK = {
     3: { required_throughput: 510, required_ticks: 155, required_worlds: 5 },
   } as Record<number, { required_throughput: number; required_ticks: number; required_worlds: number }>,
   travel: { base: 14, claimExtra: 3, speed: 15, min: 15, max: 100 },
+  /** Stage 10: the fewest ticks a probe takes. */
+  probeFloor: 4,
 };
 
 /** A full match: the skirmish's systems, a longer climb and the ascension at tier 5. */
@@ -48,6 +51,8 @@ export type ExpeditionKind = "survey" | "claim" | "pacify" | "raid" | "assault";
 
 export function travelTicks(distance: number, kind: ExpeditionKind): number {
   const t = SK.travel;
+  // stage 10: a probe takes about a quarter of a colony package's time on the same route
+  if (kind === "survey") return probeTicks(travelTicks(distance, "claim"), SK.probeFloor);
   const extra = kind === "claim" ? t.claimExtra : 0;
   return Math.min(t.max, Math.max(t.min, t.base + extra + Math.floor(distance / t.speed)));
 }
@@ -60,11 +65,11 @@ export interface Role {
   energyPct: number;
   capacityPct: number;
   claimPct: number;
-  mines: "common" | "volatiles" | "rare";
+  /** Stage 10: what this world's mine brings in, in percent (the material is the player's choice; Traits.yields says how well each comes). */
   minePct: number;
 }
 
-const role = (r: Partial<Role> & Pick<Role, "cap" | "mines">): Role => ({
+const role = (r: Partial<Role> & Pick<Role, "cap">): Role => ({
   familyCaps: {},
   forbidden: [],
   energyPct: 100,
@@ -75,13 +80,13 @@ const role = (r: Partial<Role> & Pick<Role, "cap" | "mines">): Role => ({
 });
 
 export const ROLES: Record<BodyKind, Role> = {
-  habitable_planet: role({ cap: 5, mines: "common" }),
-  gas_giant: role({ cap: 3, mines: "volatiles", minePct: 600, forbidden: ["datacenter"] }),
-  asteroid_cluster: role({ cap: 2, mines: "rare", minePct: 600, claimPct: 50 }),
-  volcanic_world: role({ cap: 3, mines: "common", familyCaps: { energy_producer: 5 }, energyPct: 180 }),
-  ice_world: role({ cap: 3, mines: "common", familyCaps: { datacenter: 5 }, capacityPct: 160, energyPct: 50 }),
-  barren_world: role({ cap: 3, mines: "common", minePct: 200, familyCaps: { datacenter: 1 }, claimPct: 75 }),
-  moon: role({ cap: 2, mines: "common", claimPct: 50 }),
+  habitable_planet: role({ cap: 5 }),
+  gas_giant: role({ cap: 3, minePct: 150, forbidden: ["datacenter"] }),
+  asteroid_cluster: role({ cap: 2, minePct: 150, claimPct: 50 }),
+  volcanic_world: role({ cap: 3, familyCaps: { energy_producer: 5 }, energyPct: 180 }),
+  ice_world: role({ cap: 3, familyCaps: { datacenter: 5 }, capacityPct: 160, energyPct: 50 }),
+  barren_world: role({ cap: 3, minePct: 150, familyCaps: { datacenter: 1 }, claimPct: 75 }),
+  moon: role({ cap: 2, claimPct: 50 }),
 };
 
 export function maxLevel(kind: BodyKind, family: InfraKind): number {
@@ -96,13 +101,6 @@ export function scaled(cost: Resources, pct: number): Resources {
     volatiles: Math.round((cost.volatiles * pct) / 100),
     rare: Math.round((cost.rare * pct) / 100),
   };
-}
-
-/** Base mining per level before the role's percentage. */
-export function minePerLevel(stat: Role["mines"], richness: Level3): number {
-  if (stat === "rare") return richness === "low" ? 1 : richness === "medium" ? 1 : 2;
-  if (stat === "volatiles") return richness === "low" ? 1 : richness === "medium" ? 1 : 1;
-  return richness === "low" ? 2 : richness === "medium" ? 4 : 6;
 }
 
 /** Tidal furnace output as a percent of nominal, from where the world is on its orbit. */
@@ -127,9 +125,9 @@ const NAMES = {
   moon: ["Spark", "Ember", "Pell", "Lumen"],
 };
 
-/** Periods follow the engine's skirmish layout: inner worlds lap the homes many times a match. */
-const starPeriod = (r: number) => Math.round(580 * Math.pow(r / 75, 1.262));
-const moonPeriod = (_r: number) => 540;
+/** Periods follow the engine's skirmish layout: inner worlds lap the homes many times a match. Stage 10C: about three times faster. */
+const starPeriod = (r: number) => Math.round((580 * Math.pow(r / 75, 1.262)) / 3);
+const moonPeriod = (_r: number) => 180;
 const deg = (d: number) => Math.round((((d % 360) + 360) % 360) * 1000);
 
 /**
@@ -152,6 +150,7 @@ export function generateSkirmish(seed: number): SkGenBody[] {
   const take = (k: keyof typeof NAMES) => pool[k].shift() ?? `${k}-${Math.floor(rng() * 99)}`;
   const lv = (): Level3 => (["low", "medium", "high"] as const)[Math.floor(rng() * 3) % 3]!;
   const tr = (t: Partial<Traits>): Traits => ({
+    yields: PLAIN_YIELDS,
     richness: t.richness ?? lv(),
     energy_potential: t.energy_potential ?? lv(),
     build_capacity: t.build_capacity ?? lv(),
@@ -181,9 +180,9 @@ export function generateSkirmish(seed: number): SkGenBody[] {
     add(kind, name, { parent: null, radius: r, phase_mdeg: deg(phase), period_ticks: starPeriod(r) }, traits, extra);
   const moon = (parent: SkGenBody, traits: Traits, extra: Partial<SkGenBody> = {}) =>
     add("moon", take("moon"), { parent: parent.id, radius: 48, phase_mdeg: parent.orbit.phase_mdeg, period_ticks: moonPeriod(48) }, traits, extra);
-  const homeTraits: Traits = { richness: "medium", energy_potential: "medium", build_capacity: "medium", hazard: false, remnant: false };
+  const homeTraits: Traits = { yields: PLAIN_YIELDS, richness: "medium", energy_potential: "medium", build_capacity: "medium", hazard: false, remnant: false };
 
-  // the two homes, opposite each other on the outer orbit, each with a moon and a barren neighbour
+  // the two homes, opposite each other on the outer orbit, each with a moon; two barren worlds on the next orbit in (anywhere on it: stage 10C)
   const home = star("habitable_planet", "Helios", 760, P, homeTraits, { is_home: true, owner: "you", garrison: 40 });
   const rival = star("habitable_planet", "Antares", 760, P + 180, homeTraits, { owner: "rival", garrison: 40 });
   moon(home, tr({ build_capacity: "high", energy_potential: "low" }));
@@ -219,6 +218,9 @@ export function generateSkirmish(seed: number): SkGenBody[] {
   inner.forEach(([kind, t, extra], i) => {
     star(kind, take(word[kind]), 75 + 30 * i, rng() * 360, tr(t), extra);
   });
+  // stage 10C: the homes stay opposite each other; every other world starts anywhere on its orbit
+  spreadPhases(out, seed, (b) => b.owner !== null);
+  for (const b of out) b.traits = withYields(b.traits, b.kind, seed, b.id, { home: b.owner !== null, site: b.site });
   return out;
 }
 

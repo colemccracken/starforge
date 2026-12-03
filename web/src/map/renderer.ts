@@ -9,11 +9,11 @@ import { mulberry32 } from "../lib/rng";
 import { KIND_NAME, fmtEta } from "../lib/format";
 import { Camera, type Rect } from "./camera";
 import { drawBody } from "./bodies";
-import { Projector, viewSize, type Placed, type ViewScale } from "./layout";
+import { Projector, type Placed } from "./layout";
 import { readPalette, rgba, type Palette } from "./palette";
 import { drawHomeFlow, drawRelayFlow } from "./flows";
 import { WorldView, type GlobeItem, type Prepared, type WorldInput } from "../world/WorldView";
-import { globeness, worldZoom } from "../world/zoom";
+import { globeness } from "../world/zoom";
 import { ownerOf } from "../world/params";
 import { ownerColour, readOwnerColours, type OwnerColours } from "../world/palette";
 import { isMatch } from "../lib/mode";
@@ -29,7 +29,6 @@ import {
   drawDeathBeat,
   drawHitBeat,
   drawIsolated,
-  drawOverdrive,
   drawRipple,
   drawSalvoHead,
   drawSensors,
@@ -42,7 +41,7 @@ import {
   transitLook,
 } from "./skirmish";
 import { ascensions } from "../lib/ascension";
-import { hasForces, isCapital } from "../lib/war";
+import { hasForces } from "../lib/war";
 import { bodySlot, isTable, nameOf, slotOf, type Slot } from "../lib/players";
 
 type Ctx = CanvasRenderingContext2D;
@@ -54,9 +53,6 @@ export interface WorldLayers {
   fx: HTMLCanvasElement;
   caption: HTMLElement;
 }
-
-/** How the camera leaves a world: to the whole system, or back to where the player was. */
-export type LeaveTo = "home" | "prior";
 
 export interface RenderInput {
   frame: Frame;
@@ -73,7 +69,7 @@ export interface RenderInput {
   announce?: {
     home: number | null;
     site?: number | null;
-    kind?: "training" | "ascension" | "incoming" | "collapse" | "salvo" | "impact" | "defeat" | "fell";
+    kind?: "training" | "ascension" | "incoming" | "salvo" | "impact" | "defeat";
     side?: "you" | "rival";
     /** The opponent it is about: the ripple takes their colour. */
     player?: number;
@@ -131,24 +127,13 @@ export class MapRenderer {
   private fitted = false;
   private free: Rect = { x: 0, y: 0, w: 1, h: 1 };
 
-  // world view
+  /**
+   * The globes, drawn where a body grows large enough on the map. Stage 10:
+   * the map never flies into a world any more (selecting keeps the player's
+   * view); the planet's portrait lives in the world card (ui/Portrait.tsx).
+   */
   readonly world: WorldView | null = null;
-  /** The world being viewed, or flown into. */
-  private focusId: number | null = null;
-  /** The world being flown out of. */
-  private leaving: number | null = null;
-  private flightDir: "in" | "out" | null = null;
-  /** The player's own zoom within a world view (1 = the framed globe). */
-  private worldMul = 1;
-  /** Where the system camera was before flying in, for zooming back out. */
-  private prior: { cx: number; cy: number; scale: number } | null = null;
-  private pendingFocus: { id: number; instant: boolean } | null = null;
-  /** performance.now() when the last camera move settled. */
-  settledAt = 0;
   private t = 0;
-  private reduced = false;
-  /** How much the screen is a world view right now (0..1). */
-  private worldness = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -209,170 +194,34 @@ export class MapRenderer {
   recentre(animate = true): void {
     this.cam.fit(this.cam.viewport, this.free, this.proj.outer * 1.06);
     if (!animate) {
-      this.clearWorld();
       this.cam.reset();
-      return;
-    }
-    if (this.focusId !== null) {
-      this.leaveWorld("home");
       return;
     }
     this.interrupt();
     this.cam.flyHome(800);
   }
 
-  // -------------------------------------------------------------- world view
-
-  /** The world on screen (or being flown into), if any. */
-  get worldId(): number | null {
-    return this.focusId;
-  }
-
-  /** Settled in a world view: not flying in or out. */
-  get inWorld(): boolean {
-    return this.focusId !== null && this.flightDir === null;
-  }
-
-  get flying(): "in" | "out" | null {
-    return this.flightDir;
-  }
-
-  private viewAt(s: number): ViewScale {
-    return { scale: s, fitScale: this.cam.fitScale, viewport: this.cam.viewport, free: this.cam.free };
-  }
-
-  private moveMs(): number {
-    const base = this.world?.worldTokens.durMove ?? 900;
-    return this.reduced ? Math.min(base, 260) : base;
-  }
-
-  /** Camera scale at which a body fills its world view. */
-  private worldScale(id: number): number {
-    const b = this.proj.get(id);
-    if (!b) return this.cam.scale;
-    const fill = this.world?.worldTokens.fill;
-    return this.cam.fitScale * worldZoom(b.kind, { ...viewSize(this.cam), fill }) * this.worldMul;
-  }
-
-  private anchorFn(id: number): (s: number) => Vec {
-    return (s: number) => this.proj.anchor(id, this.t, this.viewAt(s));
-  }
-
-  /** Fly into a body's world view (or move there from another world). */
-  enterWorld(id: number, instant = false): void {
-    if (!this.world) return;
-    if (!this.proj.get(id) || this.quiet) {
-      this.pendingFocus = { id, instant };
-      return;
-    }
-    if (this.focusId === id) return;
-    if (this.focusId === null && this.flightDir === null) {
-      this.prior = { cx: this.cam.cx, cy: this.cam.cy, scale: Math.min(this.cam.scale, this.cam.fitScale * this.cam.maxZoom) };
-    }
-    this.focusId = id;
-    this.leaving = null;
-    this.worldMul = 1;
-    this.cam.lockOffset = { x: 0, y: 0 };
-    const anchor = this.anchorFn(id);
-    const endScale = () => this.worldScale(id);
-    this.cam.lock = { anchor, scale: endScale };
-    if (instant) {
-      this.cam.stop();
-      this.flightDir = null;
-      this.cam.update(performance.now());
-      return;
-    }
-    // a world across the system: rise out and come back down rather than skating over it
-    const a = anchor(this.cam.scale);
-    const off = Math.hypot((a.x - this.cam.cx) * this.cam.scale, (a.y - this.cam.cy) * this.cam.scale);
-    const reach = Math.hypot(this.cam.viewport.w, this.cam.viewport.h) * 0.45;
-    const far = off > reach;
-    this.flightDir = "in";
-    this.cam.fly({
-      anchor,
-      endScale,
-      endOffset: () => ({ x: 0, y: 0 }),
-      dur: this.moveMs() * (far && !this.reduced ? 1.3 : 1),
-      far,
-      done: () => {
-        this.flightDir = null;
-        this.settledAt = performance.now();
-      },
-    });
-  }
-
-  /** Leave the world view: to the whole system, or back to the view the player flew in from. */
-  leaveWorld(to: LeaveTo = "home"): void {
-    const id = this.focusId;
-    if (id === null) return;
-    this.focusId = null;
-    this.cam.lock = null;
-    const home = { cx: 0, cy: 0, scale: this.cam.fitScale };
-    const target = to === "prior" && this.prior ? this.prior : home;
-    const anchor = this.anchorFn(id);
-    this.leaving = id;
-    this.flightDir = "out";
-    this.cam.fly({
-      anchor,
-      endScale: () => (target === home ? this.cam.fitScale : target.scale),
-      endOffset: (s) => {
-        const a = anchor(s);
-        return { x: (a.x - target.cx) * s, y: (a.y - target.cy) * s };
-      },
-      dur: this.moveMs(),
-      done: () => {
-        this.flightDir = null;
-        this.leaving = null;
-        this.settledAt = performance.now();
-      },
-    });
-  }
-
-  /** Zoom within a world view. Returns true when that zoomed far enough out to leave it. */
-  worldZoomBy(factor: number): boolean {
-    if (!this.inWorld) return false;
-    this.worldMul = clamp(this.worldMul * factor, 0.62, 1.7);
-    if (this.worldMul < 0.8) {
-      this.leaveWorld("prior");
-      return true;
-    }
-    return false;
-  }
-
-  /** The player has taken the camera: stop any move. A half-finished fly-in becomes a free view. */
+  /** The player has taken the camera: stop any move. */
   interrupt(): void {
-    if (!this.cam.animating) return;
-    this.cam.stop();
-    if (this.flightDir === "in") {
-      this.focusId = null;
-      this.cam.lock = null;
-    }
-    this.flightDir = null;
-    this.leaving = null;
+    if (this.cam.animating) this.cam.stop();
   }
 
-  private clearWorld(): void {
-    this.focusId = null;
-    this.leaving = null;
-    this.flightDir = null;
-    this.pendingFocus = null;
-    this.cam.lock = null;
-    this.cam.stop();
-    this.worldMul = 1;
+  /**
+   * Centre a body in the open part of the view at the current zoom: the one
+   * camera move the game makes, on the card's "show on map" request only.
+   */
+  showBody(id: number): void {
+    if (!this.proj.get(id)) return;
+    this.cam.flyTo(() => {
+      const a = this.proj.anchor(id, this.t, { scale: this.cam.scale, fitScale: this.cam.fitScale, viewport: this.cam.viewport, free: this.cam.free });
+      return { cx: a.x, cy: a.y };
+    }, 600);
   }
 
   render(input: RenderInput): void {
     const { frame, now } = input;
     this.t = input.t;
-    this.reduced = input.reducedMotion;
     if (frame !== this.lastFrame) this.ingest(frame, now);
-    if (input.attract && (this.focusId !== null || this.leaving !== null)) this.clearWorld();
-    if (this.focusId !== null && !this.proj.get(this.focusId)) this.clearWorld();
-    if (this.pendingFocus && !input.attract && this.proj.get(this.pendingFocus.id)) {
-      const { id, instant } = this.pendingFocus;
-      this.pendingFocus = null;
-      this.enterWorld(id, instant);
-    }
     this.cam.update(now);
     const ctx = this.ctx;
     const pal = this.pal;
@@ -386,16 +235,12 @@ export class MapRenderer {
     const byId = new Map<number, Placed>();
     for (const p of this.placed) byId.set(p.body.id, p);
     const star = this.cam.toScreen(0, 0);
-    const viewed = this.focusId ?? this.leaving;
-    const vp = viewed === null ? undefined : byId.get(viewed);
-    this.worldness = vp && this.world ? globeness(vp.r) : 0;
 
-    this.drawGlare(star);
     this.drawGraduation(star);
     this.drawBelt(frame, t, star);
     this.drawOrbits(input, byId, star);
     if (!input.attract && isMatch(frame.match.mode)) {
-      drawSensors(ctx, frame, t, { outer: this.proj.outer, toScreen: (x, y) => this.cam.toScreen(x, y) }, this.owners.you, 1 - this.worldness);
+      drawSensors(ctx, frame, t, { outer: this.proj.outer, toScreen: (x, y) => this.cam.toScreen(x, y) }, this.owners.you, 1);
     }
     if (!input.attract) this.drawRelays(frame, byId, input);
     this.drawStar(star, now, input.reducedMotion);
@@ -412,7 +257,7 @@ export class MapRenderer {
       this.drawComposer(input, byId, star);
       const a = input.announce;
       const heavy = a?.kind === "ascension";
-      // runs ripple out; an incoming attack and a collapse have their own marks on the map
+      // runs ripple out; an incoming attack has its own marks on the map
       if (a && (a.kind === undefined || a.kind === "training" || a.kind === "ascension") && input.now - a.at < (heavy ? ASCENSION_RIPPLE_MS : RIPPLE_MS) + 900) {
         const from = heavy ? a.site ?? null : a.home;
         const origin = from === null || from === undefined ? null : byId.get(from) ?? null;
@@ -449,12 +294,7 @@ export class MapRenderer {
     if (this.quiet) {
       // first sight of this system: fit the camera to it
       this.cam.fit(this.cam.viewport, this.free, this.proj.outer * 1.06);
-      if (!this.lastFrame || this.lastFrame.seed !== frame.seed) {
-        const pending = this.pendingFocus;
-        this.clearWorld();
-        this.pendingFocus = pending;
-        this.cam.reset();
-      }
+      if (!this.lastFrame || this.lastFrame.seed !== frame.seed) this.cam.reset();
     }
     this.quiet = false;
     this.lastFrame = frame;
@@ -503,38 +343,6 @@ export class MapRenderer {
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.drawImage(this.starfield, 0, 0);
     this.ctx.restore();
-  }
-
-  /**
-   * In a world view the star is far off screen. Its glare comes in softly
-   * from its true direction at the edge of the view, so the lighting on the
-   * globe makes sense.
-   */
-  private drawGlare(star: Vec): void {
-    const W = this.worldness;
-    if (W <= 0.01) return;
-    const f = this.cam.focus;
-    let dx = star.x - f.x;
-    let dy = star.y - f.y;
-    const d = Math.hypot(dx, dy) || 1;
-    dx /= d;
-    dy /= d;
-    const span = Math.max(this.w, this.h);
-    const away = clamp((d - span * 0.45) / (span * 0.4), 0, 1);
-    const k = W * away;
-    if (k <= 0.01) return;
-    const cx = f.x + dx * span * 0.6;
-    const cy = f.y + dy * span * 0.6;
-    const ctx = this.ctx;
-    ctx.save();
-    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, span * 0.8);
-    g.addColorStop(0, rgba(this.pal.starGlow, 0.13 * k));
-    g.addColorStop(0.3, rgba(this.pal.starGlow, 0.05 * k));
-    g.addColorStop(0.65, rgba(this.pal.starGlow, 0.012 * k));
-    g.addColorStop(1, rgba(this.pal.starGlow, 0));
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, this.w, this.h);
-    ctx.restore();
   }
 
   /** The astrolabe ring: degree graduations just beyond the outermost orbit. */
@@ -855,65 +663,7 @@ export class MapRenderer {
       ctx.fillText(label, lx, ly);
       if (look.mark !== null) playerGlyph(ctx, look.mark, left ? lx - 6 : lx - tw - 6, ly, 3.2, look.col, pal.ink0);
       ctx.restore();
-      // In a world view, an expedition to or from this world that is off
-      // screen still shows: a pointer at the edge of the view, with its tag.
-      if (this.worldness > 0.5) {
-        const viewed = this.focusId ?? this.leaving;
-        // a salvo shows from anywhere: it is public, and it can end a world
-        if (viewed !== null && (salvo || tr.origin === viewed || tr.destination === viewed)) this.edgeTag(pos, label, look.tag);
-      }
     }
-  }
-
-  private edgeTag(pos: Vec, label: string, col: string): void {
-    const fr = this.free;
-    const inset = 28;
-    const x0 = fr.x + inset;
-    const y0 = fr.y + inset + 64; // clear of the guidance line
-    const x1 = fr.x + fr.w - inset;
-    const y1 = fr.y + fr.h - inset;
-    if (pos.x > x0 && pos.x < x1 && pos.y > y0 && pos.y < y1) return;
-    const f = this.cam.focus;
-    const dx = pos.x - f.x;
-    const dy = pos.y - f.y;
-    let t = Infinity;
-    if (dx > 0) t = Math.min(t, (x1 - f.x) / dx);
-    if (dx < 0) t = Math.min(t, (x0 - f.x) / dx);
-    if (dy > 0) t = Math.min(t, (y1 - f.y) / dy);
-    if (dy < 0) t = Math.min(t, (y0 - f.y) / dy);
-    if (!Number.isFinite(t) || t <= 0) return;
-    const ex = f.x + dx * t;
-    const ey = f.y + dy * t;
-    const ang = Math.atan2(dy, dx);
-    const ctx = this.ctx;
-    const pal = this.pal;
-    const a = this.worldness;
-    ctx.save();
-    ctx.translate(ex, ey);
-    ctx.rotate(ang);
-    ctx.strokeStyle = rgba(col, 0.8 * a);
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(-5, -4);
-    ctx.lineTo(0, 0);
-    ctx.lineTo(-5, 4);
-    ctx.stroke();
-    ctx.restore();
-    ctx.save();
-    ctx.font = `500 10px ${pal.fontMono}`;
-    ctx.textBaseline = "middle";
-    const right = Math.cos(ang) > 0;
-    ctx.textAlign = right ? "right" : "left";
-    const lx = ex - Math.cos(ang) * 12;
-    const ly = ey - Math.sin(ang) * 12 + (Math.abs(Math.sin(ang)) > 0.7 ? -Math.sign(Math.sin(ang)) * 4 : 0);
-    const tw = ctx.measureText(label).width;
-    this.tagBoxes.push({ x: right ? lx - tw - 2 : lx - 2, y: ly - 8, w: tw + 4, h: 16 });
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = rgba(pal.ink0, 0.9 * a);
-    ctx.strokeText(label, lx, ly);
-    ctx.fillStyle = rgba(col, 0.92 * a);
-    ctx.fillText(label, lx, ly);
-    ctx.restore();
   }
 
   /**
@@ -923,7 +673,6 @@ export class MapRenderer {
   private drawBodies(input: RenderInput, star: Vec): GlobeItem[] {
     const ctx = this.ctx;
     const items: GlobeItem[] = [];
-    const viewed = this.focusId ?? this.leaving;
     const seed = input.frame.seed;
     for (const p of this.placed) {
       const b = p.body;
@@ -958,7 +707,7 @@ export class MapRenderer {
           k,
           star,
           scan: b.destroyed ? 0.12 : rs !== undefined && b.intel !== "obscured" ? develop : null,
-          focus: b.id === viewed,
+          focus: b.id === input.selected,
         });
       }
       if (rs !== undefined && !input.reducedMotion) {
@@ -1012,13 +761,6 @@ export class MapRenderer {
         ctx.arc(p.x, p.y, rr, -Math.PI / 2, -Math.PI / 2 + TAU * sweep);
         ctx.stroke();
         ctx.setLineDash([]);
-        // the second ring marks the capital: the seat of the sovereign nexus
-        if (isCapital(input.frame, b)) {
-          ctx.strokeStyle = rgba(ownCol, 0.3);
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, rr + 3.5, 0, TAU);
-          ctx.stroke();
-        }
         if (sweep >= 1) playerGlyph(ctx, slot, p.x, p.y - rr, 3.6 + gk * 1.4, ownCol, pal.ink0);
         if (cs !== undefined && ping < 1 && !input.reducedMotion) {
           ctx.strokeStyle = rgba(ownCol, 0.6 * (1 - ping));
@@ -1032,7 +774,6 @@ export class MapRenderer {
         ctx.restore();
         continue;
       }
-      if (b.overdrive?.on && owner === "you") drawOverdrive(ctx, p, p.r + gap, pal.energy, input.now, input.reducedMotion);
       if (b.disconnected && owner === "you" && b.local_stock) drawIsolated(ctx, p, p.r + gap, ownCol ?? pal.ivory1, pal.ink0);
       const asc = channelling.get(b.id);
       if (asc) drawAscensionMark(ctx, p, p.r + gap, pal.ascend, asc.progress, asc.stalled, input.now, input.reducedMotion);
@@ -1223,10 +964,8 @@ export class MapRenderer {
     const order = [...this.placed].sort((a, b) => prio(a) - prio(b));
     ctx.save();
     ctx.textBaseline = "alphabetic";
-    const viewed = this.focusId ?? this.leaving;
     for (const p of order) {
       const b = p.body;
-      if (this.world && b.id === viewed && globeness(p.r) > 0.35) continue;
       const focus = b.id === input.hovered || b.id === input.selected;
       if (!focus) {
         if (b.kind === "moon" && zoom < 1.9 && b.intel === "obscured") continue;
@@ -1328,13 +1067,11 @@ function subline(b: Body, f: Frame): string {
     const whose = isTable(f) ? `${nameOf(f, b.owner_id, "rival").toUpperCase()} ASCENSION` : "RIVAL ASCENSION";
     return asc.side === "you" ? `ASCENDING${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}` : `${whose}${asc.stalled ? " · INTERRUPTED" : ""} · ${cls}`;
   }
-  const cap = isCapital(f, b);
   if (owner === "you") {
     if (b.contest) return `${b.contest.stage === "hold" ? "OCCUPIED" : "BLOCKADED"} · ${cls}`;
     if (b.pacifying_ticks !== null) return `SETTLING · ${cls}`;
-    if (b.disconnected && b.local_stock) return `${cap ? "CAPITAL · " : ""}CUT OFF · ${cls}`;
-    if (b.overdrive?.on) return `${cap ? "CAPITAL · " : ""}OVERDRIVE · ${cls}`;
-    return cap ? (b.is_home ? `CAPITAL · ${cls}` : `NEW CAPITAL · ${cls}`) : b.is_home ? `HOMEWORLD · ${cls}` : relayCut(b) ? `RELAY CUT · ${cls}` : `YOURS · ${cls}`;
+    if (b.disconnected && b.local_stock) return `CUT OFF · ${cls}`;
+    return relayCut(b) ? `RELAY CUT · ${cls}` : b.is_home ? `HOMEWORLD · ${cls}` : `YOURS · ${cls}`;
   }
   if (owner === "rival") {
     if (b.contest?.attacker === "you") return `${b.contest.stage === "hold" ? "YOUR HOLD" : "YOUR BLOCKADE"} · ${cls}`;
@@ -1342,9 +1079,9 @@ function subline(b: Body, f: Frame): string {
       // at a table the holder is named; a siege between two others says who is at the gate
       const who = nameOf(f, b.owner_id, "rival").toUpperCase();
       if (b.contest) return `${who} · ${b.contest.stage === "hold" ? "OCCUPIED" : "BLOCKADED"} BY ${nameOf(f, b.contest.attacker_id, "another").toUpperCase()}`;
-      return cap ? `${who} CAPITAL · ${cls}` : `${who} · ${cls}`;
+      return `${who} · ${cls}`;
     }
-    return cap ? `RIVAL CAPITAL · ${cls}` : f.rival?.home === b.id ? `RIVAL HOMEWORLD · ${cls}` : `RIVAL · ${cls}`;
+    return f.rival?.home === b.id ? `RIVAL HOMEWORLD · ${cls}` : `RIVAL · ${cls}`;
   }
   const dark = isMatch(f.match.mode) && !b.in_sensor_range ? " · OUT OF RANGE" : "";
   if (b.traits?.remnant) return `REMNANT · ${cls}${dark}`;

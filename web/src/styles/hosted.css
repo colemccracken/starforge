@@ -420,8 +420,8 @@
   .topbar--hosted .hostclock__who {
     display: none;
   }
-  /* the lead's run in words goes (its sigil's ring still shows the run); a collapse countdown stays */
-  .topbar--table .rival__run:not(:has(.rival__fall)) {
+  /* the lead's run in words goes (its sigil's ring still shows the run) */
+  .topbar--table .rival__run {
     display: none;
   }
   .topbar--table .topbar__brand {

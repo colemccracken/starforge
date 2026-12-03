@@ -335,19 +335,6 @@ export function drawHitBeat(ctx: Ctx, p: Vec, r: number, colour: string, elapsed
   ctx.restore();
 }
 
-/** Overdrive: a short hot arc on the rim at one o'clock, flickering slowly. */
-export function drawOverdrive(ctx: Ctx, p: Vec, r: number, colour: string, now: number, reduced: boolean): void {
-  const flick = reduced ? 0.8 : 0.65 + 0.35 * Math.sin(now / 260 + p.x);
-  ctx.save();
-  ctx.strokeStyle = rgba(colour, flick);
-  ctx.lineWidth = 2;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, r + 4.5, -Math.PI * 0.42, -Math.PI * 0.08);
-  ctx.stroke();
-  ctx.restore();
-}
-
 /** A world of yours on its own stock: a small boxed store on the rim at four o'clock. */
 export function drawIsolated(ctx: Ctx, p: Vec, r: number, colour: string, ink: string): void {
   const a = Math.PI * 0.2;

@@ -33,10 +33,28 @@ export interface SaveRecord {
   rival?: Personality;
   /** How many opponents the match started with (absent in older saves: one). */
   rivals?: number;
-  /** The player's capital relocation under way when saved: the frame carries only the destination's disabled option. */
-  relocation?: { body: number; from: number; ticks: number };
+  /**
+   * The rules the snapshot was made under (`RULES`). Absent in saves made
+   * before stage 10, whose snapshots the engine refuses.
+   */
+  rules?: number;
+  /** Set when the engine refused the snapshot as from an earlier version: shown, never offered to continue. */
+  refused?: true;
   savedAt: number;
   snapshot: string;
+}
+
+/**
+ * The rules a save is made under. Stage 10 removed the capital and overdrive
+ * and made mines choose a material; the engine refuses every snapshot from
+ * before it (`invalid_snapshot`, "This save is from an earlier version of the
+ * game."), so a save without this mark is known not to load.
+ */
+export const RULES = 10;
+
+/** A save the engine will not load: made before stage 10, or refused when it was tried. */
+export function fromEarlierVersion(rec: Pick<SaveRecord, "rules" | "refused">): boolean {
+  return rec.refused === true || (rec.rules ?? 0) < RULES;
 }
 
 export function recordMode(rec: SaveRecord): MatchMode {

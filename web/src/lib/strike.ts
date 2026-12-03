@@ -164,6 +164,8 @@ export function salvoAnswers(f: Pick<Frame, "bodies">, body: Body): SalvoAnswer[
     const row = body.infrastructure?.find((i) => i.kind === d.kind);
     if (!row) continue;
     const note = interceptionNote(row.description);
+    // a defence being torn down adds nothing
+    if (row.project?.kind === "recycle") continue;
     if (row.project) {
       out.push({
         key: `${d.kind}-project`,

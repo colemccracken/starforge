@@ -11,14 +11,14 @@
  */
 import { batch, computed, effect, signal } from "@preact/signals";
 import type { Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Material, Outcome, Owner, Personality, Player, StrikeYield } from "../sim/contract";
-import type { PreviewResult, SimClient } from "../sim/client";
+import { SimError, type PreviewResult, type SimClient } from "../sim/client";
 import { normalizeFrame } from "../sim/normalize";
 import { isMatch } from "../lib/mode";
 import { isSolo } from "../lib/players";
 import { glossaryAlone } from "../lib/text";
-import { availableAt, clampFleet, defaultOrigin, incoming, isCapital, purposeOf } from "../lib/war";
+import { availableAt, clampFleet, defaultOrigin, incoming, purposeOf } from "../lib/war";
 import { arsenals, clampWarheads, incomingSalvos, interceptCount, openingCount, optionFor } from "../lib/strike";
-import { localSaveStore, saveKey, type SaveRecord, type SaveStore } from "./save";
+import { RULES, fromEarlierVersion, localSaveStore, recordMode, saveKey, type SaveRecord, type SaveStore } from "./save";
 import { RemoteSim, hostName } from "../sim/remote/remote";
 
 export type Speed = 0 | 1 | 2 | 4;
@@ -49,13 +49,11 @@ export interface Announcement {
   side: Owner;
   /**
    * "incoming": a rival attack on one of your worlds came into sight.
-   * "collapse": a side lost its capital and the countdown began.
    * "salvo": a rival strike was launched at one of your worlds. The heaviest plate.
    * "impact": a salvo arrived: a world destroyed, crippled, or the salvo stopped.
-   * "defeat": a player is out of the match (public news at a table).
-   * "fell": another player's capital fell (public news at a table).
+   * "defeat": a player lost their last world and is out (public news at a table).
    */
-  kind: "training" | "ascension" | "incoming" | "collapse" | "salvo" | "impact" | "defeat" | "fell";
+  kind: "training" | "ascension" | "incoming" | "salvo" | "impact" | "defeat";
   targetTier: number;
   targetName: string;
   /** Completing this run wins the match. */
@@ -68,16 +66,14 @@ export interface Announcement {
   line: string | null;
   /** performance.now() when it was announced. */
   at: number;
-  /** "incoming" and "salvo": the craft and the world it is bound for. "impact": the world it hit. "fell": the capital that fell. */
+  /** "incoming" and "salvo": the craft and the world it is bound for. "impact": the world it hit. */
   transit?: number;
   body?: number;
   /**
    * The opponent the plate is about, by player id: whose run, ascension,
-   * collapse, fleet or salvo it is, or who was defeated. Absent for your own.
+   * fleet or salvo it is, or who was defeated. Absent for your own.
    */
   player?: number;
-  /** "fell": who took the capital, when the sim says. */
-  by?: number | null;
   /** "impact": what happened, in the sim's words and counts. */
   impact?: Impact;
 }
@@ -113,17 +109,6 @@ export interface Composer {
   /** Strikes: the yield and how many warheads to send. */
   yield: StrikeYield;
   warheads: number;
-}
-
-/**
- * The player's own capital relocation: where to, when it began and how long it
- * takes. Read from `frame.relocation`; an engine that predates it carries only
- * the destination's disabled option, so for those the order is remembered.
- */
-export interface Relocation {
-  body: number;
-  from: number;
-  ticks: number;
 }
 
 export interface Toast {
@@ -170,11 +155,8 @@ const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "rival_ascension_started",
   "fleet_launched",
   "occupation_started",
-  "capital_lost",
-  "capital_relocated",
-  "collapse_started",
-  "collapse_averted",
-  "rival_collapse_started",
+  "player_defeated",
+  "infra_recycled",
   "warhead_built",
   "strike_launched",
   "rival_strike_launched",
@@ -182,8 +164,6 @@ const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "strike_landed",
   "world_crippled",
   "world_destroyed",
-  "overdrive_on",
-  "overdrive_off",
   "incident_opened",
   "incident_resolved",
   "world_disconnected",
@@ -235,20 +215,8 @@ export class Game {
   readonly solo = signal(false);
   /** The fleet order being composed, or null. */
   readonly composer = signal<Composer | null>(null);
-  /** The relocation remembered from the order, for engines whose frames do not carry it. */
-  private readonly ordered = signal<Relocation | null>(null);
-  /** Whether the frames carry `relocation` themselves (then nothing is remembered). */
-  private readonly framesRelocate = signal(false);
-  /** The capital relocation under way, from the frame (or, for an older engine, from the order). */
-  readonly relocation = computed<Relocation | null>(() => {
-    const f = this.frame.value;
-    const r = f?.relocation;
-    if (f && r) return { body: r.destination, from: f.tick - Math.max(0, r.required_ticks - r.remaining_ticks), ticks: r.required_ticks };
-    return this.framesRelocate.value ? null : this.ordered.value;
-  });
   /** The full table of players, open over the map. */
   readonly table = signal(false);
-  /** The capital exchange, open on an offer (what to give, what to get). */
   /** The open exchange card: the pair, and the amount to start at when something asked for a figure. */
   readonly exchange = signal<{ give: Material; get: Material; amount?: number } | null>(null);
   /** The longest hold seen at each contested world, for engines that send only what remains (newer ones send `hold_ticks`). */
@@ -419,22 +387,31 @@ export class Game {
     });
   }
 
-  /** Continue a saved game: the most recent by default, or the one kept under a ruleset (dev). */
+  /**
+   * Continue a saved game: the most recent by default, or the one kept under a
+   * ruleset (dev). A save from an earlier version of the game is not tried;
+   * one the engine refuses as such is marked so, and stays on the start screen
+   * to be cleared, without stopping the game.
+   */
   continueGame(mode?: MatchMode): boolean {
     const saves = this.saves.peek();
     const rec = mode ? saves[mode] : latestSave(saves);
-    if (!rec || !this.sim.capabilities.canSave) return false;
+    if (!rec || !this.sim.capabilities.canSave || fromEarlierVersion(rec)) return false;
     let ok = false;
     this.guard(() => {
-      this.sim.load(rec.snapshot);
+      try {
+        this.sim.load(rec.snapshot);
+      } catch (err) {
+        if (!(err instanceof SimError) || err.code !== "invalid_snapshot") throw err;
+        this.markRefused(rec);
+        return;
+      }
       this.resetSession();
       this.celebrated = rec.finished;
       this.phase.value = "playing";
       this.speed.value = 1;
       this.refresh(false);
       this.selected.value = this.homeId();
-      // saves from before frames carried the relocation remembered it; only an engine without it needs that
-      if (rec.relocation) this.ordered.value = rec.relocation;
       const f = this.frame.peek();
       if (f) this.resumePlates(f);
       ok = true;
@@ -560,14 +537,9 @@ export class Game {
         ok = true;
         if (cmd.type === "survey") this.bumpStat("probes");
         if (cmd.type === "claim") this.bumpStat("colonies");
-        if (cmd.type === "relocate_capital" && !this.framesRelocate.peek()) {
-          const rel = this.sim.preview(cmd);
-          const ticks = rel.ok ? rel.preview.ticks : null;
-          this.ordered.value = { body: cmd.body, from: this.frame.peek()?.tick ?? 0, ticks: ticks ?? 0 };
-        }
       }
       this.refresh(true);
-      if (ok && (cmd.type === "start_training" || cmd.type === "claim" || cmd.type === "send_fleet" || cmd.type === "relocate_capital" || cmd.type === "launch_strike")) this.autosave(true);
+      if (ok && (cmd.type === "start_training" || cmd.type === "claim" || cmd.type === "send_fleet" || cmd.type === "recycle" || cmd.type === "launch_strike")) this.autosave(true);
     });
     return ok;
   }
@@ -714,13 +686,23 @@ export class Game {
     this.selected.value = id;
   }
 
+  /**
+   * Open a world's card from a list, a log line or a "Show" link, lighting
+   * one of its installations if asked. The map keeps the player's view
+   * (stage 10): the card shows the world, and its "show on map" control
+   * centres it on request.
+   */
   focus(id: number, opts: { infra?: InfraKind | null } = {}): void {
     const now = performance.now();
     batch(() => {
       this.selected.value = id;
-      this.focusRequest.value = { id, at: now };
       if (opts.infra !== undefined) this.highlight.value = { body: id, infra: opts.infra, at: now };
     });
+  }
+
+  /** Centre a world on the map at the current zoom: the one camera move the game makes, and only when asked. */
+  showOnMap(id: number): void {
+    this.focusRequest.value = { id, at: performance.now() };
   }
 
   recentre(): void {
@@ -759,7 +741,7 @@ export class Game {
   }
 
   /**
-   * Open the capital exchange on an offer. Without one it opens on the offer
+   * Open the exchange (the player's own, not a place) on an offer. Without one it opens on the offer
    * that buys what you are shortest of from what you hold most of.
    */
   openExchange(at: { give?: Material; get?: Material; amount?: number } = {}): void {
@@ -772,11 +754,6 @@ export class Game {
     this.mind.value = null;
     this.table.value = false;
     this.exchange.value = at.amount ? { give, get, amount: at.amount } : { give, get };
-  }
-
-  /** Dev tools: a relocation as an older engine's game would remember it (frames that carry their own ignore it). */
-  rememberRelocation(r: Relocation): void {
-    this.ordered.value = r;
   }
 
   /** Dev tools: advance immediately, processing events as live. */
@@ -923,8 +900,6 @@ export class Game {
     this.previewTick = -1;
     batch(() => {
       this.composer.value = null;
-      this.ordered.value = null;
-      this.framesRelocate.value = false;
       this.holds.value = new Map();
       this.log.value = [];
       this.firstSighting.value = null;
@@ -943,10 +918,7 @@ export class Game {
   /** Read the frame. `live` events trigger saves and celebrations; history does not. */
   private refresh(live: boolean): void {
     const prev = this.frame.value;
-    const raw = this.sim.frame(this.nextEvent);
-    const carries = "relocation" in raw;
-    if (carries !== this.framesRelocate.peek()) this.framesRelocate.value = carries;
-    const f = normalizeFrame(raw);
+    const f = normalizeFrame(this.sim.frame(this.nextEvent));
     this.nextEvent = f.next_event_index;
     const fresh = f.events;
     batch(() => {
@@ -974,17 +946,15 @@ export class Game {
     if (fresh.some((e) => SAVE_ON.has(e.kind))) this.autosave(true);
     const startedEvent = (kind: GameEvent["kind"], player?: number) =>
       fresh.find((e) => e.kind === kind && (player === undefined || e.actor_id === null || e.actor_id === player))?.text ?? null;
-    // what changed for each opponent since the last frame: a run, an ascension, a collapse, a defeat
+    // what changed for each opponent since the last frame: a run, an ascension, a defeat
     const news = prev ? tableNews(prev, f) : null;
     const impact = prev ? this.impactOf(fresh) : null;
-    // a rival salvo's plate, while that salvo is still in flight, gives way only to a newer salvo, your collapse, or its own landing
+    // a rival salvo's plate, while that salvo is still in flight, gives way only to a newer salvo or its own landing
     const holding = this.holdsSalvo(f);
     if (prev && this.newSalvo(prev, f)) {
       // a rival strike at one of your worlds: the heaviest plate, announced inside newSalvo
     } else if (impact && !holding) {
       this.announceImpact(impact.body, impact.impact);
-    } else if (prev && !prev.collapse && f.collapse) {
-      this.announceCollapse("you", startedEvent("collapse_started"));
     } else if (holding) {
       // the salvo plate stays until it lands or is dismissed; what else happened is in the log
     } else if (news?.ascension) {
@@ -993,16 +963,12 @@ export class Game {
       this.announceAscension(f, "you", startedEvent("ascension_started"));
     } else if (news?.defeated) {
       this.announceDefeat(news.defeated, startedEvent("player_defeated", news.defeated));
-    } else if (news?.collapse) {
-      this.announceCollapse("rival", startedEvent("rival_collapse_started", news.collapse), news.collapse);
     } else if (news?.run) {
       this.announceRivalRun(f, news.run);
-    } else if (this.capitalFell(fresh)) {
-      // announced inside capitalFell
     } else if (prev && this.newIncoming(prev, f)) {
       // announced inside newIncoming
     } else {
-      // what the plate announced is over (the run ended, the fleet landed, the collapse was averted): the plate goes
+      // what the plate announced is over (the run ended, the fleet landed): the plate goes
       const a = this.announcement.peek();
       if (a && !this.stillTrue(a, f)) this.announcement.value = null;
     }
@@ -1025,8 +991,7 @@ export class Game {
       // hosted: you were out while the others played on, and now the table has its winner
       this.announcement.value = null;
       this.showResult();
-    } else if (tierUp && !f.match.outcome && !f.collapse) {
-      // while your own command is collapsing the tier is a log line (training_completed), not a beat over the countdown
+    } else if (tierUp && !f.match.outcome) {
       this.beginCelebration(f, { opening: false, outcome: null, stage: "beat", added });
     }
   }
@@ -1040,46 +1005,15 @@ export class Game {
   /** Whether an announcement still describes the frame. */
   private stillTrue(a: Announcement, f: Frame): boolean {
     if (a.kind === "incoming" || a.kind === "salvo") return f.transits.some((t) => t.id === a.transit);
-    if (a.kind === "impact" || a.kind === "defeat" || a.kind === "fell") return true; // a beat: it leaves by itself
+    if (a.kind === "impact" || a.kind === "defeat") return true; // a beat: it leaves by itself
     const them = a.side === "rival" ? opponentOf(f, a.player) : null;
-    if (a.kind === "collapse") return a.side === "you" ? !!f.collapse : !!them?.collapse;
     const run = a.side === "you" ? f.training : them?.training ?? null;
     return !!run && run.target_tier === a.targetTier && run.kind === a.kind;
   }
 
-  /**
-   * Another player's capital fell (public at a table): a light plate, unless
-   * a heavier one is up. Only when it is not yours and not taken by you (those
-   * are your own collapse, or your conquest, and have their own beats).
-   */
-  private capitalFell(fresh: GameEvent[]): boolean {
-    const e = fresh.find((x) => x.kind === "foreign_capital_fell" && x.body !== null);
-    if (!e) return false;
-    const a = this.announcement.peek();
-    if (a && (a.kind === "collapse" || a.kind === "ascension" || a.kind === "salvo" || a.kind === "defeat" || (a.kind === "training" && a.wins))) return true;
-    this.announcement.value = {
-      id: (a?.id ?? 0) + 1,
-      side: "rival",
-      kind: "fell",
-      targetTier: 0,
-      targetName: "",
-      wins: false,
-      home: null,
-      site: null,
-      line: e.text,
-      at: performance.now(),
-      body: e.body!,
-      // the loser is the target; the one who took it, the actor (when the sim says)
-      player: e.target_id ?? undefined,
-      by: e.actor_id,
-    };
-    return true;
-  }
-
-  /** A player is out of the match: public news, a plate that leaves by itself. */
+  /** A player lost their last world and is out of the match: public news, a plate that leaves by itself. */
   private announceDefeat(player: number, line: string | null): void {
     const a = this.announcement.peek();
-    if (a && (a.kind === "collapse" && a.side === "you")) return;
     this.announcement.value = {
       id: (a?.id ?? 0) + 1,
       side: "rival",
@@ -1097,14 +1031,14 @@ export class Game {
 
   /**
    * A rival attack on one of your worlds came into sight: announce it, unless
-   * a heavier plate (a winning run, an ascension, a collapse) is up.
+   * a heavier plate (a winning run, an ascension, a salvo) is up.
    */
   private newIncoming(prev: Frame, f: Frame): boolean {
     const before = new Set(incoming(prev).map((i) => i.transit.id));
     const fresh = incoming(f).find((i) => !before.has(i.transit.id));
     if (!fresh) return false;
     const a = this.announcement.peek();
-    if (a && (a.kind === "collapse" || a.kind === "ascension" || a.kind === "salvo" || (a.kind === "training" && a.wins))) return true;
+    if (a && (a.kind === "ascension" || a.kind === "salvo" || (a.kind === "training" && a.wins))) return true;
     this.announceIncoming(f, fresh);
     return true;
   }
@@ -1184,8 +1118,6 @@ export class Game {
 
   private announceImpact(body: number, impact: Impact): void {
     const a = this.announcement.peek();
-    // a collapse plate outranks everything but a destruction (which may be what caused it)
-    if (a && a.kind === "collapse" && impact.result !== "destroyed") return;
     // a rival salvo still in the air keeps its plate unless this impact is the gravest news
     if (a && a.kind === "salvo" && impact.result !== "destroyed" && this.frame.peek()?.transits.some((t) => t.id === a.transit)) return;
     this.announcement.value = {
@@ -1205,13 +1137,11 @@ export class Game {
     };
   }
 
-  /** On loading a match mid-war the standing plates come back: a collapse first, then an attack in sight. */
+  /** On loading a match mid-war the standing plates come back: a salvo first, then an attack in sight. */
   private resumePlates(f: Frame): boolean {
     if (f.match.outcome) return false;
     const salvo = incomingSalvos(f)[0];
     if (salvo) this.announceSalvo(salvo.transit.id, salvo.transit.destination);
-    else if (f.collapse) this.showCollapse("you");
-    else if (collapsing(f)) this.showCollapse("rival", collapsing(f)!.id);
     else {
       const first = incoming(f)[0];
       if (!first) return false;
@@ -1228,7 +1158,8 @@ export class Game {
       kind: "incoming",
       targetTier: 0,
       targetName: "",
-      wins: isCapital(f, fresh.body),
+      // an attack on the last world you hold is the whole game
+      wins: isLastWorld(f, fresh.body.id),
       home: f.rival?.home ?? null,
       site: null,
       line: null,
@@ -1239,41 +1170,7 @@ export class Game {
     };
   }
 
-  /** Bring the collapse plate back (from the top bar's countdown); `player` picks the opponent at a table. */
-  showCollapse(side: Owner, player?: number): void {
-    const log = this.log.peek();
-    const kind = side === "you" ? "collapse_started" : "rival_collapse_started";
-    let line: string | null = null;
-    // an older engine's sentence counts the time left as it stood when the capital fell;
-    // once the clock has moved it would contradict the countdown, so the plate drops it
-    const now = this.frame.peek()?.tick ?? 0;
-    for (let i = log.length - 1; i >= 0; i--) {
-      const e = log[i]!;
-      if (e.kind !== kind || (player !== undefined && e.actor_id !== null && e.actor_id !== player)) continue;
-      if (now - e.tick <= 2) line = e.text;
-      break;
-    }
-    this.announceCollapse(side, line, side === "rival" ? player ?? collapsing(this.frame.peek())?.id : undefined);
-  }
-
-  /** A side lost its capital: the gravest state. The plate stays while the countdown runs. */
-  private announceCollapse(side: Owner, line: string | null, player?: number): void {
-    this.announcement.value = {
-      player,
-      id: (this.announcement.peek()?.id ?? 0) + 1,
-      side,
-      kind: "collapse",
-      targetTier: 0,
-      targetName: "",
-      wins: true,
-      home: null,
-      site: null,
-      line,
-      at: performance.now(),
-    };
-  }
-
-  /** War bookkeeping each frame: hold lengths, the relocation's end, a composer whose order no longer makes sense. */
+  /** War bookkeeping each frame: hold lengths, a composer whose order no longer makes sense. */
   private trackWar(f: Frame): void {
     const holds = this.holds.peek();
     let changed = false;
@@ -1287,12 +1184,6 @@ export class Game {
       if (holds.get(b.id) !== len) changed = true;
     }
     if (changed || next.size !== holds.size) this.holds.value = next;
-    const rel = this.ordered.peek();
-    if (rel) {
-      const dest = f.bodies.find((b) => b.id === rel.body);
-      // over when the seat has moved, the destination is lost, or it may be ordered again
-      if (!dest || dest.is_capital || dest.owner !== "you" || dest.relocate?.enabled) this.ordered.value = null;
-    }
     const c = this.composer.peek();
     if (c && f.match.outcome) this.composer.value = null;
   }
@@ -1340,7 +1231,7 @@ export class Game {
       at: performance.now(),
     };
     const idle = this.selected.peek() === null && this.mind.peek() === null && this.composer.peek() === null;
-    if (side === "rival" && run.site !== null && idle) this.focus(run.site);
+    if (side === "rival" && run.site !== null && idle) this.select(run.site);
   }
 
   private beginCelebration(f: Frame, c: Pick<Celebration, "opening" | "outcome" | "stage" | "added">): void {
@@ -1367,6 +1258,7 @@ export class Game {
       const rec: SaveRecord = {
         v: 1,
         sim: this.sim.kind,
+        rules: RULES,
         mode,
         seed: f.seed,
         tick: f.tick,
@@ -1384,9 +1276,6 @@ export class Game {
       // a solo game saves 0: its label never invents a rival
       if (isMatch(mode)) rec.rivals = Math.max(0, Math.max(f.match.players, f.players.length) - 1);
       if (f.match.outcome) rec.winner = f.match.outcome.winner;
-      // only an engine whose frames do not carry the relocation needs it remembered
-      const rel = this.ordered.peek();
-      if (rel && !this.framesRelocate.peek()) rec.relocation = rel;
       if (this.stores[mode].write(rec)) {
         this.lastSavedTick = f.tick;
         this.saves.value = { ...this.saves.value, [mode]: rec };
@@ -1408,6 +1297,14 @@ export class Game {
       return rec;
     };
     this.saves.value = { opening: read("opening"), skirmish: read("skirmish"), full: read("full") };
+  }
+
+  /** The engine refused this save as from an earlier version: remember that, so it is shown as such and never tried again. */
+  private markRefused(rec: SaveRecord): void {
+    const mode = recordMode(rec);
+    const marked: SaveRecord = { ...rec, refused: true };
+    this.stores[mode].write(marked);
+    this.saves.value = { ...this.saves.value, [mode]: marked };
   }
 
   discardSave(mode: MatchMode = this.mode.peek()): void {
@@ -1540,21 +1437,19 @@ function opponentOf(f: Frame, id: number | undefined | null): Player | null {
   return f.players.find((p) => !p.you && p.id === id) ?? null;
 }
 
-/** The opponent whose collapse is running, the one closest to winning first. */
-function collapsing(f: Frame | null): Player | null {
-  if (!f) return null;
-  const lead = opponentOf(f, f.rival?.id);
-  if (lead?.collapse && !lead.defeated) return lead;
-  return f.players.find((p) => !p.you && !p.defeated && !!p.collapse) ?? null;
+/** Whether `body` is the last world you hold: losing it puts you out of the match. */
+export function isLastWorld(f: Pick<Frame, "bodies">, body: number): boolean {
+  const mine = f.bodies.filter((b) => b.owner === "you" && !b.destroyed);
+  return mine.length === 1 && mine[0]!.id === body;
 }
 
 /**
  * What changed for the opponents between two frames, one item of each kind
  * (the one closest to winning first): a run toward a new tier, an ascension,
- * a collapse that began, a defeat. Pure.
+ * a defeat. Pure.
  */
-export function tableNews(prev: Frame, f: Frame): { run?: number; ascension?: number; collapse?: number; defeated?: number } {
-  const out: { run?: number; ascension?: number; collapse?: number; defeated?: number } = {};
+export function tableNews(prev: Frame, f: Frame): { run?: number; ascension?: number; defeated?: number } {
+  const out: { run?: number; ascension?: number; defeated?: number } = {};
   const lead = f.rival?.id;
   const order = f.players.filter((p) => !p.you).sort((a, b) => Number(b.id === lead) - Number(a.id === lead) || a.id - b.id);
   for (const p of order) {
@@ -1566,7 +1461,6 @@ export function tableNews(prev: Frame, f: Frame): { run?: number; ascension?: nu
     const before = was.training;
     if (run?.kind === "ascension" && before?.kind !== "ascension") out.ascension ??= p.id;
     else if (run && (!before || before.target_tier !== run.target_tier)) out.run ??= p.id;
-    if (p.collapse && !was.collapse) out.collapse ??= p.id;
   }
   return out;
 }

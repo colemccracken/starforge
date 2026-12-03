@@ -3,7 +3,7 @@
  * can be built and tuned before the WebAssembly module exists. The UI never
  * imports this file; only the mock does.
  */
-import type { BodyKind, InfraKind, Level3, Resources } from "../contract";
+import type { BodyKind, InfraKind, Level3, Material, Resources, SiteKind, Traits } from "../contract";
 
 export const UPKEEP_BY_TIER: Record<number, number> = { 1: 10, 2: 20, 3: 40, 4: 80 };
 
@@ -27,17 +27,24 @@ export const TRAINING: Record<number, TrainingSpec> = {
   4: { required_throughput: 300, required_ticks: 420, required_worlds: 6 },
 };
 
-export const START_STOCKPILES: Resources = { common: 240, volatiles: 90, rare: 24 };
+/** Stage 10: more volatiles to start with, since the command nexus that used to trickle them in is gone. */
+export const START_STOCKPILES: Resources = { common: 240, volatiles: 160, rare: 24 };
 
 export const SURVEY_COST: Resources = { common: 20, volatiles: 8, rare: 0 };
 export const CLAIM_COST: Resources = { common: 120, volatiles: 40, rare: 0 };
 
-export function surveyTicks(distance: number): number {
-  return Math.round(10 + distance / 35);
-}
-
 export function claimTicks(distance: number): number {
   return Math.round(16 + distance / 26);
+}
+
+/** Stage 10: a survey probe covers a route in about a quarter of a colony package's time, never under a few seconds. */
+export const PROBE_FLOOR = 3;
+export function probeTicks(claim: number, floor = PROBE_FLOOR): number {
+  return Math.max(floor, Math.round(claim / 4));
+}
+
+export function surveyTicks(distance: number): number {
+  return probeTicks(claimTicks(distance));
 }
 
 export const BUILDABLE: readonly InfraKind[] = ["mining_site", "energy_producer", "datacenter"];
@@ -55,19 +62,84 @@ export function capacityPerLevel(build: Level3): number {
   return perLevel3(build, 30, 40, 60);
 }
 
-export type MineStat = "common" | "volatiles" | "rare";
+// ---------------------------------------------------------------- mining focus
 
-export function mineStat(kind: BodyKind): MineStat {
-  if (kind === "asteroid_cluster") return "rare";
-  if (kind === "gas_giant") return "volatiles";
-  return "common";
+export type Yields = Traits["yields"];
+
+export const MATERIAL_ORDER: readonly Material[] = ["common", "volatiles", "rare"];
+const LEVELS: readonly Level3[] = ["low", "medium", "high"];
+
+/** Stage 10: income per working mine level, by the material it works and how well the world yields it. */
+export const MINE_PER_LEVEL: Record<Material, Record<Level3, number>> = {
+  common: { low: 2, medium: 4, high: 7 },
+  volatiles: { low: 1, medium: 3, high: 5 },
+  rare: { low: 1, medium: 2, high: 4 },
+};
+
+/** A deep vein triples rare from mining there. */
+export const DEEP_VEIN = 3;
+
+export function minePerLevel(m: Material, y: Level3): number {
+  return MINE_PER_LEVEL[m][y];
 }
 
-export function minePerLevel(kind: BodyKind, richness: Level3): number {
-  const stat = mineStat(kind);
-  if (stat === "rare") return perLevel3(richness, 1, 1, 2);
-  if (stat === "volatiles") return perLevel3(richness, 2, 3, 4);
-  return perLevel3(richness, 2, 4, 6);
+/** The material a world yields best: a new mine starts on it (ties go to common, then volatiles). */
+export function bestMaterial(y: Yields): Material {
+  let best: Material = "common";
+  for (const m of MATERIAL_ORDER) if (LEVELS.indexOf(y[m]) > LEVELS.indexOf(y[best])) best = m;
+  return best;
+}
+
+/** What each kind of world yields, before the seed's variation: some are plainly rich in one material. */
+const PROFILE: Record<BodyKind, Yields> = {
+  habitable_planet: { common: "medium", volatiles: "medium", rare: "low" },
+  barren_world: { common: "high", volatiles: "low", rare: "medium" },
+  volcanic_world: { common: "medium", volatiles: "low", rare: "high" },
+  ice_world: { common: "low", volatiles: "high", rare: "low" },
+  moon: { common: "medium", volatiles: "low", rare: "low" },
+  asteroid_cluster: { common: "low", volatiles: "low", rare: "high" },
+  gas_giant: { common: "low", volatiles: "high", rare: "medium" },
+};
+
+/** Every homeworld yields the same: common first, rare poorly (rare is found elsewhere). */
+export const HOME_YIELDS: Yields = { common: "high", volatiles: "medium", rare: "low" };
+
+/** A placeholder while a generator lays a system out; `withYields` replaces it. */
+export const PLAIN_YIELDS: Yields = { common: "low", volatiles: "low", rare: "low" };
+
+function hash(seed: number, id: number, salt: number): number {
+  let h = Math.imul(seed ^ 0x27d4eb2f, 0x85ebca6b) ^ Math.imul(id + 0x165667b1, 0xc2b2ae35) ^ Math.imul(salt + 7, 0x9e3779b1);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x2c1b3c6d);
+  h ^= h >>> 12;
+  return (h >>> 0) % 100;
+}
+
+/**
+ * A world's yields: its kind's profile, varied by the seed (a material other
+ * than the kind's best may come out a level richer or poorer), the same for
+ * every homeworld, and rare high on a deep vein. Every material at least low.
+ */
+export function yieldsFor(kind: BodyKind, seed: number, id: number, opts: { home?: boolean; site?: SiteKind | null } = {}): Yields {
+  if (opts.home) return { ...HOME_YIELDS };
+  const base = PROFILE[kind];
+  const top = bestMaterial(base);
+  const out = { ...base };
+  MATERIAL_ORDER.forEach((m, i) => {
+    if (m === top) return;
+    const r = hash(seed, id, i);
+    const at = LEVELS.indexOf(base[m]);
+    if (r < 25) out[m] = LEVELS[Math.min(2, at + 1)]!;
+    else if (r >= 85) out[m] = LEVELS[Math.max(0, at - 1)]!;
+  });
+  if (opts.site === "deep_vein") out.rare = "high";
+  return out;
+}
+
+/** Traits with the world's yields filled in, and `richness` (kept one stage) as the best of them. */
+export function withYields(t: Traits, kind: BodyKind, seed: number, id: number, opts: { home?: boolean; site?: SiteKind | null } = {}): Traits {
+  const yields = yieldsFor(kind, seed, id, opts);
+  return { ...t, yields, richness: yields[bestMaterial(yields)] };
 }
 
 export function upgradeCost(kind: InfraKind, targetLevel: number): Resources {
@@ -82,6 +154,14 @@ export function upgradeCost(kind: InfraKind, targetLevel: number): Resources {
     default:
       return { common: 0, volatiles: 0, rare: 0 };
   }
+}
+
+/** Stage 10: recycling returns this share (percent) of everything spent building an installation to its level. */
+export const RECYCLE_SHARE = 50;
+
+/** Stage 10: teardown time, short: 4 ticks plus 2 per level. */
+export function recycleTicks(level: number): number {
+  return 4 + 2 * level;
 }
 
 export function buildSpeedFactor(build: Level3, hazard: boolean): number {

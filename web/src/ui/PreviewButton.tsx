@@ -5,6 +5,9 @@ import type { Frame } from "../sim/contract";
 import { INFRA_NAME, fmtInt } from "../lib/format";
 import { costBlocked, payment, previewAction, type PreviewAction } from "../lib/previewMath";
 import { actionName, enterPreview, leavePreview } from "./preview";
+import { shortOf } from "../lib/mining";
+import type { Game } from "../game/game";
+import { MaterialFix } from "./MaterialFix";
 
 function descriptionId(action: PreviewAction) {
   return `action-preview-${action.bodyId ?? "mind"}-${actionName(action)}-${action.kind}`;
@@ -257,17 +260,31 @@ export function HoldConfirm({
   );
 }
 
-export function ActionReason({ frame, action }: { frame: Frame; action: PreviewAction }) {
+/**
+ * The sim's reason an order is refused, and how long until it is affordable.
+ * Short of a material, the fix follows (a mine to switch, the exchange); `fix`
+ * false leaves that to the caller (a list that says it once for every row).
+ */
+export function ActionReason({ game, frame, action, fix = true }: { game?: Game; frame: Frame; action: PreviewAction; fix?: boolean }) {
   const { option } = action;
   if (option.enabled || !option.reason) return null;
   const purse = purseFor(frame, action.bodyId);
   const wait = costBlocked(option) ? payment(purse.have, purse.income, option.cost).wait : 0;
+  const short = fix ? shortOf(option.reason) : null;
   return (
-    <p class="reason" id={`${descriptionId(action)}-reason`}>
-      {option.reason}
-      {wait === null || wait > 0 ? (
-        <span class="action-wait num"> · {wait === null ? "no income to cover shortfall" : `in ${fmtInt(wait)} s`}</span>
-      ) : null}
-    </p>
+    <>
+      <p class="reason" id={`${descriptionId(action)}-reason`}>
+        {option.reason}
+        {wait === null || wait > 0 ? (
+          <span class="action-wait num"> · {wait === null ? "no income to cover shortfall" : `in ${fmtInt(wait)} s`}</span>
+        ) : null}
+      </p>
+      {short ? <MaterialFix game={game} frame={frame} m={short} /> : null}
+    </>
   );
+}
+
+/** The element id that carries an order's refusal, for a list that shows the reason once and keeps each button described. */
+export function reasonId(action: PreviewAction): string {
+  return `${descriptionId(action)}-reason`;
 }

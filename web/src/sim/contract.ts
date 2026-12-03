@@ -36,6 +36,28 @@
  * A body's `kind` is its role, and the rules that go with the role show up in
  * the numbers: `Infra.max_level`, `Infra.effect`, `Infra.upgrade` (null when a
  * family cannot be built on that kind) and the option costs.
+ *
+ * ## Stage 10 (the owner's playtest)
+ *
+ * Removed outright, in every ruleset: overdrive; the capital (no capital, no
+ * collapse countdown, no relocation, no command nexus). A player is out the
+ * moment they hold no worlds; the last player holding any world wins by
+ * conquest. The homeworld is only where a player starts (`Body.is_home`, a
+ * label). The exchange belongs to the player, not to a place.
+ *
+ * Added: mining focus (`Traits.yields`, `Body.mining`, `set_mining`) and
+ * recycling (`Infra.recycle`, `recycle`). Survey probes cover a route in
+ * roughly a quarter of the time a colony package takes (no shape change).
+ *
+ * 10C: worlds orbit the star about three times faster (`Orbit.period_ticks`
+ * carries it), starting phases are spread over the whole circle by the seed,
+ * and relays just work: every owned world has its uplink from the moment it
+ * is claimed or captured. `relay_uplink` is no longer an installation family
+ * (never in `Body.infrastructure`, never counted in `orbital_slots.used`);
+ * `Body.relay` stays, since a raid can still cut it for a while.
+ *
+ * Snapshots from before stage 10 are refused by `load` with `invalid_snapshot`
+ * and the message "This save is from an earlier version of the game."
  */
 
 // ---------------------------------------------------------------------------
@@ -180,7 +202,7 @@ export type Command =
   | { type: "pacify"; target: number }
   /** Skirmish: send a raid to cut the relay uplink of a surveyed rival colony. */
   | { type: "raid"; target: number }
-  /** Skirmish: send an assault to take a surveyed rival world. Taking the rival homeworld wins. */
+  /** Skirmish: send an assault to take a surveyed rival world. Taking a player's last world puts them out. */
   | { type: "assault"; target: number }
   /** Activate an agent. It reserves its throughput from free throughput while active. */
   | { type: "deploy_agent"; agent: AgentKind }
@@ -202,8 +224,6 @@ export type Command =
    * forces need at least one warship along to carry and cover them.
    */
   | { type: "send_fleet"; origin: number; target: number; ships: number; troops: number }
-  /** Make another of the player's worlds the capital (the seat of the sovereign nexus). Takes time. */
-  | { type: "relocate_capital"; body: number }
   /** Begin building one strategic warhead at a world with a strategic arsenal. Long lead time, high cost. */
   | { type: "build_warhead"; body: number }
   /** Abandon the warhead under construction there. Nothing is refunded. */
@@ -214,14 +234,23 @@ export type Command =
    * and needs the top level of strategic ordnance research.
    */
   | { type: "launch_strike"; origin: number; target: number; warheads: number; yield: StrikeYield }
-  /** Push a world's energy producers and datacenters past their rating: more output now, faster wear and incident risk. */
-  | { type: "set_overdrive"; body: number; on: boolean }
+  /**
+   * Stage 10: tear a built installation down to nothing and get part of its
+   * cost back (`Infra.recycle` says what and how long). The berth or surface
+   * site frees, and the refund lands, when the teardown ends.
+   */
+  | RecycleCommand
+  /** Stage 10: point a world's mine at a material. Immediate and free unless the engine says otherwise in `MiningOption.reason`. */
+  | SetMiningCommand
   /** Answer an open incident with one of its offered responses. */
   | { type: "respond_incident"; incident: number; response: string }
-  /** Trade one material for another through the capital's exchange, at the punitive rate in Frame.exchange. */
+  /** Trade one material for another through the player's exchange, at the punitive rate in Frame.exchange. */
   | { type: "exchange"; give: Material; get: Material; amount: number };
 
 export type Material = "common" | "volatiles" | "rare";
+
+export type RecycleCommand = { type: "recycle"; body: number; infra: InfraKind };
+export type SetMiningCommand = { type: "set_mining"; body: number; material: Material };
 
 export type StrikeYield = "cripple" | "destroy";
 
@@ -297,8 +326,6 @@ export interface Frame {
   agents: Agent[];
   /** Research state. Null where research does not exist (the opening). */
   research: Research | null;
-  /** The player holds no capital: the countdown to defeat. Null otherwise. */
-  collapse: Collapse | null;
   /** Requirements for every model step still ahead, in order, ending at the winning tier. */
   path: TierStep[];
   /** Open incidents on the player's worlds, oldest first. */
@@ -317,38 +344,11 @@ export interface Frame {
    */
   /**
    * Material exchange offers, or null where the exchange does not exist (the
-   * opening). Rule (stage 8): while the player's capital has fallen the
-   * exchange does not disappear; it stays usable as an emergency exchange
-   * during the collapse, at the same rate, drawing on the surviving connected
-   * pool (or the richest colony's local stores when every relay is cut).
+   * opening). The exchange is the player's, not a place's (stage 10): it
+   * draws on the connected pool, or the richest colony's local stores when
+   * every relay is cut.
    */
   exchange: ExchangeOffer[] | null;
-
-  // --- Playtest additions ---
-
-  /** The player's capital relocation in progress, or null. */
-  relocation: Relocation | null;
-}
-
-export interface Collapse {
-  /** Ticks left to retake the capital or finish relocating it. */
-  remaining_ticks: number;
-  /** What it is costing, in the sim's words (e.g. "Energy and capacity are down 25%."). */
-  penalty: string;
-  /**
-   * The world the engine would relocate to right now: one the player can
-   * afford to relocate to, preferring worlds far from hostile forces and
-   * outside the captured capital's moons, then the most built-up. Null when no
-   * relocation is possible at the moment.
-   */
-  suggested: number | null;
-}
-
-export interface Relocation {
-  /** Body the capital is moving to. */
-  destination: number;
-  remaining_ticks: number;
-  required_ticks: number;
 }
 
 export interface Player {
@@ -370,13 +370,11 @@ export interface Player {
   model: { tier: number; name: string };
   /** Worlds the viewer knows this player holds (the viewer's own count is exact). */
   worlds: number;
-  /** Their capital's body id once the viewer has found it; the viewer's own always. */
+  /** Their homeworld's body id once the viewer has found it; the viewer's own always. A label only (stage 10). */
   home: number | null;
   /** Their announced training run or ascension, as RivalTraining; null when none is known. Null for the viewer (see Frame.model). */
   training: RivalTraining | null;
-  /** Their collapse countdown (public). */
-  collapse: { remaining_ticks: number } | null;
-  /** Out of the match. A defeated player's worlds become unowned remnants. */
+  /** Out of the match: they hold no worlds (stage 10: out the moment the last one is taken or destroyed). */
   defeated: boolean;
   defeated_tick: number | null;
 }
@@ -426,7 +424,7 @@ export interface Match {
    * missing), and the only outcome is `{ winner: "you", path: "model",
    * winner_id: you, worlds: [{ id: you, worlds: n }] }`; there is no way to
    * lose. Nothing that needs another player fires (strikes, hostile fleets,
-   * intel on rivals, capital capture and collapse); options that only make
+   * intel on rivals, conquest); options that only make
    * sense against another player are absent as in a mode without them, or
    * present and disabled with a `reason`. No sim sentence (events, reasons,
    * blockers) mentions a rival, an enemy, another sovereign or a table.
@@ -441,9 +439,9 @@ export interface Match {
 export interface Outcome {
   winner: Owner;
   /**
-   * "model": reached the winning tier. "conquest": took the other homeworld.
-   * `path: "conquest"` now means the last sovereign standing. A solo game
-   * ends only by "model", won.
+   * "model": reached the winning tier. "conquest": the last player holding
+   * any world (stage 10: every other player has lost their last world). A
+   * solo game ends only by "model", won.
    */
   path: "model" | "conquest";
   tick: number;
@@ -464,7 +462,8 @@ export type Owner = "you" | "rival";
 /**
  * The rival as the player is allowed to know it. Tier, world count and
  * whether a run is in progress are public. Run progress and the homeworld's
- * identity need a survey of the rival homeworld.
+ * identity need intel the engine states in its report (stage 10: any of that
+ * player's worlds surveyed or in sensor range).
  */
 export interface Rival {
   /** The player id of this opponent. */
@@ -479,15 +478,13 @@ export interface Rival {
   training: RivalTraining | null;
   /** Public: the player chose it. Null for a hosted human rival. */
   personality: Personality | null;
-  /** Public: the rival holds no capital and is counting down to defeat. Null otherwise. */
-  collapse: Collapse | null;
 }
 
 /**
  * `progress_ticks`, `required_ticks` and `stalled` are now always known for a
  * run toward the match's winning tier and for an ascension (the winning run is
- * public); for earlier runs they stay null until the rival's capital is
- * surveyed (replaces behaviour).
+ * public); for earlier runs they stay null until the engine's intel rule is
+ * met (stage 10: any of that player's worlds surveyed or in sensor range).
  */
 export interface RivalTraining {
   kind: "training" | "ascension";
@@ -718,8 +715,13 @@ export interface Orbit {
 export type Level3 = "low" | "medium" | "high";
 
 export interface Traits {
-  /** Extraction richness: drives materials income from mining. */
-  richness: Level3;
+  /**
+   * Stage 10: how well this world yields each material. Every world yields
+   * every material at least "low". Known once surveyed or owned.
+   */
+  yields: { common: Level3; volatiles: Level3; rare: Level3 };
+  /** Deprecated (stage 10): the best of `yields`, kept for one stage. Never read it; show `yields`. */
+  richness?: Level3;
   /** Energy potential: drives output per energy producer level. */
   energy_potential: Level3;
   /** Build capacity: drives datacenter capacity per level and build speed. */
@@ -740,7 +742,7 @@ export interface Body {
   kind: BodyKind;
   orbit: Orbit;
   intel: Intel;
-  /** True for the player's homeworld. */
+  /** True for the player's homeworld: where they started. A label only; no rule hangs on it (stage 10). */
   is_home: boolean;
   /** Known once surveyed or owned. */
   traits: Traits | null;
@@ -770,7 +772,11 @@ export interface Body {
   sensor_radius: number | null;
   /** The singular site on this world. Known once surveyed or owned; null when none or unknown. */
   site: Site | null;
-  /** Relay uplink state. Owned worlds, and rival worlds the player has surveyed. */
+  /**
+   * Relay uplink state. Owned worlds, and rival worlds the player has
+   * surveyed. Built in from the moment a world is claimed or captured (stage
+   * 10C: nothing to build); a raid can still cut it for a while.
+   */
   relay: Relay | null;
   /** Defence against raids and assaults. Owned worlds, and rival or remnant worlds the player has surveyed. */
   garrison: number | null;
@@ -783,8 +789,6 @@ export interface Body {
 
   // --- War ---
 
-  /** True for the world that currently seats the owner's sovereign nexus. Starts as the homeworld. */
-  is_capital: boolean;
   /**
    * Forces stationed here. The player's own are exact. A rival's are shown
    * while the world is in sensor range, or as of the last survey; null when
@@ -797,8 +801,6 @@ export interface Body {
   units: UnitOption[] | null;
   /** An unresolved blockade or invasion at this world, when the player can see it. */
   contest: Contest | null;
-  /** Owned, non-capital worlds: move the capital here. Null where not possible in this ruleset. */
-  relocate: ProjectOption | null;
   /** True while this world is in the pacification period after capture: underproductive and vulnerable. */
   pacifying_ticks: number | null;
 
@@ -827,8 +829,6 @@ export interface Body {
    * remainder joins the pool; on capture it goes to the captor. Null while connected.
    */
   local_stock: Resources | null;
-  /** Owned worlds: whether overdrive is on, and what turning it on or off does, in the sim's words and numbers. Null where overdrive does not exist. */
-  overdrive: Overdrive | null;
   /** Whether a rival world is known to feed the rival's compute pool right now (surveyed or in sensor range); null when unknown or not a rival world. */
   feeds_rival_compute: boolean | null;
   /** Engine addition (optional): the player has seen that this rival world has a strategic arsenal. Null when unknown or not a rival world. */
@@ -868,6 +868,26 @@ export interface Body {
    * always, to others while in view or as last surveyed.
    */
   crippled: boolean;
+
+  // --- Stage 10 ---
+
+  /**
+   * Owned worlds with a mining site (level >= 1): one option per material,
+   * always three, in the order common, volatiles, rare. Null otherwise. A new
+   * mine starts on the world's best material. `BodyOutput.income` reflects
+   * the current focus.
+   */
+  mining: MiningOption[] | null;
+}
+
+export interface MiningOption {
+  material: Material;
+  /** Whole-number income per tick this world's mine would give if it worked this material, at its current level and condition. */
+  income: Resources;
+  /** True for the material being worked now. */
+  active: boolean;
+  enabled: boolean;
+  reason: string | null;
 }
 
 export interface SalvoResult {
@@ -903,7 +923,7 @@ export interface UnitOption {
 /**
  * A fight in progress at a world.
  *  - "blockade": the attacker holds orbit. The relay is cut for as long as they do.
- *  - "hold": the attacker also holds the surface and is breaking the nexus. When
+ *  - "hold": the attacker also holds the surface and is taking the world. When
  *    `remaining_ticks` reaches zero the world changes hands, damaged.
  * The defender ends a blockade by winning back orbit, and a hold by winning
  * back orbit and then the surface.
@@ -950,18 +970,16 @@ export interface BodyOutput {
 }
 
 export type InfraKind =
-  | "command_nexus"
   | "mining_site"
   | "energy_producer"
   | "datacenter"
-  | "relay_uplink"
   | "shipyard_ring"
   | "military_works"
   | "ground_defense_site"
   | "ascension_complex"
   /** The surface family that builds and launches warheads. */
   | "strategic_arsenal"
-  // Orbital installations. `shipyard_ring` and `relay_uplink` above are orbital too.
+  // Orbital installations. `shipyard_ring` above is orbital too.
   | "defense_lattice"
   | "sensor_array"
   | "compute_platform"
@@ -990,6 +1008,25 @@ export interface Infra {
   description?: string | null;
   /** Engine addition (optional): ticks until an incident outage here ends; null when none. */
   outage_ticks?: number | null;
+  /**
+   * Stage 10: present on every built installation the player owns (level
+   * >= 1), orbital or surface; null when level is 0, not the player's, or the
+   * family can never be recycled. After recycling the family is back at
+   * level 0 with its `upgrade` (build) option offered again, and an orbital
+   * berth is free.
+   */
+  recycle: RecycleOption | null;
+}
+
+/** Stage 10: tear an installation down to nothing and get part of its cost back. */
+export interface RecycleOption {
+  /** What comes back: a fixed share (about half) of everything spent building it to its current level. */
+  refund: Resources;
+  /** Teardown time; 0 when immediate. The berth or surface site frees, and the refund lands, when it ends. */
+  ticks: number;
+  enabled: boolean;
+  /** Why not (work in progress here, the world is under attack, it hosts a running ascension, ...); null when enabled. */
+  reason: string | null;
 }
 
 /** One line describing an infrastructure family's output, e.g. energy 40 -> 80. */
@@ -1009,14 +1046,15 @@ export interface ProjectOption {
 }
 
 export interface Project {
-  kind: "upgrade" | "repair";
+  /** "recycle" (stage 10) while a teardown takes time. */
+  kind: "upgrade" | "repair" | "recycle";
   remaining_ticks: number;
   total_ticks: number;
 }
 
 export interface ExpeditionOption {
   cost: Resources;
-  /** Travel time in ticks if launched now. */
+  /** Travel time in ticks if launched now. A survey probe takes roughly a quarter of a colony package's time on the same route (stage 10). */
   ticks: number;
   /** Body id the expedition would launch from. */
   origin: number;
@@ -1130,20 +1168,8 @@ export interface StrikeForecast {
 }
 
 // ---------------------------------------------------------------------------
-// Overdrive and incidents
+// Incidents (driven by wear and damage; overdrive is gone, stage 10)
 // ---------------------------------------------------------------------------
-
-export interface Overdrive {
-  on: boolean;
-  /** What switching would do: e.g. "+25% energy and capacity here. Wear triples; incidents become likely." */
-  effect: string;
-  enabled: boolean;
-  reason: string | null;
-  /** The change switching would make right now, in numbers, for the gauge preview. Null where overdrive is unavailable. */
-  delta: { energy: number; capacity: number; throughput: number } | null;
-  /** True when switching it on here would, by itself, close the shortfall that is stalling the player's training run, ascension or research. */
-  would_unstall: boolean;
-}
 
 export type IncidentKind =
   | "reactor_fault"
@@ -1160,7 +1186,7 @@ export interface Incident {
   /** The building it concerns, if any. */
   infra: string | null;
   title: string;
-  /** What is happening and why it happened here (wear, overdrive, damage), in plain language. */
+  /** What is happening and why it happened here (wear, damage), in plain language. */
   text: string;
   /** Ticks left to answer before the sim applies `default_response`. */
   remaining_ticks: number;
@@ -1252,12 +1278,6 @@ export type EventKind =
   | "landing_lost"
   | "occupation_started"
   | "occupation_broken"
-  | "capital_lost"
-  | "capital_relocated"
-  | "collapse_started"
-  | "collapse_averted"
-  | "rival_collapse_started"
-  | "rival_collapse_averted"
   | "rival_fleet_sighted"
   // Escalation and friction
   | "warhead_built"
@@ -1269,8 +1289,6 @@ export type EventKind =
   | "strike_disarmed"
   | "world_crippled"
   | "world_destroyed"
-  | "overdrive_on"
-  | "overdrive_off"
   | "incident_opened"
   | "incident_resolved"
   | "incident_defaulted"
@@ -1279,27 +1297,30 @@ export type EventKind =
   | "local_stock_delivered"
   // More players
   /**
-   * Public: a player is out. `actor_id` is the defeated player; `target_id`
-   * the player holding their capital when the collapse ran out (the captor),
-   * or null when nobody holds it (for example it was destroyed).
+   * Public: a player is out, at once, the moment they hold no worlds.
+   * `actor_id` is the defeated player; `target_id` the player who took their
+   * last world, or null (their last world was destroyed).
    */
   | "player_defeated"
-  /** Public: fighting between two OTHER players that the viewer can see (in sensor range) or that is public by rule (a capital falling). */
+  /** Public: fighting between two OTHER players that the viewer can see (in sensor range). */
   | "foreign_world_captured"
-  | "foreign_capital_fell"
   | "exchange_made"
   // Playtest additions
   /** A voluntary withdrawal from a siege (`occupation_broken` now means only that the defender's side drove the occupiers out). */
   | "siege_withdrawn"
   /** Engine addition: a repeat advisory that a relay feeding a rival's compute has been located. */
-  | "training_relay_located";
+  | "training_relay_located"
+  // Stage 10
+  /** An installation was torn down: `body`, `infra`; the refund is in the sentence. */
+  | "infra_recycled"
+  /** A world's mine changed material: `body`; the material is in the sentence. */
+  | "mining_changed";
 
 /**
  * Event hygiene (replaces behaviour):
  *  - `occupation_broken` now means only that the DEFENDER'S side drove the
  *    occupiers out. A voluntary withdrawal emits `siege_withdrawn`.
- *  - On every war event `actor` / `actor_id` is the side that ACTED (for
- *    `capital_lost` the captor) and `target_id` the side it was done to.
+ *  - On every war event `actor` / `actor_id` is the side that ACTED and `target_id` the side it was done to.
  *  - `tone` is from the viewer's point of view: good when it favours them,
  *    bad when it hurts them, info otherwise.
  *  - Arrival and battle events carry `transit` (the fleet's craft id).

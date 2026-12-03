@@ -15,8 +15,8 @@ import { clampAmount, offerFor, priceOf, stuckFor } from "./exchange";
 import { tableResultCopy } from "./outcome";
 import { NameOf, actorOf, asSlot, isTable, markOf, nameOf, ownerName, pressingOrder, slotOf, standing, standings } from "./players";
 import { eventLine, eventTone } from "./text";
-import { fmtDuration } from "./format";
-import { capitalLoser, defenceIntel, fallenCapitalOf, forecastSides, unknownDefence } from "./war";
+import { fmtClock, fmtDuration } from "./format";
+import { defenceIntel, forecastSides, unknownDefence } from "./war";
 
 function frameOf(preset: string): Frame {
   const sim = new MockSim(PRESET_SEED);
@@ -155,32 +155,15 @@ describe("exchange", () => {
     expect(stuckFor(f)).toBeNull();
   });
 
-  it("is never stuck where the exchange does not exist", () => {
+  it("still finds the shortfall where the exchange does not exist, with no trade to offer", () => {
     const f = clone(frameOf("tb-exchange"));
     f.exchange = null;
-    expect(stuckFor(f)).toBeNull();
+    expect(stuckFor(f)?.material).toBe("rare");
+    expect(stuckFor(f)?.offer).toBeNull();
   });
 });
 
 describe("war at a table", () => {
-  it("reads whose capital a capital_lost event took, on either engine", () => {
-    // older engines: the loser acted, no target
-    expect(capitalLoser({ kind: "capital_lost", actor: "rival", target_id: null })).toBe("rival");
-    // newer: the captor acted, the loser is the target
-    expect(capitalLoser({ kind: "capital_lost", actor: "rival", target_id: 1 })).toBe("you");
-    expect(capitalLoser({ kind: "capital_lost", actor: "you", target_id: 4 })).toBe("rival");
-  });
-
-  it("finds an opponent's fallen seat and its captor from the log, until it recovers", () => {
-    const f = frameOf("tb-defeated");
-    const log = f.events;
-    const fall = fallenCapitalOf(f, log, 2)!;
-    expect(fall.body.name).toBe("Antares");
-    expect(fall.by).toBe(4);
-    const averted = [...log, event({ kind: "rival_collapse_averted", actor: "rival", actor_id: 2, tick: 999 })];
-    expect(fallenCapitalOf(f, averted, 2)).toBeNull();
-  });
-
   it("names both parties a fleet fights at a three-party siege: the besieger in orbit, the holder below", () => {
     const f = frameOf("tb-three-party");
     const ember = body(f, 31);
@@ -240,13 +223,14 @@ describe("the result at a table", () => {
     expect(r.standings.map((s) => s.worlds)).toEqual([6, 5, 4, 4]);
   });
 
-  it("won as the last sovereign: how many fell, the last of them, the capitals you took", () => {
+  it("won as the last sovereign: how many fell, the last of them, whose last worlds you took", () => {
     const f = frameOf("tb-won-sovereign");
     const r = tableResultCopy(f.match.outcome!, f, f.events);
     expect(r.kicker).toBe("Match won · last sovereign standing");
     expect(r.line).toContain("Three rivals fell");
-    expect(r.line).toContain("the last of them Sovereign 4 at 2:12");
-    expect(r.line).toContain("You took the capitals of Sovereign 3 and Sovereign 4.");
+    expect(r.line).toContain(`the last of them Sovereign 4 at ${fmtClock(player(f, 4).defeated_tick!)}`);
+    // Sovereign 2's last world went to Sovereign 4, not to you
+    expect(r.line).toContain("You took the last worlds of Sovereign 3 and Sovereign 4.");
   });
 
   it("lost to another's model: who, and where you stood", () => {
@@ -257,13 +241,13 @@ describe("the result at a table", () => {
     expect(r.line).toContain("Yours stands at");
   });
 
-  it("your own defeat while others play on: who took your capital, who is closest to winning", () => {
+  it("your own defeat while others play on: who took your last world, who is closest to winning", () => {
     const f = frameOf("tb-you-defeated");
     const r = tableResultCopy(f.match.outcome!, f, f.events);
     expect(r.out).toBe(true);
     expect(r.kicker).toBe("Defeated · out of the match");
-    expect(r.title).toBe("Helios fell, and your command collapsed.");
-    expect(r.line).toContain("Sovereign 4 took your capital, Helios,");
+    expect(r.title).toBe("You lost your last world.");
+    expect(r.line).toContain(`Sovereign 4 took Helios at ${fmtClock(player(f, 1).defeated_tick!)}.`);
     expect(r.line).toContain("Sovereign 4 is closest to winning");
     expect(r.standings[0]!.player.id).toBe(4);
   });
@@ -276,7 +260,7 @@ describe("the result at a table", () => {
     expect(r.out).toBe(false);
     expect(r.kicker).toBe("Match lost · conquest");
     expect(r.title).toBe("Sovereign 4 is the last sovereign standing.");
-    expect(r.line).toContain("Sovereign 4 took your capital, Helios,");
+    expect(r.line).toContain("Sovereign 4 took Helios at");
     expect(r.line).not.toContain("plays on");
     // a hosted server's word wins over the frame either way
     expect(tableResultCopy(f.match.outcome!, f, f.events, false).out).toBe(true);
@@ -302,11 +286,15 @@ describe("the log at a table", () => {
   });
 
   it("writes the table's own events", () => {
-    expect(eventLine(event({ kind: "player_defeated", actor: "rival", actor_id: 2, text: "Sovereign 2 was defeated." }), f.bodies, f)).toBe(
-      "Sovereign 2 is out of the match. Its worlds are remnants now.",
+    // out the moment the last world goes: to whoever took it, or to nobody when it was destroyed
+    expect(eventLine(event({ kind: "player_defeated", actor: "rival", actor_id: 2, target_id: 4, text: "Sovereign 2 was defeated." }), f.bodies, f)).toBe(
+      "Sovereign 2 lost their last world to Sovereign 4 and is out of the match.",
     );
-    expect(eventLine(event({ kind: "foreign_capital_fell", actor: "rival", actor_id: 4, target_id: 2, body: ember }), f.bodies, f)).toBe(
-      "Sovereign 2's capital, Ember, fell to Sovereign 4.",
+    expect(eventLine(event({ kind: "player_defeated", actor: "rival", actor_id: 2, text: "Sovereign 2 was defeated." }), f.bodies, f)).toBe(
+      "Sovereign 2 lost their last world and is out of the match.",
+    );
+    expect(eventLine(event({ kind: "player_defeated", actor: "you", actor_id: 1, target_id: 4, text: "Sovereign 1 was defeated." }), f.bodies, f)).toBe(
+      "You lost your last world to Sovereign 4. You are out of the match.",
     );
     expect(eventLine(event({ kind: "siege_withdrawn", actor: "rival", actor_id: 4, body: ember }), f.bodies, f)).toBe("Sovereign 4 withdrew from the siege of Ember.");
     expect(eventLine(event({ kind: "siege_withdrawn", actor: "you", actor_id: 1, body: ember }), f.bodies, f)).toBe("Your fleet withdrew from the siege of Ember.");
@@ -322,9 +310,6 @@ describe("the log at a table", () => {
   it("puts back the durations the sim leaves to duration_ticks", () => {
     expect(eventLine(event({ kind: "relay_cut", actor: "you", actor_id: 1, target_id: 2, body: ember, duration_ticks: 90 }), f.bodies, f)).toBe(
       `Ember's relay cut for ${fmtDuration(90)}. It is out of Sovereign 2's network.`,
-    );
-    expect(eventLine(event({ kind: "collapse_started", actor: "you", text: "Your capital fell.", duration_ticks: 120 }), f.bodies, f)).toBe(
-      `Your capital fell. ${fmtDuration(120)} to retake it or move it.`,
     );
   });
 
@@ -347,18 +332,30 @@ describe("advisor at a table", () => {
     expect(new Set(runs.map((o) => o.key)).size).toBe(2);
   });
 
-  it("points at the exchange only when stuck for a material you make none of", () => {
+  it("stuck for a material you make none of: a mine that could work it first, the exchange only when none can", () => {
     const f = clone(frameOf("tb-exchange"));
-    const o = observations(f).find((x) => x.kind === "exchange");
+    // every mine works common here: one of them could work rare instead
+    const mine = observations(f).find((x) => x.kind === "mine");
+    expect(mine?.kind).toBe("mine");
+    if (mine?.kind === "mine") {
+      expect(mine.material).toBe("rare");
+      expect(mine.sw.body.owner).toBe("you");
+      expect(mine.sw.gain).toBeGreaterThan(0);
+    }
+    expect(observations(f).some((x) => x.kind === "exchange")).toBe(false);
+    // no mine of yours can switch: then the exchange
+    const fixed = clone(f);
+    for (const b of fixed.bodies) b.mining = null;
+    const o = observations(fixed).find((x) => x.kind === "exchange");
     expect(o?.kind).toBe("exchange");
     if (o?.kind === "exchange") expect(o.stuck.offer.get).toBe("rare");
     // making some of it: nothing to point at
-    f.income.rare = 1;
-    expect(observations(f).some((x) => x.kind === "exchange")).toBe(false);
-    // no exchange (the opening, or no capital): silent
-    const none = clone(frameOf("tb-exchange"));
-    none.exchange = null;
-    expect(observations(none).some((x) => x.kind === "exchange")).toBe(false);
+    fixed.income.rare = 1;
+    expect(observations(fixed).some((x) => x.kind === "exchange" || x.kind === "mine")).toBe(false);
+    // no exchange and no mine to switch: silent
+    fixed.income.rare = 0;
+    fixed.exchange = null;
+    expect(observations(fixed).some((x) => x.kind === "exchange" || x.kind === "mine")).toBe(false);
   });
 });
 
@@ -367,9 +364,8 @@ describe("game: per-opponent news and the remembered table", () => {
     const prev = frameOf("tb-midgame");
     const f = clone(prev);
     player(f, 3).defeated = true;
-    player(f, 2).collapse = { remaining_ticks: 120 };
     player(f, 4).training = { kind: "training", target_tier: 3, target_name: "Strategic", progress_ticks: null, required_ticks: null, stalled: false, site: null, interruption: null };
-    expect(tableNews(prev, f)).toEqual({ defeated: 3, collapse: 2, run: 4 });
+    expect(tableNews(prev, f)).toEqual({ defeated: 3, run: 4 });
     expect(tableNews(prev, prev)).toEqual({});
   });
 

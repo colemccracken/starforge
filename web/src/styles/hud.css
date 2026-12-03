@@ -768,18 +768,57 @@ button.log__row:focus-visible .log__go {
   }
 }
 .world__head {
-  padding-bottom: var(--sp-3);
+  padding-bottom: var(--sp-2);
+}
+/* the head: the world's portrait beside its name and standing (stage 10: the map no longer flies in) */
+.world__top {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.portrait {
+  position: relative;
+  flex: none;
+  margin: -6px 0 -4px -10px;
+}
+.portrait__stage,
+.portrait__layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.world__id {
+  flex: 1;
+  min-width: 0;
 }
 .world__kicker {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--sp-2);
   margin-right: -8px;
+}
+.world__tools {
+  display: inline-flex;
+  flex: none;
+}
+.world__tools .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+.world__more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--sp-3);
+  margin-top: var(--sp-2);
 }
 .world__class {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   font: 500 var(--fs-label) / 1.3 var(--font-sans);
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
@@ -791,10 +830,11 @@ button.log__row:focus-visible .log__go {
   font-size: var(--fs-small);
 }
 .world__name {
-  font: 500 32px / 1.05 var(--font-serif);
+  font: 500 28px / 1.05 var(--font-serif);
   letter-spacing: 0.005em;
   color: var(--ivory-1);
-  margin: 2px 0 8px;
+  margin: 2px 0 6px;
+  overflow-wrap: anywhere;
 }
 .world__head--obscured .world__name {
   color: var(--ivory-2);
@@ -802,7 +842,7 @@ button.log__row:focus-visible .log__go {
 .world__status {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: 6px var(--sp-2);
   flex-wrap: wrap;
 }
 .world__link {
@@ -894,9 +934,21 @@ button.log__row:focus-visible .log__go {
   background: var(--capacity);
   border-color: var(--capacity);
 }
-.trait--richness .pips i.on {
+/* a world's potential for each material, in that material's colour */
+.trait--common .pips i.on {
   background: var(--common);
   border-color: var(--common);
+}
+.trait--volatiles .pips i.on {
+  background: var(--volatiles);
+  border-color: var(--volatiles);
+}
+.trait--rare .pips i.on {
+  background: var(--rare);
+  border-color: var(--rare);
+}
+.trait__mined {
+  font-size: var(--fs-num-s);
 }
 .trait--flag {
   grid-template-columns: 16px 1fr;
@@ -914,11 +966,15 @@ button.log__row:focus-visible .log__go {
   color: var(--alert);
 }
 .traits--compact .trait {
-  padding: 5px 0;
+  padding: 2px 0;
+  border-bottom: none;
+  line-height: 1.3;
   cursor: help;
 }
 .traits--compact {
-  margin-bottom: var(--sp-2);
+  margin-bottom: var(--sp-1);
+  padding: 3px 0 4px;
+  border-bottom: var(--hair) solid var(--line-1);
 }
 
 .action {
@@ -969,9 +1025,16 @@ button.log__row:focus-visible .log__go {
 .output {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
-  padding: var(--sp-2) 0 var(--sp-3);
+  gap: 4px 12px;
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: var(--hair) solid var(--line-1);
   font-size: var(--fs-num);
+}
+.output__item.is-mined .num {
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: 3px;
 }
 .output__item {
   display: inline-flex;
@@ -986,7 +1049,7 @@ button.log__row:focus-visible .log__go {
   display: grid;
 }
 .infra {
-  padding: 10px 0 11px;
+  padding: 5px 0 6px;
   border-top: var(--hair) solid var(--line-1);
   transition: background var(--dur-2) var(--ease-out);
 }
@@ -997,7 +1060,7 @@ button.log__row:focus-visible .log__go {
 .infra__head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .infra__glyph {
   display: inline-grid;
@@ -1008,28 +1071,53 @@ button.log__row:focus-visible .log__go {
   border-radius: var(--radius-round);
   color: var(--ivory-2);
 }
+.infra__glyph {
+  flex: none;
+}
 .infra__name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
   color: var(--ivory-1);
 }
+.infra__name[data-tip] {
+  cursor: help;
+}
+/* what it does, now and at the next level, in its stat's colour; the stat named on hover */
 .infra__effect {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin: 5px 0 0 30px;
-  font-size: var(--fs-small);
-  color: var(--ivory-2);
+  gap: 3px;
+  flex: none;
+  cursor: help;
 }
 .infra__effect .num {
-  font-size: var(--fs-num);
+  font-size: var(--fs-num-s);
   color: var(--ivory-1);
 }
-.infra__effect .muted {
-  margin-left: 2px;
+.infra__effect .infra__arrow + .num {
+  color: inherit;
+}
+.infra__unbuilt {
+  flex: none;
+  font: italic 500 12px / 1 var(--font-serif);
+  color: var(--ivory-4);
+}
+.infra__recycle {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -2px -4px -2px 0;
+}
+.infra__recycle.is-on {
+  color: var(--alert);
+  border-color: var(--alert-line);
 }
 .infra__warn {
-  margin: 4px 0 0 30px;
+  margin: 3px 0 0 28px;
   font-size: var(--fs-small);
   color: var(--energy);
 }
@@ -1043,14 +1131,20 @@ button.log__row:focus-visible .log__go {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-2);
-  margin: 8px 0 0 30px;
+  gap: 6px;
+  margin: 3px 0 0 28px;
+}
+.infra__action .btn--small {
+  padding: 0 9px;
 }
 .infra__cost {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+.infra__cost .cost {
+  gap: 3px 7px;
 }
 .infra__time {
   display: inline-flex;
@@ -1059,9 +1153,10 @@ button.log__row:focus-visible .log__go {
   color: var(--ivory-3);
   font-size: var(--fs-num-s);
 }
-.infra .reason {
-  margin-left: 30px;
-  margin-top: 5px;
+.infra .reason,
+.infra .fix {
+  margin-left: 28px;
+  margin-top: 4px;
 }
 .infra--unbuilt .infra__name {
   color: var(--ivory-2);
@@ -1098,9 +1193,6 @@ button.log__row:focus-visible .log__go {
   font-weight: 400;
   color: var(--ivory-2);
 }
-.infra-list--passive .infra__effect {
-  display: none;
-}
 .infra-list--passive .infra__glyph {
   border-color: transparent;
   color: var(--ivory-3);
@@ -1134,7 +1226,7 @@ button.log__row:focus-visible .log__go {
 }
 
 .project {
-  margin: 8px 0 0 30px;
+  margin: 4px 0 0 28px;
 }
 .project__head {
   display: flex;
@@ -1156,7 +1248,7 @@ button.log__row:focus-visible .log__go {
 }
 .dir__row {
   display: grid;
-  grid-template-columns: 16px 1fr auto;
+  grid-template-columns: 16px 1fr auto auto;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -1186,6 +1278,266 @@ button.log__row:focus-visible .log__go {
 .dir__meta {
   font-size: var(--fs-small);
   color: var(--ivory-3);
+}
+
+/* ---- the card's tabs, the mine's choice, recycling (stage 10) ------------------------ */
+
+.card-tabs {
+  display: flex;
+  gap: 2px;
+  margin: var(--sp-2) 0 var(--sp-2);
+  border-bottom: var(--hair) solid var(--line-2);
+}
+.card-tabs__tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  background: transparent;
+  color: var(--ivory-3);
+  font: 500 var(--fs-label) / 1 var(--font-sans);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.card-tabs__tab:hover {
+  color: var(--ivory-1);
+}
+.card-tabs__tab.is-on {
+  color: var(--ivory-1);
+  box-shadow: inset 0 -2px 0 var(--empire);
+}
+.card-tabs__count {
+  font-size: var(--fs-num-s);
+  letter-spacing: 0;
+  color: var(--ivory-3);
+}
+.card-tabs__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--throughput);
+}
+.card-tabs__dot--alert {
+  background: var(--alert);
+}
+
+/* refusals said once for the rows below them */
+.infra-notes {
+  margin-bottom: var(--sp-2);
+}
+.infra-notes .reason {
+  margin-top: 0;
+}
+.infra-note + .infra-note {
+  margin-top: 4px;
+}
+.infra-note__how {
+  color: var(--ivory-2);
+}
+
+/* where to get a material an order lacks */
+.fix {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+}
+.fix__text {
+  flex: 1;
+  min-width: 0;
+}
+.fix__go {
+  flex: none;
+}
+
+/* the mine's material: three segments in the material colours, the worked one lit */
+.mine {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 5px 0 1px;
+}
+.mine__opt {
+  --m: var(--ivory-3);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 1px 4px;
+  min-width: 0;
+  padding: 4px 2px 5px;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--ink-1);
+  color: var(--ivory-3);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.mine__opt--common {
+  --m: var(--common);
+}
+.mine__opt--volatiles {
+  --m: var(--volatiles);
+}
+.mine__opt--rare {
+  --m: var(--rare);
+}
+.mine__opt .glyph,
+.mine__rate {
+  color: var(--m);
+}
+.mine__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mine__rate {
+  flex-basis: 100%;
+  text-align: center;
+  font-size: var(--fs-num-s);
+}
+.mine__opt:hover {
+  border-color: var(--m);
+  color: var(--ivory-1);
+}
+.mine__opt.is-on {
+  border-color: var(--m);
+  background: var(--ink-3);
+  color: var(--ivory-1);
+  box-shadow: inset 0 -2px 0 var(--m);
+  cursor: default;
+}
+.mine__opt[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* the one confirming step before a teardown */
+.recycle {
+  margin: 4px 0 0 28px;
+  padding: 8px 10px;
+  border: var(--hair) dashed var(--alert-line);
+  border-radius: var(--radius);
+  background: var(--ink-1);
+}
+.recycle__line {
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  color: var(--ivory-2);
+}
+.recycle__line .cost {
+  display: inline-flex;
+  vertical-align: -2px;
+}
+.recycle .reason {
+  margin: 4px 0 0;
+}
+.recycle__row {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: 6px;
+}
+.project--recycle .project__head {
+  color: var(--ivory-3);
+}
+
+/* the directory: what each world yields, and an order by one material */
+.dir__sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+.dir__sort .muted {
+  margin-right: 2px;
+}
+.dir__sortbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ivory-3);
+  font-size: 11px;
+  cursor: pointer;
+}
+.dir__sortbtn:hover {
+  color: var(--ivory-1);
+}
+.dir__sortbtn.is-on {
+  border-color: currentColor;
+  background: var(--ink-3);
+}
+.dir__sortbtn.t-common.is-on {
+  color: var(--common);
+}
+.dir__sortbtn.t-volatiles.is-on {
+  color: var(--volatiles);
+}
+.dir__sortbtn.t-rare.is-on {
+  color: var(--rare);
+}
+.dir__sortbtn .glyph {
+  color: inherit;
+}
+.dir__sortbtn.t-common .glyph {
+  color: var(--common);
+}
+.dir__sortbtn.t-volatiles .glyph {
+  color: var(--volatiles);
+}
+.dir__sortbtn.t-rare .glyph {
+  color: var(--rare);
+}
+.ymarks {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: 13px;
+  height: 12px;
+}
+.ymarks__bar {
+  width: 3px;
+  border-radius: 1px;
+  opacity: 0.85;
+}
+.ymarks__bar--low {
+  height: 4px;
+}
+.ymarks__bar--medium {
+  height: 8px;
+}
+.ymarks__bar--high {
+  height: 12px;
+}
+.ymarks__bar--common {
+  background: var(--common);
+}
+.ymarks__bar--volatiles {
+  background: var(--volatiles);
+}
+.ymarks__bar--rare {
+  background: var(--rare);
+}
+.ymarks__bar.is-mined {
+  box-shadow: 0 2px 0 0 var(--ivory-1);
+}
+.ymarks--focus .ymarks__bar:not(.is-focus) {
+  opacity: 0.25;
 }
 
 /* ---- guidance thread --------------------------------------------------------------- */
@@ -1394,4 +1746,7 @@ button.log__row:focus-visible .log__go {
 .infra-fold__head:focus-visible,
 .infra-fold[open] .infra-fold__head {
   color: var(--ivory-2);
+}
+.world__class[data-tip] {
+  cursor: help;
 }

@@ -452,13 +452,13 @@ export class GlobeCanvas {
       const x = item.x + v[0] * item.r;
       const y = item.y - v[1] * item.r;
       const spread = siteRadius(look.kind, look.level) * item.r * v[2];
-      const count = look.kind === "command_nexus" ? 1 : 3 + look.level * 2;
+      const count = 3 + look.level * 2;
       ctx.fillStyle = rgba(col, Math.min(1, (0.3 + 0.7 * night) * look.intensity));
       for (let i = 0; i < count; i++) {
         const a = i * 2.399 + p.params.seed * 0.001;
         const d = count === 1 ? 0 : Math.sqrt((i + 0.5) / count) * spread;
         ctx.beginPath();
-        ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, look.kind === "command_nexus" ? 1.8 : 1.1, 0, TAU);
+        ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, 1.1, 0, TAU);
         ctx.fill();
       }
     }

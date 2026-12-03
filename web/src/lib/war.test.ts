@@ -5,21 +5,17 @@ import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
 import { EMPTY_FORECAST } from "../sim/normalize";
 import {
   availableAt,
-  capitalOf,
   clampFleet,
   defaultOrigin,
-  fallenCapital,
   forecastOf,
   hasForces,
   holdLength,
   holdProgress,
   incoming,
   isAttack,
-  isCapital,
   manifest,
   origins,
   purposeOf,
-  relocations,
   sieges,
   stagesOf,
   supportRoom,
@@ -27,7 +23,8 @@ import {
   verdictOf,
 } from "./war";
 import { foldKey, foldedLine, logEntries } from "./log";
-import { fallOf, resultCopy } from "./outcome";
+import { fmtClock } from "./format";
+import { lastWorldOf, resultCopy } from "./outcome";
 import { eventTone } from "./text";
 
 function preset(name: string): { sim: MockSim; f: Frame } {
@@ -170,7 +167,7 @@ describe("fleets", () => {
   });
 });
 
-describe("sieges and capitals", () => {
+describe("sieges", () => {
   it("measures a hold against the longest remaining seen", () => {
     const c = { attacker: "you" as const, attacker_id: 1, stage: "hold" as const, remaining_ticks: 9, forces: null, hold_ticks: null };
     expect(holdLength(c, 36)).toBe(36);
@@ -179,29 +176,6 @@ describe("sieges and capitals", () => {
     expect(holdProgress({ ...c, stage: "blockade", remaining_ticks: null }, 36)).toBeNull();
   });
 
-  it("finds the capitals, and falls back to homeworlds for an engine without them", () => {
-    const { f } = preset("war-slots-full");
-    expect(capitalOf(f, "you")?.id).toBe(home(f).id);
-    const old: Frame = { ...f, bodies: f.bodies.map((b) => ({ ...b, is_capital: false })) };
-    expect(capitalOf(old, "you")?.id).toBe(home(f).id);
-    expect(isCapital(old, home(f))).toBe(true);
-    // the opening has no one else, so no seat to mark
-    expect(isCapital({ ...f, rival: null, match: { ...f.match, players: 1 } }, home(f))).toBe(false);
-    // a table whose opponents are all out has no rival either, but the seat is still a seat
-    expect(isCapital({ ...f, rival: null, match: { ...f.match, players: 4 } }, home(f))).toBe(true);
-  });
-
-  it("finds your fallen capital and the worlds that can take the seat", () => {
-    const { sim, f } = preset("war-collapse");
-    const events = sim.frame(0).events;
-    const fallen = fallenCapital(f, events, "you")!;
-    expect(fallen.id).toBe(home(f).id);
-    expect(fallen.owner).toBe("rival");
-    expect(capitalOf(f, "you")).toBeNull();
-    const seats = relocations(f);
-    expect(seats.length).toBeGreaterThan(0);
-    expect(seats.every((b) => b.owner === "you")).toBe(true);
-  });
 });
 
 describe("the war in the log", () => {
@@ -243,29 +217,39 @@ describe("the war in the log", () => {
 
   it("reads good and bad from who acted, not the sim's tone", () => {
     const e = (kind: GameEvent["kind"], actor: GameEvent["actor"], body: number | null = null) => ({ kind, actor, tone: "info" as const, body });
-    expect(eventTone(e("capital_lost", "you"))).toBe("bad");
-    expect(eventTone(e("capital_lost", "rival"))).toBe("good");
+    expect(eventTone(e("world_captured", "you"))).toBe("good");
+    expect(eventTone(e("world_captured", "rival"))).toBe("bad");
     expect(eventTone(e("orbit_won", "rival"))).toBe("bad");
     expect(eventTone(e("orbit_lost", "rival"))).toBe("good");
     expect(eventTone(e("match_lost", "rival"))).toBe("bad");
     expect(eventTone(e("blockade_lifted", "you", 1), [{ id: 1, owner: "you" }])).toBe("good");
   });
 
-  it("tells the collapse story on the result card", () => {
+  it("tells the last-world story on the result card: out the moment the last one is taken", () => {
     const { sim, f } = preset("war-lost-conquest");
     const events = sim.frame(0).events;
-    const fall = fallOf(events, "you", f.bodies)!;
-    expect(fall.collapsed).toBe(true);
-    expect(fall.name).toBe(home(f).name);
+    const last = lastWorldOf(events, f.you, f.bodies)!;
+    expect(last.name).toBe(home(f).name);
+    expect(last.by).toBe(f.rival!.id);
+    expect(last.destroyed).toBe(false);
     const copy = resultCopy(f.match.outcome!, f, events);
     expect(copy.won).toBe(false);
-    expect(copy.title).toContain("your command collapsed");
+    expect(copy.title).toBe("You lost your last world.");
+    expect(copy.line).toBe(`${f.rival!.name} took ${home(f).name} at ${fmtClock(last.tick)}.`);
     const won = preset("war-won-conquest");
+    // the rival is out, so no longer frame.rival: the roster still names it
+    expect(won.f.rival).toBeNull();
+    const them = won.f.players.find((p) => !p.you)!;
     const wcopy = resultCopy(won.f.match.outcome!, won.f, won.sim.frame(0).events);
     expect(wcopy.won).toBe(true);
-    expect(wcopy.title).toContain("never recovered");
+    expect(wcopy.title).toBe(`${them.name} lost their last world.`);
+    expect(wcopy.line).toMatch(/^You took \w+ at \d+:\d\d: you are the last sovereign standing\.$/);
     // without the log, the plain conquest card
-    expect(resultCopy(won.f.match.outcome!, won.f).title).toContain("has fallen");
+    expect(resultCopy(won.f.match.outcome!, won.f).line).toBe("You are the last sovereign standing.");
+    // a destroyed last world has no taker
+    const burnt = events.map((e) => (e.kind === "world_lost" ? { ...e, kind: "world_destroyed" as const } : e.kind === "player_defeated" ? { ...e, target_id: null } : e));
+    expect(lastWorldOf(burnt, f.you, f.bodies)).toMatchObject({ name: home(f).name, by: null, destroyed: true });
+    expect(resultCopy(f.match.outcome!, f, burnt).line).toBe(`${home(f).name} was destroyed at ${fmtClock(last.tick)}.`);
   });
 });
 

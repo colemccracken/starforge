@@ -27,6 +27,7 @@ const infra = (i: Partial<Infra>): Infra => ({
   upgrade: null,
   repair: null,
   project: null,
+  recycle: null,
   ...i,
 });
 
@@ -58,17 +59,16 @@ describe("ground sites", () => {
 describe("orbit slots", () => {
   it("hold only the orbital installations on worlds with ground, everything else on giants and clusters", () => {
     expect(orbitSlots({ seed: 9, cls: "ice" }).map((s) => s.kind)).toEqual([
-      "relay_uplink",
       "shipyard_ring",
       "defense_lattice",
       "sensor_array",
       "compute_platform",
       "harvest_platform",
     ]);
-    expect(orbitSlots({ seed: 9, cls: "rocks" }).length).toBe(12);
+    expect(orbitSlots({ seed: 9, cls: "rocks" }).length).toBe(10);
     // a gas giant has no surface, so no datacenter
     const giant = orbitSlots({ seed: 9, cls: "giant" }).map((s) => s.kind);
-    expect(giant.length).toBe(11);
+    expect(giant.length).toBe(9);
     expect(giant).not.toContain("datacenter");
     expect(familyOnWorld("giant", "datacenter")).toBe(false);
     expect(familyOnWorld("ice", "datacenter")).toBe(true);
@@ -84,22 +84,26 @@ describe("orbit slots", () => {
     for (const s of orbitSlots({ seed: 9, cls: "rocks" })) expect(s.alt).toBeGreaterThanOrEqual(SKIM_ALT);
   });
 
-  it("keep the relay and shipyard where they were before the war-stage platforms were added", () => {
-    // the first two orbits are drawn first, so appending kinds cannot move them
+  it("keep the shipyard where it was before the war-stage platforms were added, and the retired families' draws", () => {
+    // the first orbits are drawn first, so appending kinds cannot move them
     const ice = orbitSlots({ seed: 33, cls: "ice" });
     const rocks = orbitSlots({ seed: 33, cls: "rocks" });
+    expect(ice[0]!.kind).toBe("shipyard_ring");
     expect(ice[0]!.phase).toBe(rocks[0]!.phase);
-    expect(ice[1]!.e1).toEqual(rocks[1]!.e1);
-    expect(rocks.slice(2, 8).map((s) => s.kind)).toEqual(["command_nexus", "energy_producer", "datacenter", "mining_site", "military_works", "ground_defense_site"]);
+    expect(ice[0]!.e1).toEqual(rocks[0]!.e1);
+    expect(rocks.slice(1, 6).map((s) => s.kind)).toEqual(["energy_producer", "datacenter", "mining_site", "military_works", "ground_defense_site"]);
   });
 
   it("keep the other families' orbits when the datacenter is dropped", () => {
     const rocks = orbitSlots({ seed: 21, cls: "rocks" });
     const giant = orbitSlots({ seed: 21, cls: "giant" });
-    const relayR = rocks.find((s) => s.kind === "relay_uplink")!;
-    const relayG = giant.find((s) => s.kind === "relay_uplink")!;
-    expect(relayG.phase).toBe(relayR.phase);
-    expect(relayG.e1).toEqual(relayR.e1);
+    const yardR = rocks.find((s) => s.kind === "shipyard_ring")!;
+    const yardG = giant.find((s) => s.kind === "shipyard_ring")!;
+    expect(yardG.phase).toBe(yardR.phase);
+    expect(yardG.e1).toEqual(yardR.e1);
+    const latR = rocks.find((s) => s.kind === "defense_lattice")!;
+    const latG = giant.find((s) => s.kind === "defense_lattice")!;
+    expect(latG.phase).toBe(latR.phase);
   });
 
   it("circle the world clear of its surface and move with sim time", () => {
@@ -119,7 +123,7 @@ describe("site looks", () => {
   it("reads level, condition and projects from the infrastructure", () => {
     const looks = siteLooks(
       [
-        infra({ kind: "command_nexus" }),
+        infra({ kind: "military_works" }),
         infra({ kind: "datacenter", level: 0, condition: null }),
         infra({ kind: "mining_site", condition: "offline" }),
         infra({ kind: "energy_producer", level: 0, condition: null, project: { kind: "upgrade", remaining_ticks: 5, total_ticks: 20 } }),
@@ -127,7 +131,7 @@ describe("site looks", () => {
       1000,
       false,
     );
-    expect(looks.map((l) => l.kind)).toEqual(["command_nexus", "mining_site", "energy_producer"]);
+    expect(looks.map((l) => l.kind)).toEqual(["military_works", "mining_site", "energy_producer"]);
     expect(looks[0]!.intensity).toBe(1);
     expect(looks[1]!.offline).toBe(true);
     expect(looks[1]!.intensity).toBe(0);

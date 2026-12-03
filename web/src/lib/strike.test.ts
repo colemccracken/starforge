@@ -200,7 +200,7 @@ describe("what a salvo did", () => {
 
   it("drops the world's name the sim puts in front", () => {
     expect(afterName("Antares. 4 intercepted, 4 penetrated.", "Antares")).toBe("4 intercepted, 4 penetrated.");
-    expect(afterName("Rime. Overdrive engaged.", "Antares")).toBe("Rime. Overdrive engaged.");
+    expect(afterName("Rime. Mine switched.", "Antares")).toBe("Rime. Mine switched.");
   });
 });
 
@@ -228,8 +228,10 @@ describe("log lines for escalation and friction", () => {
 
   it("does not say a world was destroyed twice", () => {
     expect(line({ kind: "world_destroyed", body: theirs.id, actor: "you", text: `${theirs.name}. The world was destroyed.` })).toBe(`${theirs.name} destroyed.`);
-    expect(line({ kind: "world_destroyed", body: mine.id, actor: "rival", text: `${mine.name}. The capital was destroyed.` })).toBe(
-      `${mine.name} destroyed by the rival. It was a capital.`,
+    expect(line({ kind: "world_destroyed", body: mine.id, actor: "rival", text: `${mine.name}. The world was destroyed.` })).toBe(`${mine.name} destroyed by the rival.`);
+    // anything else the sim says about it stands
+    expect(line({ kind: "world_destroyed", body: mine.id, actor: "rival", text: `${mine.name}. Its fleet was lost with it.` })).toBe(
+      `${mine.name} destroyed by the rival. Its fleet was lost with it.`,
     );
   });
 

@@ -107,7 +107,7 @@ function EndCard({ game, c }: { game: Game; c: C }) {
         </h2>
         <p class="endcard__line">
           It thinks further than it did, and needs more to do it.{" "}
-          {dark > 0 ? `${capital(countWord(dark))} ${dark === 1 ? "world is" : "worlds are"} still dark.` : ""}
+          {dark > 0 ? `${upFirst(countWord(dark))} ${dark === 1 ? "world is" : "worlds are"} still dark.` : ""}
         </p>
         <dl class="endcard__stats">
           <div>
@@ -257,7 +257,7 @@ function TableResultCard({ game, c }: { game: Game; c: C }) {
       <div class={`endcard endcard--result endcard--table endcard--${tone}`}>
         <div class={`endcard__mark pl-${wslot}`} aria-hidden="true">
           {copy.out ? (
-            <Glyph name="collapse" size={24} />
+            <Glyph name="defeated" size={24} />
           ) : o.path === "model" ? (
             <Sigil tier={winner?.model.tier ?? f.match.winning_tier} side={copy.won ? "you" : "rival"} size={copy.won ? 40 : 30} draw={copy.won} />
           ) : (
@@ -375,6 +375,6 @@ function HostedActions({ game }: { game: Game }) {
   );
 }
 
-function capital(s: string): string {
+function upFirst(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }

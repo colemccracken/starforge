@@ -1,7 +1,7 @@
 /**
  * Mock escalation and friction: the numbers and sentences the mock uses for
  * strategic ordnance, arsenals, warheads, salvos and interception, worlds cut
- * off on their own stock, overdrive and incidents. They follow the engine's
+ * off on their own stock, and incidents (stage 10: no overdrive). They follow the engine's
  * escalation stage as reported (content/ruleset.full.yaml and
  * crates/starforge-core/src/session/escalation.rs): the same prices, times,
  * thresholds and, where the engine's frames showed them, the same words.
@@ -30,7 +30,6 @@ export const ESC = {
   flightBase: 48,
   /** Penetrations each yield needs. */
   threshold: { cripple: 1, destroy: 2 } as Record<StrikeYield, number>,
-  overdrive: { pct: 25, wear: 3, risk: 12 },
   incident: {
     every: 32,
     window: 24,
@@ -66,12 +65,6 @@ export const TEXT = {
   arsenalOffline: "The arsenal is offline.",
   needWarheads: "The arsenal needs more completed warheads.",
   needResearch: "Complete the required Strategic Ordnance research.",
-  overdrive:
-    "Overdrive raises local producer energy and datacenter capacity by 25%. Their wear rises to 3 times normal. Each overdriven family adds 12 incident risk points per check.",
-  /** The engine's reason when no energy producer or datacenter is working here. */
-  overdriveNothing: "Build or repair an energy producer or datacenter.",
-  overdriveOn: "Overdrive engaged.",
-  overdriveOff: "Normal operation restored.",
   reconnected: "Relay service restored.",
 };
 
@@ -93,12 +86,10 @@ export const STOPPED_LINE = "All warheads will be intercepted.";
 
 /*
  * What the arrival events say, in the engine's words (the frame prefixes the
- * world's name). A destroyed world reads the same whether or not it seated a
- * capital; the capital's loss follows as its own capital_lost event, "The
- * capital was destroyed." (CAPITAL_DESTROYED_EVENT).
+ * world's name). Stage 10: a destroyed world reads the same wherever it is;
+ * a player whose last world it was is defeated at once.
  */
 export const DESTROYED_EVENT = "The world and all forces there were destroyed.";
-export const CAPITAL_DESTROYED_EVENT = "The capital was destroyed.";
 export const CRIPPLED_EVENT = "Every installation except the relay went offline. Half the stationed forces survived.";
 export const DISARMED_EVENT = "The target changed hands. The salvo disarmed.";
 export function interceptedEvent(launched: number): string {
@@ -160,21 +151,19 @@ export function flightTicks(fleetTicks: number): number {
 export interface IncidentRule {
   kind: IncidentKind;
   title: string;
-  /** Overdrive counts against this family. */
-  overdriven: boolean;
 }
 
 export const INCIDENT_FAMILY: Partial<Record<InfraKind, IncidentRule>> = {
-  energy_producer: { kind: "reactor_fault", title: "Reactor fault", overdriven: true },
-  datacenter: { kind: "cooling_failure", title: "Cooling failure", overdriven: true },
-  mining_site: { kind: "mine_collapse", title: "Mine collapse", overdriven: false },
-  relay_uplink: { kind: "relay_drift", title: "Relay drift", overdriven: false },
+  energy_producer: { kind: "reactor_fault", title: "Reactor fault" },
+  datacenter: { kind: "cooling_failure", title: "Cooling failure" },
+  /** The kind id stays "mine_collapse"; stage 10 keeps the word collapse out of sentences. */
+  mining_site: { kind: "mine_collapse", title: "Mine cave-in" },
 };
 
-export type IncidentCause = "overdrive" | "wear" | "damage";
+/** Stage 10: incidents come from wear and damage only. */
+export type IncidentCause = "wear" | "damage";
 
 export const CAUSE_TEXT: Record<IncidentCause, string> = {
-  overdrive: "Sustained overdrive strained the installation.",
   wear: "Wear has accumulated while repairs were deferred.",
   damage: "Recent fighting damaged the installation.",
 };
@@ -185,13 +174,9 @@ export const RESPONSES = {
 } as const;
 
 /** Risk points one family adds at a check, and the cause it would name. */
-export function familyRisk(f: { degraded: boolean; repairing: boolean; damaged: boolean; overdriven: boolean }): { points: number; cause: IncidentCause | null } {
+export function familyRisk(f: { degraded: boolean; repairing: boolean; damaged: boolean }): { points: number; cause: IncidentCause | null } {
   let points = 0;
   let cause: IncidentCause | null = null;
-  if (f.overdriven) {
-    points += ESC.overdrive.risk;
-    cause = "overdrive";
-  }
   if (f.damaged) {
     points += 6;
     cause ??= "damage";

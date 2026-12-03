@@ -1,13 +1,12 @@
 import { useState } from "preact/hooks";
-import type { AssaultOption, Body, Frame, Infra, RaidOption, UnitOption } from "../sim/contract";
+import type { AssaultOption, Body, Frame, RaidOption, UnitOption } from "../sim/contract";
 import type { Game } from "../game/game";
-import { INFRA_NAME, fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
-import { forecastOf, forecastSides, hasForces, holdProgress, isCapital, known, origins, supportRoom } from "../lib/war";
+import { fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
+import { forecastOf, forecastSides, hasForces, holdProgress, known, origins, supportRoom } from "../lib/war";
 import { ForcesInline, ForecastView } from "./Forecast";
 import { Glyph } from "./Glyph";
-import { HoldConfirm } from "./PreviewButton";
 import { purseFor } from "../lib/friction";
-import { Bar, Cost, Label, Ring } from "./bits";
+import { Cost, Label, Ring } from "./bits";
 import { asSlot, isTable, playerOf } from "../lib/players";
 import { Mark } from "./Mark";
 
@@ -18,25 +17,14 @@ function left(game: Game, frame: Frame, ticks: number): number {
 
 // ------------------------------------------------------------------ chips
 
-/** Header chips: the capital, a world settling after capture, a siege. */
+/** Header chips: a world settling after capture, a siege. */
 export function WarChips({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
-  const cap = isCapital(frame, body) && (body.owner === "you" || body.owner === "rival" || body.intel === "owned");
   const c = body.contest;
-  const holder = body.owner === "rival" ? playerOf(frame, body.owner_id) : null;
   // a siege between two others is not an attack on you: the besieger's colour, not the alert
   const others = !!c && c.attacker !== "you" && body.owner !== "you";
   const att = others ? playerOf(frame, c!.attacker_id) : null;
   return (
     <>
-      {cap ? (
-        <span
-          class={`chip chip--capital${body.owner === "rival" ? " chip--capital-rival" : ""}${holder ? ` pl-${asSlot(holder.colour)}` : ""}`}
-          data-tip="Seat of the sovereign nexus. Losing it starts a collapse."
-        >
-          <Glyph name="capital" size={12} />
-          Capital
-        </span>
-      ) : null}
       {body.pacifying_ticks !== null ? (
         <span class="chip chip--settling" data-tip="Taken recently: underproductive and vulnerable until it settles.">
           <Glyph name="pacify" size={12} />
@@ -221,14 +209,21 @@ export function ContestBlock({ game, frame, body }: { game: Game; frame: Frame; 
 
 // ------------------------------------------------------------------ forces
 
+/** Whether ForcesBlock has anything to show for this world (the card's Forces tab follows it). */
+export function forcesShown(frame: Frame, body: Body): boolean {
+  if (hasForces(body.forces) || (body.units ?? []).length > 0) return true;
+  return !frame.match.outcome && !body.contest && origins(frame).some((o) => !o.besieging && o.body.id !== body.id);
+}
+
 /** Forces at one of your worlds: what is stationed, what can be built, the queue, and the way out ("send from here"). */
+
 export function ForcesBlock({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const f = body.forces;
   const units = body.units ?? [];
   const over = !!frame.match.outcome;
   const others = over ? [] : origins(frame).filter((o) => !o.besieging && o.body.id !== body.id);
   const reinforce = others.length > 0 && !body.contest;
-  if (!hasForces(f) && units.length === 0 && !reinforce) return null;
+  if (!forcesShown(frame, body)) return null;
   const queued = units.some((u) => u.queued > 0);
   return (
     <div class="forces-block">
@@ -361,90 +356,6 @@ function UnitRow({ game, frame, body, u, over }: { game: Game; frame: Frame; bod
       ) : null}
       {!over && !enabled && reason ? <p class="reason">{reason}</p> : null}
     </li>
-  );
-}
-
-// ------------------------------------------------------------------ orbit
-
-/**
- * Orbital slots as objects: one berth per slot, taken ones carrying their
- * installation's glyph, free ones dashed. "Two of three berths taken."
- */
-export function Berths({ body, rows }: { body: Body; rows: Infra[] }) {
-  const s = body.orbital_slots;
-  if (!s || !known(s.total)) return null;
-  const built = rows.filter((r) => r.orbital && r.level > 0);
-  const tiles = Array.from({ length: Math.max(s.total, s.used) }, (_, i) => built[i] ?? (i < s.used ? null : undefined));
-  const full = s.used >= s.total;
-  const words = ["none", "one", "two", "three", "four", "five", "six"];
-  const say = (n: number) => words[n] ?? String(n);
-  return (
-    <div class={`berths${full ? " berths--full" : ""}`} role="img" aria-label={`${say(s.total)} berths, ${say(s.used)} taken`}>
-      {tiles.map((t, i) => (
-        <span key={i} class={`berth${t === undefined ? " berth--free" : " berth--taken"}`} data-tip={t ? INFRA_NAME[t.kind] : t === null ? "Taken" : "Free berth"}>
-          {t ? <Glyph name={t.kind} size={13} /> : t === null ? <Glyph name="berth" size={13} /> : null}
-        </span>
-      ))}
-      <span class="berths__say">
-        {say(s.total).replace(/^./, (m) => m.toUpperCase())} {s.total === 1 ? "berth" : "berths"}, {say(s.used)} taken
-      </span>
-    </div>
-  );
-}
-
-// ------------------------------------------------------------------ capital
-
-/** Move the capital here: cost, time, held to confirm. While it is under way, its progress. */
-export function RelocateBlock({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
-  const opt = body.relocate;
-  const rel = game.relocation.value;
-  const moving = rel && rel.body === body.id ? rel : null;
-  if (!opt && !moving) return null;
-  if (moving && moving.ticks > 0) {
-    const done = Math.max(0, Math.min(1, (game.clock.value - moving.from) / moving.ticks));
-    const rest = Math.max(0, moving.ticks - (game.clock.value - moving.from));
-    return (
-      <div class="relocate relocate--moving">
-        <Label class="section-label">
-          <Glyph name="relocate" size={12} />
-          The capital is moving here
-        </Label>
-        <Bar value={done} tone="empire" />
-        <p class="small">
-          Seated in <span class="num">{fmtEta(rest)}</span>.
-        </p>
-      </div>
-    );
-  }
-  if (!opt || frame.match.outcome) return null;
-  const urgent = !!frame.collapse;
-  return (
-    <div class={`relocate${urgent ? " relocate--urgent" : ""}`}>
-      <Label class="section-label">
-        <Glyph name="relocate" size={12} />
-        Move the capital here
-      </Label>
-      <div class="action__row">
-        <span class="infra__cost">
-          <Cost cost={opt.cost} have={frame.stockpiles} />
-          <span class="infra__time">
-            <Glyph name="clock" size={11} />
-            <span class="num">{fmtDuration(opt.ticks)}</span>
-          </span>
-        </span>
-        <HoldConfirm
-          class={`btn btn--small ${urgent ? "btn--alert" : "btn--empire"}`}
-          onGo={() => game.command({ type: "relocate_capital", body: body.id })}
-          note="The sovereign nexus moves; the order cannot be undone."
-          id={`relocate-${body.id}`}
-          enabled={opt.enabled}
-        >
-          <Glyph name="capital" size={13} />
-          Relocate
-        </HoldConfirm>
-      </div>
-      {!opt.enabled && opt.reason ? <p class="reason">{opt.reason}</p> : null}
-    </div>
   );
 }
 

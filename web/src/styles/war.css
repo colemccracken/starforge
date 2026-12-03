@@ -1,6 +1,6 @@
 /*
  * The war: the fleet composer, battle forecasts, sieges, forces and units,
- * orbital berths, the capital and its collapse. Same tokens, lines and
+ * orbital berths. Same tokens, lines and
  * motion as everything else; see web/DESIGN.md ("The war").
  */
 
@@ -392,14 +392,6 @@
 
 /* ---- chips --------------------------------------------------------------------- */
 
-.chip--capital {
-  border-color: var(--empire);
-  color: var(--empire);
-}
-.chip--capital-rival {
-  border-color: var(--rival-line);
-  color: var(--rival-hi);
-}
 .chip--settling {
   border-style: dotted;
   color: var(--ivory-2);
@@ -666,28 +658,26 @@
   font-size: var(--fs-small);
   color: var(--ivory-2);
 }
-
-/* ---- the capital ---------------------------------------------------------------- */
-
-.relocate {
-  margin: var(--sp-3) 0;
-  padding: var(--sp-2) var(--sp-3) var(--sp-3);
-  border: var(--hair) dashed var(--empire-line);
-  border-radius: var(--radius);
+.berths__tiles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
-.relocate .section-label {
-  margin-top: var(--sp-1);
+/* a free berth invites a build: it lights the first family that can go there */
+.berth--invite {
+  padding: 0;
+  background: transparent;
+  color: var(--ivory-3);
+  cursor: pointer;
 }
-.relocate--urgent {
-  border-style: solid;
-  border-color: var(--alert-line);
-  background: var(--alert-soft);
+.berth--invite:hover,
+.berth--invite:focus-visible {
+  border-color: var(--empire);
+  color: var(--empire);
 }
-.relocate--moving {
-  border-style: solid;
-}
-.relocate--moving p {
-  margin: 6px 0 0;
+.berth--freeing {
+  border-style: dashed;
+  color: var(--ivory-3);
 }
 
 /* ---- seen forces, settling, aboard ---------------------------------------------- */
@@ -748,7 +738,7 @@
   }
 }
 
-/* ---- plates: an attack in sight, a capital fallen -------------------------------- */
+/* ---- plates: an attack in sight ------------------------------------------------- */
 
 .announce--incoming {
   border-color: var(--alert-line);
@@ -785,163 +775,6 @@
   gap: 6px;
 }
 
-/* the gravest plate: heavier, alert, with the countdown as its title */
-.announce--collapse {
-  width: min(560px, 100%);
-  padding: var(--sp-4);
-  gap: var(--sp-4);
-  border-color: var(--alert-line);
-  border-top: 3px solid var(--alert);
-  background:
-    repeating-linear-gradient(135deg, var(--hostile-hatch) 0 2px, transparent 2px 9px) top / 100% 3px no-repeat,
-    linear-gradient(var(--alert-soft), transparent 80%),
-    var(--veil-deep);
-  box-shadow:
-    0 0 0 1px var(--alert-soft),
-    0 24px 70px var(--shadow);
-}
-.announce--collapse .announce__mark {
-  color: var(--alert);
-  padding-top: 0;
-}
-.announce--collapse .announce__kicker {
-  color: var(--alert);
-}
-.announce--collapse .announce__title {
-  font-size: calc(var(--fs-h1) * 1.2);
-  color: var(--ivory-0);
-}
-.announce--collapse .announce__title .num {
-  font-size: 1em;
-  color: var(--alert);
-}
-.announce--collapse.announce--rival {
-  border-color: var(--rival-line);
-  border-top-color: var(--rival);
-  background: linear-gradient(var(--rival-soft), transparent 80%), var(--veil-deep);
-}
-.announce--collapse.announce--rival .announce__mark,
-.announce--collapse.announce--rival .announce__kicker,
-.announce--collapse.announce--rival .announce__title .num {
-  color: var(--rival-hi);
-}
-.ways {
-  list-style: none;
-  margin: var(--sp-3) 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-.way {
-  display: grid;
-  grid-template-columns: 20px 1fr auto;
-  align-items: center;
-  gap: var(--sp-2);
-  padding-top: var(--sp-2);
-  border-top: var(--hair) solid var(--line-1);
-  font-size: var(--fs-small);
-  color: var(--ivory-1);
-}
-.way__n {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border: var(--hair) solid var(--alert-line);
-  border-radius: 50%;
-  color: var(--alert);
-  font-size: var(--fs-num-s);
-}
-.way__cost {
-  color: var(--ivory-2);
-}
-.way__cost .cost {
-  display: inline-flex;
-}
-.way__cost--line {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  white-space: nowrap;
-}
-.way__why {
-  display: block;
-  color: var(--ivory-3);
-}
-.way__why--cover {
-  color: var(--ivory-1);
-}
-.way__pick {
-  margin-left: var(--sp-2);
-  padding: 0 6px;
-  border: var(--hair) solid var(--empire-line);
-  border-radius: var(--radius);
-  color: var(--empire);
-  font-size: var(--fs-label);
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-
-/* ---- top bar: your collapse where the wordmark was; theirs in the rival's run slot -- */
-
-.topbar__collapse {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 10px;
-  border: var(--hair) solid var(--alert);
-  border-radius: var(--radius);
-  background: var(--alert-soft);
-  color: var(--alert);
-  font: inherit;
-  cursor: pointer;
-  animation: collapse-pulse 2.4s var(--ease-in-out) infinite;
-}
-.topbar__collapse .label {
-  color: var(--alert);
-}
-.topbar__collapse-words {
-  display: inline-flex;
-  flex-direction: column;
-  line-height: 1.05;
-}
-.topbar__collapse-rel {
-  font-size: var(--fs-label);
-  color: var(--ivory-2);
-}
-.topbar__collapse-n {
-  font-size: var(--fs-num);
-  color: var(--ivory-0);
-}
-@keyframes collapse-pulse {
-  50% {
-    background: var(--alert-strong);
-  }
-}
-.rival__fall {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-.rival--collapse .rival__target {
-  color: var(--rival-hi);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .topbar__collapse {
-    animation: none;
-  }
-}
-
 /* ---- the model panel: the step after the next run, in one line --------------------- */
 
 .path__ahead {
@@ -967,4 +800,12 @@
 }
 .arrival__race.is-late {
   color: var(--alert);
+}
+
+/* in the card's Forces tab the tab names the block: no second heading */
+.card-tab .forces-block__head .section-label {
+  display: none;
+}
+.card-tab .forces-block {
+  margin-top: var(--sp-2);
 }

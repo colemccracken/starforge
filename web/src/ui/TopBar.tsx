@@ -7,7 +7,6 @@ import { Glyph } from "./Glyph";
 import { Term } from "./bits";
 import { Sigil } from "./Sigil";
 import { isMatch } from "../lib/mode";
-import { overdriven } from "../lib/friction";
 import { isSolo, isTable, slotOf } from "../lib/players";
 import { Mark } from "./Mark";
 import { TableStrip } from "./Table";
@@ -31,14 +30,10 @@ export function TopBar({ game }: { game: Game }) {
   }.`;
   return (
     <header class={`topbar${match ? " topbar--match" : ""}${match && isTable(f) ? " topbar--table" : ""}${game.hosted ? " topbar--hosted" : ""}`}>
-      {f.collapse && !outcome ? (
-        <CollapseClock game={game} left={Math.max(0, f.collapse.remaining_ticks - (game.clock.value - f.tick))} />
-      ) : (
-        <div class="topbar__brand">
-          <Glyph name="mark" size={18} class="t-empire" />
-          <span class="wordmark">Starforge</span>
-        </div>
-      )}
+      <div class="topbar__brand">
+        <Glyph name="mark" size={18} class="t-empire" />
+        <span class="wordmark">Starforge</span>
+      </div>
 
       <div class="topbar__model" data-tip={modelTip}>
         <Sigil
@@ -57,7 +52,7 @@ export function TopBar({ game }: { game: Game }) {
             <button
               class={`stock__exchange${game.exchange.value ? " is-on" : ""}`}
               onClick={() => (game.exchange.peek() ? (game.exchange.value = null) : game.openExchange())}
-              data-tip="Trade materials at the capital's exchange"
+              data-tip="Trade materials at your exchange"
               aria-label="Open the exchange"
               aria-pressed={!!game.exchange.value}
             >
@@ -105,8 +100,6 @@ export function TopBar({ game }: { game: Game }) {
           {c.limiter === "balanced" ? "balanced" : `${c.limiter}-bound`}
         </span>
       </div>
-
-      <OverdriveSign game={game} f={f} />
 
       <div class="topbar__spacer" />
 
@@ -177,47 +170,6 @@ export function TopBar({ game }: { game: Game }) {
   );
 }
 
-/**
- * Your collapse, where the wordmark was: the gravest state keeps its clock
- * in the first place the eye lands, for as long as it runs. Pressing it
- * brings the plate with the ways out back.
- */
-function CollapseClock({ game, left }: { game: Game; left: number }) {
-  const rel = game.relocation.value;
-  const moving = rel ? Math.max(0, rel.ticks - (game.clock.value - rel.from)) : null;
-  const tip = `Your capital has fallen. ${fmtEta(left)} to retake it or finish moving it${moving !== null ? `; the move needs ${fmtEta(moving)}` : ""}.`;
-  return (
-    <button class="topbar__collapse" onClick={() => game.showCollapse("you")} data-tip={tip} aria-label={tip}>
-      <Glyph name="collapse" size={16} />
-      <span class="topbar__collapse-words">
-        <span class="label">Collapse</span>
-        {moving !== null ? <span class="topbar__collapse-rel">moving · <span class="num">{fmtEta(moving)}</span></span> : null}
-      </span>
-      <span class="num topbar__collapse-n">{fmtEta(left)}</span>
-    </button>
-  );
-}
-
-/**
- * Overdrive, for as long as any world runs it: beside throughput, which it
- * raises, in the overdrive colour. Pressing it opens the world, where the
- * switch back is.
- */
-function OverdriveSign({ game, f }: { game: Game; f: Frame }) {
-  const on = overdriven(f);
-  if (on.length === 0) return null;
-  const first = on[0]!;
-  const names = on.map((b) => b.name).join(", ");
-  const tip = `Overdrive on at ${names}. ${first.overdrive?.effect ?? ""} Open ${on.length === 1 ? "the world" : first.name} to return to normal.`.replace(/\s+/g, " ");
-  return (
-    <button class="topbar__overdrive" onClick={() => game.select(first.id)} data-tip={tip} aria-label={tip}>
-      <Glyph name="overdrive" size={14} />
-      <span class="label topbar__overdrive-word">Overdrive</span>
-      <span class="num">{on.length}</span>
-    </button>
-  );
-}
-
 /** What the strip shows of an opponent: the duel's `rival`, or a player at a table. */
 export interface SeatView {
   id: number;
@@ -226,7 +178,6 @@ export interface SeatView {
   tierName: string;
   worlds: number;
   training: Frame["players"][number]["training"];
-  collapse: { remaining_ticks: number } | null;
 }
 
 function RivalStrip({ game, f }: { game: Game; f: Frame }) {
@@ -236,7 +187,7 @@ function RivalStrip({ game, f }: { game: Game; f: Frame }) {
     <SeatStrip
       game={game}
       f={f}
-      seat={{ id: r.id, name: r.name, tier: r.model.tier, tierName: r.model.tier_name, worlds: r.worlds, training: r.training, collapse: r.collapse }}
+      seat={{ id: r.id, name: r.name, tier: r.model.tier, tierName: r.model.tier_name, worlds: r.worlds, training: r.training }}
       marked={false}
     />
   );
@@ -244,11 +195,10 @@ function RivalStrip({ game, f }: { game: Game; f: Frame }) {
 
 /**
  * One opponent on the same instrument as you: its name in its colour, its
- * tier, how many worlds it holds, and its run (or its collapse). In a duel
+ * tier, how many worlds it holds, and its run. In a duel
  * it is the rival; at a table, the one closest to winning, with its mark.
  */
 export function SeatStrip({ game, f, seat: r, marked }: { game: Game; f: Frame; seat: SeatView; marked: boolean }) {
-  const falling = r.collapse && !f.match.outcome ? Math.max(0, r.collapse.remaining_ticks - (game.clock.value - f.tick)) : null;
   const run = r.training;
   const lit = game.announcement.value;
   const known = !!run && run.progress_ticks !== null && run.required_ticks !== null;
@@ -260,18 +210,16 @@ export function SeatStrip({ game, f, seat: r, marked }: { game: Game; f: Frame; 
   const doing = ascending ? `ascending${site ? ` on ${site.name}` : ""}` : `training for ${run?.target_name ?? ""}`;
   const counted = marked ? `${r.worlds} known ${r.worlds === 1 ? "world" : "worlds"}` : `${r.worlds} ${r.worlds === 1 ? "world" : "worlds"}`;
   const lead = marked ? " Closest to winning." : "";
-  const tip = falling !== null
-    ? `${r.name}'s capital has fallen: ${fmtEta(falling)} for it to retake it or move it, or it is defeated.`
-    : run
+  const tip = run
     ? `${r.name} is ${doing}${wins ? ", which wins the match" : ""}.${lead} ${
-        known ? `${fmtEta(left!)} left${run.stalled ? ", stalled" : ""}.` : "Progress unknown until you survey its homeworld."
+        known ? `${fmtEta(left!)} left${run.stalled ? ", stalled" : ""}.` : "Progress unknown until you survey one of its worlds."
       }`
     : `${r.name}: ${r.tierName}, ${counted}. Not training.${lead} ${tierName(f.match.winning_tier)} wins.`;
   const slot = slotOf(f, r.id);
   const away = awayIds(game).has(r.id);
   return (
     <div
-      class={`rival pl-${marked ? slot : 1}${away ? " rival--away" : ""}${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}${ascending ? " rival--ascending" : ""}${falling !== null ? " rival--collapse" : ""}`}
+      class={`rival pl-${marked ? slot : 1}${away ? " rival--away" : ""}${lit ? " rival--lit" : ""}${wins ? " rival--wins" : ""}${ascending ? " rival--ascending" : ""}`}
       data-tip={tip}
       aria-label={tip}
       role="group"
@@ -297,15 +245,7 @@ export function SeatStrip({ game, f, seat: r, marked }: { game: Game; f: Frame; 
         </span>
       </span>
       <span class="rival__run" aria-hidden="true">
-        {falling !== null ? (
-          <button class="rival__fall" onClick={() => game.showCollapse("rival", r.id)} tabIndex={-1}>
-            <span class="rival__target">
-              <Glyph name="collapse" size={11} />
-              Collapse
-            </span>
-            <span class="rival__left num">{fmtEta(falling)} left</span>
-          </button>
-        ) : run ? (
+        {run ? (
           <>
             <span class="rival__target">
               <Glyph name="arrow" size={11} />

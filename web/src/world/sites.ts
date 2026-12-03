@@ -38,7 +38,6 @@ export const SKIM_ALT = 1.1;
 
 /** Families built on the ground (when the world has ground). */
 export const GROUND_KINDS: readonly InfraKind[] = [
-  "command_nexus",
   "energy_producer",
   "datacenter",
   "mining_site",
@@ -51,27 +50,25 @@ export const GROUND_KINDS: readonly InfraKind[] = [
  * drawn from the seed in this order, so appending keeps every existing
  * world's platforms where they were.
  */
-export const ORBITAL_KINDS: readonly InfraKind[] = [
-  "relay_uplink",
-  "shipyard_ring",
-  "defense_lattice",
-  "sensor_array",
-  "compute_platform",
-  "harvest_platform",
-];
+export const ORBITAL_KINDS: readonly InfraKind[] = ["shipyard_ring", "defense_lattice", "sensor_array", "compute_platform", "harvest_platform"];
 
 /** Orbital kinds added with the war stage, drawn after the ground families on worlds without ground. */
-const LATER_ORBITAL: readonly InfraKind[] = ORBITAL_KINDS.slice(2);
+const LATER_ORBITAL: readonly InfraKind[] = ORBITAL_KINDS.slice(1);
 
-/** Index of each family in the shader. */
+/**
+ * Stage 10 removed two families (the command nexus, the relay uplink, now
+ * built into every world). Their draws from the seed are kept, unused, so
+ * every other family stays where it always was on every world.
+ */
+const RETIRED = "retired" as const;
+
+/** Index of each family in the shader (0 and 6 were the retired families). */
 export const KIND_INDEX: Readonly<Record<InfraKind, number>> = {
-  command_nexus: 0,
   energy_producer: 1,
   datacenter: 2,
   mining_site: 3,
   military_works: 4,
   ground_defense_site: 5,
-  relay_uplink: 6,
   shipyard_ring: 7,
   /** Not drawn by the shader: the landmark is drawn on the overlay (WorldView). */
   ascension_complex: 8,
@@ -117,7 +114,8 @@ export const SITE_MIN_SEP = 0.42;
 
 /**
  * One deterministic site per ground family, clustered on one face of the
- * world around the command nexus so the industry reads together.
+ * world around a centre point so the industry reads together. (The centre
+ * was the command nexus's site; it is kept clear, so nothing moved.)
  */
 export function groundSites(p: Pick<WorldParams, "seed" | "cls">): GroundSite[] {
   if (!hasSurface(p.cls)) return [];
@@ -126,8 +124,9 @@ export function groundSites(p: Pick<WorldParams, "seed" | "cls">): GroundSite[] 
   const homeLat = (rng() * 2 - 1) * 0.45;
   const homeLon = rng() * TAU;
   const home = latLon(homeLat, homeLon);
-  out.push({ kind: "command_nexus", lat: homeLat, lon: homeLon, dir: home });
-  for (const kind of GROUND_KINDS.slice(1)) {
+  // the centre stays clear, as it did while the nexus stood there
+  const taken: Vec3[] = [home];
+  for (const kind of GROUND_KINDS) {
     let best: GroundSite | null = null;
     let bestScore = -Infinity;
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -136,7 +135,7 @@ export function groundSites(p: Pick<WorldParams, "seed" | "cls">): GroundSite[] 
       const dir = latLon(lat, lon);
       const fromHome = angleBetween(dir, home);
       if (fromHome > 1.35) continue;
-      const sep = Math.min(...out.map((s) => angleBetween(s.dir, dir)));
+      const sep = Math.min(...taken.map((t) => angleBetween(t, dir)));
       // prefer well separated sites that stay near home
       const score = Math.min(sep, 0.75) - fromHome * 0.12;
       if (sep >= SITE_MIN_SEP && score > bestScore) {
@@ -146,12 +145,13 @@ export function groundSites(p: Pick<WorldParams, "seed" | "cls">): GroundSite[] 
     }
     if (!best) {
       // fall back to a ring around home: always valid, always separated
-      const a = out.length * 1.1;
+      const a = taken.length * 1.1;
       const lat = Math.max(-SITE_MAX_LAT, Math.min(SITE_MAX_LAT, homeLat + Math.sin(a) * 0.55));
       const lon = homeLon + Math.cos(a) * 0.75;
       best = { kind, lat, lon: ((lon % TAU) + TAU) % TAU, dir: latLon(lat, lon) };
     }
     out.push(best);
+    taken.push(best.dir);
   }
   return out;
 }
@@ -166,24 +166,24 @@ function norm(a: Vec3): Vec3 {
 }
 
 /**
- * Orbits for families that fly: the orbital installations always (relay,
- * shipyard, lattice, sensors, compute and harvest platforms), and every
+ * Orbits for families that fly: the orbital installations always
+ * (shipyard, lattice, sensors, compute and harvest platforms), and every
  * family on worlds without ground (gas giants, asteroid clusters).
  */
 export function orbitSlots(p: Pick<WorldParams, "seed" | "cls">): OrbitSlot[] {
   const rng = mulberry32(p.seed ^ 0x6a09e6);
-  const all: InfraKind[] = ["relay_uplink", "shipyard_ring", ...GROUND_KINDS, ...LATER_ORBITAL];
-  const kinds = hasSurface(p.cls) ? ORBITAL_KINDS : all;
+  const all: Array<InfraKind | typeof RETIRED> = [RETIRED, "shipyard_ring", RETIRED, ...GROUND_KINDS, ...LATER_ORBITAL];
+  const kinds: Array<InfraKind | typeof RETIRED> = hasSurface(p.cls) ? [RETIRED, ...ORBITAL_KINDS] : all;
   const base = p.cls === "giant" ? 1.1 : p.cls === "rocks" ? 1.5 : 1.22;
   const out: OrbitSlot[] = [];
   kinds.forEach((kind, i) => {
     // draw every value even for a family that is skipped, so the others keep their orbits
-    const inc = (rng() * 2 - 1) * 0.5 + (kind === "relay_uplink" ? 0.2 : 0);
+    const inc = (rng() * 2 - 1) * 0.5;
     const node = rng() * TAU;
     const jitter = rng();
     const period = 26 + rng() * 14 + i * 3;
     const phase = rng() * TAU;
-    if (!familyOnWorld(p.cls, kind)) return;
+    if (kind === RETIRED || !familyOnWorld(p.cls, kind)) return;
     const skim = p.cls === "giant" && SKIMMER_KINDS.includes(kind);
     // skimmers fly an equatorial-ish orbit just over the cloud tops
     const tip = skim ? inc * 0.4 : inc;
@@ -193,7 +193,7 @@ export function orbitSlots(p: Pick<WorldParams, "seed" | "cls">): OrbitSlot[] {
     const e2 = cross(normal, e1);
     const alt = skim
       ? 1.035 + (kind === "mining_site" ? 0.025 : 0) + jitter * 0.01
-      : base + (kind === "relay_uplink" ? 0.08 : 0.04 + i * 0.035) + jitter * 0.03;
+      : base + 0.04 + i * 0.035 + jitter * 0.03;
     out.push({ kind, alt, e1, e2, period: skim ? period * 0.7 : period, phase });
   });
   return out;
@@ -257,8 +257,6 @@ export function siteRadius(kind: InfraKind, level: number): number {
       return 0.06 + 0.025 * l;
     case "mining_site":
       return 0.07 + 0.025 * l;
-    case "command_nexus":
-      return 0.05;
     default:
       return 0.045 + 0.01 * l;
   }

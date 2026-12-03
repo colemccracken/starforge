@@ -13,12 +13,12 @@ const row = (kind: InfraKind, max_level: number): Infra => ({
   upgrade: null,
   repair: null,
   project: null,
+  recycle: null,
 });
 
 const caps = (mining: number, energy: number, dc: number | null) =>
   familyCaps({
     infrastructure: [
-      row("command_nexus", 1),
       row("mining_site", mining),
       row("energy_producer", energy),
       ...(dc === null ? [] : [row("datacenter", dc)]),
@@ -47,7 +47,7 @@ describe("role rules from the frame", () => {
   });
 
   it("gives every fixed family a purpose line without numbers", () => {
-    for (const k of ["command_nexus", "relay_uplink", "military_works", "ground_defense_site"] as const) {
+    for (const k of ["military_works", "ground_defense_site", "shipyard_ring", "ascension_complex"] as const) {
       const line = INFRA_PURPOSE[k];
       expect(line, k).toBeTruthy();
       expect(line, k).not.toMatch(/\d/);

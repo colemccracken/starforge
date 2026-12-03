@@ -35,18 +35,7 @@ export interface OptionLike {
 
 export type BodyAction =
   | { bodyId: number; kind: ExpeditionKind; option: ExpeditionOption }
-  | { bodyId: number; kind: "upgrade" | "repair"; infra: InfraKind; option: ProjectOption; effect: InfraEffect | null }
-  | OverdriveAction;
-
-/** Flipping a world's overdrive switch, with the change the sim says it would make now (stage 7). */
-export interface OverdriveAction {
-  bodyId: number;
-  kind: "overdrive";
-  option: OptionLike;
-  on: boolean;
-  delta: { energy: number; capacity: number; throughput: number };
-  unstall: boolean;
-}
+  | { bodyId: number; kind: "upgrade" | "repair"; infra: InfraKind; option: ProjectOption; effect: InfraEffect | null };
 
 /** The mind's choices: each takes (or gives back) a share of free throughput. */
 export type MindAction =
@@ -129,59 +118,10 @@ export function findAction(frame: Frame, bodyId: number, name: string): BodyActi
     if (!option || frame.transits.some(t => t.owner === "you" && t.destination === bodyId && t.kind === name)) return null;
     return { bodyId, kind: name, option };
   }
-  if (name === "overdrive") return overdriveAction(body);
   const infra = body.infrastructure?.find(i => i.kind === name);
   return infra ? projectAction(body, infra) : null;
 }
 
-/** The overdrive switch as a previewable action; null without the sim's numbers (older engines). */
-export function overdriveAction(body: Body): OverdriveAction | null {
-  const o = body.overdrive;
-  if (!o?.delta) return null;
-  return {
-    bodyId: body.id,
-    kind: "overdrive",
-    option: { cost: NO_COST, enabled: o.enabled, reason: o.reason },
-    on: o.on,
-    delta: o.delta,
-    unstall: o.would_unstall,
-  };
-}
-
-function overdrivePreview(frame: Frame, action: OverdriveAction): ActionPreview {
-  const c = frame.compute;
-  const { delta } = action;
-  const energy = c.energy + delta.energy;
-  const capacity = c.capacity + delta.capacity;
-  const throughput = c.throughput + delta.throughput;
-  const limiter = energy === capacity ? "balanced" : energy < capacity ? "energy" : "capacity";
-  const free = c.free + delta.throughput;
-  const opt = frame.training_option;
-  const crosses = !!opt && c.free < opt.required_throughput && free >= opt.required_throughput;
-  let verdict: string;
-  if (!action.option.enabled && action.option.reason) verdict = action.option.reason;
-  else if (delta.throughput !== 0) {
-    verdict = `Throughput ${fmtInt(c.throughput)} → ${fmtInt(throughput)}.`;
-    if (action.unstall) verdict += ` Enough to restart ${frame.training?.target_name ?? "the stalled run"}.`;
-    else if (crosses && opt) verdict += ` Enough throughput for ${opt.target_name}.`;
-  } else if (delta.energy !== 0 || delta.capacity !== 0) {
-    const stat = delta.energy !== 0 ? "energy" : "capacity";
-    const n = stat === "energy" ? delta.energy : delta.capacity;
-    verdict = `Throughput stays ${fmtInt(throughput)}. ${n > 0 ? "Adds" : "Removes"} ${fmtInt(Math.abs(n))} idle ${stat}.`;
-  } else verdict = `Throughput stays ${fmtInt(throughput)}.`;
-  const before = splitOf(c);
-  return {
-    cost: NO_COST,
-    payment: payment(frame.stockpiles, frame.income, NO_COST),
-    compute: { energy, capacity, throughput, limiter, free },
-    change: { ...delta },
-    income: null,
-    worlds: null,
-    newlyMeetsThroughput: crosses || action.unstall,
-    allocation: delta.throughput !== 0 ? { before, after: { ...before, free }, part: "free", delta: delta.throughput } : null,
-    verdict,
-  };
-}
 
 /** Reserve dial headroom before hover so comparing actions never moves the live band. */
 export function largestPreviewRail(frame: Frame): number {
@@ -284,7 +224,6 @@ function mindPreview(frame: Frame, action: MindAction): ActionPreview {
 
 export function previewAction(frame: Frame, action: PreviewAction): ActionPreview {
   if (isMindAction(action)) return mindPreview(frame, action);
-  if (action.kind === "overdrive") return overdrivePreview(frame, action);
   const c = frame.compute;
   const opt = frame.training_option;
   const effect = action.kind === "upgrade" ? action.effect : null;

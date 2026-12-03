@@ -1,10 +1,102 @@
 /**
  * The contract, read as rules a skirmish or table frame must keep. Shared by
- * the preset tests; not a test file itself.
+ * the preset tests; not a test file itself. Stage 10: it also refuses every
+ * field and sentence the stage removed (capital, collapse, relocation,
+ * overdrive, the nexus and the relay family).
  */
 import { expect } from "vitest";
-import type { Body, EventKind, ExpeditionOption, Frame, SalvoResult } from "../contract";
+import type { Body, EventKind, ExpeditionOption, Frame, Infra, Level3, Material, SalvoResult } from "../contract";
 import { normalizeFrame } from "../normalize";
+
+const LEVELS: readonly Level3[] = ["low", "medium", "high"];
+const MATERIAL_ORDER: readonly Material[] = ["common", "volatiles", "rare"];
+/** Stage 10: no sentence may say these. */
+export const REMOVED_WORDS = /\b(capital|collapse|relocat\w*|nexus|overdrive)\b/i;
+/** Stage 10C: the relay is built in; no sentence tells the player to build one. */
+export const BUILD_A_RELAY = /\b(build|raise|upgrade|repair)\b[^.]*\brelay\b/i;
+/** Fields stage 10 removed, wherever they were. */
+const REMOVED_BODY_KEYS = ["is_capital", "relocate", "overdrive"] as const;
+const REMOVED_FRAME_KEYS = ["collapse", "relocation"] as const;
+const REMOVED_FAMILIES = ["command_nexus", "relay_uplink"] as const;
+/** Keys whose strings are names or ids, not sentences. */
+const NOT_SENTENCES = new Set(["name", "kind", "target_name", "tier_name", "material", "give", "get", "stat", "status", "intel", "owner", "attacker", "actor", "tone", "stage", "result", "limiter", "yield", "id", "default_response", "agent", "track", "unit", "mode", "path", "winner", "personality"]);
+
+/** Every sentence in a frame: each string not under a name or id key. */
+export function sentences(v: unknown, key = "", out: Array<{ at: string; text: string }> = []): Array<{ at: string; text: string }> {
+  if (typeof v === "string") {
+    if (!NOT_SENTENCES.has(key)) out.push({ at: key, text: v });
+  } else if (Array.isArray(v)) {
+    for (const x of v) sentences(x, key, out);
+  } else if (v && typeof v === "object") {
+    for (const [k, x] of Object.entries(v)) sentences(x, k, out);
+  }
+  return out;
+}
+
+/** Stage 10's refusals, for any frame (the opening included): removed fields, families and words. */
+export function checkStage10(f: Frame, label: string): void {
+  for (const k of REMOVED_FRAME_KEYS) expect(k in f, `${label}: frame.${k} is gone`).toBe(false);
+  for (const p of f.players) expect("collapse" in p || "capital" in p, `${label}: no collapse or capital on players`).toBe(false);
+  if (f.rival) expect("collapse" in f.rival, `${label}: no collapse on the rival`).toBe(false);
+  for (const b of f.bodies) {
+    const where = `${label} · ${b.name}`;
+    for (const k of REMOVED_BODY_KEYS) expect(k in b, `${where}: body.${k} is gone`).toBe(false);
+    if (b.traits) {
+      const y = b.traits.yields;
+      expect(y, `${where}: yields with traits`).toBeTruthy();
+      for (const m of MATERIAL_ORDER) expect(LEVELS, `${where}: yields.${m}`).toContain(y[m]);
+      const best = Math.max(...MATERIAL_ORDER.map((m) => LEVELS.indexOf(y[m])));
+      expect(b.traits.richness, `${where}: richness is the best of the yields`).toBe(LEVELS[best]);
+    }
+    const infra = b.infrastructure ?? [];
+    for (const i of infra) {
+      expect(REMOVED_FAMILIES as readonly string[], `${where}: no ${i.kind}`).not.toContain(i.kind);
+      checkRecycle(i, b, where, f.opening !== null);
+    }
+    // mining exactly on owned worlds with a built mine
+    const mine = infra.find((i) => i.kind === "mining_site");
+    const hasMine = b.owner === "you" && !b.destroyed && !!mine && mine.level >= 1;
+    expect(b.mining !== null, `${where}: mining exactly with a mine of yours`).toBe(hasMine);
+    if (b.mining) {
+      expect(b.mining.map((o) => o.material), `${where}: three options in order`).toEqual([...MATERIAL_ORDER]);
+      expect(b.mining.filter((o) => o.active).length, `${where}: exactly one active`).toBe(1);
+      for (const o of b.mining) {
+        expect(o.enabled, `${where}: mining enabled iff no reason`).toBe(o.reason === null);
+        for (const m of MATERIAL_ORDER) {
+          const n = o.income[m];
+          expect(Number.isInteger(n) && n >= 0, `${where}: whole income`).toBe(true);
+          if (m !== o.material) expect(n, `${where}: a ${o.material} mine brings only ${o.material}`).toBe(0);
+        }
+      }
+      const on = b.mining.find((o) => o.active)!;
+      if (mine?.effect) expect(mine.effect.stat, `${where}: the mine's effect is its focus`).toBe(on.material);
+    }
+    // stage 10C: berths count the orbital installations built or under way, never a relay
+    if (b.orbital_slots && b.infrastructure) {
+      const used = b.infrastructure.filter((i) => i.orbital && (i.level > 0 || i.project !== null)).length;
+      expect(b.orbital_slots.used, `${where}: berths used`).toBe(used);
+    }
+  }
+  for (const t of sentences(f)) {
+    expect(t.text, `${label}: ${t.at} says nothing removed`).not.toMatch(REMOVED_WORDS);
+    expect(t.text, `${label}: ${t.at} never asks for a relay`).not.toMatch(BUILD_A_RELAY);
+  }
+}
+
+/** Infra.recycle: on every built installation of the player's, never on level 0; a teardown under way carries its data. */
+/** Families the opening never builds (its homeworld's ground defence): built, but never recyclable there. */
+const OPENING_FIXED: ReadonlySet<string> = new Set(["ground_defense_site"]);
+
+function checkRecycle(i: Infra, b: Body, where: string, opening: boolean): void {
+  const r = i.recycle;
+  const recyclable = b.owner === "you" && i.level >= 1 && !(opening && OPENING_FIXED.has(i.kind));
+  expect(r !== null, `${where} ${i.kind}: recycle exactly on a built installation`).toBe(recyclable);
+  if (i.project?.kind === "recycle") expect(r, `${where} ${i.kind}: a teardown carries its recycle data`).not.toBeNull();
+  if (!r) return;
+  expect(r.enabled, `${where} ${i.kind}: recycle enabled iff no reason`).toBe(r.reason === null);
+  expect(r.ticks).toBeGreaterThanOrEqual(0);
+  for (const m of MATERIAL_ORDER) expect(Number.isInteger(r.refund[m]) && r.refund[m] >= 0, `${where} ${i.kind}: whole refund`).toBe(true);
+}
 
 const OWNERS = new Set([null, "you", "rival"]);
 const SITES = new Set(["dormant_array", "deep_vein", "tidal_furnace"]);
@@ -81,12 +173,6 @@ const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "landing_lost",
   "occupation_started",
   "occupation_broken",
-  "capital_lost",
-  "capital_relocated",
-  "collapse_started",
-  "collapse_averted",
-  "rival_collapse_started",
-  "rival_collapse_averted",
   "rival_fleet_sighted",
   "warhead_built",
   "strike_launched",
@@ -96,8 +182,6 @@ const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "strike_disarmed",
   "world_crippled",
   "world_destroyed",
-  "overdrive_on",
-  "overdrive_off",
   "incident_opened",
   "incident_resolved",
   "incident_defaulted",
@@ -106,9 +190,10 @@ const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "local_stock_delivered",
   "player_defeated",
   "foreign_world_captured",
-  "foreign_capital_fell",
   "exchange_made",
   "siege_withdrawn",
+  "infra_recycled",
+  "mining_changed",
 ]);
 
 const BODY_KEYS: ReadonlyArray<keyof Body> = [
@@ -133,12 +218,10 @@ const BODY_KEYS: ReadonlyArray<keyof Body> = [
   "pacify",
   "raid",
   "assault",
-  "is_capital",
   "forces",
   "orbital_slots",
   "units",
   "contest",
-  "relocate",
   "pacifying_ticks",
   "destroyed",
   "arsenal",
@@ -146,13 +229,13 @@ const BODY_KEYS: ReadonlyArray<keyof Body> = [
   "interception",
   "disconnected",
   "local_stock",
-  "overdrive",
   "feeds_rival_compute",
   "owner_id",
   "defence",
   "intel_tick",
   "last_salvo",
   "crippled",
+  "mining",
 ];
 
 /** A public salvo result: numbers that add up, and a result they bear out. */
@@ -269,7 +352,7 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
     }
     if (b.raid) {
       expect(b.owner, `${where}: raid only a rival world`).toBe("rival");
-      expect(b.id, `${where}: never the rival homeworld`).not.toBe(r!.home);
+      expect(b.id, `${where}: never its holder's homeworld`).not.toBe(f.players.find((p) => p.id === b.owner_id)?.home ?? -1);
     }
     if (b.assault) {
       expect(b.owner, `${where}: assault only a rival world`).toBe("rival");
@@ -287,21 +370,14 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
     }
   }
 
-  // the war, as the contract's comments state it
-  expect(f.collapse === null || f.collapse.remaining_ticks >= 0, `${label}: collapse`).toBe(true);
-  // stage 8: the suggestion is a world the viewer can relocate to now, in time; another's collapse suggests nothing
-  const pick = f.collapse?.suggested ?? null;
-  if (pick !== null) {
-    const b = f.bodies.find((x) => x.id === pick);
-    expect(b?.owner, `${label}: the suggested world is yours`).toBe("you");
-    expect(b?.relocate?.enabled, `${label}: the suggested move is affordable now`).toBe(true);
-    expect(b!.relocate!.ticks, `${label}: the suggested move ends before the collapse`).toBeLessThanOrEqual(f.collapse!.remaining_ticks);
-  }
-  if (f.rival?.collapse) expect(f.rival.collapse.suggested, `${label}: no suggestion for another's collapse`).toBeNull();
-  // stage 8: the exchange exists in every skirmish and full match, a collapse included
+  // the war, as the contract's comments state it. Stage 10: the exchange is the player's, never null outside the opening
   expect(f.exchange, `${label}: the exchange is never null outside the opening`).not.toBeNull();
-  expect(f.bodies.filter((b) => b.owner === "you" && b.is_capital).length, `${label}: at most one capital`).toBeLessThanOrEqual(1);
-  if (f.bodies.some((b) => b.owner === "you" && b.is_capital)) expect(f.collapse, `${label}: no collapse while you hold a capital`).toBeNull();
+  // stage 10: a player is out the moment they hold no worlds; the winner by conquest holds one
+  const me = f.players.find((p) => p.you)!;
+  if (f.match.players > 1 && !me.defeated) expect(f.bodies.some((b) => b.owner === "you"), `${label}: an undefeated viewer holds a world`).toBe(true);
+  if (me.defeated) expect(f.bodies.some((b) => b.owner === "you"), `${label}: a defeated viewer holds none`).toBe(false);
+  for (const p of f.players) if (p.defeated && !p.you) expect(f.bodies.some((b) => b.owner_id === p.id), `${label}: Sovereign ${p.id} is out and holds none`).toBe(false);
+  if (f.match.outcome?.path === "conquest" && f.match.outcome.winner === "you") expect(f.bodies.some((b) => b.owner === "you"), `${label}: the conqueror holds a world`).toBe(true);
   for (const b of f.bodies) {
     const where = `${label} · ${b.name}`;
     if (b.forces) expect(b.forces.ships >= 0 && b.forces.troops >= 0, `${where}: forces`).toBe(true);
@@ -313,10 +389,6 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
         else expect(typeof u.reason, `${where}: a disabled unit says why`).toBe("string");
         expect(u.remaining_ticks === null || u.queued > 0, `${where}: building implies queued`).toBe(true);
       }
-    }
-    if (b.relocate) {
-      expect(b.owner, `${where}: relocate only to your worlds`).toBe("you");
-      expect(b.is_capital, `${where}: never to the capital`).toBe(false);
     }
     if (b.contest) {
       expect(["blockade", "hold"]).toContain(b.contest.stage);
@@ -337,17 +409,8 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
     if (b.last_salvo) checkSalvo(b.last_salvo, f, where);
     if (b.crippled) expect(b.destroyed, `${where}: a dead world is not crippled`).toBe(false);
     if (b.local_stock) expect(b.owner === "you" && b.disconnected, `${where}: local stock only on your cut-off worlds`).toBe(true);
-    if (b.overdrive) {
-      const o = b.overdrive;
-      expect(b.owner, `${where}: overdrive only on your worlds`).toBe("you");
-      expect(o.enabled, `${where}: overdrive enabled iff no reason`).toBe(o.reason === null);
-      expect(o.delta === null, `${where}: a delta exactly while overdrive can be switched`).toBe(!o.enabled);
-      if (o.delta && !b.connected) expect(o.delta, `${where}: a cut-off world changes no gauge`).toEqual({ energy: 0, capacity: 0, throughput: 0 });
-      if (o.would_unstall) {
-        expect(o.on, `${where}: only switching on unstalls`).toBe(false);
-        expect(o.delta!.throughput, `${where}: unstalling adds throughput`).toBeGreaterThan(0);
-      }
-    }
+    // stage 10C: the relay works from the claim; a world of yours is online unless a raid or a blockade cut it
+    if (b.owner === "you" && !b.destroyed) expect(b.relay, `${where}: your relay is known`).not.toBeNull();
     if (b.interception !== null) expect(b.interception).toBeGreaterThanOrEqual(0);
   }
   for (const i of f.incidents) {
@@ -379,8 +442,9 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
     if (table && !RIVAL_WORDING_EXEMPT.has(e.kind)) expect(e.text, `${label}: ${e.kind} names the player`).not.toMatch(/\brival\b/i);
     if (e.kind === "player_defeated") {
       expect(e.text, label).toBe(`Sovereign ${e.actor_id} was defeated.`);
-      expect(e.target_id, `${label}: the captor is not the defeated`).not.toBe(e.actor_id);
+      expect(e.target_id, `${label}: the taker is not the defeated`).not.toBe(e.actor_id);
     }
+    if (e.kind === "infra_recycled") expect(e.text, `${label}: a recycle names its refund`).toMatch(/Recovered /);
     expect(OWNERS.has(e.actor), `${label}: actor`).toBe(true);
     expect(e.actor_id === null, `${label}: actor_id null iff actor null`).toBe(e.actor === null);
     if (e.actor !== null) expect(e.actor === "you", `${label}: actor_id 1 iff you`).toBe(e.actor_id === 1);
@@ -403,8 +467,16 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
   }
 
   if (f.match.players === 1) checkSolo(f, label);
+  checkStage10(f, label);
 
-  // normalising a whole frame changes nothing (normalize.ts does not carry match.players yet: see the dedicated test)
+  expectNormalizes(f);
+}
+
+/**
+ * Normalising a whole frame changes nothing (normalize.ts does not carry
+ * match.players yet: see the dedicated test).
+ */
+export function expectNormalizes(f: Frame): void {
   const n = normalizeFrame(f);
   expect({ ...n, match: { ...n.match, players: f.match.players } }).toEqual(f);
 }
@@ -424,7 +496,6 @@ function checkSolo(f: Frame, label: string): void {
   expect(f.players.map((p) => p.id), `${label}: one seat`).toEqual([1]);
   expect(f.rival, `${label}: no rival`).toBeNull();
   expect(f.match.strikes, `${label}: nobody to strike`).toBe(false);
-  expect(f.collapse, `${label}: nobody takes a capital`).toBeNull();
   if (f.match.outcome) {
     const o = f.match.outcome;
     expect([o.winner, o.path, o.winner_id], `${label}: the only outcome`).toEqual(["you", "model", 1]);
@@ -481,5 +552,4 @@ function checkPlayers(f: Frame, label: string): void {
       if (!o.enabled) expect(o.max).toBe(0);
     }
   }
-  if (f.relocation) expect(f.bodies.some((b) => b.id === f.relocation!.destination && b.owner === "you")).toBe(true);
 }

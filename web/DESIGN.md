@@ -56,7 +56,6 @@ and a line here.
 | **Ascension** | `--ascend` (`-glow`, `-soft`) | `#d9ccff` iris raised toward white | the ascension only: its site mark, beam, plate, tracker and the last beat |
 | **Strike** | `--strike` (`-glow`, `-glow-hex`, `-soft`) | `#ffe2d4` white-hot, glow `#ff9678` | warheads only: a salvo's head and tail, a target's crosshair, the rack's ready slots, the strike composer's edge |
 | Dead | `--dead` / `--dead-line` | `#6d675e` ash | a destroyed world: its broken ring, its chip, the destruction plate |
-| Overdrive | `--overdrive` (= `--energy`) with `--overdrive-hatch` | solar amber | a world running overdriven: its rim arc, chip, switch and the top-bar sign; always with the hatched edge |
 | Incident | `--incident` (= `--alert`) | signal red | an incident card's edge, mark and urgent clock |
 | Local stock | `--local` / `--local-line` | ivory, dashed | a world cut off and running on its own stock |
 | **Players** | `--player-0` … `--player-3` (via `.pl-N`) | brass, teal, orchid `#a866e8`, citron `#a5cf45` | one per seat at a table (`frame.players[].colour`); always with the seat's mark and name |
@@ -72,8 +71,7 @@ for the canvas only and stay muted.
 
 A warhead is not a fleet, so it is not drawn in an owner's hue: the arc
 and the tail carry the owner's colour, the head is `--strike`, a white-hot
-point that nothing else on the map uses. Overdrive is energy pushed past its
-mark, so it is energy's amber, hatched like anything risky you chose. A dead
+point that nothing else on the map uses. A dead
 world is ash, not red: red is for something happening now, and a destroyed
 world is past.
 
@@ -163,10 +161,12 @@ drawn "in the rival's colour" wears the right player's colour inside it.
 `src/ui/Glyph.tsx`. A 16-unit grid, 1.25 stroke, round caps and joins, and
 no fills, with two exceptions: the throughput lens (two overlapping rings,
 the lens filled) and the empire mark (a ring with a four-pointed star).
-Colour comes from `currentColor`. Families: nexus (ring and crosshair),
-mining (pick), energy (bolt), datacenter (rack), relay (mast and arcs),
-shipyard (ring and hull), military (chevrons), defences (shield). The
-materials are a cube, a droplet and a crystal. Each body class has its own
+Colour comes from `currentColor`. Families: mining (pick), energy (bolt),
+datacenter (rack), shipyard (ring and hull), military (chevrons), defences
+(shield). The relay (mast and arcs) is a state now, not a family: it marks a
+link, and a cut one. Recycle is two arrows turning back on each other; a
+free berth is a dashed ring. The materials are a cube, a droplet and a
+crystal. Each body class has its own
 glyph. No emoji, no icon font. The ascension complex is a spire on an
 ellipse with a halo; an agent is a dashed ring round a core; research is a
 stair.
@@ -213,8 +213,7 @@ guessed.
 - **Sensor coverage** is the union of each owned world's `sensor_radius`. It
   is drawn as a 3% ivory wash with a fine dotted edge, and the edge is left
   out wherever it falls inside another circle. The circles are sampled in
-  real space and projected, so they bend with the projection. Coverage fades
-  out as the camera flies into a world.
+  real space and projected, so they bend with the projection.
 - **Rival worlds** wear the teal ring. Their homeworld gets the second ring
   once it is known. A rival relay link is not drawn: the frame does not say
   how the rival's network is wired.
@@ -255,8 +254,8 @@ guessed.
   the hold runs out. A tag names it
   (`BLOCKADE`, `HOLDING  0:33`, or for the rival at yours `BLOCKADED`,
   `OCCUPIED  1:10`). A world you just took and that is still settling wears
-  a dotted ring and `SETTLING · 1:23`. Capitals (only where there is a
-  rival) get the second ring and `CAPITAL` in the sub-line.
+  a dotted ring and `SETTLING · 1:23`. A homeworld keeps its second ring:
+  it is a quiet label, not a seat of power (stage 10: there is no capital).
 - **The composer on the map.** While the composer is open the order is drawn
   as a dashed route from origin to target with a ring on each end (hostile
   red for an attack on a rival world, brass for anything to your own). While it is picking an end, the map shows a
@@ -265,12 +264,25 @@ guessed.
   on both bodies' orbits at launch, and every target already shows its own
   time and window. A ring would claim a precision the frame does not give.
 
-## World view
+## The camera and the planet portrait
 
-Selecting a body flies the camera into it: one continuous zoom, never a cut
-(`src/world/`). The icon becomes a lit, slowly turning globe centred in the
-free area, sized by role (planet 45% of view height, giant 50%, moon 39%,
-cluster 36%). Kind decides what a world looks like and traits vary it: oceans
+**The camera stays where the player put it.** Selecting a world (on the map,
+in the system list, from a log line, a "Show" link or the advisor) opens its
+card and marks it on the map; it never moves or zooms the map. Pan, zoom and
+C (recentre) are the only moves, plus one on request: the card head's
+**show on map** control (the recentre glyph) centres that world at the
+current zoom. The fly-in and the close-up mode are gone. Zooming in by hand
+still turns bodies into globes.
+
+**The planet lives in the card** (`src/ui/Portrait.tsx`). A 104 px portrait
+heads the world card, beside the kicker, name and chips: the same globe the
+world renderer draws (`src/world/`), lit from the star's true direction and
+turning with sim time, with its lights, platforms and sites. One portrait
+serves the session: its canvases and WebGL context are made once and moved
+into whichever card is open, so selecting worlds never opens new contexts
+(browsers drop the oldest, the map's, past about sixteen).
+
+Kind decides what a world looks like and traits vary it: oceans
 and weather for habitable worlds, bands and rings for giants, a rock among
 rubble for clusters, always-active lava for volcanic worlds, clean ice for
 compute worlds, plain craters for barren worlds. What the player has not
@@ -279,8 +291,7 @@ the family colours; giants and clusters work from orbit. A held world wears
 its holder's colour (brass for you, teal `#18a0b8` for the rival) on its
 ring, glyph, caption and lights, always through `ownerColour()`. Singular
 sites are one-off landmarks: a dormant array's lattice, a deep vein's rose
-seam, a tidal furnace's hot band. The globe is never labelled; a small
-caption below gives class and what we know.
+seam, a tidal furnace's hot band.
 
 The ascension complex is the last landmark, drawn on the overlay rather than
 by the shader: a spire standing out of the ground beside the datacenter it
@@ -405,7 +416,7 @@ mode: no mode cards, no "skirmish", no "full match".
   visit is set with **one
   Standard rival**: it defends, relieves its sieges and takes weak
   colonies, so a newcomer meets a rival that plays the whole game without
-  coming for their capital in the first minutes, as an Aggressor would, or
+  coming for their worlds in the first minutes, as an Aggressor would, or
   never contesting anything, as Easy would.
 - **The system behind it** is the one this seed and this table make: the
   preview is the same `newGame(seed, "full", table)` that New game runs, so
@@ -417,7 +428,12 @@ mode: no mode cards, no "skirmish", no "full match".
   under rules the game no longer starts (an opening or a skirmish from
   before there was one game) loads and plays as it was and says "earlier
   rules" (its tip says which). Each ruleset keeps its own slot, so a new
-  game never overwrites an old save.
+  game never overwrites an old save. A save from before the current rules
+  (stage 10: no capital, overdrive or relay families) cannot be continued:
+  the engine refuses it (`invalid_snapshot`), and one with no rules mark is
+  never tried. It shows in a dashed group, "From an earlier version of the
+  game: it cannot be continued.", with its tier, worlds and clock and a
+  quiet **Clear**. It never crashes Continue or fails silently.
 - **Dev escapes**, never in a player's way: `?mode=opening|skirmish`, or
   the dev panel's "rules for a new game · dev only" row, start new games
   under a fixture ruleset. The start screen then says so in a dashed mono
@@ -443,7 +459,7 @@ made under them; they look as they always did.
   five steps as dots after the race. The steps are read from the frame by
   the engine's own rule for the opening's thread. Only what is urgent (an
   inbound raid, a cut relay, a siege, a salvo) interrupts them; advice about
-  later things (launch windows, the exchange, overdrive, scarce materials, a
+  later things (launch windows, the exchange, scarce materials, a
   rival's ordinary run, which the plate and the top bar already say) waits
   until the model is Analytical. While one side of the coupling is already
   being raised and the two are level, "Show" points at the other.
@@ -475,8 +491,7 @@ made under them; they look as they always did.
 - **Top bar.** Your model is its sigil and tier name (no label). In a game,
   the wordmark goes at 1760px wide and below, and the Stock, Throughput and
   limiter labels at 1600px and below: the limiter lives on the gauge, and so
-  does the allocation. The bar fits 1280 with a cost preview showing, and
-  with a collapse clock in the wordmark's place.
+  does the allocation. The bar fits 1280 with a cost preview showing.
 - **Rival strip** (top bar, after your model). The rival's sigil, its next
   tier's strokes filling with its run (faint and breathing when progress is
   hidden, grey when stalled, iris-white when it ascends). Then the rival's
@@ -499,12 +514,40 @@ made under them; they look as they always did.
   of the map: the kicker, the target tier in serif, and whether finishing it
   wins. It does not pause the game. It leaves after 9 s, or when the run
   ends.
-- **Worlds have roles.** The world column leads with the role (serif) and
-  its rule. The levels and the banned families come from the frame's
-  infrastructure rows, never from a table here. A site gets its own ivory
-  block. Chips name the holder (teal), a remnant, the garrison, a cut relay
-  with its countdown, and "out of sensor range". Families with no output
-  number get one line saying what they are for.
+- **Worlds have roles.** A world's role and its kind's rule (the levels and
+  banned families, from the frame's infrastructure rows, never from a table
+  here) are on the kicker's hover. A site gets its own ivory block. Chips
+  name the holder (teal), a remnant, the garrison, a cut relay with its
+  countdown, and "out of sensor range".
+- **The world card** (`src/ui/WorldPanel.tsx`) fits without scrolling. An
+  owned, built-up world fits at 1440 × 900 and scrolls under a third of
+  its height at 1280 × 720 (measured on `card-home`). Every order is one
+  click from the first view.
+  - **Head:** the portrait, kicker (class, parent, show on map, close),
+    name (28 px serif) and chips; then, for your worlds, the output line
+    (energy, capacity, each material a second, the mined one underlined).
+    The relay is quiet while it holds: it is built in, so a connected world
+    says nothing about it. It is loud only when cut ("Relay cut · back in
+    0:40") or cut off.
+  - **Above the tabs:** the potentials, then whatever is happening to the
+    world (a siege, its own stock when cut off, craft on the way).
+  - **Tabs:** **Surface** (Build when the world has no orbit), **Orbit**
+    with `used/total` berths, and **Forces** when there is anything to
+    show. Each tab carries a dot: alert for something damaged, iris for
+    work under way. The tab is kept from world to world. A lit installation
+    (a "Show" link, a log line) opens the tab it sits on.
+  - **An installation is two lines.** First its glyph, name (purpose on
+    hover), condition chip, effect in its stat's colour (`⚡ 15 → 30`, the
+    stat named on hover), level pips or "not built", and the recycle
+    control. Then its order: cost against what you hold, time, the wait
+    when short ("· in 12 s", "· no income"), and Build, Upgrade or Repair.
+    Warnings, an outage clock, the ascension channel and work in progress
+    sit under it.
+  - **Refusals are said once.** The same sentence on two or more rows
+    goes once at the head of the tab ("The blockade stops work in orbit.").
+    A row short of a material keeps its marked cost and wait, and the head
+    says "Not enough rare for 2 builds here." with the fix under it. Each
+    button stays described by its own reason.
 - **Expeditions.** Survey, claim, pacify, raid and assault share one card:
   the kind, travel time now, the origin, the launch window when the sim
   offers one ("window: 23 s if sent in 18s"), what it does, the cost, and the
@@ -547,11 +590,37 @@ are drawn as unknowns, and anything hostile is held to send.
   and the sim's reason when it cannot build. Units are paid up front and
   share one queue per world. A rival world shows "Forces here" in sensor
   range, or "as last seen".
-- **Orbit and surface.** Orbital installations sit under an **Orbit** label
-  with a row of berths ("Three berths, two taken": filled rings for taken,
-  hollow for free) and the surface families under **Surface**. A full orbit
-  says so in the sim's reason on the refused row. A family's purpose line is
-  `infra.description` when the frame sends it.
+- **Orbit and surface.** Orbital installations sit in the card's **Orbit**
+  tab, led by a row of berths and "3 berths, 1 free". A taken berth carries
+  its installation's glyph. One being recycled shows the recycle glyph,
+  dashed, with "· one freeing". A free berth is a dashed ring with a +: it
+  invites a build, and pressing it lights the first family that can go
+  there. A full orbit says so once at the head of the tab, with "Recycle one
+  to free a berth." when one can be. A family's purpose is
+  `infra.description` when the frame sends it, on the name's hover.
+- **Mining focus.** Every surveyed world shows its **Common, Volatiles and
+  Rare potential** as trait rows, in the same form as energy potential and
+  build capacity: three dots in the material's colour, then LOW, MEDIUM or
+  HIGH (`Traits.yields`). The worked one is tagged "· mined". A mine on a
+  world of yours has a three-way choice on its row: three segments in the
+  material colours, each with what it would bring in ("+4/s"; the trickle
+  of the other two and the yield on hover), the worked one lit with an
+  underline in its colour. One click switches (`set_mining`).
+- **Where to get a material.** An order refused for want of a material
+  points at the fix in the sim's terms (`src/ui/MaterialFix.tsx`, from
+  `src/lib/mining.ts`). Best is a mine of yours that could work it: "No mine
+  of yours works rare. Cinder's would bring in +4/s." with **Switch**, one
+  click. Next is the exchange ("…or trade for it at the exchange." with
+  **Exchange…**), then the known world that yields it best. A cut-off world
+  can only switch its own mine. The system list shows three small yield
+  bars per known world (the worked one underlined) and orders each group by
+  one material with **Richest in** Common, Volatiles or Rare.
+- **Recycling.** A built installation of yours has the recycle glyph on its
+  row. Pressing it opens one confirming step in the row (no modal): "Recycle
+  all 2 levels: ⬡ 90 ◈ 19 ◆ 24 back in 6 s, and its berth frees when it
+  ends. Loses energy 30." with **Keep** and **Recycle**; a refusal shows the
+  sim's reason under a disabled Recycle. While it runs the row reads
+  "Recycling: its berth frees in 0:05". The log says what came back.
 - **The fleet composer** is the centrepiece: a drawer in the map column (the
   mind's slot; one drawer at a time), titled by purpose: Attack, Relieve,
   Reinforce, Withdraw to, Fly by. From and To are buttons; either can be
@@ -588,45 +657,22 @@ are drawn as unknowns, and anything hostile is held to send.
   your world (or why nothing can). The world's header chips say
   `YOUR BLOCKADE`, `YOUR HOLD`, `BLOCKADED`, `OCCUPIED`.
 - **Incoming.** When a rival fleet comes into sight bound for one of your
-  worlds, a plate drops in: "Sovereign 2 fleet inbound", "Helios, your
-  capital in 0:37", what it carries against what you have there, and
+  worlds, a plate drops in: "Sovereign 2 fleet inbound", "Helios in 0:37"
+  (", your last world" when it is), what it carries against what you have there, and
   Reinforce…, Show, Dismiss. It stays 20 s or until the fleet lands. The
   advisor names the one thing that can still land in time, in order: a
   reinforcement that lands first, a unit built there, a lattice or ground
   defence level raised there; otherwise "Nothing of yours can reach it or be
   raised there before it lands."
 - **After capture** a world is damaged (orbital defences offline, the rest
-  degraded) and settling: a dotted ring on the map, `SETTLING · 1:23` in its
-  header and a line in its panel ("Taken recently and still settling:
-  underproductive and vulnerable for 1:23.").
-- **Capital and collapse.** When your capital falls the top bar's wordmark
-  becomes the collapse clock (`COLLAPSE 1:55`, alert, a button that reopens
-  the plate). The plate is the heaviest after the ascension's: "Your
-  capital has fallen", the countdown in large mono ("1:55 to recover"), the
-  sim's sentence while it is fresh (it counts in ticks as of the fall, so it
-  is dropped once the clock has moved), and the two ways out, numbered:
-  1. Retake the fallen world (Attack…, or "no warships to send");
-  2. Move the capital to a world you hold: its cost and time from the frame,
-     and the sim's reason when it cannot (Show opens that world, where
-     Relocate is a hold-to-confirm control). The world offered is the
-     engine's own suggestion when it has one (`collapse.suggested`: the
-     safest seat you can afford, tagged "safest you can afford" in brass).
-     When every move is refused for want of one material the exchange could
-     buy, the row says so in numbers ("Short 440 common: the exchange can
-     buy it for 2,200 rare.") and **Exchange…** opens the exchange on that
-     trade at that amount; the advisor makes the same offer. The exchange
-     stays open during a collapse (an emergency exchange, at the pool). A
-     move that would seat after the countdown ends is no way out, and the
-     row says so ("Seats in 1 min 28 s, after the 1:02 left: command would
-     collapse first."; the advisor: "A new capital takes 1 min 28 s to
-     seat: too long now."); the engine stops suggesting a seat then too.
-     While the capital moves, the row and the clock say "moving · 0:56".
-  A tier reached while your own command collapses is a log line, never the
-  tier beat over the countdown.
-  The rival's collapse is the same plate in teal, saying what holding the
-  world does. The rival strip's run slot turns into "Collapse · 2:07 left".
-  The result card tells the story ("Helios fell, and your command
-  collapsed." / "Antares fell, and Sovereign 2 never recovered.").
+  degraded) and settling: a dotted ring on the map and `SETTLING · 1:23` in
+  its header (what settling means on hover).
+- **Out at zero worlds.** There is no capital and no collapse. A player is
+  out the moment they hold no worlds; the last player with a world wins by
+  conquest. A homeworld is a quiet label ("Homeworld" chip, the second ring
+  on the map) and nothing hangs on it. The copy says "lost their last
+  world" everywhere: the defeat plate, the table, the log and the result
+  card ("You lost your last world." / "Sovereign 2 took Rime at 14:22.").
 - **Raids and assaults.** A raid card shows Raid against Orbital defence on
   one track and what landing does ("Lands: the relay goes dark for 0:40").
   An assault card is the composer's shorthand: what it sends, a compact
@@ -681,15 +727,15 @@ explicit than war, and every number is still the frame's.
   the target (it beats when the target is yours). They are drawn over
   fleets and never look like one.
 - **A rival salvo at a world of yours** is the heaviest plate after the
-  collapse: alert top edge, hatched, a white-hot mark. "Sovereign 2 launched
-  a strategic strike", "Helios, your capital in 2:27", what is coming and its
+  ascension's: alert top edge, hatched, a white-hot mark. "Sovereign 2 launched
+  a strategic strike", "Helios in 2:27", what is coming and its
   yield, the sim's sentence for that yield, then Coming / You stop / Would
   land in large mono. Below, every answer the frame offers (raise the
   lattice, build the ground defences, repair, station warships from another
   world), each with its time against the clock ("in time" or "too late"),
   its cost and a button; or "Nothing you can order now finishes before it
   lands." If its defences already stop all of it, it says so and lists
-  nothing. Only a newer salvo, your collapse or its own landing replace it.
+  nothing. Only a newer salvo or its own landing replace it.
   Dismissed, it leaves a **countdown row** at the top of the map (alert,
   "Salvo at Helios · 3 · cripple · 2 land · 2:19"), which reopens it.
 - **Your own salvo** is a quiet row in the same place ("Your salvo ·
@@ -734,27 +780,10 @@ explicit than war, and every number is still the frame's.
   one log line says what happened ("Rime: no answer in time. The
   installation will return to service in 36 ticks."); the installation's
   row carries the sim's outage sentence.
-- **Overdrive** is a switch on an owned world that states the bargain in
-  the sim's words before it is flipped (the sentence brightens on hover or
-  focus of the switch). On, the block is hatched amber with an `ON` chip and
-  **Return to normal**; the world's header has an `OVERDRIVE` chip, the map
-  a hot arc on its rim, and the top bar a hatched amber sign beside
-  throughput with the count of overdriven worlds (the word "Overdrive"
-  joins it from 1500 px); pressing it opens the world. The advisor suggests
-  overdrive only when the next run is short of throughput and its limiter
-  line has had its say, only on a world whose switch the frame enables (the
-  one producing most), and never while a world runs it or an incident is
-  open: "Still 120 throughput short. Overdrive at Helios adds 80: " and the
-  sim's sentence; when the frame says switching it on would restart a
-  stalled run by itself (`would_unstall`), that comes first: "Overdrive at
-  Helios would restart the stalled run by itself (+80 throughput)". The
-  switch shows the change in numbers under the sentence ("Switched on: +40
-  energy · +80 throughput", throughput in amber), and hovering or focusing
-  it redraws the coupling gauge as it would be, like any other choice.
 - **Cut off.** A world out of your network says so in a dashed block: its
-  own stock per material, what it banks a second from its own extraction,
-  "Orders here are paid from this stock, not your pool.", what happens to
-  the rest on reconnection or capture, and what it is building. Every cost
+  own stock per material, "Orders here are paid from this stock, not your
+  pool." with what it banks a second, what happens to the rest on
+  reconnection or capture (on the head's hover), and what it is building. Every cost
   shown for that world (upgrades, repairs, units, warheads, incident
   answers) is checked against that stock, not the pool. A small boxed store
   sits on its rim on the map.
@@ -777,8 +806,8 @@ from anywhere on screen.
   exposed relay launch with strength 52."); and what it means, from frame
   numbers ("If it completes, Sovereign 2 wins the match. It needs 6 min 05 s
   of channelling."). Five iris rings run out from the site and, for the
-  rival's, the camera turns to it, but only when nothing is open: a selected
-  world, the fleet composer or the mind keeps the camera where you put it.
+  rival's, its card opens (the camera stays put), but only when nothing is
+  open: a selected world, the fleet composer or the mind stays as it was.
   The drawer closes so the plate has the stage. It stays 15 s.
 - **While it runs**, a tracker sits at the top of the map for each side
   ascending: sigil with progress, whose, where, a hairline progress bar
@@ -803,7 +832,7 @@ A duel looks exactly as it did. Everything below appears only when
   per seat in its colour and mark, named as the game will name it
   ("Sovereign 3"), each with its own personality; × drops one, "+ Add a
   rival" adds one. The list is remembered. Personalities are described in the
-  same words everywhere ("Builds for war and comes for capitals.": at a table
+  same words everywhere ("Builds for war and takes worlds by force.": at a table
   the sim gives the human no special weight, so the copy does not either).
 - **Names.** Players are named by id, as the sim names them. Every plate,
   advisor line, forecast stage, siege block, salvo plate, log row, tooltip
@@ -812,9 +841,9 @@ A duel looks exactly as it did. Everything below appears only when
 - **The top bar.** The opponent closest to winning (`frame.rival`) keeps the
   full strip, with its mark and "N known" (a table counts the worlds you know
   of). The others are compact seats: mark, tier sigil with a public run drawn
-  in, a collapse clock while one runs, struck through once defeated. Four
+  in, struck through once defeated. Four
   players fit at 1280. Any seat opens **the table**: a panel over the map,
-  one row per player with tier, worlds known, capital (a link) or "not
+  one row per player with tier, worlds known, homeworld (a link) or "not
   found", and what they are doing. Below 620 px the personality moves into
   the name's tooltip. A note says worlds are what you know of.
 - **The race.** The model panel keeps one path, not four. Your mark and the
@@ -837,23 +866,22 @@ A duel looks exactly as it did. Everything below appears only when
   the holder; on a relief only the besieger, and the surface only during a
   hold. Losses say whose ("Sovereign 4 loses").
 - **Defeat.** When a player is defeated a plate says so in its struck mark
-  and name: when, who held its capital when its collapse ran out (the
-  defeat event's captor), or that its capital was destroyed, that its worlds
-  are remnants now,
-  and who remains. "The table" opens the panel. A third party's collapse
-  plate leaves by itself after 12 s; yours and those that are yours to act
-  on stay. Your own collapse plate names who holds your seat.
+  and name: "Sovereign 3 lost their last world", who took it and when (or
+  that it was destroyed), that its worlds are remnants now, and who
+  remains. "The table" opens the panel. A third party's defeat plate leaves
+  by itself after 12 s.
 - **Your own defeat.** The browser stops there. The result card says so
-  ("Helios fell, and your command collapsed."), who took it and when, and
-  who plays on: "Sovereign 3 and Sovereign 4 play on; Sovereign 3 is closest
-  to winning." The sim calls that player the winner; the card does not.
+  ("You lost your last world."), who took it and when, and who plays on:
+  "Sovereign 3 and Sovereign 4 play on; Sovereign 3 is closest to winning."
+  The sim calls that player the winner; the card does not.
 - **Result cards** at a table have the winner's sigil and mark, the kicker,
   title and one story sentence ("Three rivals fell, the last of them
   Sovereign 3 at 24:10."), then the standings: the winner, those still
   standing by the worlds the outcome recorded, then the defeated, last to
   fall first, with "out · 18:02" and a dash for worlds. Time and peak
   throughput close it.
-- **The exchange** is small and quiet. A glyph beside the materials in the
+- **The exchange** is small and quiet. It is the player's own, not a place:
+  no world hosts it and nothing about it can be taken. A glyph beside the materials in the
   top bar opens a card under them: give and get as two rows of material
   buttons (with stock, and "0/s" where nothing comes in), the rate in the
   sim's numbers ("5 common for 1 rare. A poor rate on purpose: for what you
@@ -871,11 +899,9 @@ A duel looks exactly as it did. Everything below appears only when
   stages as "against unknown" with a faded track and "Losses unknown", and
   steers to a survey (with its time, cost and a button) unless the sim's own
   summary already does.
-- **Clocks from durations.** Relay cuts, collapses, outages, incident
+- **Clocks from durations.** Relay cuts, outages, teardowns, incident
   answers and an agent's answer give their clocks from the sim's duration
-  fields ("Back in 36 s", "answers in 12 s"). The relocation clock is the
-  frame's; the advisor says what it leaves on the countdown ("with 12 s to
-  spare") or that the countdown ends first.
+  fields ("Back in 36 s", "answers in 12 s").
 - **Tone.** An event the sim tags with `actor_id` or `target_id` keeps the
   sim's viewer-relative tone; an older one falls back to its kind and side.
 
@@ -966,7 +992,7 @@ frame and sends orders. Nothing here changes local play.
   says finished; locally, one sovereign left or a model at the winning
   tier) the card is the final
   result, with your fall as its story: "Sovereign 3 is the last sovereign
-  standing. Sovereign 3 took your capital, Helios, at 14:22. Grace was out
+  standing. Sovereign 3 took your last world, Helios, at 14:22. Grace was out
   too." The engine's own outcome for a defeated seat names the leader as
   its winner while the match runs; the card calls that one "closest".
 - **The end.** The result card has no "new match": "To play again, Ada
@@ -1028,11 +1054,15 @@ Terse, concrete, a little dry, like an engineer's log.
 | Name players by id at a table ("Sovereign 3") | Say "the rival" when there are three |
 | Date what you know of others' defence ("seen 2:10 ago") | Show a rival's defence as if it were current |
 | Keep the exchange quiet, and point to it only for a material with no income | Advertise the exchange whenever a cost is short |
-| Keep the overdrive sign up for as long as any world runs it | Let overdrive be a setting you forget you left on |
+| Keep the camera where the player put it; centre a world only when asked | Fly or zoom the map because something was selected |
+| Show the planet in its card, from one shared portrait | Open a new WebGL context for every card |
+| Put the mine's three materials on its row, each with what it would bring in | Hide the material choice behind a menu or another world |
+| Say what a teardown gives back, in the row, before it happens | Recycle on one click, or behind a modal |
 | Say whose clock it is ("Paused by Ada") wherever a guest would look for the pause | Show a guest a pause button that does nothing |
 | Keep a player's seat through a lost link, and say so | Drop a player to the lobby because the network blinked |
 | Say "the host restarts the server" for another match | Offer "new match" in a session the page does not own |
-| Offer the engine's suggested seat first in a collapse, and the exchange when it would pay for the move | Leave a collapsing player to find which world they can afford |
+| Point a material shortage at its fix: a mine to switch (one click), the exchange, a world that yields it | Leave a player opening every world to find rare |
+| Say "lost their last world" | Mention a capital, a collapse or a relocation anywhere |
 | Offer one game, "New game", and say rules in plain words only where they differ ("Short rules: no agents, research or strikes") | Name a mode ("skirmish", "full match", "opening") anywhere a player reads |
 | Keep locked agents, research and later families quiet until something in them can be done | Show a newcomer every locked feature with its reason in the first minute |
 | Let the table empty to You alone, and fold away what only answers another player | Call it "solo mode", or leave a rival's empty plate, standings or a "vs" in a game played alone |

@@ -484,19 +484,20 @@ export class MockHost {
   }
 
   /**
-   * The page's seat is out: its capital falls to `captor` (by default the
-   * first other human seat) and its collapse runs out at once. With two or
-   * more others left they play on and the match stays running.
+   * The page's seat is out (stage 10: the moment it holds no worlds): its
+   * other worlds went to `captor` (by default the first other human seat)
+   * long ago, and its homeworld, its last, falls to it now. With two or more
+   * others left they play on and the match stays running.
    */
   defeatViewer(captor?: number): void {
     if (this.phase === "lobby" || this.phase === "finished") throw new Error("Defeat the viewer in a started match.");
     const sim = this.sim;
     const by = captor ?? this.seats.findIndex((s, i) => i + 1 !== this.viewer && s.personality === null) + 1;
+    const taker = this.mockOf(by > 0 ? by : this.viewer === 1 ? 2 : 1);
     const home = sim.debugState.bodies.find((b) => b.home_of === 1)!;
+    sim.debugStrip(1, home.id, taker);
     sim.debugForces(home.id, { ships: 0, troops: 0 });
-    sim.debugContest(home.id, this.mockOf(by > 0 ? by : this.viewer === 1 ? 2 : 1), "hold", { ships: 3, troops: 4 }, 1);
-    sim.step(2);
-    sim.debugCollapse(1, home.id, 1);
+    sim.debugContest(home.id, taker, "hold", { ships: 3, troops: 4 }, 1);
     sim.step(2);
     this.checkFinished();
     this.nextTick = this.now() + this.slot();

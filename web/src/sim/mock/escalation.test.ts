@@ -1,15 +1,14 @@
 /**
  * Escalation and friction in the mock: each preset lands in the state it
  * names, and the rules follow the engine's numbers (interception, thresholds,
- * the warhead clock, local stock, overdrive, incidents and their default).
+ * the warhead clock, local stock, incidents and their default).
  */
 import { describe, expect, it } from "vitest";
 import type { Body, Frame } from "../contract";
-import { normalizeFrame } from "../normalize";
 import { isStrikeForecast } from "../../lib/war";
 import { MockSim } from "./mock";
 import { PRESETS, PRESET_SEED, applyPreset } from "./presets";
-import { checkFrame } from "./frameCheck";
+import { checkFrame, expectNormalizes } from "./frameCheck";
 import * as E from "./escalation";
 
 const frame = (sim: MockSim): Frame => sim.frame(0);
@@ -54,7 +53,7 @@ describe("escalation and friction presets", () => {
   const ours = PRESETS.filter((p) => p.group === "escalation" || p.group === "friction");
 
   it("are all full matches, in the two groups", () => {
-    expect(ours.length).toBe(18);
+    expect(ours.length).toBe(17);
     for (const p of ours) expect(p.mode).toBe("full");
   });
 
@@ -63,9 +62,7 @@ describe("escalation and friction presets", () => {
       const { f } = preset(p.name);
       expect(f.match.mode).toBe("full");
       checkFrame(f, p.name, "full");
-      // normalize.ts does not carry match.players yet (see frameCheck's dedicated test)
-      const n = normalizeFrame(f);
-      expect({ ...n, match: { ...n.match, players: f.match.players } }).toEqual(f);
+      expectNormalizes(f);
       for (const b of f.bodies) {
         if (b.arsenal) expect(b.owner).toBe("you");
         if (b.strike) expect(b.owner).toBe("rival");
@@ -123,13 +120,13 @@ describe("escalation and friction presets", () => {
     expect(pv.preview.forecast.effect).toBe(E.DESTROY_LINE);
   });
 
-  it("esc-salvo-in shows a public rival salvo at your capital", () => {
+  it("esc-salvo-in shows a public rival salvo at your homeworld", () => {
     const { f } = preset("esc-salvo-in");
     const salvo = f.transits.find((t) => t.kind === "strike" && t.owner === "rival")!;
     expect(salvo.strike).toEqual({ yield: "cripple", warheads: 3 });
     const target = body(f, salvo.destination);
     expect(target.owner).toBe("you");
-    expect(target.is_capital).toBe(true);
+    expect(target.is_home).toBe(true);
     expect(target.interception).toBe(1);
   });
 
@@ -140,11 +137,11 @@ describe("escalation and friction presets", () => {
     expect(e.text).toMatch(/stopped all 2 warheads/);
   });
 
-  it("esc-crippled takes every installation but the relay offline and halves the forces", () => {
+  it("esc-crippled takes every installation offline and halves the forces", () => {
     const { f, res } = preset("esc-crippled");
     const b = body(f, res.select!);
     expect(f.events.some((e) => e.kind === "world_crippled" && e.body === b.id)).toBe(true);
-    for (const i of b.infrastructure!) if (i.level > 0) expect(i.condition, i.kind).toBe(i.kind === "relay_uplink" ? "operational" : "offline");
+    for (const i of b.infrastructure!) if (i.level > 0) expect(i.condition, i.kind).toBe("offline");
     expect(b.forces).toEqual({ ships: 0, troops: 1 });
   });
 
@@ -177,24 +174,12 @@ describe("escalation and friction presets", () => {
     expect(f.stockpiles.common).toBeGreaterThan(pool);
   });
 
-  it("fr-overdrive raises output and states the bargain", () => {
-    const { sim, res } = preset("fr-overdrive");
-    const f = frame(sim);
-    const home = body(f, res.select!);
-    expect(home.overdrive).toMatchObject({ on: true, enabled: true, effect: E.TEXT.overdrive });
-    const before = f.compute.energy + f.compute.capacity;
-    sim.command({ type: "set_overdrive", body: home.id, on: false });
-    const after = frame(sim);
-    expect(after.compute.energy + after.compute.capacity).toBeLessThan(before);
-    expect(after.events.some((e) => e.kind === "overdrive_off")).toBe(true);
-  });
-
   it("fr-incident waits for an answer and applies the default when the clock runs out", () => {
     const { sim } = preset("fr-incident");
     let f = frame(sim);
     const inc = f.incidents[0]!;
     expect(inc.agent_note).toBeNull();
-    expect(inc.text).toBe(E.CAUSE_TEXT.overdrive);
+    expect(inc.text).toBe(E.CAUSE_TEXT.wear);
     expect(inc.default_response).toBe("continue");
     expect(inc.responses.find((r) => r.id === "shutdown")!.cost).toEqual(E.ESC.incident.shutdownCost);
     sim.step(inc.remaining_ticks);

@@ -39,15 +39,18 @@ describe("result copy", () => {
     expect(l.title).toBe(`${lost.rival!.name} reached Strategic first.`);
     expect(l.line).toBe(`Yours stands at ${lost.model.tier_name}.`);
 
-    const fell = decided("sk-lost-conquest");
-    const home = fell.bodies.find((b) => b.is_home)!;
-    expect(resultCopy(fell.match.outcome!, fell).title).toBe(`${home.name} has fallen.`);
+    const out = decided("sk-lost-conquest");
+    expect(resultCopy(out.match.outcome!, out, out.events).title).toBe("You lost your last world.");
   });
 
-  it("does not name a homeworld the player never found", () => {
-    const f = structuredClone(decided("sk-won-conquest"));
-    f.rival!.home = null;
-    expect(resultCopy(f.match.outcome!, f).title).toBe("The rival homeworld has fallen.");
+  it("names a defeated opponent from the players list once it is no longer the frame's rival", () => {
+    const f = decided("sk-won-conquest");
+    expect(f.rival).toBeNull();
+    const them = f.players!.find((p) => !p.you)!;
+    const c = resultCopy(f.match.outcome!, f, f.events);
+    expect(c.title).toBe(`${them.name} lost their last world.`);
+    expect(c.line).toMatch(/last sovereign standing\.$/);
+    for (const text of [c.kicker, c.title, c.line]) expect(text).not.toMatch(/capital|collapse|homeworld/i);
   });
 });
 

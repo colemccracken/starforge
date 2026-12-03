@@ -1,9 +1,10 @@
 /**
  * Mock war: the numbers and arithmetic the mock uses for forces, orbital
- * installations, battles, capture and collapse. They follow the engine's
- * war stage (content/ruleset.skirmish.yaml and crates/starforge-core/src/war.rs
- * as reported by the engine): the same prices, strengths, support, hold and
- * collapse times, and the same loss rule. Pure: no state, no randomness.
+ * installations, battles and capture. They follow the engine's war stage
+ * (content/ruleset.skirmish.yaml and crates/starforge-core/src/war.rs as
+ * reported by the engine): the same prices, strengths, support and hold
+ * times, and the same loss rule. Stage 10: no capital, no collapse, no
+ * relocation, and the relay is built in. Pure: no state, no randomness.
  * The UI never imports this file.
  */
 import type { BattleForecast, BodyKind, Forces, InfraKind, Resources, StageForecast, UnitKind } from "../contract";
@@ -19,31 +20,19 @@ export const WAR = {
   support: { warship: 4, ground_force: 6 } as Record<UnitKind, number>,
   latticePerLevel: 22,
   groundDefencePerLevel: 12,
-  nexusPerLevel: 2,
-  capitalDefence: 24,
   sensorPerLevel: 95,
   computePerLevel: 38,
   harvestPerLevel: 2,
-  /** Escalation retune: holds of 96 (capital 132), collapse 220 (were 36, 72, 130). */
+  /** Escalation retune: holds of 96 (was 36). Stage 10: the same at every world. */
   holdTicks: 96,
-  capitalHoldTicks: 132,
-  /** Retaking your own fallen seat: one tick after orbit and surface are won. */
-  retakeHoldTicks: 1,
   pacifyTicks: 90,
-  collapseTicks: 220,
-  /** Energy and capacity during a collapse, in percent. */
-  collapsePct: 75,
-  relocateCost: { common: 680, volatiles: 280, rare: 400 } as Resources,
-  relocateTicks: 88,
   raidCost: { common: 95, volatiles: 35, rare: 5 } as Resources,
   raidStrength: 6,
-  /** Raid cut by relay level 1..5. */
-  raidCut: [54, 44, 34, 26, 20] as readonly number[],
+  /** Stage 10C: how long a raid cuts a world's built-in relay (relay levels are gone). */
+  raidCutTicks: 48,
   /** Factories and unit orders need this model tier (Analytical). */
   militaryTier: 2,
-  /** What a collapse costs, in the engine's words. */
-  collapsePenalty: "Energy and datacenter capacity are down 25%.",
-  /** The engine's attack warning: a fleet bound for a world its sender does not hold musters at its origin until at least this many ticks from arrival, and a fleet bound for a capital is always seen this close. */
+  /** The engine's attack warning: a fleet bound for a world its sender does not hold musters at its origin until at least this many ticks from arrival, and a fleet bound for any world of the viewer's is always seen this close. */
   attackWarning: 40,
   /** Fleets are seen at this multiple of a sensor radius. */
   fleetSignature: 4,
@@ -62,8 +51,8 @@ export const WAR_FAMILIES: readonly InfraKind[] = [
   "ground_defense_site",
 ];
 
+/** Orbital installations: each takes a berth. Stage 10C: the relay is built in and takes none. */
 export const ORBITAL: ReadonlySet<InfraKind> = new Set<InfraKind>([
-  "relay_uplink",
   "shipyard_ring",
   "defense_lattice",
   "sensor_array",
@@ -73,7 +62,6 @@ export const ORBITAL: ReadonlySet<InfraKind> = new Set<InfraKind>([
 
 /** Level-one prices; level L costs these times 1/3/5/7/9 (military works 1/2/4/6/8). */
 const BASE_PRICE: Partial<Record<InfraKind, Resources>> = {
-  relay_uplink: { common: 80, volatiles: 25, rare: 8 },
   shipyard_ring: { common: 330, volatiles: 120, rare: 170 },
   defense_lattice: { common: 180, volatiles: 38, rare: 48 },
   sensor_array: { common: 110, volatiles: 36, rare: 65 },
@@ -84,7 +72,6 @@ const BASE_PRICE: Partial<Record<InfraKind, Resources>> = {
 };
 
 const BUILD_TICKS: Partial<Record<InfraKind, number>> = {
-  relay_uplink: 24,
   shipyard_ring: 24,
   defense_lattice: 16,
   sensor_array: 16,
@@ -122,10 +109,6 @@ export function orbitalSlots(id: number, home: boolean): number {
   return 1 + (h % 4);
 }
 
-export function raidCut(relayLevel: number): number {
-  return WAR.raidCut[Math.max(0, Math.min(WAR.raidCut.length - 1, relayLevel - 1))]!;
-}
-
 /** Units lost by the winner of a fight: one per two of its own unit-strengths of opposing power, rounded down, capped by the units present. */
 export function winnerLosses(opposing: number, unitStrength: number, present: number): number {
   return Math.min(present, Math.floor(opposing / (2 * unitStrength)));
@@ -136,7 +119,7 @@ export interface Defenders {
   troops: number;
   /** Fixed orbital defence: lattice levels × 22 (working ones). */
   lattice: number;
-  /** Fixed landing defence: ground defences, nexus and capital (zero while pacifying). */
+  /** Fixed landing defence: ground defences (zero while pacifying). */
   fixed: number;
 }
 

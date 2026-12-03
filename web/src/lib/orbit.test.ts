@@ -37,12 +37,10 @@ function body(id: number, o: Partial<Orbit>): Body {
     pacify: null,
     raid: null,
     assault: null,
-    is_capital: false,
     forces: null,
     orbital_slots: null,
     units: null,
     contest: null,
-    relocate: null,
     pacifying_ticks: null,
     destroyed: false,
     arsenal: null,
@@ -50,13 +48,13 @@ function body(id: number, o: Partial<Orbit>): Body {
     interception: null,
     disconnected: false,
     local_stock: null,
-    overdrive: null,
     feeds_rival_compute: null,
     owner_id: null,
     defence: null,
     intel_tick: null,
     last_salvo: null,
     crippled: false,
+    mining: null,
   };
 }
 

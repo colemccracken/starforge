@@ -1,7 +1,6 @@
 /**
- * Friction: incidents, overdrive, and worlds cut off from the network that
- * run on their own stock. Every sentence about what an answer or a switch
- * does is the sim's; this file arranges them and keeps the clocks running.
+ * Friction: incidents, and worlds cut off from the network that run on
+ * their own stock. Every sentence about what an answer does is the sim's; this file arranges them and keeps the clocks running.
  */
 import type { Body, Frame, Incident, IncidentResponse } from "../sim/contract";
 import type { Game } from "../game/game";
@@ -10,9 +9,6 @@ import { anyStock, defaultResponse, incidentLeft, openIncident, purseFor, respon
 import type { InfraKind } from "../sim/contract";
 import { Glyph } from "./Glyph";
 import { Cost, Label, MaterialAmount, Term } from "./bits";
-import { useLayoutEffect, useState } from "preact/hooks";
-import { overdriveAction } from "../lib/previewMath";
-import { enterPreview, leavePreview } from "./preview";
 
 /** The sim's infra name, when the incident names a family the contract knows. */
 function infraName(infra: string | null): string | null {
@@ -140,103 +136,6 @@ function Answer({ game, inc, r, lapse, have }: { game: Game; inc: Incident; r: I
   );
 }
 
-// ------------------------------------------------------------------ overdrive
-
-/**
- * Overdrive on an owned world: a switch that states the bargain, in the sim's
- * words, before it is flipped (on hover and focus, and always while on). The
- * way back is the same switch, named for what it does.
- */
-export function OverdriveBlock({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
-  const o = body.overdrive;
-  const [peek, setPeek] = useState(false);
-  // the sim's numbers for flipping it now: hovering the switch redraws the gauge with them
-  const action = overdriveAction(body);
-  const key = action ? `${body.id}:${action.on}` : "";
-  useLayoutEffect(() => () => {
-    if (!action) return;
-    leavePreview(action, "pointer");
-    leavePreview(action, "focus");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  if (!o || frame.match.outcome) return null;
-  const id = `overdrive-${body.id}`;
-  const showing = o.on || peek;
-  const d = o.delta;
-  const changes = !!d && (d.energy !== 0 || d.capacity !== 0 || d.throughput !== 0);
-  return (
-    <div class={`overdrive${o.on ? " overdrive--on" : ""}${peek && !o.on ? " overdrive--peek" : ""}`}>
-      <div class="overdrive__row">
-        <span class="overdrive__name">
-          <Glyph name="overdrive" size={14} />
-          <Term k="overdrive">Overdrive</Term>
-          <span class={`chip ${o.on ? "chip--overdrive" : "chip--quiet"}`}>{o.on ? "on" : "off"}</span>
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={o.on}
-          class={`btn btn--small ${o.on ? "btn--overdrive-off" : "btn--overdrive"}`}
-          aria-disabled={!o.enabled}
-          aria-describedby={`${id}-effect${!o.enabled && o.reason ? ` ${id}-reason` : ""}`}
-          onPointerEnter={(e) => {
-            if (e.pointerType === "touch") return;
-            setPeek(true);
-            if (action) enterPreview(action, "pointer");
-          }}
-          onPointerLeave={() => {
-            setPeek(false);
-            if (action) leavePreview(action, "pointer");
-          }}
-          onFocus={(e) => {
-            setPeek(true);
-            if (action && e.currentTarget.matches(":focus-visible")) enterPreview(action, "focus");
-          }}
-          onBlur={() => {
-            setPeek(false);
-            if (action) leavePreview(action, "focus");
-          }}
-          onClick={() => {
-            if (o.enabled) game.command({ type: "set_overdrive", body: body.id, on: !o.on });
-          }}
-        >
-          {o.on ? "Return to normal" : "Overdrive"}
-        </button>
-      </div>
-      <p class={`overdrive__effect${showing ? "" : " is-quiet"}`} id={`${id}-effect`}>
-        {o.effect}
-      </p>
-      {d && changes ? (
-        <p class={`overdrive__delta${showing ? "" : " is-quiet"}`} aria-label={`${o.on ? "Returning to normal" : "Switching on"} would change throughput by ${d.throughput}`}>
-          <span class="muted">{o.on ? "Back to normal" : "Switched on"}:</span>
-          <DeltaNum label="energy" n={d.energy} />
-          <DeltaNum label="capacity" n={d.capacity} />
-          <DeltaNum label="throughput" n={d.throughput} strong />
-          {o.would_unstall && !o.on ? <span class="overdrive__unstall">restarts the stalled run</span> : null}
-        </p>
-      ) : null}
-      {!o.enabled && o.reason ? (
-        <p class="reason" id={`${id}-reason`}>
-          {o.reason}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function DeltaNum({ label, n, strong }: { label: string; n: number; strong?: boolean }) {
-  if (n === 0) return null;
-  return (
-    <span class={`overdrive__d${strong ? " overdrive__d--main" : ""}${n < 0 ? " overdrive__d--neg" : ""}`}>
-      <span class="num">
-        {n > 0 ? "+" : "−"}
-        {fmtInt(Math.abs(n))}
-      </span>{" "}
-      {label}
-    </span>
-  );
-}
-
 // ------------------------------------------------------------------ cut off
 
 /**
@@ -254,7 +153,7 @@ export function LocalStockBlock({ game, frame, body }: { game: Game; frame: Fram
   const t = game.clock.value - frame.tick;
   return (
     <div class="local" aria-label="Running on its own stock">
-      <div class="local__head">
+      <div class="local__head" data-tip={stock && anyStock(stock) ? "What is left joins your pool when it reconnects; if it is captured, the captor takes it." : undefined}>
         <Glyph name="isolated" size={14} />
         <Label>
           <Term k="cutoff">Cut off</Term>: running on its own stock
@@ -267,22 +166,22 @@ export function LocalStockBlock({ game, frame, body }: { game: Game; frame: Fram
               <MaterialAmount key={m} m={m} n={stock[m]} />
             ))}
           </div>
-          {income && (income.common || income.volatiles || income.rare) ? (
-            <p class="local__line muted small">
-              Banks{" "}
-              {MATERIALS.filter((m) => income[m] > 0).map((m, i, all) => (
-                <span key={m}>
-                  <span class={`num t-${m}`}>{fmtRate(income[m])}</span> {m}
-                  {i < all.length - 1 ? ", " : ""}
-                </span>
-              ))}{" "}
-              a second from its own extraction.
-            </p>
-          ) : null}
-          <p class="local__line small">Orders here are paid from this stock, not your pool.</p>
-          {anyStock(stock) ? (
-            <p class="local__line muted small">What is left joins your pool when it reconnects; if it is captured, the captor takes it.</p>
-          ) : null}
+          <p class="local__line small">
+            Orders here are paid from this stock, not your pool.
+            {income && (income.common || income.volatiles || income.rare) ? (
+              <span class="muted">
+                {" "}
+                It banks{" "}
+                {MATERIALS.filter((m) => income[m] > 0).map((m, i, all) => (
+                  <span key={m}>
+                    <span class={`num t-${m}`}>{fmtRate(income[m])}</span> {m}
+                    {i < all.length - 1 ? ", " : ""}
+                  </span>
+                ))}{" "}
+                a second.
+              </span>
+            ) : null}
+          </p>
         </>
       ) : (
         <p class="local__line small">Its output is out of your network until it reconnects.</p>
@@ -292,7 +191,7 @@ export function LocalStockBlock({ game, frame, body }: { game: Game; frame: Fram
           {builds.map((i) => (
             <li key={i.kind}>
               <Glyph name={i.kind} size={12} />
-              {i.project!.kind === "repair" ? "Repairing" : i.level === 0 ? "Building" : "Upgrading"} {INFRA_NAME[i.kind].toLowerCase()}
+              {i.project!.kind === "recycle" ? "Recycling" : i.project!.kind === "repair" ? "Repairing" : i.level === 0 ? "Building" : "Upgrading"} {INFRA_NAME[i.kind].toLowerCase()}
               <span class="num">{fmtEta(Math.max(0, i.project!.remaining_ticks - t))}</span>
             </li>
           ))}
@@ -304,8 +203,6 @@ export function LocalStockBlock({ game, frame, body }: { game: Game; frame: Fram
             </li>
           ))}
         </ul>
-      ) : stock ? (
-        <p class="local__line muted small">Nothing under construction here.</p>
       ) : null}
     </div>
   );

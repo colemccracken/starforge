@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import { MAX_RIVALS, type Game } from "../game/game";
-import { earlierRules, recordMode, type SaveRecord } from "../game/save";
+import { earlierRules, fromEarlierVersion, recordMode, type SaveRecord } from "../game/save";
 import type { MatchMode, Personality } from "../sim/contract";
 import { randomSeed } from "../sim/client";
 import { countWord, fmtAgo, fmtClock, fmtSeed } from "../lib/format";
@@ -154,6 +154,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
 function Continue({ game, save }: { game: Game; save: SaveRecord }) {
   const rivals = save.rivals ?? 1;
   const older = earlierRules(save);
+  if (fromEarlierVersion(save)) return <EarlierSave game={game} save={save} />;
   return (
     <button class="continue" onClick={() => game.continueGame(recordMode(save))}>
       <span class="continue__label label">Continue</span>
@@ -181,6 +182,29 @@ function Continue({ game, save }: { game: Game; save: SaveRecord }) {
       </span>
       <Glyph name="arrow" size={14} class="continue__go" />
     </button>
+  );
+}
+
+/**
+ * A save the engine will not load: made by an earlier version of the game.
+ * Said plainly, never offered as Continue, and clearable; the next save
+ * along (if any) takes its place.
+ */
+function EarlierSave({ game, save }: { game: Game; save: SaveRecord }) {
+  return (
+    <div class="continue continue--stale" role="group" aria-label="A save from an earlier version of the game">
+      <span class="continue__label label">Saved</span>
+      <span class="continue__what">
+        <span class="continue__tier">{save.tierName}</span>
+        <span class="num">
+          {save.worlds} {save.worlds === 1 ? "world" : "worlds"} · {fmtClock(save.tick)}
+        </span>
+      </span>
+      <span class="continue__when muted">From an earlier version of the game: it cannot be continued.</span>
+      <button type="button" class="continue__clear btn btn--quiet" onClick={() => game.discardSave(recordMode(save))}>
+        Clear
+      </button>
+    </div>
   );
 }
 
@@ -271,7 +295,7 @@ function JoinHosted() {
 export const RIVAL_COPY: Record<Personality, { name: string; line: string }> = {
   easy: { name: "Easy", line: "Raids and builds a lattice. Never invades." },
   standard: { name: "Standard", line: "Defends, relieves its sieges, takes weak colonies." },
-  aggressor: { name: "Aggressor", line: "Builds for war and comes for capitals." },
+  aggressor: { name: "Aggressor", line: "Builds for war and takes worlds by force." },
 };
 const PERSONALITIES: readonly Personality[] = ["easy", "standard", "aggressor"];
 

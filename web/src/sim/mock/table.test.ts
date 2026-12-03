@@ -1,7 +1,8 @@
 /**
- * Three and four seats: the system, the roster, per-viewer fog, defeat and
- * the last sovereign, three-party contests, the capital exchange and the
- * stage-6 intel; then every table preset, and two seats as they were.
+ * Three and four seats: the system, the roster, per-viewer fog, defeat at
+ * zero worlds and the last sovereign (stage 10), three-party contests, the
+ * player's exchange and the stage-6 intel; then every table preset, and two
+ * seats as they were.
  */
 import { describe, expect, it } from "vitest";
 import type { BattleForecast, Frame, Personality } from "../contract";
@@ -51,18 +52,19 @@ describe("three and four seats: the system and the roster", () => {
       expect(f.players.map((p) => p.name)).toEqual(Array.from({ length: seats }, (_, i) => `Sovereign ${i + 1}`));
       expect(f.players.map((p) => p.you)).toEqual([true, ...rivals.map(() => false)]);
       expect(f.players.map((p) => p.personality)).toEqual([null, ...rivals]);
-      // one homeworld per seat; the viewer's is its capital, the others unseen
+      // one homeworld per seat; the viewer's labelled, the others unseen
       const homes = sim.debugState.bodies.filter((b) => b.home_of != null);
       expect(homes.map((b) => b.home_of).sort()).toEqual(f.players.map((p) => p.id));
       const mine = homeOf(sim, 1);
       expect(mine.is_home).toBe(true);
       expect(f.players[0]!.home).toBe(mine.id);
-      expect(view(f, mine.id).is_capital).toBe(true);
+      expect(view(f, mine.id).is_home).toBe(true);
+      expect(view(f, mine.id).relay).toEqual({ status: "online", restore_ticks: null });
       for (const p of f.players.slice(1)) {
         expect(p.home).toBeNull();
         const b = view(f, homeOf(sim, p.id).id);
         expect(b.owner_id).toBeNull();
-        expect(b.is_capital).toBe(false);
+        expect(b.is_home).toBe(false);
         expect(b.defence).toBeNull();
       }
       // three singular sites in the shared core
@@ -107,7 +109,7 @@ describe("frame.rival: the leader among the undefeated", () => {
 });
 
 describe("fog at three or more seats", () => {
-  it("a capture between others out of sensor range is not reported; a capital fall is, and leaves the map as it was", () => {
+  it("a capture between others out of sensor range is not reported; the defeat it brings is, and leaves the map as it was", () => {
     const sim = quietFour();
     const vega = homeOf(sim, 3);
     const cirrus = sector(sim, vega.id, "Cirrus");
@@ -123,16 +125,14 @@ describe("fog at three or more seats", () => {
 
     sim.debugContest(vega.id, 4, "hold", { ships: 3, troops: 3 }, 1);
     sim.step(2);
+    // stage 10: that was Sovereign 3's last world, so it is out at once; the defeat is public, the world's new holder is not
     const evs = since(sim, from);
-    expect(evs.map((e) => e.kind)).toEqual(["foreign_capital_fell", "rival_collapse_started"]);
-    const fell = evs[0]!;
-    expect(fell.text).toBe(`The capital on ${vega.name} fell.`);
-    expect([fell.actor_id, fell.target_id, fell.body, fell.tone]).toEqual([4, 3, vega.id, "info"]);
-    const collapse = evs[1]!;
-    expect([collapse.actor_id, collapse.target_id, collapse.duration_ticks]).toEqual([3, 4, W.WAR.collapseTicks]);
+    expect(evs.map((e) => e.kind)).toEqual(["player_defeated"]);
+    const out = evs[0]!;
+    expect(out.text).toBe("Sovereign 3 was defeated.");
+    expect([out.actor_id, out.target_id, out.body, out.tone]).toEqual([3, 4, null, "info"]);
     const f = sim.frame(0);
-    // public: the collapse; private: who holds the world now
-    expect(f.players[2]!.collapse?.remaining_ticks).toBe(W.WAR.collapseTicks - (f.tick - fell.tick));
+    expect(f.players[2]!.defeated).toBe(true);
     expect(view(f, vega.id).owner_id).toBeNull();
     expect(f.players[3]!.worlds).toBe(0);
   });
@@ -142,6 +142,8 @@ describe("fog at three or more seats", () => {
     applyPreset(sim, "tb-exchange");
     const ember = furnace(sim);
     sim.debugState.bodies.find((b) => b.id === ember.id)!.contest = null;
+    // the orbits are faster (stage 10C): wait for the furnace to come into cover
+    sim.runUntil(() => view(sim.frame(0), ember.id).in_sensor_range, 2000);
     const f = sim.frame(0);
     expect(view(f, ember.id).in_sensor_range).toBe(true);
     expect(view(f, ember.id).owner_id).toBe(2);
@@ -202,7 +204,7 @@ describe("defeat at three or more seats", () => {
     const f = sim.frame(0);
     checkFrame(f, "after defeat");
     const row = f.players[1]!;
-    expect([row.defeated, row.defeated_tick, row.worlds, row.home, row.collapse]).toEqual([true, st.tick, 0, null, null]);
+    expect([row.defeated, row.defeated_tick, row.worlds, row.home]).toEqual([true, st.tick, 0, null]);
     expect(view(f, ember.id).traits?.remnant).toBe(true);
     expect(view(f, ember.id).owner_id).toBeNull();
     expect(f.rival?.id).not.toBe(2);
@@ -224,22 +226,44 @@ describe("defeat at three or more seats", () => {
     expect(f.match.outcome).toMatchObject({ winner: "you", winner_id: 1, path: "conquest" });
     expect(f.match.outcome!.worlds.map((w) => w.id)).toEqual([1, 2, 3, 4]);
     const won = since(sim, from).find((e) => e.kind === "match_won")!;
-    expect(won.text).toBe("Sovereign command fell. The match ended by conquest.");
+    expect(won.text).toBe("You hold the last worlds. The match ended by conquest.");
   });
 
-  it("your defeat ends the match: the leader wins, the survivors' worlds held at the end, yours 0", () => {
+  it("losing the homeworld is not defeat while you hold another world", () => {
     const sim = quietFour();
     sim.step(60);
     const home = homeOf(sim, 1);
     sim.debugGive(sector(sim, home.id, "Frost").id, 1);
-    sim.debugGive(sector(sim, home.id, "Cinder").id, 1);
-    sim.debugRivalTier(2, 3);
     sim.debugForces(home.id, { ships: 0, troops: 0 });
     sim.debugContest(home.id, 4, "hold", { ships: 3, troops: 3 }, 1);
     sim.step(2);
-    expect(sim.frame(0).collapse?.remaining_ticks).toBeGreaterThan(0);
+    const f = sim.frame(0);
+    checkFrame(f, "homeworld lost");
+    expect(sim.debugState.bodies.find((b) => b.id === home.id)!.owner_id).toBe(4);
+    expect(f.players[0]!.defeated).toBe(false);
+    // the homeworld stays where you started: a label only
+    expect(f.players[0]!.home).toBe(home.id);
+    expect(f.match.outcome).toBeNull();
+    expect(f.events.some((e) => e.kind === "player_defeated")).toBe(false);
+  });
+
+  it("your defeat at zero worlds ends the match: the leader wins, the survivors' worlds held at the end, yours 0", () => {
+    const sim = quietFour();
+    sim.step(60);
+    const home = homeOf(sim, 1);
+    const frost = sector(sim, home.id, "Frost");
+    const cinder = sector(sim, home.id, "Cinder");
+    sim.debugGive(frost.id, 1);
+    sim.debugGive(cinder.id, 1);
+    sim.debugRivalTier(2, 3);
+    sim.debugForces(home.id, { ships: 0, troops: 0 });
+    sim.debugContest(home.id, 4, "hold", { ships: 3, troops: 3 }, 1);
+    sim.debugContest(frost.id, 2, "hold", { ships: 3, troops: 3 }, 1);
+    sim.step(2);
+    expect(sim.frame(0).players[0]!.defeated).toBe(false);
+    // the last world goes: out at once, the taker named
     const from = sim.debugState.next_event;
-    sim.debugCollapse(1, home.id, 1);
+    sim.debugContest(cinder.id, 4, "hold", { ships: 3, troops: 3 }, 1);
     sim.step(2);
     const f = sim.frame(0);
     checkFrame(f, "you defeated");
@@ -254,11 +278,12 @@ describe("defeat at three or more seats", () => {
       { id: 4, worlds: held(4) },
     ]);
     expect(o.worlds.slice(1).every((w) => w.worlds > 0)).toBe(true);
-    // the captor holds your fallen capital; the three others play on, so no victory is announced yet (the engine's)
-    const kinds = since(sim, from).map((e) => [e.kind, e.tone, e.actor_id, e.target_id]);
+    // the taker of your last world is named; the three others play on, so no victory is announced yet (the engine's)
+    const kinds = since(sim, from)
+      .filter((e) => e.kind === "player_defeated" || e.kind === "match_won" || e.kind === "match_lost")
+      .map((e) => [e.kind, e.tone, e.actor_id, e.target_id]);
     expect(kinds).toEqual([["player_defeated", "bad", 1, 4]]);
-    expect([f.players[0]!.defeated, f.players[0]!.worlds, f.players[0]!.home, f.players[0]!.collapse]).toEqual([true, 0, null, null]);
-    expect(f.collapse).toBeNull();
+    expect([f.players[0]!.defeated, f.players[0]!.worlds, f.players[0]!.home]).toEqual([true, 0, null]);
     // your worlds became remnants
     expect(sim.debugState.bodies.some((b) => b.owner_id === 1 || b.intel === "owned")).toBe(false);
   });
@@ -313,7 +338,7 @@ describe("three-party contests", () => {
   });
 });
 
-describe("the capital exchange", () => {
+describe("the player's exchange (stage 10: not a place's)", () => {
   const ORDER = [
     ["common", "volatiles"],
     ["common", "rare"],
@@ -344,7 +369,7 @@ describe("the capital exchange", () => {
     expect(sim.command(trade)).toEqual({ ok: true });
     expect(sim.debugState.stockpiles).toEqual({ common: 565, volatiles: 180, rare: 11 });
     const e = since(sim, from)[0]!;
-    expect([e.kind, e.body, e.actor_id, e.text]).toEqual(["exchange_made", home.id, 1, `${home.name}. Traded 35 common for 7 rare.`]);
+    expect([e.kind, e.body, e.actor_id, e.text]).toEqual(["exchange_made", null, 1, "Traded 35 common for 7 rare."]);
 
     const fail = (cmd: Parameters<MockSim["command"]>[0]) => {
       const r = sim.command(cmd);
@@ -355,37 +380,40 @@ describe("the capital exchange", () => {
     expect(fail({ ...trade, amount: 114 })).toEqual(["invalid_exchange", "Choose a positive amount within the exchange limit."]);
     expect(fail({ ...trade, amount: 113 })).toBeNull();
 
+    // cut off, the only world trades against its own stores, named in the event
     sim.debugCut(home.id, 40);
-    expect(sim.frame(0).exchange!.every((o) => o.reason === "Reconnect the capital to trade.")).toBe(true);
-    expect(fail({ ...trade, amount: 1 })).toEqual(["invalid_exchange", "Reconnect the capital to trade."]);
+    sim.debugState.bodies.find((b) => b.id === home.id)!.local = { common: 50, volatiles: 0, rare: 0 };
+    f = sim.frame(0);
+    expect(offer("common", "rare")).toMatchObject({ enabled: true, max: 10 });
+    expect(offer("volatiles", "common")).toMatchObject({ enabled: false, max: 0 });
+    const cut = sim.debugState.next_event;
+    expect(sim.command({ ...trade, amount: 2 })).toEqual({ ok: true });
+    expect(since(sim, cut)[0]!.text).toBe(`${home.name}. Traded 10 common for 2 rare.`);
   });
 
-  it("none in the opening; with the capital fallen it stays open against the pool (stage 8)", () => {
+  it("none in the opening; with the homeworld fallen it stays open against the pool", () => {
     expect(new MockSim(PRESET_SEED).frame(0).exchange).toBeNull();
     const r0 = new MockSim(PRESET_SEED).command({ type: "exchange", give: "common", get: "rare", amount: 1 });
-    expect(r0.ok ? null : r0.message).toBe("Trade requires a sovereign capital.");
+    expect(r0.ok ? null : r0.message).toBe("This match has no exchange.");
     const sim = quietFour();
     sim.debugTier(2);
     const home = homeOf(sim, 1);
+    sim.debugGive(sector(sim, home.id, "Frost").id, 1);
+    sim.debugGive(sector(sim, home.id, "Cinder").id, 1);
     sim.debugForces(home.id, { ships: 0, troops: 0 });
     sim.debugContest(home.id, 4, "hold", { ships: 3, troops: 3 }, 1);
     sim.step(2);
-    // nothing left to trade at
-    expect(sim.frame(0).exchange!.every((o) => o.reason === "Trade requires a world you control.")).toBe(true);
-    sim.debugGive(sector(sim, home.id, "Frost").id, 1);
-    sim.debugGive(sector(sim, home.id, "Cinder").id, 1);
     const f = sim.frame(0);
-    expect(f.collapse).not.toBeNull();
+    expect(f.players[0]!.defeated).toBe(false);
     expect(f.exchange!.map((o) => [o.give, o.get])).toEqual(ORDER);
     expect(f.exchange!.find((o) => o.give === "common" && o.get === "rare")).toMatchObject({ enabled: true, rate: 5, max: Math.floor(f.stockpiles.common / 5) });
     const before = { ...sim.debugState.stockpiles };
     const from = sim.debugState.next_event;
     expect(sim.command({ type: "exchange", give: "common", get: "rare", amount: 2 })).toEqual({ ok: true });
     expect(sim.debugState.stockpiles).toEqual({ ...before, common: before.common - 10, rare: before.rare + 2 });
-    // booked at the lowest-id connected world you hold
-    const site = sim.debugState.bodies.filter((b) => b.owner_id === 1 && b.connected).sort((a, b) => a.id - b.id)[0]!;
+    // the player's, at no world in particular
     const e = since(sim, from)[0]!;
-    expect([e.kind, e.body, e.text]).toEqual(["exchange_made", site.id, `${site.name}. Traded 10 common for 2 rare.`]);
+    expect([e.kind, e.body, e.text]).toEqual(["exchange_made", null, "Traded 10 common for 2 rare."]);
   });
 });
 
@@ -493,23 +521,6 @@ describe("sieges: holds, withdrawals and relief", () => {
     expect([broken.actor_id, broken.target_id, broken.tone]).toEqual([1, 4, "good"]);
     expect(evs.find((e) => e.kind === "blockade_lifted")?.text).toBe(`${colony.name}. Relief forces reopened the relay. Isolated occupiers cannot complete a takeover.`);
   });
-
-  it("a relocation shows in the frame", () => {
-    const sim = new MockSim(PRESET_SEED);
-    const res = applyPreset(sim, "tb-relocating");
-    expect(res.relocation).toBeUndefined();
-    const f = sim.frame(0);
-    expect(f.relocation).toEqual({ destination: res.select, remaining_ticks: W.WAR.relocateTicks - 30, required_ticks: W.WAR.relocateTicks });
-    const other = f.bodies.find((b) => b.relocate && b.id !== res.select)!;
-    expect(other.relocate!.reason).toBe("Capital relocation is underway.");
-    const from = sim.debugState.next_event;
-    sim.step(f.relocation!.remaining_ticks);
-    const g = sim.frame(0);
-    expect(g.relocation).toBeNull();
-    expect(view(g, res.select!).is_capital).toBe(true);
-    expect(g.collapse).toBeNull();
-    expect(since(sim, from).some((e) => e.kind === "capital_relocated")).toBe(true);
-  });
 });
 
 describe("table presets", () => {
@@ -520,7 +531,6 @@ describe("table presets", () => {
       "tb-start",
       "tb-midgame",
       "tb-table",
-      "tb-capital-fell",
       "tb-defeated",
       "tb-three-party",
       "tb-three-party-compose",
@@ -531,7 +541,6 @@ describe("table presets", () => {
       "tb-exchange",
       "tb-exchange-closed",
       "tb-unknown",
-      "tb-relocating",
     ]);
     expect(TABLE.every((p) => p.mode === "skirmish")).toBe(true);
   });
@@ -583,23 +592,17 @@ describe("table presets", () => {
           expect(view(g, res.select!).owner_id).toBe(sel!.contest!.attacker_id);
           break;
         }
-        case "tb-capital-fell": {
-          expect(res.after).toBeGreaterThan(0);
-          const kinds = live.filter((e) => e.body === res.select || e.kind === "rival_collapse_started").map((e) => e.kind);
-          expect(kinds).toEqual(["foreign_world_captured", "foreign_capital_fell", "rival_collapse_started"]);
-          expect(sel!.in_sensor_range).toBe(true);
-          expect(sel!.is_capital).toBe(false);
-          const fallen = live.find((e) => e.kind === "foreign_capital_fell")!.target_id!;
-          expect(f.players.find((x) => x.id === fallen)!.collapse).not.toBeNull();
-          break;
-        }
         case "tb-defeated": {
+          // stage 10: out the moment the last world fell, the taker named
           const out = live.find((e) => e.kind === "player_defeated")!;
           expect(out.tone).toBe("info");
+          expect(out.target_id).not.toBeNull();
           const row = f.players.find((x) => x.id === out.actor_id)!;
           expect([row.defeated, row.worlds]).toEqual([true, 0]);
-          expect(sel!.traits?.remnant).toBe(true);
-          expect(sel!.owner_id).toBeNull();
+          // its last world is the taker's, in your forward colony's cover
+          expect(sel!.in_sensor_range).toBe(true);
+          expect(sel!.owner_id).toBe(out.target_id);
+          expect(sel!.traits?.remnant ?? false).toBe(false);
           expect(sel!.contest).toBeNull();
           break;
         }
@@ -650,16 +653,11 @@ describe("table presets", () => {
           break;
         }
         case "tb-exchange-closed":
-          expect(f.exchange!.every((o) => !o.enabled && o.reason === "Reconnect the capital to trade.")).toBe(true);
-          expect(sel!.contest?.stage).toBe("blockade");
+          expect(f.exchange!.every((o) => !o.enabled && o.reason === "Reach Analytical to use the exchange.")).toBe(true);
           break;
         case "tb-unknown":
           expect(f.match.players).toBe(2);
           expect(sel!.defence).toBeNull();
-          break;
-        case "tb-relocating":
-          expect(res.relocation).toBeUndefined();
-          expect(f.relocation?.destination).toBe(res.select);
           break;
       }
     });
@@ -679,33 +677,20 @@ describe("two seats as before", () => {
     expect(f.rival?.id).toBe(2);
   });
 
-  it("a save from before more players loads and plays on the same", () => {
+  it("a save from before stage 10 is refused, in the engine's words", () => {
     const sim = new MockSim(PRESET_SEED, "skirmish");
-    sim.step(400);
-    const st = JSON.parse(sim.save()) as MockState;
-    const sk = st.sk!;
-    const bot = sk.bots![0]!;
-    sk.rival = { tier: bot.tier, training: bot.training, plan: bot.plan, next_move: bot.next_move, next_run: bot.next_run, raided_run: bot.raided_run };
-    delete sk.bots;
-    delete sk.seats;
-    if (st.war) {
-      st.war.personality = bot.personality;
-      st.war.collapse.rival = bot.collapse;
-      st.war.lost_capital.rival = bot.lost_capital;
-    }
-    if (st.esc) st.esc.rival = { warheads: bot.warheads, building: bot.building, next_launch: bot.next_launch, harden: bot.harden };
-    for (const b of st.bodies) {
-      delete b.owner_id;
-      delete b.home_of;
-      delete b.known_owner;
-      delete b.known_capital;
-    }
+    sim.step(40);
+    const st = JSON.parse(sim.save()) as { version?: number };
+    delete st.version;
     const old = new MockSim(1);
-    old.load(JSON.stringify(st));
-    expect(old.frame(0)).toEqual(sim.frame(0));
+    expect(() => old.load(JSON.stringify(st))).toThrow("This save is from an earlier version of the game.");
+    // the same save, current, loads and plays on the same
+    const now = new MockSim(1);
+    now.load(sim.save());
+    expect(now.frame(0)).toEqual(sim.frame(0));
     sim.step(300);
-    old.step(300);
-    expect(old.frame(0)).toEqual(sim.frame(0));
+    now.step(300);
+    expect(now.frame(0)).toEqual(sim.frame(0));
   });
 });
 
@@ -729,6 +714,8 @@ describe("every opponent is a target", () => {
     const belt = sector(sim, home.id, "Amber Belt");
     sim.debugGive(ember.id, 2, { survey: true });
     sim.debugGive(belt.id, 4, { survey: true });
+    // the orbits are faster (stage 10C): wait until both are in your cover
+    sim.runUntil(() => sim.debugCovered(ember.id, sim.debugState.tick) && sim.debugCovered(belt.id, sim.debugState.tick), 3000);
     sim.step(1);
     let f = sim.frame(0);
     for (const [b, holder] of [
@@ -758,7 +745,7 @@ describe("every opponent is a target", () => {
     sim.debugLaunch("survey", home.id, vega.id, 2, 1);
     sim.step(3);
     f = sim.frame(0);
-    expect([view(f, vega.id).owner_id, view(f, vega.id).is_capital, f.players[2]!.home]).toEqual([3, true, vega.id]);
+    expect([view(f, vega.id).owner_id, view(f, vega.id).is_home, f.players[2]!.home]).toEqual([3, false, vega.id]);
     expect(view(f, vega.id).defence).not.toBeNull();
     checkFrame(f, "targets", "full");
   });

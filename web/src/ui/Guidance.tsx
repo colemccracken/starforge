@@ -84,7 +84,7 @@ export function stepLine(game: Game, f: Frame, step: OpeningStep | null): StepLi
           text: (
             <>
               Colony package en route to <strong>{dest?.name}</strong>, <span class="num">{fmtEta(tr.arrive_tick - t)}</span>. When
-              it lands, a <Term k="relay">relay</Term> link joins it to your empire.
+              it lands, the world joins your network at once.
             </>
           ),
           action: dest ? { label: "Follow", run: () => game.focus(dest.id) } : undefined,
@@ -99,7 +99,7 @@ export function stepLine(game: Game, f: Frame, step: OpeningStep | null): StepLi
         opt && opt.required_worlds > 2 ? (
           <>
             {" "}
-            Training needs <span class="num">{opt.required_worlds}</span> <Term k="relay">relay</Term>-connected worlds; you have{" "}
+            Training needs <span class="num">{opt.required_worlds}</span> connected worlds; you have{" "}
             <span class="num">{opt.owned_worlds}</span>.
           </>
         ) : null;
@@ -133,8 +133,7 @@ export function stepLine(game: Game, f: Frame, step: OpeningStep | null): StepLi
           </>
         ) : (
           <>
-            Claim a world. <strong>{target.name}</strong> is surveyed: a colony package brings it into your{" "}
-            <Term k="relay">relay network</Term>.
+            Claim a world. <strong>{target.name}</strong> is surveyed: a colony package brings it into your network.
           </>
         ),
         action: { label: `Show ${target.name}`, run: () => game.focus(target.id) },

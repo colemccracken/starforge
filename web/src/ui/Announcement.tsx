@@ -10,11 +10,8 @@
  *
  *  - A rival fleet bound for one of your worlds came into sight: when it
  *    lands, what it carries against what you have there, and a way to
- *    reinforce. It leaves when the fleet lands or after a while.
- *  - A side lost its capital: the gravest plate. The countdown, the sim's
- *    sentence and the two ways out (retake it, or move the capital), with
- *    their costs and times from the frame. It stays until dismissed; the top
- *    bar keeps the countdown either way.
+ *    reinforce. It leaves when the fleet lands or after a while. Bound for
+ *    your last world, it is the gravest of these: lose it and you are out.
  *
  *  - The rival launched a strategic strike at one of your worlds: the
  *    heaviest plate. What is coming, what the world stops now, and each
@@ -23,9 +20,9 @@
  *  - A salvo arrived: a world destroyed (a real beat, then a dead body for
  *    the rest of the match), crippled, or the salvo stopped ("2 of 2").
  *
- *  - At a table, public news about the others: a player is defeated (their
- *    worlds go back to remnants and the table strikes them out), or another
- *    player's capital fell (whose, who took it, and their clock).
+ *  - At a table, public news about the others: a player is out the moment
+ *    they lose their last world (who took it, or that it was destroyed), and
+ *    the table strikes them out.
  *
  * Every plate about an opponent names that player by id, with their mark,
  * and wears their colour (a .pl-N class rebinds the rival tokens).
@@ -37,13 +34,13 @@
 import { useEffect } from "preact/hooks";
 import type { Announcement as A, Game } from "../game/game";
 import type { Frame, Player } from "../sim/contract";
-import { MATERIAL_WORD, fmtClock, fmtDuration, fmtEta, fmtInt } from "../lib/format";
+import { fmtClock, fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { ascensions, latestAscensionNote, runInterruption, type Ascension } from "../lib/ascension";
-import { asSlot, isTable, its, playerOf } from "../lib/players";
-import { capitalMove, fallenCapital, fallenCapitalOf, hasForces, isCapital, manifest, origins } from "../lib/war";
+import { asSlot, isTable, playerOf } from "../lib/players";
+import { hasForces, origins } from "../lib/war";
+import { lastWorldOf } from "../lib/outcome";
 import { ForcesInline } from "./Forecast";
 import { SalvoPlate, SalvoTrack } from "./Strike";
-import { Cost } from "./bits";
 import { Glyph } from "./Glyph";
 import { Mark, Who } from "./Mark";
 import { Sigil } from "./Sigil";
@@ -59,11 +56,8 @@ export function Announcement({ game }: { game: Game }) {
   const a = game.announcement.value;
   const f = game.frame.value;
   useEffect(() => {
-    // a collapse stays until dismissed: it is the gravest state, and the top bar keeps its clock.
-    // At a table another player's collapse is news unless you took the seat: it leaves like news (its seat chip keeps the clock).
-    const f0 = game.frame.peek();
-    const news = !!a && a.kind === "collapse" && a.side === "rival" && !!f0 && isTable(f0) && fallenOf(f0, game.log.peek(), themOf(f0, a))?.owner !== "you";
-    if (!a || (a.kind === "collapse" && !news) || a.kind === "salvo") return;
+    // a salvo's plate stays until it lands or is dismissed; everything else leaves by itself
+    if (!a || a.kind === "salvo") return;
     const id = setTimeout(
       () => {
         if (game.announcement.peek()?.id === a.id) game.dismissAnnouncement();
@@ -72,7 +66,7 @@ export function Announcement({ game }: { game: Game }) {
         ? ASCENSION_STAY_MS
         : a.kind === "incoming"
           ? INCOMING_STAY_MS
-          : a.kind === "defeat" || a.kind === "collapse"
+          : a.kind === "defeat"
             ? DEFEAT_STAY_MS
             : a.kind === "impact" && a.impact
               ? IMPACT_STAY_MS[a.impact.result]
@@ -96,9 +90,7 @@ export function Announcement({ game }: { game: Game }) {
   else if (a.kind === "impact") plate = <ImpactPlate game={game} f={f} a={a} />;
   else if (a.kind === "ascension") plate = <AscensionPlate game={game} f={f} a={a} />;
   else if (a.kind === "incoming") plate = <IncomingPlate game={game} f={f} a={a} />;
-  else if (a.kind === "collapse") plate = <CollapsePlate game={game} f={f} a={a} />;
   else if (a.kind === "defeat") plate = <DefeatPlate game={game} f={f} a={a} />;
-  else if (a.kind === "fell") plate = <FellPlate game={game} f={f} a={a} />;
   else plate = <RunPlate game={game} f={f} a={a} />;
   return (
     <>
@@ -221,14 +213,15 @@ function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   const body = f.bodies.find((b) => b.id === a.body);
   if (!t || !body) return null;
   const eta = Math.max(0, t.arrive_tick - game.clock.value);
-  const cap = isCapital(f, body);
+  // a player is out the moment they hold no worlds: a fleet bound for your last one is the gravest
+  const last = body.owner === "you" && f.bodies.filter((b) => b.owner === "you" && !b.destroyed).length === 1;
   const theirs = t.forces && hasForces(t.forces) ? t.forces : null;
   const yours = body.forces && hasForces(body.forces) ? body.forces : null;
   const from = origins(f).filter((o) => !o.besieging && o.body.id !== body.id && o.forces.ships > 0);
   const them = themOf(f, { player: a.player ?? t.owner_id });
   const table = isTable(f);
   return (
-    <div class={`announce announce--incoming${cap ? " announce--wins" : ""}${plOf(them)}`} role="alert" key={a.id}>
+    <div class={`announce announce--incoming${last ? " announce--wins" : ""}${plOf(them)}`} role="alert" key={a.id}>
       <span class="announce__mark" aria-hidden="true">
         <Glyph name="fleet" size={22} />
       </span>
@@ -238,7 +231,7 @@ function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
         </div>
         <div class="announce__title">
           {body.name}
-          {cap ? <span class="announce__sub">, your capital</span> : null}
+          {last ? <span class="announce__sub">, your last world</span> : null}
           <span class="announce__eta">
             {" "}
             in <span class="num">{fmtEta(eta)}</span>
@@ -282,176 +275,18 @@ function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   );
 }
 
-/** A side lost its capital: the countdown, the sim's sentence, the two ways out. */
-function CollapsePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
-  const yours = a.side === "you";
-  const them = yours ? null : themOf(f, a);
-  const c = yours ? f.collapse : them?.collapse ?? f.rival?.collapse ?? null;
-  if (!c) return null;
-  const left = Math.max(0, c.remaining_ticks - (game.clock.value - f.tick));
-  const fallen = yours ? fallenCapital(f, game.log.value, "you") : fallenOf(f, game.log.value, them);
-  const who = yours ? "Your" : `${theirName(them)}'s`;
-  // what the collapse costs while it runs, in the sim's words (not repeated when its sentence already said it)
-  const penalty = yours && f.collapse?.penalty && !(a.line ?? "").includes(f.collapse.penalty) ? f.collapse.penalty : null;
-  return (
-    <div class={`announce announce--collapse announce--${a.side}${plOf(them)}`} role="alert" key={a.id}>
-      <span class="announce__mark" aria-hidden="true">
-        <Glyph name="collapse" size={26} />
-      </span>
-      <div class="announce__body">
-        <div class="announce__kicker label">{who} capital has fallen</div>
-        <div class="announce__title">
-          <span class="num">{fmtEta(left)}</span> {yours ? "to recover" : "for them to recover"}
-        </div>
-        {a.line ? <p class="announce__line announce__line--sim">{a.line}</p> : null}
-        {penalty ? <p class="announce__line announce__penalty">Until then: {penalty}</p> : null}
-        {yours && isTable(f) && fallen && fallen.owner !== "you" && fallen.owner_id !== null ? (
-          <p class="announce__line">
-            <Who f={f} id={fallen.owner_id} cap /> holds {fallen.name} now.
-          </p>
-        ) : null}
-        {yours ? <WaysOut game={game} f={f} fallen={fallen} /> : (
-          <p class="announce__line">
-            {fallen && fallen.owner === "you"
-              ? `Hold ${fallen.name}: if they neither retake it nor move their capital in time, they are defeated.`
-              : fallen && fallen.owner_id !== null
-                ? (
-                    <>
-                      <Who f={f} id={fallen.owner_id} cap /> holds {fallen.name}. If they neither retake it nor move their capital in time, they are defeated.
-                    </>
-                  )
-                : "If they neither retake their capital nor move it in time, they are defeated."}
-          </p>
-        )}
-      </div>
-      <div class="announce__actions">
-        <Dismiss game={game} />
-      </div>
-    </div>
-  );
-}
-
-/** An opponent's fallen seat: by player id at a table (the log's `target_id`), else the duel's rule. */
-function fallenOf(f: Frame, log: Parameters<typeof fallenCapital>[1], them: Player | null): ReturnType<typeof fallenCapital> {
-  if (them && isTable(f)) return fallenCapitalOf(f, log, them.id)?.body ?? null;
-  return fallenCapital(f, log, "rival");
-}
-
-/** Retake the fallen seat, or move the capital: what each costs and takes, from the frame. */
-function WaysOut({ game, f, fallen }: { game: Game; f: Frame; fallen: ReturnType<typeof fallenCapital> }) {
-  const rel = game.relocation.value;
-  const moving = rel ? f.bodies.find((b) => b.id === rel.body) ?? null : null;
-  const move = capitalMove(f);
-  // a move that would seat after the countdown ends is no way out
-  const left = f.collapse ? Math.max(0, f.collapse.remaining_ticks - (game.clock.value - f.tick)) : null;
-  const late = !!move && !rel && left !== null && move.body.relocate!.ticks > left;
-  const attack = fallen?.assault ?? null;
-  // a fleet at a siege can only withdraw home, so only a free reserve can strike back
-  const strike = origins(f).some((o) => o.forces.ships > 0 && !o.besieging);
-  return (
-    <ol class="ways">
-      <li class="way">
-        <span class="way__n num">1</span>
-        <span class="way__what">
-          Retake {fallen ? fallen.name : "the capital"}
-          {!strike ? (
-            <span class="way__cost"> · no warships to send</span>
-          ) : attack && attack.forces.ships + attack.forces.troops > 0 ? (
-            <span class="way__cost">
-              {" · "}
-              {manifest(attack.forces)} can reach it in <span class="num">{fmtDuration(attack.ticks)}</span>
-            </span>
-          ) : null}
-        </span>
-        {fallen && strike && !f.match.outcome ? (
-          <button
-            class="btn btn--small btn--hostile"
-            onClick={() => {
-              game.openComposer({ target: fallen.id });
-              game.dismissAnnouncement();
-            }}
-          >
-            Attack…
-          </button>
-        ) : null}
-      </li>
-      <li class="way">
-        <span class="way__n num">2</span>
-        {moving && rel ? (
-          <span class="way__what">
-            Moving the capital to {moving.name}: seated in{" "}
-            <span class="num">{fmtEta(Math.max(0, rel.ticks - (game.clock.value - rel.from)))}</span>
-          </span>
-        ) : move ? (
-          <>
-            <span class="way__what">
-              Move the capital to {move.body.name}
-              {move.suggested ? <span class="way__pick" data-tip="Affordable now, and the farthest from hostile forces">safest you can afford</span> : null}
-              <span class="way__cost way__cost--line">
-                <Cost cost={move.body.relocate!.cost} have={f.stockpiles} /> <span class="num">{fmtDuration(move.body.relocate!.ticks)}</span>
-              </span>
-              {late ? (
-                <span class="way__why">
-                  Seats in <span class="num">{fmtDuration(move.body.relocate!.ticks)}</span>, after the <span class="num">{fmtEta(left!)}</span> left: command would
-                  collapse first.
-                </span>
-              ) : move.cover ? (
-                <span class="way__why way__why--cover">
-                  Short <span class="num">{fmtInt(move.cover.short)}</span> {MATERIAL_WORD[move.cover.material]}: the exchange can buy it for{" "}
-                  <span class="num">{fmtInt(move.cover.price)}</span> {MATERIAL_WORD[move.cover.offer.give]}.
-                </span>
-              ) : !move.body.relocate!.enabled && move.body.relocate!.reason ? (
-                <span class="way__why">{move.body.relocate!.reason}</span>
-              ) : null}
-            </span>
-            {move.cover && !late ? (
-              <button
-                class="btn btn--small"
-                onClick={() => {
-                  game.openExchange({ give: move.cover!.offer.give, get: move.cover!.material, amount: move.cover!.short });
-                  game.focus(move.body.id);
-                  game.dismissAnnouncement();
-                }}
-              >
-                Exchange…
-              </button>
-            ) : (
-              <button
-                class="btn btn--small btn--quiet"
-                onClick={() => {
-                  game.focus(move.body.id);
-                  game.dismissAnnouncement();
-                }}
-              >
-                Show
-                <Glyph name="arrow" size={12} />
-              </button>
-            )}
-          </>
-        ) : (
-          <span class="way__what">No world of yours can take the capital.</span>
-        )}
-      </li>
-    </ol>
-  );
-}
-
 /**
- * A player is out (public at a table). Their mark is struck through, their
- * worlds go back to remnants on the map and the table strikes their row. Who
- * took their capital comes from the log when it says; who remains, from the
- * roster.
+ * A player is out (public at a table): they lost their last world. Their
+ * mark is struck through and the table strikes their row. Who took it, or
+ * that it was destroyed, comes from the defeat itself (`target_id`) and the
+ * loss the log reported at the same moment; who remains, from the roster.
  */
 function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   const them = a.player !== undefined ? playerOf(f, a.player) : null;
   if (!them || them.you) return null;
   const slot = asSlot(them.colour);
-  const took = fallenCapitalTaker(f, game.log.value, them.id);
-  // the captor is on the defeat itself (stage 8): whoever held the capital when the collapse ran out
-  const out = [...game.log.value].reverse().find((e) => e.kind === "player_defeated" && e.actor_id === them.id) ?? null;
-  const seat = took ? f.bodies.find((b) => b.id === took.body.id) ?? null : null;
-  // (an older engine sent no captor: the log's taker, while it still holds the seat)
-  const captor = out?.target_id ?? (seat && !seat.destroyed && took && seat.owner_id === took.by ? took.by : null);
+  const last = lastWorldOf(game.log.value, them.id, f.bodies);
+  const captor = last?.by ?? null;
   const left = f.players.filter((p) => !p.defeated);
   // the sim's sentence only when it says more than the title
   const said = a.line && a.line.trim() !== `${them.name} was defeated.` ? a.line : null;
@@ -465,21 +300,20 @@ function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
           Out of the match{them.defeated_tick !== null ? <> · <span class="num">{fmtClock(them.defeated_tick)}</span></> : null}
         </div>
         <div class="announce__title">
-          <span class="announce__who">{them.name}</span> is defeated
+          <span class="announce__who">{them.name}</span> lost their last world
         </div>
         {said ? <p class="announce__line announce__line--sim">{said}</p> : null}
-        <p class="announce__line">
-          {captor !== null ? (
-            <>
-              <Who f={f} id={captor} cap /> {seat ? <>held {its(them)} capital, {seat.name}.</> : `held ${its(them)} capital.`}{" "}
-            </>
-          ) : seat?.destroyed ? (
-            <>
-              {cap(its(them))} capital, {seat.name}, was destroyed.{" "}
-            </>
-          ) : null}
-          {cap(its(them))} worlds are remnants now, held by no one.
-        </p>
+        {captor !== null || last?.destroyed ? (
+          <p class="announce__line">
+            {captor !== null ? (
+              <>
+                <Who f={f} id={captor} cap /> took {last?.name ?? "it"}.
+              </>
+            ) : (
+              <>{last?.name ?? "It"} was destroyed.</>
+            )}
+          </p>
+        ) : null}
         {left.length ? (
           <p class="announce__line announce__remain">
             {left.map((p, i) => (
@@ -502,78 +336,6 @@ function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
         >
           <Glyph name="table" size={12} />
           The table
-        </button>
-        <Dismiss game={game} />
-      </div>
-    </div>
-  );
-}
-
-const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
-
-/** Who took a player's capital and where, from the log (only when the sim named the loser). */
-function fallenCapitalTaker(f: Frame, log: Parameters<typeof fallenCapitalOf>[1], id: number): { body: { id: number; name: string }; by: number } | null {
-  for (let i = log.length - 1; i >= 0; i--) {
-    const e = log[i]!;
-    if ((e.kind === "capital_lost" || e.kind === "foreign_capital_fell") && e.target_id === id && e.body !== null) {
-      const b = f.bodies.find((x) => x.id === e.body);
-      return b && e.actor_id !== null && e.actor_id !== undefined ? { body: b, by: e.actor_id } : null;
-    }
-  }
-  return null;
-}
-
-/**
- * Another player's capital fell (public at a table): whose, who took it, and
- * the clock they now have, from their roster entry. Neither yours nor taken
- * by you: those have their own plates.
- */
-function FellPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
-  const body = a.body !== undefined ? f.bodies.find((b) => b.id === a.body) ?? null : null;
-  if (!body) return null;
-  const loser = a.player !== undefined ? playerOf(f, a.player) : null;
-  const captor = a.by !== undefined && a.by !== null ? playerOf(f, a.by) : null;
-  const left = loser?.collapse && !loser.defeated ? Math.max(0, loser.collapse.remaining_ticks - (game.clock.value - f.tick)) : null;
-  return (
-    <div class={`announce announce--fell${plOf(loser)}`} role="status" key={a.id}>
-      <span class="announce__mark" aria-hidden="true">
-        <Glyph name="collapse" size={20} />
-      </span>
-      <div class="announce__body">
-        <div class="announce__kicker label">
-          {loser ? (
-            <>
-              <Mark slot={asSlot(loser.colour)} size={9} /> {loser.name}&rsquo;s capital has fallen
-            </>
-          ) : (
-            "A capital has fallen"
-          )}
-        </div>
-        <div class="announce__title">
-          {body.name}
-          {captor ? (
-            <span class="announce__sub">
-              , taken by <Who f={f} id={captor.id} />
-            </span>
-          ) : null}
-        </div>
-        {!captor && a.line ? <p class="announce__line announce__line--sim">{a.line}</p> : null}
-        {loser && left !== null ? (
-          <p class="announce__line">
-            {loser.name} has <span class="num">{fmtEta(left)}</span> to retake it or move its capital, or it is out.
-          </p>
-        ) : null}
-      </div>
-      <div class="announce__actions">
-        <button
-          class="btn btn--quiet btn--small"
-          onClick={() => {
-            game.focus(body.id);
-            game.dismissAnnouncement();
-          }}
-        >
-          Show
-          <Glyph name="arrow" size={12} />
         </button>
         <Dismiss game={game} />
       </div>

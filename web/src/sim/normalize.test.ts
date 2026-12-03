@@ -73,15 +73,11 @@ describe("normalizeFrame", () => {
 /** A skirmish frame as a build from before the war would send it. */
 function prewar(f: Frame): RawFrame {
   const raw = structuredClone(f) as unknown as Record<string, unknown>;
-  delete raw.collapse;
   delete raw.path;
   const rival = raw.rival as Record<string, unknown> | null;
-  if (rival) {
-    delete rival.personality;
-    delete rival.collapse;
-  }
+  if (rival) delete rival.personality;
   for (const b of raw.bodies as Array<Record<string, unknown>>) {
-    for (const k of ["is_capital", "forces", "orbital_slots", "units", "contest", "relocate", "pacifying_ticks"]) delete b[k];
+    for (const k of ["forces", "orbital_slots", "units", "contest", "pacifying_ticks"]) delete b[k];
     const raid = b.raid as Record<string, unknown> | null;
     if (raid) for (const k of ["strength", "defence", "cut_ticks"]) delete raid[k];
     const assault = b.assault as Record<string, unknown> | null;
@@ -101,13 +97,10 @@ describe("normalizeFrame, the war", () => {
     const sim = new MockSim(PRESET_SEED);
     applyPreset(sim, "sk-hostile");
     const n = normalizeFrame(prewar(sim.frame(0)));
-    expect(n.collapse).toBeNull();
     expect(n.path).toEqual([]);
     expect(n.rival!.personality).toBe("easy");
-    expect(n.rival!.collapse).toBeNull();
     for (const b of n.bodies) {
-      expect(b.is_capital).toBe(false);
-      for (const k of ["forces", "orbital_slots", "units", "contest", "relocate", "pacifying_ticks"] as const) expect(b[k]).toBeNull();
+      for (const k of ["forces", "orbital_slots", "units", "contest", "pacifying_ticks"] as const) expect(b[k]).toBeNull();
       if (b.raid) {
         // never zero: a missing strength must not read as a raid that cannot land
         expect(Number.isNaN(b.raid.defence)).toBe(true);
@@ -140,7 +133,7 @@ describe("normalizeFrame, the war", () => {
     const raw = structuredClone(sim.frame(0)) as unknown as Record<string, unknown>;
     delete raw.incidents;
     for (const b of raw.bodies as Array<Record<string, unknown>>) {
-      for (const k of ["destroyed", "arsenal", "strike", "interception", "disconnected", "local_stock", "overdrive", "feeds_rival_compute", "known_rival_arsenal"]) delete b[k];
+      for (const k of ["destroyed", "arsenal", "strike", "interception", "disconnected", "local_stock", "feeds_rival_compute", "known_rival_arsenal"]) delete b[k];
       b.owner_id = 1;
     }
     for (const t of raw.transits as Array<Record<string, unknown>>) delete t.strike;
@@ -157,7 +150,6 @@ describe("normalizeFrame, the war", () => {
       expect(b.interception).toBeNull();
       expect(b.disconnected).toBe(false);
       expect(b.local_stock).toBeNull();
-      expect(b.overdrive).toBeNull();
       expect(b.feeds_rival_compute).toBeNull();
       expect(b.known_rival_arsenal).toBeNull();
     }
@@ -178,19 +170,13 @@ describe("normalizeFrame, the war", () => {
 /** A frame as a build from before more players and the playtest additions would send it. */
 function twoSeat(f: Frame): RawFrame {
   const raw = structuredClone(f) as unknown as Record<string, unknown>;
-  for (const k of ["you", "players", "exchange", "relocation"]) delete raw[k];
+  for (const k of ["you", "players", "exchange"]) delete raw[k];
   const match = raw.match as Record<string, unknown>;
   delete match.players;
   const outcome = match.outcome as Record<string, unknown> | null;
   if (outcome) for (const k of ["winner_id", "worlds"]) delete outcome[k];
   const rival = raw.rival as Record<string, unknown> | null;
-  if (rival) {
-    delete rival.id;
-    const c = rival.collapse as Record<string, unknown> | null;
-    if (c) delete c.penalty;
-  }
-  const collapse = raw.collapse as Record<string, unknown> | null;
-  if (collapse) delete collapse.penalty;
+  if (rival) delete rival.id;
   for (const b of raw.bodies as Array<Record<string, unknown>>) {
     for (const k of ["owner_id", "defence", "intel_tick"]) delete b[k];
     const c = b.contest as Record<string, unknown> | null;
@@ -207,6 +193,56 @@ function twoSeat(f: Frame): RawFrame {
   return raw as unknown as RawFrame;
 }
 
+/** A frame as a build from before stage 10 would send it: one richness, the nexus and relay families, a capital, overdrive. */
+function prestage10(f: Frame): RawFrame {
+  const raw = structuredClone(f) as unknown as Record<string, unknown>;
+  raw.collapse = null;
+  raw.relocation = null;
+  for (const b of raw.bodies as Array<Record<string, unknown>>) {
+    delete b.mining;
+    b.is_capital = !!b.is_home;
+    b.overdrive = null;
+    b.relocate = null;
+    const t = b.traits as Record<string, unknown> | null;
+    if (t) {
+      t.richness = "medium";
+      delete t.yields;
+    }
+    const infra = b.infrastructure as Array<Record<string, unknown>> | null;
+    if (infra) {
+      for (const i of infra) delete i.recycle;
+      infra.unshift({ kind: "command_nexus", level: 1, max_level: 1, condition: "operational", effect: null, upgrade: null, repair: null, project: null, orbital: false });
+      infra.push({ kind: "relay_uplink", level: 1, max_level: 3, condition: "operational", effect: null, upgrade: null, repair: null, project: null, orbital: true });
+    }
+  }
+  return raw as unknown as RawFrame;
+}
+
+describe("normalizeFrame, stage 10", () => {
+  it("leaves a current frame alone, mining and recycling included", () => {
+    const sim = new MockSim();
+    applyPreset(sim, "mine-choice", PRESET_SEED);
+    const f = sim.frame(0);
+    expect(f.bodies.some((b) => b.mining)).toBe(true);
+    expect(normalizeFrame(f)).toEqual(f);
+  });
+
+  it("boots a frame from before stage 10: yields from its one richness, no choice, nothing to recycle, the removed families dropped", () => {
+    const sim = new MockSim();
+    applyPreset(sim, "card-home", PRESET_SEED);
+    const n = normalizeFrame(prestage10(sim.frame(0)));
+    for (const b of n.bodies) {
+      expect(b.mining).toBeNull();
+      if (b.traits) expect(b.traits.yields).toEqual({ common: "medium", volatiles: "medium", rare: "medium" });
+      for (const i of b.infrastructure ?? []) {
+        expect(["command_nexus", "relay_uplink"]).not.toContain(i.kind);
+        expect(i.recycle).toBeNull();
+      }
+    }
+    expect(n.bodies.some((b) => (b.infrastructure?.length ?? 0) > 0)).toBe(true);
+  });
+});
+
 describe("normalizeFrame, more players", () => {
   it("reads a two-seat frame's ids off its own words", () => {
     const sim = new MockSim();
@@ -217,7 +253,6 @@ describe("normalizeFrame, more players", () => {
     expect(n.rival!.id).toBe(2);
     expect(n.match.players).toBe(2);
     expect(n.exchange).toBeNull();
-    expect(n.relocation).toBeNull();
     for (const b of n.bodies) {
       expect(b.owner_id).toBe(b.owner === "you" ? 1 : b.owner === "rival" ? 2 : null);
       expect(b.defence).toBeNull();
@@ -239,7 +274,7 @@ describe("normalizeFrame, more players", () => {
 
   it("makes the two-seat roster the frame describes", () => {
     const sim = new MockSim();
-    applyPreset(sim, "war-collapse", PRESET_SEED);
+    applyPreset(sim, "war-captured", PRESET_SEED);
     const f = sim.frame(0);
     const n = normalizeFrame(twoSeat(f));
     expect(n.players.map((p) => [p.id, p.you, p.colour])).toEqual([
@@ -249,8 +284,7 @@ describe("normalizeFrame, more players", () => {
     const [me, them] = n.players;
     expect(me!.worlds).toBe(f.bodies.filter((b) => b.owner === "you" && !b.destroyed).length);
     expect(me!.model.tier).toBe(f.model.tier);
-    expect(me!.collapse).toEqual(f.collapse ? { remaining_ticks: f.collapse.remaining_ticks } : null);
-    expect(n.collapse?.penalty ?? "").toBe("");
+    expect(me!.home).toBe(f.bodies.find((b) => b.is_home && b.owner === "you")?.id ?? null);
     expect(them!.name).toBe(f.rival!.name);
     expect(them!.worlds).toBe(f.rival!.worlds);
     expect(them!.defeated).toBe(false);

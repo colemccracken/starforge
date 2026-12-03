@@ -1,5 +1,6 @@
 import type { BodyKind, Level3, Orbit, Traits } from "../contract";
 import { mulberry32 } from "../../lib/rng";
+import { PLAIN_YIELDS, withYields } from "./rules";
 
 
 export interface GenBody {
@@ -38,7 +39,8 @@ const NAMES: Record<string, readonly string[]> = {
 
 const LEVELS: readonly Level3[] = ["low", "medium", "high"];
 
-const STAR_PERIOD_AT_HOME = 900; // ticks for a full orbit at r = 330
+/** Ticks for a full orbit at r = 330. Stage 10C: worlds go round about three times faster (was 900). */
+const STAR_PERIOD_AT_HOME = 300;
 const HOME_R = 330;
 
 function starPeriod(r: number): number {
@@ -46,7 +48,7 @@ function starPeriod(r: number): number {
 }
 
 function moonPeriod(r: number): number {
-  return Math.round(110 + r * 2.2);
+  return Math.round((110 + r * 2.2) / 3);
 }
 
 const deg = (d: number) => Math.round((((d % 360) + 360) % 360) * 1000);
@@ -57,6 +59,7 @@ function traits(
 ): Traits {
   const lv = (k: "richness" | "energy_potential" | "build_capacity") => partial.bias?.[k] ?? pick(rng, LEVELS);
   return {
+    yields: PLAIN_YIELDS,
     richness: partial.richness ?? lv("richness"),
     energy_potential: partial.energy_potential ?? lv("energy_potential"),
     build_capacity: partial.build_capacity ?? lv("build_capacity"),
@@ -123,7 +126,7 @@ export function generateSystem(seed: number): GenBody[] {
     "Helios",
     HOME_R,
     homePhase,
-    { richness: "medium", energy_potential: "medium", build_capacity: "medium", hazard: false, remnant: false },
+    { yields: PLAIN_YIELDS, richness: "medium", energy_potential: "medium", build_capacity: "medium", hazard: false, remnant: false },
     true,
   );
   moon(home, 36, traits(rng, { richness: "medium", energy_potential: "low", build_capacity: "high", hazard: false }));
@@ -163,5 +166,27 @@ export function generateSystem(seed: number): GenBody[] {
   const g2 = star("gas_giant", take("giant"), 990, rng() * 360, traits(rng, { energy_potential: "high", hazard: false }));
   moon(g2, 52, traits(rng, {}));
 
+  spreadPhases(bodies, seed, (b) => b.is_home);
+  for (const b of bodies) b.traits = withYields(b.traits, b.kind, seed, b.id, { home: b.is_home });
   return bodies;
+}
+
+/**
+ * Stage 10C: where the worlds start is spread over the whole circle by the
+ * seed, so no system starts with its worlds bunched in arcs. Each world on a
+ * star orbit (but the `fixed` ones, the homes) takes its own slice of the
+ * circle, in a shuffled order, at a random point inside it; every moon starts
+ * anywhere round its parent. Different seeds look clearly different at tick 0.
+ */
+export function spreadPhases<T extends { orbit: Orbit }>(bodies: T[], seed: number, fixed: (b: T) => boolean): void {
+  const rng = mulberry32(seed ^ 0x51ed270b);
+  const free = shuffle(
+    rng,
+    bodies.filter((b) => b.orbit.parent === null && !fixed(b)),
+  );
+  const base = rng() * 360;
+  free.forEach((b, i) => {
+    b.orbit = { ...b.orbit, phase_mdeg: deg(base + ((i + rng()) * 360) / free.length) };
+  });
+  for (const b of bodies) if (b.orbit.parent !== null && !fixed(b)) b.orbit = { ...b.orbit, phase_mdeg: deg(rng() * 360) };
 }

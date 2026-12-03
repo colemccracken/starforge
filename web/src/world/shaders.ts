@@ -480,7 +480,7 @@ vec4 siteMark(int kind, vec2 uv, float pxs, float level, float inten, uint salt)
   float a = 0.0;
   float rr = length(uv);
   if (kind == 0) {
-    // command nexus: one bright ivory point and a faint halo
+    // retired (the command nexus, stage 10): no family has this index any more
     float core = exp(-pow(rr / max(0.09, 1.3 * pxs), 2.0));
     float halo = exp(-rr * rr * 5.0) * 0.18;
     col = pal(P_IVORY) * (core * 1.4 + halo) * inten;

@@ -1,9 +1,8 @@
 /**
  * Stage 7 in the mock: public salvo results (Body.last_salvo) and the
  * interception refresh they bring, cripple damage that lasts until repaired
- * (Body.crippled), the numbers and craft on strike events, overdrive's
- * preview (delta, would_unstall), no incidents inside a siege, the engine's
- * sentences, and Match.strikes.
+ * (Body.crippled), the numbers and craft on strike events, no incidents
+ * inside a siege, the engine's sentences, and Match.strikes.
  */
 import { describe, expect, it } from "vitest";
 import type { Body, Frame, InfraKind } from "../contract";
@@ -69,7 +68,7 @@ describe("Match.strikes", () => {
 });
 
 describe("last_salvo: public, on the world it reached", () => {
-  it("esc-intercepted: the stopped salvo stays on your capital", () => {
+  it("esc-intercepted: the stopped salvo stays on your homeworld", () => {
     const { sim } = preset("esc-intercepted");
     const f = frame(sim);
     const home = f.bodies.find((b) => b.is_home)!;
@@ -218,7 +217,7 @@ describe("crippled", () => {
     sim.step(res.after!);
     let b = body(frame(sim), colony);
     expect(b.crippled).toBe(true);
-    const hurt = b.infrastructure!.filter((i) => i.level > 0 && i.kind !== "relay_uplink" && i.kind !== "mining_site").map((i) => i.kind);
+    const hurt = b.infrastructure!.filter((i) => i.level > 0 && i.kind !== "mining_site").map((i) => i.kind);
     expect(hurt.length).toBeGreaterThan(1);
     expect(raw(sim, colony).crippled?.slice().sort()).toEqual(hurt.slice().sort());
     sim.grant(RICH);
@@ -302,106 +301,18 @@ describe("strike events carry the salvo's craft and numbers", () => {
     expect(f.events.filter((e) => e.strike).every((e) => e.transit === salvo.id)).toBe(true);
   });
 
-  it("a destroyed capital: the world's event has the numbers, the capital's loss does not", () => {
+  it("a destroyed homeworld: the world's event has the numbers; its holder plays on while it holds another world (stage 10)", () => {
     const { sim } = preset("esc-arsenal");
-    const capital = sim.debugState.bodies.find((b) => b.home_of === 2)!;
-    sim.debugDestroy(capital.id, "you");
+    const homeworld = sim.debugState.bodies.find((b) => b.home_of === 2)!;
+    sim.debugDestroy(homeworld.id, "you");
     const f = frame(sim);
     const destroyed = f.events.find((e) => e.kind === "world_destroyed")!;
-    const lost = f.events.find((e) => e.kind === "capital_lost")!;
-    expect(destroyed.text).toBe(`${capital.name}. ${E.DESTROYED_EVENT}`);
+    expect(destroyed.text).toBe(`${homeworld.name}. ${E.DESTROYED_EVENT}`);
     expect(destroyed.strike).toMatchObject({ yield: "destroy", landed: 2 });
     expect(destroyed.transit).not.toBeNull();
-    expect(lost.text).toBe(`${capital.name}. ${E.CAPITAL_DESTROYED_EVENT}`);
-    expect(lost.strike).toBeNull();
-    checkFrame(f, "capital destroyed", "full");
-  });
-});
-
-describe("overdrive: the preview of switching", () => {
-  it("delta is what switching does to the gauges, both ways; zero while cut off; null where it cannot switch", () => {
-    const { sim } = preset("fr-overdrive");
-    const f = frame(sim);
-    const mine = f.bodies.filter((b) => b.overdrive?.enabled);
-    expect(mine.some((b) => b.overdrive!.on) && mine.some((b) => !b.overdrive!.on)).toBe(true);
-    for (const b of mine) {
-      const o = b.overdrive!;
-      const copy = copyOf(sim);
-      expect(copy.command({ type: "set_overdrive", body: b.id, on: !o.on }).ok).toBe(true);
-      const after = frame(copy).compute;
-      expect(o.delta, b.name).toEqual({
-        energy: after.energy - f.compute.energy,
-        capacity: after.capacity - f.compute.capacity,
-        throughput: after.throughput - f.compute.throughput,
-      });
-      if (o.on) expect(o.delta!.energy + o.delta!.capacity).toBeLessThan(0);
-      else expect(o.delta!.energy + o.delta!.capacity).toBeGreaterThan(0);
-    }
-    const cut = preset("fr-cutoff");
-    const colony = body(frame(cut.sim), cut.res.select!);
-    expect(colony.disconnected).toBe(true);
-    if (colony.overdrive!.enabled) expect(colony.overdrive!.delta).toEqual({ energy: 0, capacity: 0, throughput: 0 });
-    const wreck = preset("esc-crippled");
-    const o = body(frame(wreck.sim), wreck.res.select!).overdrive!;
-    expect(o).toMatchObject({ on: false, enabled: false, reason: E.TEXT.overdriveNothing, delta: null, would_unstall: false });
-  });
-
-  /** For every world where overdrive could be switched on: would_unstall says exactly whether doing so lets the stalled work go on. */
-  const checkUnstall = (sim: MockSim, label: string): number => {
-    const f = frame(sim);
-    const stuck = (g: Frame) => ({ run: !!g.training?.stalled, research: !!g.research?.active?.paused });
-    const before = stuck(f);
-    let yes = 0;
-    for (const b of f.bodies) {
-      const o = b.overdrive;
-      if (!o || o.on || !o.enabled) continue;
-      const copy = copyOf(sim);
-      copy.command({ type: "set_overdrive", body: b.id, on: true });
-      const after = stuck(frame(copy));
-      const resumed = (before.run && !after.run) || (before.research && !after.research);
-      expect(o.would_unstall, `${label} · ${b.name}`).toBe(resumed);
-      if (o.would_unstall) yes++;
-    }
-    return yes;
-  };
-
-  it("mind-paused: switching on at a world closes the research shortfall", () => {
-    const { sim } = preset("mind-paused");
-    expect(frame(sim).research!.active!.paused).toBe(true);
-    expect(checkUnstall(sim, "mind-paused")).toBeGreaterThan(0);
-    const b = frame(sim).bodies.find((x) => x.overdrive?.would_unstall)!;
-    sim.command({ type: "set_overdrive", body: b.id, on: true });
-    const f = frame(sim);
-    expect(f.research!.active!.paused).toBe(false);
-    expect(body(f, b.id).overdrive!.would_unstall, "nothing left to unstall, and it is on").toBe(false);
-  });
-
-  it("a training run stalled for throughput: true only where the boost is enough", () => {
-    const { sim } = preset("fr-overdrive");
-    for (const b of frame(sim).bodies) if (b.overdrive?.on) sim.command({ type: "set_overdrive", body: b.id, on: false });
-    const f = frame(sim);
-    // the world whose overdrive adds the most throughput keeps its datacenter; others go offline until the run stalls
-    const best = f.bodies.filter((b) => b.overdrive?.enabled).sort((a, b) => b.overdrive!.delta!.throughput - a.overdrive!.delta!.throughput)[0]!;
-    for (const b of f.bodies) {
-      if (frame(sim).training!.stalled) break;
-      if (b.id === best.id || b.owner !== "you" || !b.infrastructure!.some((i) => i.kind === "datacenter" && i.level > 0)) continue;
-      sim.setCondition(b.id, "datacenter", "offline");
-    }
-    const g = frame(sim);
-    expect(g.training!.stalled).toBe(true);
-    expect(g.training!.interruption).toBe("Available compute is below the run requirement.");
-    expect(checkUnstall(sim, "training stalled")).toBeGreaterThan(0);
-    expect(g.bodies.some((b) => b.overdrive?.enabled && !b.overdrive.on && !b.overdrive.would_unstall), "and false where it is not").toBe(true);
-    expect(body(g, best.id).overdrive!.would_unstall).toBe(true);
-  });
-
-  it("false when nothing is stalled, or when the stall is not about throughput", () => {
-    for (const name of ["fr-overdrive", "mind-contest", "sk-relay-cut", "full-interrupted"]) {
-      const { sim } = preset(name);
-      checkUnstall(sim, name);
-    }
-    const { sim } = preset("fr-overdrive");
-    expect(frame(sim).bodies.every((b) => !b.overdrive?.would_unstall)).toBe(true);
+    expect(f.events.some((e) => e.kind === "player_defeated")).toBe(false);
+    expect(f.match.outcome).toBeNull();
+    checkFrame(f, "homeworld destroyed", "full");
   });
 });
 
@@ -446,9 +357,12 @@ describe("incidents and sieges", () => {
 
   it("no incident opens on a besieged world; the same world unbesieged has them", () => {
     const run = (siege: boolean) => {
-      const { sim } = preset("fr-overdrive");
-      const forge = frame(sim).bodies.find((b) => b.overdrive?.on && !b.is_home)!;
-      sim.command({ type: "retire_agent", agent: "maintenance_overseer" });
+      // worn installations with nobody to mend them (no overseer): incidents open there unless a siege stops them
+      const { sim } = preset("fr-incident");
+      const first = sim.debugState.esc!.incidents[0]!;
+      const forge = { id: first.body };
+      sim.command({ type: "respond_incident", incident: first.id, response: "continue" });
+      sim.setCondition(forge.id, "datacenter", "degraded");
       if (siege) sim.debugContest(forge.id, "rival", "blockade", { ships: 3, troops: 0 });
       sim.debugQuietRival(4000);
       sim.debugHoldFire(4000);

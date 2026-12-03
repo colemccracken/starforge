@@ -1,5 +1,6 @@
 /**
- * The capital exchange: a small, quiet card under the top bar's materials.
+ * Your exchange (yours, not a place's): a small, quiet card under the top
+ * bar's materials.
  * What to give, what to get, the rate as the sim states it (five for one: a
  * bad deal by design), a stepper kept inside the most you can buy now, what
  * you pay, and the sim's reason when it is closed. Trading is a plain order,
@@ -10,6 +11,7 @@ import type { Game } from "../game/game";
 import type { Material } from "../sim/contract";
 import { MATERIAL_LONG, MATERIAL_WORD as WORD, fmtCompact, fmtInt, fmtRate } from "../lib/format";
 import { MATERIAL_ORDER, clampAmount, offerFor, priceOf } from "../lib/exchange";
+import { bestSwitch } from "../lib/mining";
 import { Glyph } from "./Glyph";
 
 
@@ -20,7 +22,7 @@ export function ExchangePanel({ game }: { game: Game }) {
   const [amount, setAmount] = useState(1);
   // a new pair opens at one unit (or nothing, when nothing can be bought)
   useEffect(() => setAmount((n) => clampAmount(n, offer)), [at?.give, at?.get, offer?.max]);
-  // opened for a figure (a relocation's shortfall): start there
+  // opened for a figure (a shortfall the advisor named): start there
   useEffect(() => {
     if (at?.amount) setAmount(clampAmount(at.amount, offer));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -32,7 +34,8 @@ export function ExchangePanel({ game }: { game: Game }) {
   const pv = offer && offer.enabled && n > 0 ? game.previewCommand(cmd) : null;
   const paid = pv?.ok ? pv.preview.cost[at.give] : offer ? priceOf(offer, n) : 0;
   const reason = !offer ? "This trade is not offered." : !offer.enabled ? offer.reason : pv && pv.ok && !pv.preview.enabled ? pv.preview.reason : n === 0 ? offer.reason : null;
-  const capital = f.bodies.find((b) => b.owner === "you" && b.is_capital) ?? null;
+  // the better way to a material, when one of your mines could work it instead
+  const sw = bestSwitch(f, at.get);
   const have = f.stockpiles;
   const pick = (side: "give" | "get", m: Material) => {
     const next = { ...at, [side]: m };
@@ -49,7 +52,6 @@ export function ExchangePanel({ game }: { game: Game }) {
       <header class="exchange__head">
         <Glyph name="exchange" size={13} />
         <span class="label exchange__title">Exchange</span>
-        <span class="exchange__where muted">{f.collapse ? "emergency, while the capital is lost" : capital ? `at ${capital.name}` : "at the capital"}</span>
         <button class="icon-btn exchange__close" onClick={close} aria-label="Close the exchange" data-tip="Close (Esc)">
           <Glyph name="close" size={11} />
         </button>
@@ -62,7 +64,16 @@ export function ExchangePanel({ game }: { game: Game }) {
       {offer ? (
         <p class="exchange__rate">
           <span class="num">{offer.rate}</span> {WORD[at.give]} for <span class="num">1</span> {WORD[at.get]}.{" "}
-          <span class="muted">A poor rate on purpose: for what you cannot make.</span>
+          <span class="muted">
+            A poor rate on purpose
+            {sw ? (
+              <>
+                : {sw.body.name}&rsquo;s mine could work {WORD[at.get]} instead, <span class="num">+{fmtInt(sw.gain)}</span>/s.
+              </>
+            ) : (
+              ": for when you cannot wait."
+            )}
+          </span>
         </p>
       ) : null}
       <div class="exchange__amount">

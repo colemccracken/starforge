@@ -74,7 +74,7 @@ export function computeProject(f: Frame): { body: Body; infra: InfraKind; remain
   for (const b of f.bodies) {
     if (b.intel !== "owned") continue;
     for (const i of b.infrastructure ?? []) {
-      if (i.project && (i.kind === "energy_producer" || i.kind === "datacenter")) {
+      if (i.project && i.project.kind !== "recycle" && (i.kind === "energy_producer" || i.kind === "datacenter")) {
         return { body: b, infra: i.kind, remaining: i.project.remaining_ticks };
       }
     }

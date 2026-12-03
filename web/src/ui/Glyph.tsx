@@ -48,18 +48,15 @@ export type GlyphName =
   | "warship"
   | "ground_force"
   | "fleet"
-  | "capital"
   | "berth"
+  | "recycle"
   | "orbit"
   | "blockade"
   | "hold"
-  | "collapse"
-  | "relocate"
   | "warhead"
   | "salvo"
   | "intercept"
   | "dead"
-  | "overdrive"
   | "incident"
   | "isolated"
   | "exchange"
@@ -105,13 +102,6 @@ const P: Record<GlyphName, JSX.Element> = {
     </g>
   ),
   // infrastructure families
-  command_nexus: (
-    <g>
-      <circle cx="8" cy="8" r="4.6" />
-      <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
-      <path d="M8 1.4v1.8M8 12.8v1.8M1.4 8h1.8M12.8 8h1.8" />
-    </g>
-  ),
   mining_site: (
     <g>
       <path d="M2.6 6.4C4.8 3.6 11.2 3.6 13.4 6.4" />
@@ -126,14 +116,6 @@ const P: Record<GlyphName, JSX.Element> = {
       <rect x="2.5" y="6.5" width="11" height="3" rx="0.6" />
       <rect x="2.5" y="10.2" width="11" height="3" rx="0.6" />
       <path d="M11 4.3h.01M11 8h.01M11 11.7h.01" />
-    </g>
-  ),
-  relay_uplink: (
-    <g>
-      <circle cx="8" cy="6.6" r="1" fill="currentColor" stroke="none" />
-      <path d="M8 7.6v6.6M5.9 14.2h4.2" />
-      <path d="M5.9 4.5a3 3 0 0 0 0 4.2M10.1 4.5a3 3 0 0 1 0 4.2" />
-      <path d="M4.1 2.7a5.6 5.6 0 0 0 0 7.8M11.9 2.7a5.6 5.6 0 0 1 0 7.8" />
     </g>
   ),
   shipyard_ring: (
@@ -223,14 +205,6 @@ const P: Record<GlyphName, JSX.Element> = {
       <path d="M5.6 6.4 7 7.6l-.6 1.8 1.6.8" />
     </g>
   ),
-  /** Overdrive: a gauge needle pushed past its mark. */
-  overdrive: (
-    <g>
-      <path d="M2.6 11.6a5.6 5.6 0 0 1 10.8 0" />
-      <path d="m8 11.2 4-5" />
-      <path d="M11.6 3.6l.6 1.2M13.8 6l-1.2.5" />
-    </g>
-  ),
   /** An incident: a diamond warning with a bar. */
   incident: (
     <g>
@@ -247,7 +221,7 @@ const P: Record<GlyphName, JSX.Element> = {
     </g>
   ),
   // the table
-  /** Two counter-arrows: material for material at the capital. */
+  /** Two counter-arrows: material for material, at your exchange. */
   exchange: <path d="M2.5 5.5h10l-2.6-2.6M13.5 10.5h-10l2.6 2.6" />,
   /** Four seats round a ring: everyone in the match. */
   table: (
@@ -476,16 +450,17 @@ const P: Record<GlyphName, JSX.Element> = {
       <path d="m8.6 11.6-4.4-2 1 2-1 2z" />
     </g>
   ),
-  /** The capital: the nexus with a crown of three points. */
-  capital: (
-    <g>
-      <circle cx="8" cy="9.4" r="3.8" />
-      <circle cx="8" cy="9.4" r="1" fill="currentColor" stroke="none" />
-      <path d="M4.6 3.8 6 5.2 8 2.6l2 2.6 1.4-1.4" />
-    </g>
-  ),
   /** An empty orbital berth. */
   berth: <circle cx="8" cy="8" r="4.4" stroke-dasharray="2 1.8" />,
+  /** Recycle: two arrows turning back on each other, what was built coming back. */
+  recycle: (
+    <g>
+      <path d="M12.8 6.2A5 5 0 0 0 3.7 4.9" />
+      <path d="M3.5 2.5v2.7h2.7" />
+      <path d="M3.2 9.8a5 5 0 0 0 9.1 1.3" />
+      <path d="M12.5 13.5v-2.7H9.8" />
+    </g>
+  ),
   /** Orbit: a world with a body on its ring. */
   orbit: (
     <g>
@@ -506,21 +481,6 @@ const P: Record<GlyphName, JSX.Element> = {
     <g>
       <circle cx="7" cy="10" r="4.2" />
       <path d="M10 8V1.8h4l-1 1.4 1 1.4h-4" />
-    </g>
-  ),
-  /** Collapse: the nexus ring broken, its core gone. */
-  collapse: (
-    <g>
-      <path d="M12.6 5.4A5.4 5.4 0 0 1 9.4 13.2M6.6 13.2A5.4 5.4 0 0 1 4 4.2M7 2.7a5.4 5.4 0 0 1 3.6.4" />
-      <path d="M8 6.4v2.4M8 10.8h.01" />
-    </g>
-  ),
-  /** Relocation: the nexus moving along an arrow. */
-  relocate: (
-    <g>
-      <circle cx="5" cy="8" r="3.2" />
-      <circle cx="5" cy="8" r="0.9" fill="currentColor" stroke="none" />
-      <path d="M9.6 8h4.6M12.4 6l1.8 2-1.8 2" />
     </g>
   ),
 };

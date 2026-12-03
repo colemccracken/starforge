@@ -1,7 +1,8 @@
 /**
  * The end of a skirmish in words: one card per result (won or lost, by the
  * model or by conquest). Names and tiers come from the frame; losing is
- * brief and plain.
+ * brief and plain. A player is out the moment they hold no worlds, and the
+ * last player holding any world wins by conquest.
  *
  * Alone (an empty table) it says how long the climb took and on how many
  * worlds; there is no losing.
@@ -12,40 +13,53 @@
  * match while the others may play on: the sim names the player leading at
  * that moment as the winner, and the card says so.
  */
-import type { Frame, GameEvent, Outcome, Owner, Player } from "../sim/contract";
+import type { Frame, GameEvent, Outcome, Player } from "../sim/contract";
 import { fmtClock, fmtDuration } from "./format";
 import { opponents, standings, type Standing } from "./players";
 import { tierName } from "./text";
-import { capitalLoser } from "./war";
 
 type LogEvent = Pick<GameEvent, "kind" | "actor" | "body" | "tick"> & { target_id?: number | null; actor_id?: number | null };
 
-/** The story of a conquest from the log: whose capital fell where and when, and whether a collapse ran out after it. */
-export interface Fall {
-  /** The capital that fell last, by name, when the log has it. */
+/** How a player went out, from the log: the last world they held, when, and who took it. */
+export interface LastWorld {
+  /** Their last world, by name, when the log has it. */
   name: string | null;
+  /** When they went out. */
   tick: number;
-  /** A collapse followed it (the side had other worlds), and the match ended when it ran out. */
-  collapsed: boolean;
-  /** The side had moved its capital once already before it fell. */
-  relocated: boolean;
-  /** Who took it, by player id, when the sim names the captor (newer engines). */
+  /** Who took it, by player id; null when it was destroyed or the sim does not say. */
   by: number | null;
+  /** It was destroyed, not taken. */
+  destroyed: boolean;
 }
 
-export function fallOf(events: readonly LogEvent[], side: Owner, bodies: Pick<Frame, "bodies">["bodies"]): Fall | null {
-  let fall: Fall | null = null;
-  let relocated = false;
-  for (const e of events) {
-    if (e.kind === "capital_relocated" && e.actor === side) relocated = true;
-    if (e.kind === "capital_lost" && capitalLoser(e) === side) {
-      const named = e.target_id !== undefined && e.target_id !== null;
-      fall = { name: bodies.find((b) => b.id === e.body)?.name ?? null, tick: e.tick, collapsed: false, relocated, by: named ? e.actor_id ?? null : null };
+const LOSSES = new Set<string>(["world_lost", "world_captured", "foreign_world_captured", "world_destroyed"]);
+
+/**
+ * A player is out the moment they hold no worlds (`player_defeated`, with the
+ * taker in `target_id`). The world itself is the loss reported at that same
+ * tick, when the viewer saw it.
+ */
+export function lastWorldOf(events: readonly LogEvent[], player: number, bodies: Pick<Frame, "bodies">["bodies"]): LastWorld | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.kind !== "player_defeated" || e.actor_id !== player) continue;
+    let lost: LogEvent | null = null;
+    for (let j = i - 1; j >= 0 && events[j]!.tick === e.tick; j--) {
+      const w = events[j]!;
+      if (LOSSES.has(w.kind) && w.target_id === player && w.body !== null) {
+        lost = w;
+        break;
+      }
     }
-    if (fall && (e.kind === (side === "you" ? "collapse_started" : "rival_collapse_started"))) fall.collapsed = true;
-    if (fall && (e.kind === (side === "you" ? "collapse_averted" : "rival_collapse_averted"))) fall = null;
+    const destroyed = lost?.kind === "world_destroyed";
+    return {
+      name: lost ? bodies.find((b) => b.id === lost.body)?.name ?? null : null,
+      tick: e.tick,
+      by: destroyed ? null : e.target_id ?? lost?.actor_id ?? null,
+      destroyed,
+    };
   }
-  return fall;
+  return null;
 }
 
 export interface ResultCopy {
@@ -75,14 +89,14 @@ export function soloResultCopy(outcome: Outcome, f: Pick<Frame, "model" | "match
 
 export function resultCopy(
   outcome: Outcome,
-  f: Pick<Frame, "model" | "rival" | "bodies" | "match">,
+  f: Pick<Frame, "model" | "rival" | "bodies" | "match"> & Partial<Pick<Frame, "players" | "you">>,
   events: readonly LogEvent[] = [],
 ): ResultCopy {
   const won = outcome.winner === "you";
-  const rival = f.rival?.name ?? "The rival";
+  // once out, the opponent is no longer `frame.rival`: the players list still names it
+  const other = f.players?.find((p) => !p.you) ?? null;
+  const rival = f.rival?.name ?? other?.name ?? "The rival";
   const winning = outcome.path === "model" && won ? f.model.tier_name : tierName(f.match.winning_tier);
-  const myHome = f.bodies.find((b) => b.is_home)?.name ?? "Your homeworld";
-  const theirHome = f.bodies.find((b) => b.id === f.rival?.home)?.name ?? "The rival homeworld";
   const theirTier = f.rival?.model.tier_name;
   if (outcome.path === "model" && f.match.mode === "full") {
     return won
@@ -114,37 +128,25 @@ export function resultCopy(
           line: `Yours stands at ${f.model.tier_name}.`,
         };
   }
-  // the collapse story, when the log tells it: the capital fell, and the countdown ran out
-  const fall = fallOf(events, won ? "rival" : "you", f.bodies);
-  if (fall?.collapsed) {
-    const after = fmtDuration(Math.max(0, outcome.tick - fall.tick));
-    return won
-      ? {
-          won,
-          kicker: "Match won · conquest",
-          title: `${fall.name ?? theirHome} fell, and ${rival} never recovered.`,
-          line: `You took its capital at ${fmtClock(fall.tick)}. ${after} later its command collapsed, the capital neither retaken nor moved.`,
-        }
-      : {
-          won,
-          kicker: "Match lost · conquest",
-          title: `${fall.name ?? myHome} fell, and your command collapsed.`,
-          line: `${rival} took your ${fall.relocated ? "new " : ""}capital at ${fmtClock(fall.tick)}. ${after} later the countdown ran out.`,
-        };
+  // conquest: the loser holds no worlds; the log says which was the last, and when
+  const loserId = won ? other?.id ?? f.rival?.id ?? null : f.you ?? null;
+  const last = loserId === null ? null : lastWorldOf(events, loserId, f.bodies);
+  const when = last ? ` at ${fmtClock(last.tick)}` : "";
+  if (won) {
+    const how = last?.name ? (last.destroyed ? `${last.name} was destroyed${when}` : `You took ${last.name}${when}`) : null;
+    return {
+      won,
+      kicker: "Match won · conquest",
+      title: `${rival} lost their last world.`,
+      line: how ? `${how}: you are the last sovereign standing.` : "You are the last sovereign standing.",
+    };
   }
-  return won
-    ? {
-        won,
-        kicker: "Match won · conquest",
-        title: `${fall?.name ?? theirHome} has fallen.`,
-        line: `Its command nexus is yours. ${rival} has nowhere left to think.`,
-      }
-    : {
-        won,
-        kicker: "Match lost · conquest",
-        title: `${fall?.name ?? myHome} has fallen.`,
-        line: `${rival} holds your command nexus.`,
-      };
+  return {
+    won,
+    kicker: "Match lost · conquest",
+    title: "You lost your last world.",
+    line: last?.name ? (last.destroyed ? `${last.name} was destroyed${when}.` : `${rival} took ${last.name}${when}.`) : `${rival} holds the last worlds.`,
+  };
 }
 
 /** The result at a table: the card's words plus the standings. */
@@ -197,14 +199,13 @@ export function tableResultCopy(outcome: Outcome, f: TableFrame, events: readonl
       (playing.length === 1 && winner?.id === playing[0]!.id) ||
       (outcome.path === "model" && !!winner && !winner.defeated && winner.model.tier >= f.match.winning_tier));
   if (!won && you?.defeated) {
-    const fall = fallOf(events, "you", f.bodies);
-    const captor = name(fall?.by ?? null);
-    const lost = you.defeated_tick ?? outcome.tick;
-    const story = fall
-      ? `${captor ?? "A rival"} took your ${fall.relocated ? "new " : ""}capital${fall.name ? `, ${fall.name},` : ""} at ${fmtClock(fall.tick)}${
-          fall.collapsed ? `; ${fmtDuration(Math.max(0, lost - fall.tick))} later your command collapsed` : ""
-        }.`
-      : "Your sovereign command fell.";
+    const last = lastWorldOf(events, you.id, f.bodies);
+    const captor = name(last?.by ?? null);
+    const story = last?.name
+      ? last.destroyed
+        ? `${last.name} was destroyed at ${fmtClock(last.tick)}.`
+        : `${captor ?? "A rival"} took ${last.name} at ${fmtClock(last.tick)}.`
+      : "No world is left to you.";
     // the table is decided after you fell (or as you fell): the final result, with your fall as its story
     if (decided && winner && !winner.you) {
       const others = fallen.filter((p) => p.id !== winner.id);
@@ -224,7 +225,7 @@ export function tableResultCopy(outcome: Outcome, f: TableFrame, events: readonl
         : playing.length === 1
           ? ` ${playing[0]!.name} plays on${winner?.id === playing[0]!.id ? "" : `; ${winnerName} is closest to winning`}.`
           : "";
-    return { ...base, out: true, kicker: "Defeated · out of the match", title: fall?.name ? `${fall.name} fell, and your command collapsed.` : "Your command collapsed.", line: `${story}${on}` };
+    return { ...base, out: true, kicker: "Defeated · out of the match", title: "You lost your last world.", line: `${story}${on}` };
   }
 
   if (outcome.path === "model") {
@@ -247,20 +248,14 @@ export function tableResultCopy(outcome: Outcome, f: TableFrame, events: readonl
   // conquest at a table: the last sovereign standing
   if (won) {
     const last = fallen[fallen.length - 1] ?? null;
-    const took = fallen.filter((p) => {
-      for (let i = events.length - 1; i >= 0; i--) {
-        const e = events[i]!;
-        if ((e.kind === "capital_lost" || e.kind === "foreign_capital_fell") && e.target_id === p.id) return e.actor_id === f.you;
-      }
-      return false;
-    });
+    const took = fallen.filter((p) => lastWorldOf(events, p.id, f.bodies)?.by === f.you);
     return {
       ...base,
       kicker: "Match won · last sovereign standing",
       title: "The last sovereign standing.",
       line: `${countWord(fallen.length).replace(/^./, (c) => c.toUpperCase())} ${fallen.length === 1 ? "rival" : "rivals"} fell${
         last ? `, the last of them ${last.name}${last.defeated_tick !== null ? ` at ${fmtClock(last.defeated_tick)}` : ""}` : ""
-      }.${took.length ? ` You took the capital${took.length === 1 ? "" : "s"} of ${joinNames(took.map((p) => p.name))}.` : ""}`,
+      }.${took.length ? ` You took the last world${took.length === 1 ? "" : "s"} of ${joinNames(took.map((p) => p.name))}.` : ""}`,
     };
   }
   return { ...base, kicker: "Match lost · conquest", title: `${winnerName} is the last sovereign standing.`, line: `Yours stands at ${f.model.tier_name}.` };

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Body, Frame } from "../contract";
+import { absolutePosition, indexBodies } from "../../lib/orbit";
 import { MockSim } from "./mock";
 import { PRESETS, applyPreset } from "./presets";
+import * as R from "./rules";
 
 const SEED = 482913;
 
@@ -81,12 +83,16 @@ describe("MockSim: the starting system", () => {
 });
 
 describe("MockSim: the opening, end to end", () => {
-  it("surveys within 15-30 ticks and reveals traits", () => {
+  it("surveys in about a quarter of a colony package's time (stage 10) and reveals traits", () => {
     const sim = new MockSim(SEED);
     const f0 = sim.frame(0);
     const n = neighbour(f0);
-    expect(n.survey!.ticks).toBeGreaterThanOrEqual(15);
-    expect(n.survey!.ticks).toBeLessThanOrEqual(30);
+    const index = indexBodies(f0.bodies);
+    const p = absolutePosition(index, home(f0).id, 0);
+    const q = absolutePosition(index, n.id, 0);
+    const claim = R.claimTicks(Math.hypot(p.x - q.x, p.y - q.y));
+    expect(n.survey!.ticks).toBe(Math.max(R.PROBE_FLOOR, Math.round(claim / 4)));
+    expect(n.survey!.ticks * 3).toBeLessThan(claim);
     const before = f0.stockpiles.common;
     expect(sim.command({ type: "survey", target: n.id }).ok).toBe(true);
     const f1 = sim.frame(0);
@@ -105,14 +111,17 @@ describe("MockSim: the opening, end to end", () => {
     expect(f2.events.map((e) => e.kind)).toEqual(["survey_launched", "survey_arrived"]);
   });
 
-  it("claims a world that arrives connected with nexus, mine and relay", () => {
+  it("claims a world that arrives connected, its relay online and a mine on its best material (stage 10)", () => {
     const sim = new MockSim(SEED);
     const id = playOpening(sim);
     const f = sim.frame(0);
     const b = f.bodies.find((x) => x.id === id)!;
     expect(b.intel).toBe("owned");
     expect(b.connected).toBe(true);
-    for (const k of ["command_nexus", "mining_site", "relay_uplink"]) expect(infra(b, k).level).toBe(1);
+    expect(b.relay).toEqual({ status: "online", restore_ticks: null });
+    expect(b.infrastructure!.map((i) => i.kind).sort()).toEqual(["datacenter", "energy_producer", "mining_site"]);
+    expect(infra(b, "mining_site").level).toBe(1);
+    expect(b.mining!.find((o) => o.active)!.material).toBe(R.bestMaterial(b.traits!.yields));
     expect(infra(b, "energy_producer").level).toBe(0);
     expect(infra(b, "energy_producer").upgrade).not.toBeNull();
     expect(f.opening!.current).toBe("raise_throughput");

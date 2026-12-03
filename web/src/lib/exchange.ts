@@ -1,9 +1,10 @@
 /**
- * The capital exchange, read from the frame. Pure. The rate, the most you
- * can buy and why it is closed are the sim's (`frame.exchange`); this only
- * picks an offer, keeps an amount inside it, prices it at the sim's rate,
- * and says when the frame shows you are stuck for a material you make none
- * of (the one case the advisor may point at the exchange).
+ * The player's exchange, read from the frame (it belongs to the player, not
+ * to a place). Pure. The rate, the most you can buy and why it is closed are
+ * the sim's (`frame.exchange`); this only picks an offer, keeps an amount
+ * inside it, prices it at the sim's rate, and says when the frame shows you
+ * are stuck for a material you make none of (the advisor then points at a
+ * mine that could work it, or failing that at the exchange).
  */
 import type { ExchangeOffer, Frame, Material, Resources } from "../sim/contract";
 import { INFRA_NAME } from "./format";
@@ -51,7 +52,7 @@ export interface Stuck {
   short: number;
   /** What the shortfall blocks, by name, for the advisor's line. */
   what: string;
-  /** The offer that would buy it, when it can (enabled and large enough). */
+  /** The offer that would buy it, when it can (enabled and large enough); null where there is no exchange. */
   offer: ExchangeOffer | null;
 }
 
@@ -60,10 +61,10 @@ export interface Stuck {
  * want of a material whose income is zero or less. Read from the sim's own
  * refusals ("Not enough volatiles (have 4, need 20)") on upgrades, repairs,
  * units, expeditions and the training option. The smallest shortfall wins;
- * the exchange offer is the one that buys it from what you hold most of.
+ * the exchange offer, where there is an exchange, is the one that buys it
+ * from what you hold most of.
  */
 export function stuckFor(f: Frame): Stuck | null {
-  if (!f.exchange) return null;
   let best: Stuck | null = null;
   const consider = (reason: string | null | undefined, what: string) => {
     if (!reason) return;

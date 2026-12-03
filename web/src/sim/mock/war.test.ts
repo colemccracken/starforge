@@ -1,7 +1,7 @@
 /**
  * The mock's war follows the engine's rules closely enough to design
  * against: forecasts equal outcomes, capture damages and settles a world,
- * a fallen capital starts a collapse that relocation or recapture ends, and
+ * a player is out the moment they hold no worlds (stage 10), and
  * units are paid up front, supported and queued one mixed queue per world.
  */
 import { describe, expect, it } from "vitest";
@@ -121,53 +121,14 @@ describe("capture", () => {
     const w = f.bodies.find((b) => b.owner === "you" && b.pacifying_ticks !== null)!;
     expect(w.pacifying_ticks).toBeGreaterThan(80);
     expect(w.pacifying_ticks).toBeLessThanOrEqual(W.WAR.pacifyTicks);
-    expect(w.is_capital).toBe(false);
+    expect(w.is_home).toBe(false);
+    expect(w.relay?.status).toBe("online");
     for (const inf of w.infrastructure!) {
       if (inf.level === 0) continue;
       if (inf.kind === "defense_lattice" || inf.kind === "ground_defense_site") expect(inf.condition).toBe("offline");
       else expect(inf.condition).not.toBe("operational");
     }
     expect(events(sim).some((e) => e.kind === "world_captured")).toBe(true);
-  });
-});
-
-describe("collapse", () => {
-  it("starts when your capital falls and ends the match when it runs out", () => {
-    const sim = preset("war-collapse");
-    const f = frame(sim);
-    expect(f.collapse).not.toBeNull();
-    expect(f.collapse!.remaining_ticks).toBeLessThanOrEqual(W.WAR.collapseTicks);
-    expect(f.bodies.some((b) => b.owner === "you" && b.is_capital)).toBe(false);
-    expect(f.bodies.some((b) => b.owner === "you" && b.relocate)).toBe(true);
-    sim.step(f.collapse!.remaining_ticks + 1);
-    const end = frame(sim);
-    expect(end.match.outcome).toMatchObject({ winner: "rival", path: "conquest" });
-  });
-
-  it("is averted by moving the capital, which takes the time the preview said", () => {
-    const sim = preset("war-collapse");
-    const f = frame(sim);
-    // the preset is short of common for the move (stage 8); the grant covers it
-    const to = f.bodies.find((b) => b.owner === "you" && b.relocate)!;
-    sim.grant(W.WAR.relocateCost);
-    const p = sim.preview({ type: "relocate_capital", body: to.id });
-    if (!p.ok) throw new Error(p.message);
-    expect(p.preview.ticks).toBe(W.WAR.relocateTicks);
-    expect(sim.command({ type: "relocate_capital", body: to.id }).ok).toBe(true);
-    expect(body(sim, to.id).relocate?.enabled).toBe(false);
-    sim.step(W.WAR.relocateTicks + 1);
-    const g = frame(sim);
-    expect(g.collapse).toBeNull();
-    expect(body(sim, to.id).is_capital).toBe(true);
-    const kinds = events(sim).map((e) => e.kind);
-    expect(kinds).toContain("capital_relocated");
-    expect(kinds).toContain("collapse_averted");
-  });
-
-  it("counts the rival down too, in public", () => {
-    const f = frame(preset("war-rival-collapse"));
-    expect(f.rival!.collapse).not.toBeNull();
-    expect(f.collapse).toBeNull();
   });
 });
 
@@ -218,10 +179,13 @@ describe("orbit", () => {
     const f = frame(preset("war-slots-full"));
     const h = home(f);
     expect(h.orbital_slots).toEqual({ total: W.WAR.homeSlots, used: 3 });
-    const sensor = h.infrastructure!.find((i) => i.kind === "sensor_array")!;
-    expect(sensor.orbital).toBe(true);
-    expect(sensor.upgrade?.enabled).toBe(false);
-    expect(sensor.upgrade?.reason).toMatch(/orbital slot/i);
+    // stage 10C: the relay takes no berth; the third is the sensor array, so a fourth installation is refused
+    expect(h.infrastructure!.some((i) => (i.kind as string) === "relay_uplink")).toBe(false);
+    const unbuilt = h.infrastructure!.find((i) => i.orbital && i.level === 0 && !i.project)!;
+    expect(unbuilt.upgrade?.enabled).toBe(false);
+    expect(unbuilt.upgrade?.reason).toMatch(/orbital slot/i);
+    // a built one still upgrades: it takes no new berth
+    expect(h.infrastructure!.find((i) => i.kind === "sensor_array")!.upgrade?.enabled).toBe(true);
   });
 
   it("judges a raid against orbital defence, and its forecast says the cut", () => {

@@ -6,7 +6,7 @@
  * cross your sensors. Those lines fold into one entry ("Rival expeditions
  * sighted ×5") while they keep coming. Never folded: first contact (the
  * first sighting of the match), anything about one of your worlds, a raid
- * target the sim located (infra relay_uplink), and a sighting that names a
+ * target the sim located (a sighting that names a relay), and one that names a
  * rival colony or homeworld, since each of those is news.
  *
  * The war repeats itself too: the same craft is reported again as it closes
@@ -33,7 +33,7 @@ export const FOLD_WINDOW = 120;
 export function foldable(e: GameEvent, bodies: readonly Body[], first: number | null): boolean {
   if (e.kind !== "rival_sighted") return false;
   if (e.index === first) return false;
-  if (e.infra === "relay_uplink") return false;
+  if (/\brelay\b/i.test(e.text)) return false;
   if (/colony|homeworld/i.test(e.text)) return false;
   if (e.body !== null && bodies.find((b) => b.id === e.body)?.owner === "you") return false;
   return true;

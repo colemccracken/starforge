@@ -34,7 +34,7 @@ export const HOSTED_PRESETS: HostedPresetInfo[] = [
   { name: "hs-paused", label: "paused", note: "As Grace, a guest, about three and a half minutes in; Ada has paused the clock." },
   { name: "hs-disconnected", label: "disconnected", note: "As Ada, the host, running: Grace's browser has stopped calling (she stays disconnected)." },
   { name: "hs-lost", label: "link lost", note: "As Ada, running: the server stops answering about 1.5 s after load, for 8 s, then answers again." },
-  { name: "hs-defeated", label: "defeated", note: "As Grace, defeated (Ada holds the fallen capital); Ada and a bot play on, the match still running." },
+  { name: "hs-defeated", label: "defeated", note: "As Grace, defeated (Ada took her last world); Ada and a bot play on, the match still running." },
   { name: "hs-result", label: "result", note: "As Grace, the match finished: Ada won, against Grace and a bot." },
 ];
 

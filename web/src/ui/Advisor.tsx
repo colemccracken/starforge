@@ -7,18 +7,19 @@
  * Through the first minutes, until the model is Analytical, the line teaches
  * what the opening once taught (lib/firstSteps.ts: survey, claim, raise
  * throughput, start training, see it through), with the five steps as dots.
- * Only what is urgent interrupts it; advice about later things (launch
- * windows, the exchange, overdrive, scarce materials, a rival's ordinary run,
- * which the plate and the top bar already say) waits until the steps are done.
+ * Only what is urgent interrupts it, and a mine switch that would unblock
+ * something you asked for; advice about later things (launch windows, the
+ * exchange, scarce materials, a rival's ordinary run, which the plate and the
+ * top bar already say) waits until the steps are done.
  */
 import type { ComponentChildren } from "preact";
 import type { Game } from "../game/game";
 import type { Body, Frame, InfraKind } from "../sim/contract";
-import { capitalMove, fallenCapital, fallenCapitalOf, hasForces, manifest, origins } from "../lib/war";
+import { hasForces, manifest, origins } from "../lib/war";
 import { asSlot, isSolo, isTable, playerOf, standing } from "../lib/players";
 import { Mark } from "./Mark";
 import { Advisor as Picker, type Observation } from "../lib/advisor";
-import { INFRA_NAME, KIND_NAME, MATERIAL_LONG, MATERIAL_WORD, fmtDuration, fmtEta, fmtInt } from "../lib/format";
+import { INFRA_NAME, LEVEL3_NAME, MATERIAL_LONG, MATERIAL_WORD, fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
 import { Term } from "./bits";
@@ -33,7 +34,7 @@ const HIDE_RUN: ReadonlySet<Observation["kind"]> = new Set(["rival_run"]);
 const HIDE_SALVO: ReadonlySet<Observation["kind"]> = new Set(["salvo"]);
 const NONE: ReadonlySet<Observation["kind"]> = new Set();
 /** What waits while the first steps are taught: advice about later things, and the stall the step line itself says. */
-const EARLY: ReadonlySet<Observation["kind"]> = new Set(["window", "exchange", "scarce", "limiter", "overdrive", "rival_run", "stalled"]);
+const EARLY: ReadonlySet<Observation["kind"]> = new Set(["window", "exchange", "scarce", "limiter", "rival_run", "stalled"]);
 let session: { seed: number; tick: number } | null = null;
 
 interface Line {
@@ -83,109 +84,6 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
           </>
         ),
         action: { label: "Defend…", run: () => game.showSalvo(o.transit.id) },
-      };
-    }
-    case "collapse": {
-      const fallen = fallenCapital(f, game.log.value, "you");
-      const rel = game.relocation.value;
-      const moving = rel ? f.bodies.find((b) => b.id === rel.body) ?? null : null;
-      // the engine's suggestion first, then any seat you can take now, then one the exchange could pay for
-      const move = capitalMove(f);
-      const seat = move?.body.relocate?.enabled ? move.body : null;
-      const cover = seat ? null : move?.cover ?? null;
-      // a seat that cannot be taken yet: its panel says why
-      const blocked = seat ? null : move?.body ?? null;
-      const strike = !!fallen && origins(f).some((x) => !x.besieging && x.forces.ships > 0);
-      // what is left of the move, and of the countdown once it lands
-      const lands = rel ? Math.max(0, rel.ticks - (game.clock.value - rel.from)) : 0;
-      const spare = o.remaining - (game.clock.value - f.tick) - lands;
-      // a move that would seat after the countdown ends is no way out (the engine stops suggesting one then)
-      const takes = move?.body.relocate?.ticks ?? null;
-      const late = !moving && takes !== null && takes > o.remaining - (game.clock.value - f.tick);
-      return {
-        tone: "alert",
-        text: moving && rel ? (
-          <>
-            Capital fallen. It moves to <strong>{moving.name}</strong> in <span class="num">{fmtEta(lands)}</span>
-            {spare >= 0 ? (
-              <>
-                , with <span class="num">{fmtEta(spare)}</span> to spare on the countdown.
-              </>
-            ) : (
-              <>
-                , but the countdown ends <span class="num">{fmtEta(-spare)}</span> sooner: retake {fallen ? <strong>{fallen.name}</strong> : "the capital"} as well.
-              </>
-            )}
-          </>
-        ) : late ? (
-          <>
-            Capital fallen: <span class="num">{fmtEta(o.remaining)}</span> to retake {fallen ? <strong>{fallen.name}</strong> : "it"}. A new capital takes{" "}
-            <span class="num">{fmtDuration(takes!)}</span> to seat: too long now.
-          </>
-        ) : (
-          <>
-            Capital fallen: <span class="num">{fmtEta(o.remaining)}</span> to retake {fallen ? <strong>{fallen.name}</strong> : "it"} or move
-            the capital
-            {seat ? (
-              <>
-                {" "}to <strong>{seat.name}</strong>
-                {move?.suggested ? ", the safest seat you can afford" : null}
-              </>
-            ) : cover && blocked ? (
-              <>
-                {" "}to <strong>{blocked.name}</strong>, <span class="num">{fmtInt(cover.short)}</span> {MATERIAL_WORD[cover.material]} short: the exchange can buy them for{" "}
-                <span class="num">{fmtInt(cover.price)}</span> {MATERIAL_WORD[cover.offer.give]}
-              </>
-            ) : null}
-            .
-          </>
-        ),
-        action: moving
-          ? undefined
-          : late
-            ? strike
-              ? { label: `Attack ${fallen!.name}`, run: () => game.openComposer({ target: fallen!.id }) }
-              : undefined
-            : seat
-            ? show(seat.id, `Show ${seat.name}`)
-            : cover && blocked
-              ? {
-                  label: "Open the exchange",
-                  run: () => {
-                    game.openExchange({ give: cover.offer.give, get: cover.material, amount: cover.short });
-                    game.focus(blocked.id);
-                  },
-                }
-              : strike
-                ? { label: `Attack ${fallen!.name}`, run: () => game.openComposer({ target: fallen!.id }) }
-                : blocked
-                  ? show(blocked.id, `Show ${blocked.name}`)
-                  : undefined,
-      };
-    }
-    case "rival_collapse": {
-      const table = isTable(f) && o.player !== undefined;
-      const fallen = table ? fallenCapitalOf(f, game.log.value, o.player!)?.body ?? null : fallenCapital(f, game.log.value, "rival");
-      const holder = fallen && fallen.owner === "rival" ? playerOf(f, fallen.owner_id) : null;
-      return {
-        tone: "rival",
-        text: (
-          <>
-            {nameOf(o.player)}&rsquo;s capital has fallen: <span class="num">{fmtEta(o.remaining)}</span> for it to recover.
-            {fallen && fallen.owner === "you" ? (
-              <>
-                {" "}
-                Hold <strong>{fallen.name}</strong> until then and it is defeated.
-              </>
-            ) : fallen && holder ? (
-              <>
-                {" "}
-                {holder.name} holds <strong>{fallen.name}</strong>: if it keeps it, {nameOf(o.player)} is out.
-              </>
-            ) : null}
-          </>
-        ),
-        action: fallen ? show(fallen.id, `Show ${fallen.name}`) : undefined,
       };
     }
     case "besieged": {
@@ -341,7 +239,7 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
                 : <span class="num">{left}</span> left.
               </>
             ) : (
-              <>. Its progress is unknown{home ? ` until you survey ${home.name}` : ""}.</>
+              <>. Its progress is unknown until you survey one of its worlds.</>
             )}
           </>
         ),
@@ -381,6 +279,19 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
         action: show(o.body.id, `Show ${o.body.name}`),
       };
     }
+    case "mine": {
+      const { sw, stuck } = o;
+      return {
+        text: (
+          <>
+            {cap(stuck.what)} needs <span class="num">{fmtInt(stuck.short)}</span> more {MATERIAL_LONG[o.material].toLowerCase()}, and none is coming in.
+            Switch <strong>{sw.body.name}</strong>&rsquo;s mine from {MATERIAL_WORD[sw.from]} to {MATERIAL_WORD[o.material]}:{" "}
+            <span class="num">+{fmtInt(sw.gain)}</span>/s.
+          </>
+        ),
+        action: show(sw.body.id, `Show ${sw.body.name}`, "mining_site"),
+      };
+    }
     case "exchange": {
       const st = o.stuck;
       const rate = st.offer.rate;
@@ -396,17 +307,28 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
       };
     }
     case "scarce": {
-      const kind = o.source ? KIND_NAME[o.source.kind].toLowerCase() : null;
+      const what = MATERIAL_LONG[o.material].toLowerCase();
+      if (o.sw) {
+        return {
+          text: (
+            <>
+              No {what} coming in. <strong>{o.sw.body.name}</strong>&rsquo;s mine would bring in <span class="num">+{fmtInt(o.sw.gain)}</span>/s of it,
+              working {MATERIAL_WORD[o.material]} instead of {MATERIAL_WORD[o.sw.from]}.
+            </>
+          ),
+          action: show(o.sw.body.id, `Show ${o.sw.body.name}`, "mining_site"),
+        };
+      }
+      const src = o.source!;
+      const level = src.traits?.yields[o.material];
       return {
-        text: o.source ? (
+        text: (
           <>
-            No {MATERIAL_LONG[o.material].toLowerCase()} coming in. <strong>{o.source.name}</strong>, {article(kind!)} {kind}, is
-            the nearest source nobody holds.
+            No {what} coming in. <strong>{src.name}</strong>, which nobody holds, <Term k="yields">yields</Term> it
+            {level ? <> {LEVEL3_NAME[level].toLowerCase()}</> : null}: the nearest such world.
           </>
-        ) : (
-          <>No {MATERIAL_LONG[o.material].toLowerCase()} coming in, and no unheld world of the kind that yields it.</>
         ),
-        action: o.source ? show(o.source.id, `Show ${o.source.name}`) : undefined,
+        action: show(src.id, `Show ${src.name}`),
       };
     }
     case "limiter":
@@ -422,39 +344,6 @@ function lineFor(game: Game, f: Frame, o: Observation): Line {
           ? show(o.focus.body.id, `${o.focus.body.name} ${INFRA_NAME[o.focus.infra].toLowerCase()}`, o.focus.infra)
           : undefined,
       };
-    case "overdrive": {
-      // only where the frame offers the switch; the numbers are the sim's delta, the bargain its sentence
-      const short = Math.max(0, o.need - o.have);
-      const gain = o.gain !== null && o.gain > 0 ? o.gain : null;
-      return {
-        text: o.unstall ? (
-          <>
-            <Term k="overdrive">Overdrive</Term> at <strong>{o.body.name}</strong> would restart the stalled run by itself
-            {gain !== null ? (
-              <>
-                {" "}
-                (<span class="num">+{fmtInt(gain)}</span> <Term k="throughput">throughput</Term>)
-              </>
-            ) : null}
-            : {o.body.overdrive?.effect}
-          </>
-        ) : (
-          <>
-            Still <span class="num">{fmtInt(short)}</span> <Term k="throughput">throughput</Term> short.{" "}
-            <Term k="overdrive">Overdrive</Term> at <strong>{o.body.name}</strong>
-            {gain !== null ? (
-              <>
-                {" "}
-                adds <span class="num">{fmtInt(gain)}</span>
-                {gain >= short ? ", enough" : null}
-              </>
-            ) : null}
-            : {o.body.overdrive?.effect}
-          </>
-        ),
-        action: show(o.body.id, o.body.name),
-      };
-    }
   }
 }
 
@@ -573,10 +462,6 @@ function lower(s: string): string {
   return /[.!?]$/.test(t) ? t : `${t}.`;
 }
 
-function article(word: string): string {
-  return /^[aeiou]/i.test(word) ? "an" : "a";
-}
-
 function cap(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
@@ -597,7 +482,7 @@ function objective(f: Frame): ComponentChildren {
     );
   }
   if (isTable(f)) {
-    // at a table there is no one homeworld to take: conquest is being the last sovereign standing
+    // at a table conquest is being the last sovereign holding any world
     const left = standing(f).length;
     return (
       <>
@@ -614,18 +499,18 @@ function objective(f: Frame): ComponentChildren {
       </>
     );
   }
-  const home = f.rival?.home != null ? f.bodies.find((b) => b.id === f.rival!.home) ?? null : null;
-  const take = home ? <strong>{home.name}</strong> : "the rival's homeworld";
+  // a player is out the moment they hold no worlds: conquest is taking every world they hold
+  const take = <>take every world {f.rival?.name ?? "the rival"} holds</>;
   if (f.match.mode === "full") {
     return (
       <>
-        First to complete the <Term k="ascension">ascension</Term> wins, or take {take}.
+        First to complete the <Term k="ascension">ascension</Term> wins, or {take}.
       </>
     );
   }
   return (
     <>
-      First to <strong>{goal}</strong> wins, or take {take}.
+      First to <strong>{goal}</strong> wins, or {take}.
     </>
   );
 }

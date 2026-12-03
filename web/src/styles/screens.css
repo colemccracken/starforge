@@ -284,6 +284,23 @@ button.tseat__drop:focus-visible {
   font-style: italic;
   color: var(--ivory-2);
 }
+/* A save from an earlier version: no hover, no arrow, a quiet Clear in its place. */
+.continue--stale,
+.continue--stale:hover {
+  border-style: dashed;
+  border-color: var(--line-2);
+  background: transparent;
+}
+.continue--stale .continue__tier {
+  color: var(--ivory-3);
+}
+.continue--stale .continue__when {
+  font-style: italic;
+}
+.continue__clear {
+  grid-row: 1 / span 2;
+  grid-column: 3;
+}
 
 .start__keys {
   display: flex;

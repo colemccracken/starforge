@@ -9,7 +9,9 @@
  */
 import type { BodyKind, Level3, Orbit, Traits } from "../contract";
 import { mulberry32 } from "../../lib/rng";
+import { PLAIN_YIELDS, withYields } from "./rules";
 import type { SkGenBody } from "./skirmish";
+import { spreadPhases } from "./system";
 
 /** Homeworld names by player id (the engine's seats). */
 export const HOME_NAMES: readonly string[] = ["Helios", "Antares", "Vega", "Altair"];
@@ -37,10 +39,12 @@ export function generateTable(seed: number, seats: number, full: boolean): Table
     parent: null,
     radius,
     phase_mdeg: (phase + angle) % 360000,
-    period_ticks: 480 + Math.floor((radius * radius) / 56),
+    // stage 10C: about three times faster than before
+    period_ticks: Math.round((480 + Math.floor((radius * radius) / 56)) / 3),
   });
   const lv = (): Level3 => (["low", "medium", "high"] as const)[Math.floor(rng() * 3) % 3]!;
   const roll = (kind: BodyKind, t: Partial<Traits> = {}): Traits => ({
+    yields: PLAIN_YIELDS,
     richness: t.richness ?? lv(),
     energy_potential: t.energy_potential ?? lv(),
     build_capacity: t.build_capacity ?? lv(),
@@ -56,7 +60,7 @@ export function generateTable(seed: number, seats: number, full: boolean): Table
   const angle = (sector: number) => sector * Math.floor(360000 / seats);
   const out: TableGenBody[] = [];
   const blank = { is_home: false, owner: null, site: null, garrison: 0, home_of: null } as const;
-  const homeTraits: Traits = { richness: "medium", energy_potential: "medium", build_capacity: "medium", hazard: false, remnant: false };
+  const homeTraits: Traits = { yields: PLAIN_YIELDS, richness: "medium", energy_potential: "medium", build_capacity: "medium", hazard: false, remnant: false };
   occupants.forEach((seat, sector) => {
     out.push({
       ...blank,
@@ -87,7 +91,7 @@ export function generateTable(seed: number, seats: number, full: boolean): Table
     for (let sector = 0; sector < seats; sector++) {
       const o: Orbit =
         kind === "moon"
-          ? { ...orbit(radius, angle(sector)), parent: sector + 1, period_ticks: 540 }
+          ? { ...orbit(radius, angle(sector)), parent: sector + 1, period_ticks: 180 }
           : orbit(radius, angle(sector) + offset);
       out.push({ ...blank, id: out.length + 1, name: `${name} ${sector + 1}`, kind, orbit: o, traits: { ...proto } });
     }
@@ -110,5 +114,8 @@ export function generateTable(seed: number, seats: number, full: boolean): Table
       garrison: array ? 30 : 0,
     });
   }
+  // stage 10C: the homes keep their sectors' angles; every other world starts anywhere on its orbit
+  spreadPhases(out, seed, (b) => b.home_of !== null);
+  for (const b of out) b.traits = withYields(b.traits, b.kind, seed, b.id, { home: b.home_of !== null, site: b.site });
   return out;
 }

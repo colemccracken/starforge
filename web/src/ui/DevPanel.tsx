@@ -12,10 +12,6 @@ export function adoptPreset(game: Game, res: PresetResult): void {
   game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce, mind: res.mind });
   if (res.composer) game.openComposer(res.composer);
   if (res.strike) game.openStrike(res.strike);
-  if (res.relocation) {
-    const tick = game.frame.peek()?.tick ?? 0;
-    game.rememberRelocation({ body: res.relocation.body, from: tick - res.relocation.done, ticks: res.relocation.ticks });
-  }
   if (res.table) game.table.value = true;
   if (res.exchange) game.openExchange(res.exchange);
   if (res.start) {
@@ -116,7 +112,7 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
           </div>
           {note ? <p class="dev__note">{note}</p> : null}
           {mock || hostedMock
-            ? (["opening", "skirmish", "mind", "war", "full", "escalation", "friction", "table", "solo"] as const).map((group) => (
+            ? (["opening", "skirmish", "mind", "war", "full", "escalation", "friction", "table", "solo", "stage10"] as const).map((group) => (
                 <div key={group}>
                   <div class="dev__group label">{group}</div>
                   <div class="dev__grid">

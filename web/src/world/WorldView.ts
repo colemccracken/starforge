@@ -85,11 +85,9 @@ export interface Prepared {
 
 /** Families that light up the ground or circle in orbit. "owner" is the holder's colour. */
 const FAMILY_COLOUR: Record<InfraKind, "energy" | "capacity" | "owner" | "ivory2"> = {
-  command_nexus: "owner",
   energy_producer: "energy",
   datacenter: "capacity",
   mining_site: "ivory2",
-  relay_uplink: "owner",
   shipyard_ring: "owner",
   military_works: "ivory2",
   ground_defense_site: "ivory2",
@@ -141,6 +139,8 @@ export class WorldView {
     private readonly glCanvas: HTMLCanvasElement,
     private readonly fxCanvas: HTMLCanvasElement,
     private readonly caption: HTMLElement,
+    /** False for a second view (the card's portrait): it does not answer `siteScreenPosition` in place of the map's. */
+    private readonly register = true,
   ) {
     const fx = fxCanvas.getContext("2d");
     if (!fx) throw new Error("Canvas 2D is not available");
@@ -163,7 +163,7 @@ export class WorldView {
       }
     }
     if (!this.gl) glCanvas.style.display = "none";
-    setActiveWorld(this);
+    if (register) setActiveWorld(this);
   }
 
   /** Which renderer is drawing globes right now. */
@@ -172,7 +172,7 @@ export class WorldView {
   }
 
   dispose(): void {
-    setActiveWorld(null);
+    if (this.register) setActiveWorld(null);
   }
 
   refreshTokens(): void {
@@ -215,7 +215,7 @@ export class WorldView {
 
   params(seed: number, body: Body): WorldParams {
     const tr = body.traits;
-    const key = `${seed}:${body.id}:${body.kind}:${body.intel}:${tr ? `${tr.richness}${tr.energy_potential}${tr.build_capacity}${tr.hazard ? 1 : 0}${tr.remnant ? 1 : 0}` : "-"}`;
+    const key = `${seed}:${body.id}:${body.kind}:${body.intel}:${tr ? `${tr.yields.common}${tr.yields.volatiles}${tr.yields.rare}${tr.energy_potential}${tr.build_capacity}${tr.hazard ? 1 : 0}${tr.remnant ? 1 : 0}` : "-"}`;
     let p = this.paramsCache.get(key);
     if (!p) {
       if (this.paramsCache.size > 200) this.paramsCache.clear();
@@ -541,7 +541,6 @@ export class WorldView {
     const out: Array<{ slot: OrbitSlot; look: SiteLook }> = [];
     for (const look of p.looks) {
       if (look.level <= 0 && look.project === null) continue;
-      if (look.kind === "relay_uplink" && !b.connected) continue;
       const slot = p.slots.find((s) => s.kind === look.kind);
       if (slot) out.push({ slot, look });
     }
@@ -591,15 +590,6 @@ export class WorldView {
       const lit = 0.55 + 0.45 * Math.max(0, (v[0] * p.light[0] + v[1] * p.light[1] + v[2] * p.light[2]) / Math.max(1e-6, Math.hypot(v[0], v[1], v[2])));
       ctx.save();
       ctx.translate(x, y);
-      if (look.kind === "relay_uplink") {
-        // a small satellite: body and two panels across its path
-        ctx.strokeStyle = rgba(this.ownerColour(p.owner, p.slot) ?? pal.ivory2, 0.55 + 0.4 * lit);
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(-s * 1.9, 0);
-        ctx.lineTo(s * 1.9, 0);
-        ctx.stroke();
-      }
       ctx.fillStyle = on > 0 ? rgba(col, 0.35 + 0.6 * on * lit) : rgba(pal.ink0, 0.9);
       ctx.strokeStyle = on > 0 ? rgba(col, 0.9) : rgba(pal.ivory4, 0.9);
       ctx.lineWidth = 1;

@@ -97,11 +97,13 @@ describe("costs", () => {
 
 describe("copy", () => {
   it("sums up a surveyed world in one line", () => {
-    const base = { richness: "low", energy_potential: "high", build_capacity: "medium", hazard: false, remnant: false } as const;
+    const base = { yields: { common: "medium", volatiles: "low", rare: "low" }, energy_potential: "high", build_capacity: "medium", hazard: false, remnant: false } as const;
     expect(verdict(base)).toBe("A strong energy site.");
     expect(verdict({ ...base, build_capacity: "high" })).toBe("Strong for energy and datacenters.");
     expect(verdict({ ...base, hazard: true })).toBe("A strong energy site, but hazardous.");
     expect(verdict({ ...base, remnant: true })).toBe("Held by a hostile remnant.");
     expect(verdict({ ...base, energy_potential: "low" })).toBe("An ordinary world.");
+    // a world rich in one material says so, by material
+    expect(verdict({ ...base, energy_potential: "low", yields: { ...base.yields, rare: "high" } })).toBe("A strong rare mining site.");
   });
 });

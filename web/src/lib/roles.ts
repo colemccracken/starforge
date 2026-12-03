@@ -70,8 +70,6 @@ export function capsLine(caps: readonly FamilyCap[], names: Record<InfraKind, st
  * number of their own. Words only: the numbers stay with the sim.
  */
 export const INFRA_PURPOSE: Partial<Record<InfraKind, string>> = {
-  command_nexus: "Seat of command. Adds to the world's defence against an assault.",
-  relay_uplink: "Links the world to your network. Higher levels shorten a raid's cut.",
   military_works: "Builds assault strength, pooled from every connected world.",
   ground_defense_site: "The garrison. Holds the world against raids and assaults.",
   shipyard_ring: "Builds and launches craft.",
