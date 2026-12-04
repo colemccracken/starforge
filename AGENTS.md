@@ -32,14 +32,22 @@ make worktree-remove ARGS="<path-or-branch>"
 - `make worktree-remove` removes a side worktree and deletes its local branch
   only when that branch is already merged into `main`.
 
-## Recommended Flow
+## Landing Work on `main`
+
+Work lands by rebasing the branch onto `main`, fast-forwarding `main`, and
+pushing. No merge commits and no pull requests.
 
 1. Keep one dedicated worktree on `main`.
 2. Create side worktrees with `make worktree-new ARGS="<short-name>"`.
-3. Build, test, and commit on `codex/...` branches.
-4. Rebase onto `origin/main` before merging.
-5. Fast-forward merge back into `main`.
-6. Remove the side worktree with `make worktree-remove ARGS="codex/<short-name>"`.
+3. Build, test, and commit on `codex/...` branches. Run `make validate`
+   before landing.
+4. Rebase the branch onto `origin/main`:
+   `git fetch origin && git rebase origin/main`.
+5. Fast-forward `main` to the branch, from the `main` worktree:
+   `git merge --ff-only codex/<short-name>`.
+6. Push `main`: `git push origin main`.
+7. Remove the side worktree with `make worktree-remove ARGS="codex/<short-name>"`
+   when the branch is finished, or keep working on it and repeat from step 3.
 
 ## Browser opening
 
