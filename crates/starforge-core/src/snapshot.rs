@@ -77,6 +77,19 @@ impl Snapshot {
         }
     }
 
+    pub fn has_valid_orbital_layout(&self) -> bool {
+        let bodies = &self.state.locations;
+        !bodies.is_empty()
+            && bodies.iter().all(|b| {
+                b.orbit
+                    .is_some_and(|o| o.radius > 0 && o.period_ticks > 0 && o.phase_mdeg < 360_000)
+                    && crate::orbit::position(b.location_id, 0, bodies.len(), |id| {
+                        bodies.iter().find(|l| l.location_id == id)?.orbit
+                    })
+                    .is_some()
+            })
+    }
+
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
     }

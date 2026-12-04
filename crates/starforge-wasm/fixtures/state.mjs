@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { groups } from './names.mjs';
 import { client } from '../client.mjs';
 
-export const { call, command, frame, step } = client(new WebAssembly.Module(readFileSync(process.argv[2])));
+export const { request, match, call, command, frame, step } = client(new WebAssembly.Module(readFileSync(process.argv[2])));
 export const fixtures = new Map();
 export const reached = new Map();
 let mode, rivals, edited;

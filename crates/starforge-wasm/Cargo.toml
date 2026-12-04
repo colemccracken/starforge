@@ -9,7 +9,8 @@ version.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+starforge-table = { path = "../starforge-table" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 starforge-core = { path = "../starforge-core" }
 starforge-content = { path = "../starforge-content" }

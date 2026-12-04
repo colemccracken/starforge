@@ -6,6 +6,7 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+starforge-table = { path = "../starforge-table" }
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -14,7 +15,6 @@ starforge-core = { path = "../starforge-core" }
 starforge-taxonomy = { path = "../starforge-taxonomy" }
 tokio.workspace = true
 getrandom = "0.3.4"
-subtle = "2.6"
 percent-encoding = "2"
 
 [target.'cfg(unix)'.dependencies]

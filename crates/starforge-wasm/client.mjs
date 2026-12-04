@@ -14,14 +14,20 @@ export function client(module) {
             sf_free(ptr, bytes.length);
         }
     }
-    function call(request) {
-        const response = callRaw(new TextEncoder().encode(JSON.stringify(request)));
+    const request = (message) => callRaw(new TextEncoder().encode(JSON.stringify(message)));
+    function call(message) {
+        const response = request(message);
         assert.equal(response.ok, true, response.message);
         return response;
+    }
+    function match(op, body) {
+        const reply = request({ op, body });
+        assert.equal(reply.status, 200, JSON.stringify(reply.body ?? reply));
+        return reply.body;
     }
     const frame = (events_from = 0) => call({ op: 'frame', events_from }).frame;
     const command = (command) => call({ op: 'command', command });
     const step = (ticks) => call({ op: 'step', ticks }).tick;
 
-    return { call, callRaw, command, frame, step };
+    return { request, match, call, callRaw, command, frame, step };
 }

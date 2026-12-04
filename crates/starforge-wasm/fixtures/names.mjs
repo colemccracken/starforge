@@ -108,6 +108,17 @@ export const groups = {
         'tb-exchange-closed': 'Exchange closed',
         'tb-unknown': 'Composer: unknown',
     },
+    hosted: {
+        'hs-lobby-host': 'lobby · host',
+        'hs-lobby-guest': 'lobby · guest',
+        'hs-code': 'join code',
+        'hs-full': 'full',
+        'hs-paused': 'paused',
+        'hs-disconnected': 'disconnected',
+        'hs-lost': 'link lost',
+        'hs-defeated': 'defeated',
+        'hs-result': 'result',
+    },
     solo: {
         'solo-start': 'Empty table',
         'solo-fresh': 'Alone, tick 0',

@@ -3,7 +3,7 @@ use axum::{
     Json, Router,
     body::to_bytes,
     extract::{Request, State},
-    http::{HeaderValue, Method, header},
+    http::{HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use std::{
@@ -15,15 +15,28 @@ use std::{
 };
 use tokio::{sync::Mutex, time::Instant};
 
-const BODY_LIMIT: usize = 16 * 1024;
+use starforge_table::{BODY_LIMIT, Endpoint, TableReply};
+
+struct Refusal(TableReply);
+impl Refusal {
+    fn new(status: StatusCode, code: &str, message: &str) -> Self {
+        Self(TableReply::error(status.as_u16(), code, message))
+    }
+    fn bad(message: impl ToString) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "bad_request", &message.to_string())
+    }
+}
+fn response(reply: TableReply) -> Response {
+    (
+        StatusCode::from_u16(reply.status).unwrap(),
+        Json(reply.body),
+    )
+        .into_response()
+}
 
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
-        (
-            self.0,
-            Json(json!({"ok":false,"code":self.1,"message":self.2})),
-        )
-            .into_response()
+        response(self.0)
     }
 }
 pub(super) struct WebRoot {
@@ -163,9 +176,7 @@ impl App {
         let start = self.now();
         table.clock(start);
         let end = self.now();
-        if table.phase == Phase::Running && end - start >= table.slot() {
-            table.next_tick_ms = end + table.slot();
-        }
+        table.discard_slow_tick(start, end);
         end
     }
     pub(super) fn router(&self) -> Router {
@@ -257,7 +268,7 @@ async fn route(app: App, req: Request) -> Result<Response, Refusal> {
     if path == "/match/info" && req.method() == Method::GET {
         let mut table = app.table.lock().await;
         let now = app.sync_clock(&mut table);
-        return Ok(Json(table.info(now)).into_response());
+        return Ok(response(table.request(Endpoint::Info, &[], now)));
     }
     if req.method() != Method::POST || path == "/match/info" {
         return Err(Refusal::new(
@@ -292,15 +303,13 @@ async fn route(app: App, req: Request) -> Result<Response, Refusal> {
     // Tokio's FIFO lock orders complete requests and clock ticks. Validation and mutation share one turn.
     let mut table = app.table.lock().await;
     let now = app.sync_clock(&mut table);
-    let reply = match path.as_str() {
-        "/match/join" => table.join(serde_json::from_slice(&bytes).map_err(Refusal::bad)?, now),
-        "/match/control" => {
-            table.control(serde_json::from_slice(&bytes).map_err(Refusal::bad)?, now)
-        }
-        "/match/call" => table.call(serde_json::from_slice(&bytes).map_err(Refusal::bad)?, now),
+    let endpoint = match path.as_str() {
+        "/match/join" => Endpoint::Join,
+        "/match/control" => Endpoint::Control,
+        "/match/call" => Endpoint::Call,
         _ => unreachable!(),
-    }?;
-    Ok(Json(reply).into_response())
+    };
+    Ok(response(table.request(endpoint, &bytes, now)))
 }
 
 fn lan_addresses() -> Vec<Ipv4Addr> {
@@ -376,7 +385,7 @@ pub async fn serve(config: HostConfig) -> Result<(), Box<dyn std::error::Error>>
             timer.tick().await;
             let mut table = app.table.lock().await;
             app.sync_clock(&mut table);
-            if table.phase == Phase::Finished {
+            if table.finished() {
                 break;
             }
         }

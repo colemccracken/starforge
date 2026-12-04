@@ -8,6 +8,7 @@ import { starts, mind, progression, exploration } from './fixtures/progression.m
 import { groups } from './fixtures/names.mjs';
 import { escalation, mining } from './fixtures/escalation.mjs';
 import { table } from './fixtures/table.mjs';
+import { hosted } from './fixtures/hosted.mjs';
 import { war } from './fixtures/war.mjs';
 const out = process.argv[3];
 assert.ok(out, 'Supply the module path and fixture output directory.');
@@ -20,6 +21,7 @@ war();
 escalation();
 mining();
 table();
+hosted();
 // Validate every save before publishing the index.
 mkdirSync(out, { recursive: true });
 const index = [];

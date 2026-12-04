@@ -1,0 +1,13 @@
+[package]
+name = "starforge-table"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true, features = ["raw_value"] }
+subtle = "2.6"
+serde.workspace = true
+starforge-content = { path = "../starforge-content" }
+starforge-core = { path = "../starforge-core" }

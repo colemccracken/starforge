@@ -1318,8 +1318,8 @@ dependencies = [
  "serde_json",
  "starforge-content",
  "starforge-core",
+ "starforge-table",
  "starforge-taxonomy",
- "subtle",
  "tempfile",
  "tokio",
  "tower",
@@ -1379,6 +1379,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "starforge-table"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "starforge-content",
+ "starforge-core",
+ "subtle",
+]
+
+[[package]]
 name = "starforge-taxonomy"
 version = "0.1.0"
 dependencies = [
@@ -1399,6 +1410,7 @@ dependencies = [
  "serde_json",
  "starforge-content",
  "starforge-core",
+ "starforge-table",
 ]
 
 [[package]]

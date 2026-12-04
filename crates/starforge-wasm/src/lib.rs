@@ -1,3 +1,6 @@
+mod table;
+pub use table::BrowserModule;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use starforge_content::{compile_scenario_bundle, parse_ruleset_document, parse_scenario_document};
@@ -205,20 +208,7 @@ impl Simulator {
                         "Expected a solo opening or one to four consecutive competitive seats.",
                     ));
                 }
-                let bodies = &saved.state.locations;
-                if bodies.is_empty()
-                    || bodies.iter().any(|b| {
-                        b.orbit.is_none_or(|o| {
-                            o.radius == 0 || o.period_ticks == 0 || o.phase_mdeg >= 360_000
-                        }) || starforge_core::orbit::position(
-                            b.location_id,
-                            0,
-                            bodies.len(),
-                            |id| bodies.iter().find(|l| l.location_id == id)?.orbit,
-                        )
-                        .is_none()
-                    })
-                {
+                if !saved.has_valid_orbital_layout() {
                     return Err(ValidationError::new(
                         "invalid_snapshot",
                         "Invalid orbital layout in snapshot",
@@ -286,7 +276,7 @@ mod abi {
         collections::BTreeMap,
     };
     thread_local! {
-        static SIM: RefCell<Simulator> = RefCell::default();
+        static SIM: RefCell<BrowserModule> = RefCell::default();
         // Own buffers until the caller frees them. Validate both pointer and
         // length before accessing memory supplied through the raw ABI.
         static BUFFERS: RefCell<BTreeMap<u32, Vec<u8>>> = RefCell::default();

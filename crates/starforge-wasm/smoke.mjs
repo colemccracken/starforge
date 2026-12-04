@@ -9,7 +9,7 @@ assert.deepEqual(WebAssembly.Module.exports(module).map(e => [e.name, e.kind]).s
     ['memory', 'memory'], ['sf_alloc', 'function'], ['sf_call', 'function'],
     ['sf_free', 'function'], ['sf_last_len', 'function'],
 ]);
-const {call,callRaw,command,frame,step} = client(module);
+const {call,callRaw,command,frame,step,match,request} = client(module);
 
 assert.equal(callRaw(new Uint8Array([255])).ok, false);
 const guide = call({op:'rules',mode:'full'}).rules;
@@ -55,6 +55,56 @@ step(60);
 assert.deepEqual(frame(cursor), final);
 for (const e of frame().events) console.log(`t=${e.tick}  ${e.text}`);
 console.log('ABI, save/load continuation and opening complete at tick 198.');
+
+// Keep an offline match alive while driving both sides of a separate hosted game.
+{
+    const solo = call({ op: 'save' }).snapshot;
+    call({ op: 'table_create', mode: 'full', seed: 42, seats: ['human', 'human', 'aggressor'] });
+    const host = match('table_join', { name: 'Ada' });
+    const guest = match('table_join', { name: 'Grace' });
+    assert.deepEqual([host.seat, guest.seat], [1, 2]);
+    const control = (token, action) => match('table_control', { token, action });
+    const poll = (token) => match('table_call', { token, request: { op: 'frame', events_from: 0 } }).frame;
+    control(host.token, 'start');
+    assert.deepEqual(request({ op: 'table_control', body: { token: guest.token, action: 'pause' } }), {
+        status: 403, body: { ok: false, code: 'not_host', message: 'Only the host seat can control the clock.' },
+    });
+    for (const { seat, token } of [host, guest]) {
+        const f = poll(token);
+        assert.equal(f.you, seat);
+        const home = f.bodies.find(b => b.is_home);
+        const moon = f.bodies.find(b => b.orbit.parent === home.id);
+        assert.deepEqual(match('table_call', { token, request: { op: 'command', command: { type: 'survey', target: moon.id } } }), { ok: true });
+    }
+    for (const [own, other] of [[host, guest], [guest, host]]) {
+        const f = poll(own.token);
+        const theirHome = poll(other.token).bodies.find(b => b.is_home).id;
+        assert.equal(f.bodies.find(b => b.id === theirHome).infrastructure, null);
+        assert.deepEqual(f.transits.map(t => t.owner_id), [own.seat]);
+    }
+    assert.deepEqual(match('table_call', { token: guest.token, request: { op: 'frame', events_from: 2 ** 40 } }).frame.events, []);
+    call({ op: 'table_dev_set_connected', seat: guest.seat, connected: false });
+    poll(guest.token);
+    assert.equal(match('table_info').seats[1].connected, false);
+    call({ op: 'table_dev_set_connected', seat: guest.seat, connected: null });
+    assert.equal(match('table_info').seats[1].connected, true);
+    call({ op: 'table_advance', ms: 750 });
+    const saved = call({ op: 'table_save' }).snapshot;
+    const continueGame = () => {
+        assert.equal(call({ op: 'table_advance', ms: 250 }).tick, 1);
+        assert.equal(call({ op: 'table_advance', ms: 30000 }).tick, 4);
+        return [poll(host.token), poll(guest.token)];
+    };
+    const continued = continueGame();
+    call({ op: 'table_create', mode: 'skirmish', seed: 7, seats: ['human', 'human'] });
+    call({ op: 'table_load', snapshot: saved });
+    assert.equal(request({ op: 'table_load', snapshot: solo }).code, 'invalid_snapshot');
+    call({ op: 'new_game', seed: 7 });
+    call({ op: 'load', snapshot: solo });
+    assert.deepEqual(continueGame(), continued);
+    assert.equal(call({ op: 'save' }).snapshot, solo);
+    console.log('Hosted ABI: two private seats, host refusal, clock debt and snapshot continuation.');
+}
 
 function checkSoloFrame(f) {
     function checkStrings(value) {

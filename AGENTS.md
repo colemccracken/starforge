@@ -102,7 +102,8 @@ One salvo must fit at one launch site.
 Run `make fixtures` alongside a browser engine build. The generated
 `web/fixtures/index.json` array lists each preset's name, group, label, note,
 mode, rivals, focus body ID and tick. Fetch `<name>.json` and pass its
-`snapshot` string directly to `load`. Match the module and fixtures from the
+`snapshot` string directly to `table_load` for entries with `kind: "table"` or
+`load` for single-player entries. Match the module and fixtures from the
 same build. The generator verifies each loaded frame and steps it 30 ticks.
 For a separate output directory, run
 `node crates/starforge-wasm/fixtures.mjs <module.wasm> <out-dir>`.
@@ -273,6 +274,60 @@ host can pause, resume or change speed. Ctrl-C ends the match and discards its t
 `make host-smoke` needs loopback sockets. It starts the release CLI on a kernel-assigned
 port with a temporary web root, joins two scripted humans, issues surveys, checks their
 private events and frames, checks clock and pause, and stops the server.
+
+### Driving the same table inside the browser module
+
+The raw `sf_call` ABI owns a separate hosted table beside the offline game.
+`table_create` and `table_load` replace only the hosted table. The example
+below uses `sf` for the page's JSON ABI adapter. `info` is the complete public
+v1 MatchInfo. `token` is the 64-character string returned by join.
+
+```js
+sf({op:"table_create",mode:"skirmish",seed:42,seats:["human","human"],code:"c0ffee42"}) // {ok:true}
+sf({op:"table_info"})                                      // {status:200,body:info}
+const {body:{token}} = sf({op:"table_join",body:{name:"Ada",code:"c0ffee42"}}) // {status:200,body:{ok:true,token,seat:1,host:true}}
+sf({op:"table_control",body:{token,action:"start"}})       // {status:200,body:{ok:true,info}}
+sf({op:"table_call",body:{token,request:{op:"frame",events_from:0}}}) // {status:200,body:{ok:true,frame,info}}
+sf({op:"table_advance",ms:1000})                           // {ok:true,tick:1} at speed 1
+const {snapshot} = sf({op:"table_save"})                   // {ok:true,snapshot}
+sf({op:"table_load",snapshot})                             // {ok:true}
+sf({op:"table_dev_set_connected",seat:1,connected:false})  // {ok:true}
+sf({op:"table_dev_outage",ms:8000,after_ms:1500})          // {ok:true}
+```
+
+Use two to four seats, including at least two humans with a human in seat one.
+Supply `human`, `easy`, `standard` or `aggressor` per seat. Omit `code` for an open
+lobby. Browser tokens are deterministic from the match seed and seat number,
+public and non-secret. The CLI host still generates random credentials.
+
+Pass POST payloads unchanged as `body`. Use the returned `status` and `body`
+for the fetch Response. For example, a guest pause returns
+`{status:403,body:{ok:false,code:"not_host",message:"Only the host seat can control the clock."}}`.
+Management operations return ordinary ABI success or error envelopes.
+
+Run one driver for the table. Sample `Math.floor(performance.now())` about every
+25 ms and send the elapsed whole milliseconds to `table_advance`. Reset the
+sample baseline on create/load. Advance through lobbies, pauses and outages so
+connections and the simulated link age normally. Pass a late wake in one call.
+Running matches take at most three due ticks per wake and discard excess debt.
+Calls and polls observe the table at its current virtual time. Collecting a frame
+never advances the clock. Speeds 1, 2 and 4 correspond to 1000, 500 and 250 ms per tick.
+
+`table_dev_set_connected` accepts true, false or null for a one-based seat.
+Null restores the six-second polling timeout. During the scheduled outage the
+four protocol operations return `{ok:false,code:"offline",message:"Failed to fetch"}`.
+Reject the simulated fetch with `TypeError("Failed to fetch")`. The clock and
+save/load continue to work. An outage starts immediately when `after_ms` is
+omitted and ends at the first millisecond outside its duration.
+
+Hosted fixtures carry `kind: "table"`, the whole table in `snapshot`, and the
+page's `seat` and `token`. Load the string unchanged, then reconnect or poll
+with that token. `hs-code` and `hs-full` use null for both fields and open the
+join flow. Their checks poll Ada's existing seat. For `hs-code` the join code
+is `c0ffee42`. The generator verifies the loaded state, each page's frame and
+30 ticks of continuation on a disposable copy. It starts lobbies, resumes paused
+matches and checks that finished matches remain frozen. The defeated and result
+fixtures replay legal orders from a fresh lobby.
 
 ## Deploying the browser game
 
