@@ -7,6 +7,7 @@
     "dev": "vite --port 5174 --strictPort",
     "build:stable": "vite build --outDir .stable --emptyOutDir",
     "serve:stable": "vite preview --outDir .stable --port 5173 --strictPort",
+    "build:release": "tsc --noEmit -p tsconfig.json && vite build --outDir .vercel/output/static --emptyOutDir --sourcemap false && node scripts/release-output.mjs",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",

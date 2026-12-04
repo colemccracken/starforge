@@ -48,3 +48,16 @@ host:
 host-smoke:
 	cargo build --offline --release -p starforge-cli
 	node crates/starforge-cli/host-smoke.mjs "$(CARGO_TARGET_DIR)/release/starforge-cli"
+
+# A release build of the browser game, and its deploy to Vercel. Builds happen
+# on this machine: the engine is compiled here, then the finished site is
+# uploaded as it is (nothing is built on Vercel). Needs `vercel login` once.
+.PHONY: web-release deploy-preview deploy
+web-release: wasm
+	cd web && npm run build:release
+
+deploy-preview: web-release
+	cd web && npx --yes vercel@latest deploy --prebuilt
+
+deploy: web-release
+	cd web && npx --yes vercel@latest deploy --prebuilt --prod

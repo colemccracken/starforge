@@ -487,3 +487,23 @@ kbd {
   color: var(--ivory-2);
   text-align: center;
 }
+
+/* The page could not start (main.tsx bootFailed): one plain notice, centred. */
+.bootfail {
+  min-height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: start;
+  gap: 14px;
+  padding: 32px;
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.bootfail h1 {
+  font: 500 34px / 1.1 var(--font-serif);
+}
+
+.bootfail p {
+  color: var(--ivory-2);
+}

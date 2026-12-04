@@ -2,3 +2,4 @@
 **/.DS_Store
 /web/public/starforge.wasm
 /web/.stable/
+/web/.vercel/

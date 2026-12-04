@@ -222,3 +222,18 @@ host can pause, resume or change speed. Ctrl-C ends the match and discards its t
 `make host-smoke` needs loopback sockets. It starts the release CLI on a kernel-assigned
 port with a temporary web root, joins two scripted humans, issues surveys, checks their
 private events and frames, checks clock and pause, and stops the server.
+
+## Deploying the browser game
+
+```bash
+make web-release                   # Compile the engine, build web/ for release
+make deploy-preview                # web-release, then a Vercel preview URL
+make deploy                        # web-release, then Vercel production
+```
+
+- Builds happen on this machine; Vercel only receives the finished files
+  (`web/.vercel/output`, not in git). There is no CI yet.
+- Needs `vercel login` once, and `web/.vercel/project.json` from `vercel link`.
+- A release build has no source maps and refuses to finish without a working
+  `starforge.wasm`. A published page that cannot load its engine shows an
+  error instead of falling back to the mock.

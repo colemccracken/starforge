@@ -28,7 +28,7 @@ import { hostOrigin, probeHost } from "./sim/remote/api";
 import { hostedPreset } from "./sim/remote/presets";
 import { RemoteSim, browserDeps } from "./sim/remote/remote";
 import { browserStores, memoryStores } from "./sim/remote/seat";
-import { chooseSim, simPreference } from "./sim/select";
+import { EngineMissing, chooseSim, simPreference } from "./sim/select";
 import { App } from "./ui/App";
 import { adoptPreset } from "./ui/DevPanel";
 
@@ -83,4 +83,27 @@ async function boot(): Promise<void> {
   if (import.meta.env.DEV) (window as unknown as { starforge: Game }).starforge = game;
 }
 
-void boot();
+/** The page could not start. Plain DOM: nothing of the app is known to work here. */
+function bootFailed(err: unknown): void {
+  console.error("[starforge] could not start:", err);
+  const root = document.getElementById("app")!;
+  const box = document.createElement("div");
+  box.className = "bootfail";
+  box.setAttribute("role", "alert");
+  const h = document.createElement("h1");
+  h.textContent = "Starforge could not start";
+  const p = document.createElement("p");
+  p.textContent =
+    err instanceof EngineMissing
+      ? "The game engine did not load. Reload the page; if it keeps happening, the site is missing a file and no game can be played here yet."
+      : "Something failed while the game was loading. Reload the page to try again.";
+  const again = document.createElement("button");
+  again.type = "button";
+  again.className = "btn btn--primary";
+  again.textContent = "Reload";
+  again.addEventListener("click", () => location.reload());
+  box.append(h, p, again);
+  root.replaceChildren(box);
+}
+
+boot().catch(bootFailed);
