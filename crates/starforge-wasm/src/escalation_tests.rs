@@ -1583,3 +1583,312 @@ fn v5_loads_and_a_rebuilt_mine_starts_immediately_on_its_best_material() {
     assert!(b.retooling_ticks.is_none());
     assert_eq!(b.output.as_ref().unwrap().income, active.income);
 }
+
+#[test]
+fn standalone_strike_matches_live_impact_and_bill() {
+    for (ships, lattice, ground, blockaded, n, y) in [
+        (0, 0, 0, false, 1, Yield::Cripple),
+        (2, 1, 3, false, 4, Yield::Destroy),
+        (3, 2, 2, true, 3, Yield::Destroy),
+        (4, 2, 5, true, 8, Yield::Destroy),
+        (1, 0, 0, false, 1, Yield::Destroy),
+        (3, 1, 1, false, 8, Yield::Cripple),
+    ] {
+        let mut s = armed().snapshot();
+        let l = &mut s.state.locations[1];
+        l.military.forces.ships = ships;
+        for (k, level) in [(K::DefenseLattice, lattice), (K::GroundDefenseSite, ground)] {
+            if level > 0 {
+                l.infrastructure.push(installation(k, level));
+            }
+        }
+        if blockaded {
+            l.military.siege = Some(Siege {
+                attacker: PLAYER,
+                forces: Forces {
+                    ships: 1,
+                    troops: 0,
+                },
+                capture_at: None,
+                hold_ticks: None,
+                landing_deferred: false,
+            });
+        }
+        let mut game = GameSession::from_snapshot(s);
+        let forecast = request(
+            &mut Simulator::default(),
+            json!({"op":"forecast_strike","mode":"full","warheads":n,"yield":y,
+            "world":{"lattice":lattice,"ground_site":ground,"ships":ships,"blockaded":blockaded}}),
+        );
+        assert_eq!(forecast["ok"], true, "{forecast}");
+        let forecast = &forecast["forecast"];
+        let defense = f(&game, RIVAL).bodies[1].interception.unwrap();
+        assert_eq!(forecast["needed_to_cripple"], defense + 1);
+        assert_eq!(forecast["needed_to_destroy"], defense + 2);
+        let r = game
+            .config()
+            .balance
+            .friction
+            .as_ref()
+            .unwrap()
+            .ordnance
+            .as_ref()
+            .unwrap();
+        assert_eq!(forecast["build"]["ticks"], r.build_ticks.get() * n);
+        assert_eq!(
+            forecast["build"]["cost"],
+            json!(starforge_core::frame::Resources::from(
+                &starforge_core::war::batch_cost(&r.cost, n)
+            ))
+        );
+        assert_eq!(
+            forecast["build"]["arsenal_levels"],
+            n.div_ceil(r.capacity_per_level)
+        );
+        let launch = shoot(n, y);
+        let eta = game.preview(PLAYER, launch.clone()).unwrap().ticks.unwrap();
+        order(&mut game, PLAYER, launch);
+        game.advance_ticks(eta);
+        let impact = game.state().locations[1].last_impact.unwrap().salvo;
+        assert_eq!(forecast["intercepted"], impact.intercepted);
+        assert_eq!(forecast["landed"], impact.landed);
+        assert_eq!(forecast["result"], json!(impact.result));
+    }
+}
+
+#[test]
+fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
+    use starforge_core::war::Stance::{Press, Steady};
+    let mut outcomes = std::collections::BTreeSet::new();
+    // The sixth case begins its first defended engagement on the surface.
+    for (a, d, lattice, site, cut, tech, coordinators, stances) in [
+        (
+            (6, 3),
+            (6, 2),
+            0,
+            0,
+            false,
+            0,
+            [None, None],
+            [Steady, Steady],
+        ),
+        (
+            (7, 5),
+            (5, 4),
+            1,
+            1,
+            false,
+            0,
+            [None, None],
+            [Press, Steady],
+        ),
+        (
+            (8, 0),
+            (3, 6),
+            1,
+            1,
+            false,
+            1,
+            [Some(3), Some(2)],
+            [Steady, Press],
+        ),
+        (
+            (6, 5),
+            (2, 4),
+            1,
+            1,
+            true,
+            1,
+            [Some(4), Some(2)],
+            [Steady, Steady],
+        ),
+        (
+            (6, 2),
+            (3, 4),
+            1,
+            2,
+            false,
+            2,
+            [Some(3), Some(4)],
+            [Press, Press],
+        ),
+        ((1, 5), (0, 4), 0, 1, true, 0, [None, None], [Press, Steady]),
+        ((1, 1), (0, 0), 0, 0, false, 0, [None, None], [Press, Press]),
+        (
+            (6, 4),
+            (0, 0),
+            2,
+            2,
+            false,
+            1,
+            [None, Some(3)],
+            [Steady, Press],
+        ),
+    ] {
+        let mut s = scene().snapshot();
+        let fleet = Forces {
+            ships: a.0,
+            troops: a.1,
+        };
+        s.state.locations[0].military.forces = fleet;
+        let garrison = Forces {
+            ships: d.0,
+            troops: d.1,
+        };
+        let l = &mut s.state.locations[1];
+        l.military.forces = garrison;
+        if lattice > 0 {
+            l.infrastructure
+                .push(installation(K::DefenseLattice, lattice));
+        }
+        if site > 0 {
+            l.infrastructure
+                .push(installation(K::GroundDefenseSite, site));
+        }
+        if cut {
+            l.relay_status = RelayStatus::Disconnected;
+            l.relay_restore_at = Some(TickId(2000));
+        }
+        // Another working colony keeps the defender's agent allocated even when this relay falls.
+        for (p, tier) in s.state.players.iter_mut().zip(coordinators) {
+            p.model_tier = tier.unwrap_or(4);
+            for track in [Track::OrbitalWarfare, Track::PlanetaryWarfare] {
+                p.research
+                    .set_level(ResearchBranch::Technology(track), tech);
+            }
+        }
+        for l in &mut s.state.locations {
+            if l.controller.is_some() {
+                for i in &mut l.infrastructure {
+                    if matches!(i.kind, K::Datacenter | K::EnergyProducer) {
+                        i.tier = 5;
+                    }
+                }
+            }
+        }
+        let mut game = GameSession::from_snapshot(s);
+        game.advance_tick();
+        for (p, tier) in [PLAYER, RIVAL].into_iter().zip(coordinators) {
+            if tier.is_some() {
+                order(
+                    &mut game,
+                    p,
+                    Command::DeployAgent {
+                        agent: AgentKind::BattleCoordinator,
+                    },
+                );
+            }
+        }
+        let attacker = json!({"ships":a.0,"troops":a.1,"orbital_warfare":tech,"planetary_warfare":tech,"coordinator_tier":coordinators[0],"stance":stances[0]});
+        let world = json!({"ships":d.0,"troops":d.1,"orbital_warfare":tech,"planetary_warfare":tech,"coordinator_tier":coordinators[1],"stance":stances[1],"lattice":lattice,"ground_site":site,"cut_off":cut});
+        let quote = request(
+            &mut Simulator::default(),
+            json!({"op":"forecast_battle","mode":"full","attacker":attacker,"world":world}),
+        );
+        assert_eq!(quote["ok"], true, "{quote}");
+        let forecast = &quote["forecast"];
+        let w = game.config().balance.war().unwrap();
+        assert_eq!(
+            forecast["build"]["ticks"],
+            w.warship.ticks * a.0 + w.ground_force.ticks * a.1
+        );
+        let mut cost = starforge_core::war::batch_cost(&w.warship.cost, a.0);
+        cost.add_assign(&starforge_core::war::batch_cost(&w.ground_force.cost, a.1));
+        assert_eq!(
+            forecast["build"]["cost"],
+            json!(starforge_core::frame::Resources::from(&cost))
+        );
+        assert_eq!(
+            forecast["build"]["shipyard_levels"],
+            a.0.div_ceil(w.warship.support)
+        );
+        assert_eq!(
+            forecast["build"]["works_levels"],
+            a.1.div_ceil(w.ground_force.support)
+        );
+        let send = Command::SendFleet {
+            origin: 1,
+            target: 2,
+            ships: a.0,
+            troops: a.1,
+        };
+        let eta = game.preview(PLAYER, send.clone()).unwrap().ticks.unwrap();
+        order(&mut game, PLAYER, send);
+        game.advance_ticks(eta);
+        if game.state().locations[1].military.battle.is_some() {
+            for (id, stance) in [PLAYER, RIVAL].into_iter().zip(stances) {
+                if stance != Steady {
+                    order(&mut game, id, Command::SetStance { body: 2, stance });
+                }
+            }
+        }
+        let mut previous_a = fleet;
+        let mut previous_d = garrison;
+        let mut stages = 0;
+        while let Some(engagement) = f(&game, PLAYER).bodies[1]
+            .contest
+            .as_ref()
+            .and_then(|c| c.engagement.clone())
+        {
+            let stage = &forecast["stages"][stages];
+            assert_eq!(stage["stage"], json!(engagement.stage));
+            assert_eq!(stage["attacker"]["strength"], engagement.attacker.strength);
+            assert_eq!(stage["defender"]["strength"], engagement.defender.strength);
+            assert_eq!(stage["defender"]["fixed"], engagement.defender.fixed);
+            let mut rounds = 0;
+            let start = game.current_tick().0;
+            while game.state().locations[1]
+                .military
+                .battle
+                .as_ref()
+                .is_some_and(|b| b.stage == engagement.stage)
+            {
+                game.advance_ticks(engagement.round_ticks);
+                rounds += 1;
+            }
+            let military = &game.state().locations[1].military;
+            let left = military
+                .siege
+                .as_ref()
+                .map_or(Forces::default(), |s| s.forces);
+            let win = match engagement.stage {
+                starforge_core::war::Stage::Orbit => left.ships > 0,
+                starforge_core::war::Stage::Surface => {
+                    military.siege.as_ref().unwrap().capture_at.is_some()
+                }
+            };
+            assert_eq!(stage["winner"], if win { "attacker" } else { "defender" });
+            assert_eq!(stage["rounds"], rounds);
+            assert_eq!(stage["ticks"], game.current_tick().0 - start);
+            assert_eq!(stage["attacker"]["losses"], json!(previous_a.minus(left)));
+            assert_eq!(
+                stage["defender"]["losses"],
+                json!(previous_d.minus(military.forces))
+            );
+            previous_a = left;
+            previous_d = military.forces;
+            stages += 1;
+        }
+        assert_eq!(forecast["stages"].as_array().unwrap().len(), stages);
+        let l = &game.state().locations[1];
+        let siege = l.military.siege.as_ref();
+        let (result, hold) = match siege {
+            None => ("repelled_in_orbit", None),
+            Some(s) if s.capture_at.is_some() => (
+                "occupation",
+                s.capture_at.map(|t| t.0 - game.current_tick().0),
+            ),
+            Some(s) if s.landing_deferred => ("landing_repelled", None),
+            _ => ("blockade", None),
+        };
+        assert_eq!(forecast["result"], result);
+        assert_eq!(forecast["hold_ticks"], json!(hold));
+        assert_eq!(
+            forecast["attacker_left"],
+            json!(siege.map_or(Forces::default(), |s| s.forces))
+        );
+        assert_eq!(forecast["defender_left"], json!(l.military.forces));
+        outcomes.insert(result);
+    }
+    assert_eq!(outcomes.len(), 4);
+}

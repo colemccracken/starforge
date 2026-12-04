@@ -2,6 +2,7 @@ mod cognition;
 mod conflict;
 mod escalation;
 pub mod exchange;
+pub mod guide;
 mod industry;
 mod war;
 
@@ -1543,14 +1544,8 @@ impl GameSession {
         player: PlayerId,
         tier: u8,
     ) -> Option<ValidationError> {
-        let config = self.config.balance.skirmish.as_ref()?;
-        let need = config.strategic_datacenter;
-        let gated = if self.config.balance.mind.is_some() {
-            3
-        } else {
-            self.config.balance.final_tier
-        };
-        if tier != gated || need == 0 {
+        let need = self.config.balance.training_datacenter_level(tier);
+        if need == 0 {
             return None;
         }
         let built = self
@@ -1661,7 +1656,7 @@ impl GameSession {
             });
         }
 
-        let ascension_site_location_id = if target_tier >= 5 {
+        let ascension_site_location_id = if target_tier >= crate::balance::ASCENSION {
             Some(self.select_ascension_site(player_id).ok_or_else(|| {
                 ValidationError::new(
                     "missing_ascension_site",
@@ -2899,7 +2894,9 @@ impl GameSession {
                         )
                         .minimum_worlds;
 
-            if training_snapshot.target_tier >= 5 && self.config.balance.mind.is_none() {
+            if training_snapshot.target_tier >= crate::balance::ASCENSION
+                && self.config.balance.mind.is_none()
+            {
                 let Some(location_id) = training_snapshot.ascension_site_location_id else {
                     self.state.players[index].training = None;
                     events.push(EventRecord {

@@ -40,14 +40,15 @@ impl GameSession {
                 .and_then(|r| r.ordnance.as_ref())
                 .is_none()
                 || l.controller.is_none_or(|id| self.ordnance_level(id) == 0)
-                || l.working_level(InfrastructureKind::Datacenter) < 3)
+                || l.working_level(InfrastructureKind::Datacenter)
+                    < u32::from(crate::balance::ARSENAL_DATACENTER))
         {
             return Some(invalid(
                 "Research Strategic Ordnance and develop a working level-three datacenter here.",
             ));
         }
         self.config.balance.war()?;
-        if tier < 2
+        if tier < crate::balance::ANALYTICAL
             && matches!(
                 k,
                 InfrastructureKind::ShipyardRing | InfrastructureKind::MilitaryWorks
@@ -112,8 +113,12 @@ impl GameSession {
             };
         // An occupying force has to guard supply routes and police the captured installations.
         if self.config.balance.friction.is_some() && l.pacification_ticks_remaining > 0 {
-            stationed_strength.ships = stationed_strength.ships.div_ceil(2);
-            stationed_strength.troops = stationed_strength.troops.div_ceil(2);
+            stationed_strength.ships = stationed_strength
+                .ships
+                .div_ceil(crate::state::PACIFICATION_DIVISOR);
+            stationed_strength.troops = stationed_strength
+                .troops
+                .div_ceil(crate::state::PACIFICATION_DIVISOR);
         }
         let orbital_holder = l
             .military
@@ -128,7 +133,12 @@ impl GameSession {
         Intel {
             isolated_surface: self.config.balance.friction.as_ref().map(|_| {
                 if l.pacification_ticks_remaining > 0 {
-                    (w.ground_force.strength.div_ceil(2), 0)
+                    (
+                        w.ground_force
+                            .strength
+                            .div_ceil(crate::state::PACIFICATION_DIVISOR),
+                        crate::state::PACIFICATION_GROUND_DEFENCE,
+                    )
                 } else {
                     (w.ground_force.strength, c.garrison(l))
                 }
@@ -149,7 +159,7 @@ impl GameSession {
                     Track::OrbitalWarfare,
                 ),
                 troops: if l.pacification_ticks_remaining > 0 {
-                    0
+                    crate::state::PACIFICATION_GROUND_DEFENCE
                 } else {
                     scale(c.garrison(l), Track::PlanetaryWarfare)
                 },
@@ -243,7 +253,7 @@ impl GameSession {
         let supported = self.support(id, unit);
         let reason = if self.skirmish_finished() {
             Some("The match has ended".into())
-        } else if self.player_state(id).unwrap().model_tier < 2 {
+        } else if self.player_state(id).unwrap().model_tier < crate::balance::ANALYTICAL {
             Some("Reach Analytical to build forces.".into())
         } else if l.recycling(&unit.factory()) {
             Some("This factory is being recycled.".into())
@@ -431,7 +441,7 @@ impl GameSession {
         {
             return Err(invalid("Use retreat to break off this engagement."));
         }
-        if origin == target || f.ships == 0 {
+        if origin == target || f.ships < MINIMUM_ESCORT {
             return Err(invalid(
                 "Select another world and at least one escorting warship.",
             ));
@@ -554,11 +564,8 @@ impl GameSession {
         stale: bool,
     ) -> BattleForecast {
         let w = self.rules().unwrap();
-        if intel.owner != Some(id)
-            && let Some((strength, fixed)) = intel.isolated_surface
-        {
-            intel.strength.troops = strength;
-            intel.fixed.troops = fixed;
+        if intel.owner != Some(id) {
+            intel.isolate_surface();
         }
         if let Some(s) = &l.military.siege
             && (l.controller == Some(id) || s.attacker == id)

@@ -4,6 +4,8 @@ use crate::{InfrastructureKind, PlayerId, ResourceStockpiles, TickId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub const MINIMUM_ESCORT: u32 = 1;
+
 fn round_ticks() -> u32 {
     5
 }
@@ -39,8 +41,11 @@ pub struct UnitRule {
     pub strength: u32,
     pub support: u32,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, strum::IntoStaticStr,
+)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum UnitKind {
     Warship,
     GroundForce,
@@ -170,6 +175,15 @@ pub struct Intel {
     pub connected: bool,
     pub contribution: u32,
 }
+impl Intel {
+    pub(crate) fn isolate_surface(&mut self) {
+        if let Some((unit, fixed)) = self.isolated_surface {
+            self.strength.troops = unit;
+            self.fixed.troops = fixed;
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StageForecast {
     #[serde(default)]
@@ -203,35 +217,9 @@ pub struct BattleForecast {
     pub summary: String,
     pub stale: bool,
 }
-fn stage(
-    unit: UnitKind,
-    attackers: u32,
-    defenders: u32,
-    attack_unit: u32,
-    defence_unit: u32,
-    fixed: u32,
-    round_ticks: u32,
-) -> StageForecast {
-    let attack = attackers.saturating_mul(attack_unit);
-    let defence = defenders.saturating_mul(defence_unit).saturating_add(fixed);
-    let (attacker_wins, rounds, losses) = Exchange {
-        lines: [
-            Line {
-                units: attackers,
-                unit: attack_unit,
-                fixed: 0,
-                stance: Stance::Steady,
-            },
-            Line {
-                units: defenders,
-                unit: defence_unit,
-                fixed,
-                stance: Stance::Steady,
-            },
-        ],
-        remainder: [0; 2],
-    }
-    .resolve();
+fn stage(unit: UnitKind, exchange: Exchange, round_ticks: u32) -> StageForecast {
+    let [attack, defence] = exchange.lines.map(Line::strength);
+    let (attacker_wins, rounds, losses) = exchange.resolve();
     StageForecast {
         ticks: if defence == 0 {
             0
@@ -264,35 +252,7 @@ pub fn forecast_with_round_ticks(
     stale: bool,
     round_ticks: u32,
 ) -> BattleForecast {
-    let mut orbit = stage(
-        UnitKind::Warship,
-        f.ships,
-        intel.forces.ships,
-        strength.ships,
-        intel.strength.ships,
-        intel.fixed.ships,
-        round_ticks,
-    );
-    if !orbit.attacker_wins {
-        orbit.attacker_losses.troops = f.troops;
-    }
-    let surface = (orbit.attacker_wins && f.troops > 0).then(|| {
-        stage(
-            UnitKind::GroundForce,
-            f.troops,
-            intel.forces.troops,
-            strength.troops,
-            intel.strength.troops,
-            intel.fixed.troops,
-            round_ticks,
-        )
-    });
-    let result = match &surface {
-        Some(s) if s.attacker_wins => ResultStage::Occupation,
-        Some(_) => ResultStage::RepelledOnSurface,
-        None if orbit.attacker_wins => ResultStage::Blockade,
-        None => ResultStage::RepelledInOrbit,
-    };
+    let (orbit, surface, result) = invasion(f, strength, intel, round_ticks, [Stance::Steady; 2]);
     let mut summary = format!("Orbit {} against {}. ", orbit.attack, orbit.defence);
     if let Some(s) = &surface {
         summary += &format!("Landing {} against {}. ", s.attack, s.defence);
@@ -324,6 +284,59 @@ pub fn forecast_with_round_ticks(
         summary,
         stale,
     }
+}
+/// Straight invasion without reinforcements. New engagements start steady.
+pub(crate) fn invasion(
+    f: Forces,
+    strength: Forces,
+    intel: &Intel,
+    round_ticks: u32,
+    stances: [Stance; 2],
+) -> (StageForecast, Option<StageForecast>, ResultStage) {
+    let resolve = |unit, stance: [Stance; 2]| {
+        stage(
+            unit,
+            Exchange {
+                lines: [
+                    Line {
+                        units: f.count(unit),
+                        unit: strength.count(unit),
+                        fixed: 0,
+                        stance: stance[0],
+                    },
+                    Line {
+                        units: intel.forces.count(unit),
+                        unit: intel.strength.count(unit),
+                        fixed: intel.fixed.count(unit),
+                        stance: stance[1],
+                    },
+                ],
+                remainder: [0; 2],
+            },
+            round_ticks,
+        )
+    };
+    let mut orbit = resolve(UnitKind::Warship, stances);
+    if !orbit.attacker_wins {
+        orbit.attacker_losses.troops = f.troops;
+    }
+    let surface = (orbit.attacker_wins && f.troops > 0).then(|| {
+        resolve(
+            UnitKind::GroundForce,
+            if orbit.ticks == 0 {
+                stances
+            } else {
+                [Stance::Steady; 2]
+            },
+        )
+    });
+    let result = match &surface {
+        Some(s) if s.attacker_wins => ResultStage::Occupation,
+        Some(_) => ResultStage::RepelledOnSurface,
+        None if orbit.attacker_wins => ResultStage::Blockade,
+        None => ResultStage::RepelledInOrbit,
+    };
+    (orbit, surface, result)
 }
 impl BattleForecast {
     pub(crate) fn unknown(f: Forces, strength: Forces) -> Self {
@@ -408,6 +421,10 @@ impl crate::LocationState {
         if k.orbital() && self.blockaded() {
             return 0;
         }
+        self.operating_level(k)
+    }
+    /// Operational or degraded installations, before blockade effects.
+    pub(crate) fn operating_level(&self, k: InfrastructureKind) -> u32 {
         self.infrastructure
             .iter()
             .filter(|i| i.kind == k && i.condition != crate::InfrastructureCondition::Offline)

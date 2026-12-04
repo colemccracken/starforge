@@ -12,6 +12,9 @@ make lint                          # cargo clippy --workspace --all-targets -- -
 make test                          # cargo test --workspace
 make fmt                           # cargo fmt --all
 make validate                      # fmt check + lint + test
+make wasm-module                   # Package the engine under target/
+make fixtures                      # Generate browser saves and index under web/fixtures/
+make wasm-smoke                    # Play ABI campaigns, check the frame budget and all fixture saves
 cargo run -p starforge-cli -- help
 ```
 
@@ -65,6 +68,46 @@ it first, then both sides. `web/DESIGN.md` is the design language. Opening balan
 lives in `content/ruleset.opening.yaml`; rerun `make wasm` after changing it.
 
 `make wasm-smoke` checks the ABI and plays the opening, model victory, relay raid and conquest scripts in Node. It uses the packaged module under `target/`. Only `make wasm` publishes to `web/public/`.
+The late four-seat full-game smoke prints the UTF-8 JSON frame size. Its budget is
+96 KiB (98,304 bytes). If it is exceeded, move data that stays fixed within a
+match into a separate operation before raising the budget.
+
+### Rules, forecasts and development fixtures
+
+These raw `sf_call` queries accept a mode and work before or during play.
+They leave the current save and event cursor intact.
+
+```json
+{"op":"rules","mode":"full"}
+{"op":"forecast_battle","mode":"full","attacker":{"ships":7,"troops":5,"orbital_warfare":1,"planetary_warfare":0,"coordinator_tier":2,"stance":"press"},"world":{"ships":5,"troops":4,"lattice":1,"ground_site":1,"orbital_warfare":0,"coordinator_tier":null,"stance":"steady","cut_off":false}}
+{"op":"forecast_strike","mode":"full","warheads":4,"yield":"destroy","world":{"lattice":1,"ground_site":1,"ships":0,"blockaded":false}}
+```
+
+Read `rules.tiers` for training gates and `rules.unlocks` for the tech tree.
+Each catalog entry has a stable `id`, `kind`, minimum model `tier`,
+prerequisite IDs in `requires`, and `solo` availability. Installation prices
+and ticks are per upgrade at standard build capacity. Research IDs end in
+`_1` or `_2`, and `train_N` reaches tier N. Other sections describe travel,
+production, battles, raids, strikes, sensors, mining, recycling and bots.
+Materials use the same `common`, `volatiles`, and `rare` fields as a frame.
+
+Both calculators return `{ok:true,forecast:...}` or `{ok:false,code,message}`.
+A battle forecast reports defended stages in order, with starting strengths,
+fixed defences, casualties, elapsed rounds and ticks, survivors, and the serial
+production bill. The selected stances apply at the first defended stage. A
+subsequent landing starts steady. A strike forecast gives the number stopped
+at impact, landed, and needed to cripple or destroy, plus the arsenal bill.
+One salvo must fit at one launch site.
+
+Run `make fixtures` alongside a browser engine build. The generated
+`web/fixtures/index.json` array lists each preset's name, group, label, note,
+mode, rivals, focus body ID and tick. Fetch `<name>.json` and pass its
+`snapshot` string directly to `load`. Match the module and fixtures from the
+same build. The generator verifies each loaded frame and steps it 30 ticks.
+For a separate output directory, run
+`node crates/starforge-wasm/fixtures.mjs <module.wasm> <out-dir>`.
+Smoke generates a separate set under `target/smoke-fixtures/`.
+
 The CLI uses the same simulation. From the repository root, create a fresh snapshot
 and inspect the available actions with the following commands.
 

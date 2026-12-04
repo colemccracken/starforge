@@ -1465,6 +1465,12 @@ fn reserve_base<'a>(f: &'a Frame, home: &Body) -> Option<&'a Body> {
         })
 }
 
+pub(crate) const BASE_LATTICE_LEVEL: u8 = 1;
+pub(crate) const EASY_MUSTER_TICK: u64 = 950;
+pub(crate) const EASY_FORCE: (u32, u32) = (1, 1);
+pub(crate) const AGGRESSOR_FORCE: (u32, u32) = (4, 6);
+pub(crate) const AGGRESSOR_LIMIT: (u32, u32) = (12, 14);
+
 fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
     use crate::{
         frame::Owner,
@@ -1678,7 +1684,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
         < if t.defend_contacts && !aggressive && threat {
             3
         } else {
-            1
+            BASE_LATTICE_LEVEL
         }
         && (!aggressive || threat)
         && let Some(c) = build(home, DefenseLattice)
@@ -1799,15 +1805,15 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
         || if t.defend_contacts {
             f.training.is_some() || f.stockpiles.common > 1850
         } else {
-            f.tick >= 950
+            f.tick >= EASY_MUSTER_TICK
         };
     if raising {
         let limit = if aggressive {
-            (4, 6)
+            AGGRESSOR_FORCE
         } else if t.defend_contacts {
             if at_war { (4, 6) } else { (2, 3) }
         } else {
-            (1, 1)
+            EASY_FORCE
         };
         for (unit, count) in [(Warship, limit.0), (GroundForce, limit.1)] {
             let k = unit.factory();
@@ -1865,14 +1871,24 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
     {
         for o in home.units.iter().flatten() {
             if o.supported.used >= o.supported.total
-                && o.supported.total < if o.unit == Warship { 12 } else { 14 }
+                && o.supported.total
+                    < if o.unit == Warship {
+                        AGGRESSOR_LIMIT.0
+                    } else {
+                        AGGRESSOR_LIMIT.1
+                    }
                 && let Some(c) = build(home, o.unit.factory())
             {
                 return Some(c);
             }
             if o.enabled
                 && o.queued == 0
-                && o.supported.used < if o.unit == Warship { 12 } else { 14 }
+                && o.supported.used
+                    < if o.unit == Warship {
+                        AGGRESSOR_LIMIT.0
+                    } else {
+                        AGGRESSOR_LIMIT.1
+                    }
             {
                 return Some(Command::BuildUnit {
                     body: home.id,

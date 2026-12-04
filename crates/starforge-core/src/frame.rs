@@ -514,7 +514,7 @@ mod wire_infra {
 fn run_kind(tier: u8) -> String {
     if tier == 5 { "ascension" } else { "training" }.into()
 }
-fn tier_name(tier: u8) -> String {
+pub(crate) fn tier_name(tier: u8) -> String {
     match tier {
         1 => "Foundation",
         2 => "Analytical",

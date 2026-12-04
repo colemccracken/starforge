@@ -32,6 +32,12 @@ pub struct Deposits {
     rare: u8,
 }
 
+pub(crate) const LOW: u8 = 2;
+pub(crate) const MEDIUM: u8 = 3;
+pub(crate) const HIGH: u8 = 4;
+pub(crate) const HOME: u8 = 8;
+pub(crate) const HALF_UNITS: u8 = 2;
+pub(crate) const OFF_FOCUS_PERCENT: u32 = 25;
 impl Deposits {
     pub(crate) fn generate(
         kind: &LocationKind,
@@ -41,23 +47,23 @@ impl Deposits {
     ) -> Self {
         use LocationKind::*;
         let rock = if *richness == ResourceRichness::Rich {
-            3
+            MEDIUM
         } else {
-            2
+            LOW
         };
         let ice = if *energy == EnergyPotential::High {
-            3
+            MEDIUM
         } else {
-            2
+            LOW
         };
         let (common, volatiles, rare) = if starting_world {
-            (8, 8, 8)
+            (HOME, HOME, HOME)
         } else {
             match kind {
-                HabitablePlanet | BarrenWorld => (4, ice, rock),
-                GasGiant | IceWorld => (rock, 4, 2),
-                VolcanicWorld | AsteroidCluster => (rock, ice, 4),
-                Moon => (3, ice, 2),
+                HabitablePlanet | BarrenWorld => (HIGH, ice, rock),
+                GasGiant | IceWorld => (rock, HIGH, LOW),
+                VolcanicWorld | AsteroidCluster => (rock, ice, HIGH),
+                Moon => (MEDIUM, ice, LOW),
             }
         };
         Self {
@@ -72,15 +78,15 @@ impl LocationState {
     fn deposits(&self) -> Deposits {
         let mut deposits = self.deposits;
         if self.site == Some(SingularSite::DeepVein) {
-            deposits.rare = deposits.rare.max(4);
+            deposits.rare = deposits.rare.max(HIGH);
         }
         deposits
     }
 
     pub fn yields(&self) -> Yields {
         let grade = |rate| match rate {
-            0..=2 => Yield::Low,
-            3 => Yield::Medium,
+            0..=LOW => Yield::Low,
+            MEDIUM => Yield::Medium,
             _ => Yield::High,
         };
         let deposits = self.deposits();
@@ -135,14 +141,18 @@ impl LocationState {
             .map_or(0, |p| p.tech(mind, Track::ExtractionAndIndustry));
         let deposits = self.deposits();
         let output = |material, base: u8| {
-            let share: u32 = if focus != material { 25 } else { 100 };
+            let share: u32 = if focus != material {
+                OFF_FOCUS_PERCENT
+            } else {
+                100
+            };
             let vein = if material == Material::Rare && self.site == Some(SingularSite::DeepVein) {
                 balance.deep_vein_multiplier
             } else {
                 1
             };
             // Combine the half-unit base and four percentage modifiers before rounding.
-            const SCALE: u128 = 2 * 100_u128.pow(4);
+            const SCALE: u128 = HALF_UNITS as u128 * 100_u128.pow(4);
             let units = u128::from(base)
                 * u128::from(share)
                 * u128::from(level)
@@ -152,7 +162,7 @@ impl LocationState {
             let whole = units / SCALE;
             let units = whole.min(u128::from(u32::MAX)) as u32;
             if self.pacification_ticks_remaining > 0 {
-                units / 2
+                units / crate::state::PACIFICATION_DIVISOR
             } else {
                 units
             }

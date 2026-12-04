@@ -26,7 +26,7 @@ worktree-new:
 worktree-remove:
 	bash scripts/remove-worktree.sh $(ARGS)
 
-.PHONY: wasm wasm-module wasm-smoke
+.PHONY: wasm wasm-module wasm-smoke fixtures
 WASM_DIR = ${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm
 CARGO_TARGET_DIR ?= target
 
@@ -38,8 +38,12 @@ wasm: wasm-module
 	mkdir -p web/public
 	cp "$(WASM_DIR)/starforge.wasm" web/public/starforge.wasm
 
+fixtures: wasm-module
+	node crates/starforge-wasm/fixtures.mjs "$(WASM_DIR)/starforge.wasm" web/fixtures
+
 wasm-smoke: wasm-module
 	node crates/starforge-wasm/smoke.mjs "$(WASM_DIR)/starforge.wasm"
+	node crates/starforge-wasm/fixtures.mjs "$(WASM_DIR)/starforge.wasm" "$(CARGO_TARGET_DIR)/smoke-fixtures"
 
 .PHONY: host host-smoke
 host:

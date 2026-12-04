@@ -53,7 +53,7 @@ pub struct ResearchOption {
 }
 
 impl GameSession {
-    pub(super) fn model(&self, tier: u8) -> Model {
+    pub(crate) fn model(&self, tier: u8) -> Model {
         let balance = &self.config().balance;
         let benefits = |tier: u8| {
             let Some(m) = &balance.mind else {

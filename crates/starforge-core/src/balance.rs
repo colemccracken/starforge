@@ -21,6 +21,13 @@ pub struct TrainingPreview {
     pub minimum_worlds: usize,
 }
 
+pub const ANALYTICAL: u8 = 2;
+pub const STRATEGIC: u8 = 3;
+pub const TRANSCENDENT: u8 = 4;
+pub const ASCENSION: u8 = 5;
+pub const ARSENAL_DATACENTER: u8 = 3;
+pub const OFFLINE_REPAIR_PERCENT: u32 = 50;
+
 const BUILDABLE_INFRASTRUCTURE_KINDS: [InfrastructureKind; 6] = [
     InfrastructureKind::MiningSite,
     InfrastructureKind::EnergyProducer,
@@ -334,6 +341,24 @@ pub(crate) fn scale_cost_by_percent(cost: ResourceStockpiles, factor: u32) -> Re
 }
 
 impl crate::BalanceConfig {
+    pub(crate) fn construction_factor(&self, kind: &InfrastructureKind, target_level: u8) -> u32 {
+        self.skirmish
+            .as_ref()
+            .and_then(|s| {
+                let index = usize::from(target_level.saturating_sub(1));
+                s.family_cost_by_level
+                    .get(kind)
+                    .and_then(|levels| levels.get(index))
+                    .or_else(|| s.build_cost_by_level.get(index))
+            })
+            .copied()
+            .unwrap_or(if self.level_scaling {
+                u32::from(target_level)
+            } else {
+                1
+            })
+    }
+
     pub fn construction(
         &self,
         kind: &InfrastructureKind,
@@ -351,18 +376,7 @@ impl crate::BalanceConfig {
         } else {
             1
         };
-        let cost_factor = self
-            .skirmish
-            .as_ref()
-            .and_then(|s| {
-                let index = usize::from(target_level.saturating_sub(1));
-                s.family_cost_by_level
-                    .get(kind)
-                    .and_then(|levels| levels.get(index))
-                    .or_else(|| s.build_cost_by_level.get(index))
-            })
-            .copied()
-            .unwrap_or(level);
+        let cost_factor = self.construction_factor(kind, target_level);
         let multiplier = cost_factor.saturating_mul(self.build_cost_multiplier);
         preview.cost.common_materials = preview.cost.common_materials.saturating_mul(multiplier);
         preview.cost.volatiles = preview.cost.volatiles.saturating_mul(multiplier);
@@ -392,7 +406,7 @@ impl crate::BalanceConfig {
             let share = match condition {
                 InfrastructureCondition::Operational => 0,
                 InfrastructureCondition::Degraded => 25,
-                InfrastructureCondition::Offline => 50,
+                InfrastructureCondition::Offline => OFFLINE_REPAIR_PERCENT,
             };
             preview.cost = scale_cost_by_percent(
                 scale_cost_by_percent(cost.clone(), industry_cost_percent(industry)),
@@ -400,6 +414,18 @@ impl crate::BalanceConfig {
             );
         }
         preview
+    }
+
+    pub(crate) fn training_datacenter_level(&self, tier: u8) -> u8 {
+        let gated = if self.mind.is_some() {
+            STRATEGIC
+        } else {
+            self.final_tier
+        };
+        self.skirmish
+            .as_ref()
+            .filter(|_| tier == gated)
+            .map_or(0, |s| s.strategic_datacenter)
     }
 
     pub fn training(&self, target: u8, models: u8) -> TrainingPreview {

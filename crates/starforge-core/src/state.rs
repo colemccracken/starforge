@@ -1553,7 +1553,7 @@ pub(crate) fn compute_location_economy(
             / 100;
         extraction_output.volatiles += harvest
             * if location.kind == LocationKind::GasGiant {
-                2
+                GAS_HARVEST_MULTIPLIER
             } else {
                 1
             };
@@ -1576,8 +1576,13 @@ pub(crate) fn compute_location_economy(
     }
 }
 
+pub(crate) const ENERGY_PER_LEVEL: u32 = 40;
+pub(crate) const CAPACITY_PER_LEVEL: u32 = 40;
+pub(crate) const PACIFICATION_GROUND_DEFENCE: u32 = 0;
+pub(crate) const PACIFICATION_DIVISOR: u32 = 2;
+pub(crate) const GAS_HARVEST_MULTIPLIER: u32 = 2;
 fn energy_output(potential: EnergyPotential, infrastructure: &InfrastructureState) -> u32 {
-    let base_output = 40_u32.saturating_mul(u32::from(infrastructure.tier));
+    let base_output = ENERGY_PER_LEVEL.saturating_mul(u32::from(infrastructure.tier));
     scaled_output(
         base_output,
         energy_potential_modifier(potential),
@@ -1589,7 +1594,7 @@ fn datacenter_capacity_output(
     build_capacity: BuildCapacity,
     infrastructure: &InfrastructureState,
 ) -> u32 {
-    let base_capacity = 40_u32.saturating_mul(u32::from(infrastructure.tier));
+    let base_capacity = CAPACITY_PER_LEVEL.saturating_mul(u32::from(infrastructure.tier));
     scaled_output(
         base_capacity,
         build_capacity_modifier(build_capacity),
@@ -1610,7 +1615,7 @@ fn scaled_output(
         .saturating_div(100)
 }
 
-const fn energy_potential_modifier(potential: EnergyPotential) -> u32 {
+pub(crate) const fn energy_potential_modifier(potential: EnergyPotential) -> u32 {
     match potential {
         EnergyPotential::Low => 50,
         EnergyPotential::Moderate => 100,
@@ -1618,7 +1623,7 @@ const fn energy_potential_modifier(potential: EnergyPotential) -> u32 {
     }
 }
 
-const fn build_capacity_modifier(build_capacity: BuildCapacity) -> u32 {
+pub(crate) const fn build_capacity_modifier(build_capacity: BuildCapacity) -> u32 {
     match build_capacity {
         BuildCapacity::Constrained => 75,
         BuildCapacity::Standard => 100,
@@ -1636,7 +1641,7 @@ pub(crate) const fn condition_modifier_percent(condition: &InfrastructureConditi
 
 const fn pacification_modifier_percent(location: &LocationState) -> u32 {
     if location.pacification_ticks_remaining > 0 {
-        50
+        100 / PACIFICATION_DIVISOR
     } else {
         100
     }

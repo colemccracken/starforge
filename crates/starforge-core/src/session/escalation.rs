@@ -126,7 +126,10 @@ impl GameSession {
         let r = self.config.balance.friction.as_ref()?.ordnance.as_ref()?;
         self.travel_time_for_transit(origin, target, &TransitKind::StrategicStrike)
             .ok()
-            .map(|ticks| r.flight_warning.saturating_add(ticks.saturating_mul(2)))
+            .map(|ticks| {
+                r.flight_warning
+                    .saturating_add(ticks.saturating_mul(STRIKE_FLIGHT_MULTIPLIER))
+            })
     }
     fn salvo_blocker(&self, id: PlayerId, l: &LocationState, s: Salvo) -> Option<&'static str> {
         if self.skirmish_finished() {
@@ -273,12 +276,8 @@ impl GameSession {
         let disarmed = owner.is_none() || owner == Some(t.player_id);
         let result = if disarmed {
             SalvoOutcome::Disarmed
-        } else if f.landing == 0 {
-            SalvoOutcome::Stopped
-        } else if s.r#yield == StrikeYield::Destroy && f.landing >= s.r#yield.threshold() {
-            SalvoOutcome::Destroyed
         } else {
-            SalvoOutcome::Crippled
+            s.outcome(f.landing)
         };
         let now = self.current_tick().0;
         let salvo = SalvoResult {
@@ -368,8 +367,8 @@ impl GameSession {
                 i.wear = offline;
             }
             let halve = |f: &mut crate::war::Forces| {
-                f.ships /= 2;
-                f.troops /= 2;
+                f.ships /= CRIPPLE_SURVIVOR_DIVISOR;
+                f.troops /= CRIPPLE_SURVIVOR_DIVISOR;
             };
             halve(&mut l.military.forces);
             if let Some(b) = &mut l.military.battle {

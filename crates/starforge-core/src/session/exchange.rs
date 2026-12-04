@@ -81,7 +81,7 @@ impl GameSession {
             Some("This sovereign was defeated.")
         } else if site.is_none() {
             Some("Trade requires a world you control.")
-        } else if p.model_tier < 2 {
+        } else if p.model_tier < crate::balance::ANALYTICAL {
             Some("Reach Analytical to use the exchange.")
         } else {
             None

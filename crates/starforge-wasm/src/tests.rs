@@ -1052,3 +1052,94 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
         );
     }
 }
+
+#[test]
+fn guide_catalog_has_resolvable_dependencies_and_mode_specific_live_quotes() {
+    use std::collections::BTreeSet;
+    let mut sim = Simulator::default();
+    for mode in [MatchMode::Full, MatchMode::Skirmish, MatchMode::Opening] {
+        let rules = &ok(&mut sim, json!({"op":"rules","mode":mode}))["rules"];
+        let game = new_game(42, mode).unwrap();
+        let live = game.frame(PLAYER, 0).unwrap();
+        let nodes = rules["unlocks"].as_array().unwrap();
+        let ids: BTreeSet<_> = nodes.iter().map(|n| n["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), nodes.len());
+        for node in nodes {
+            for parent in node["requires"].as_array().unwrap() {
+                assert!(ids.contains(parent.as_str().unwrap()), "{node}");
+            }
+        }
+        assert_eq!(
+            rules["tiers"].as_array().unwrap().len(),
+            usize::from(live.r#match.winning_tier)
+        );
+        assert_eq!(rules["strike"].is_object(), live.r#match.strikes);
+        let quote = &rules["tiers"][1]["training"];
+        let training = live.training_option.unwrap();
+        assert_eq!(quote["cost"], json!(training.cost));
+        assert_eq!(quote["ticks"], training.required_ticks);
+        assert_eq!(quote["throughput"], training.required_throughput);
+        let bal = &game.config().balance;
+        for row in nodes.iter().filter(|n| n["kind"] == "installation") {
+            let kind = bal
+                .buildable
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|k| row["id"] == <&str>::from(*k))
+                .unwrap();
+            for (idx, q) in row["levels"].as_array().unwrap().iter().enumerate() {
+                let live =
+                    bal.construction(kind, BuildCapacity::Standard, false, 0, (idx + 1) as u8);
+                assert_eq!(
+                    q["cost"],
+                    json!(starforge_core::frame::Resources::from(&live.cost))
+                );
+                assert_eq!(q["ticks"], live.duration_ticks);
+            }
+        }
+        assert!(sim.session.is_none());
+    }
+}
+
+#[test]
+fn guide_queries_preserve_the_current_save_and_reject_impossible_inputs() {
+    let mut sim = Simulator {
+        session: Some(ready()),
+    };
+    let before = ok(&mut sim, json!({"op":"save"}));
+    let strike = json!({"op":"forecast_strike","mode":"full","warheads":1,"yield":"cripple","world":{"ships":0,"lattice":0,"ground_site":0,"blockaded":false}});
+    let battle = json!({"op":"forecast_battle","mode":"full","attacker":{"ships":1,"troops":1,"orbital_warfare":0,"stance":"steady"},"world":{"ships":1,"troops":1,"orbital_warfare":0,"stance":"press","lattice":0,"ground_site":0,"cut_off":false}});
+    for q in [
+        strike.clone(),
+        battle.clone(),
+        json!({"op":"rules","mode":"skirmish"}),
+    ] {
+        ok(&mut sim, q);
+        assert_eq!(ok(&mut sim, json!({"op":"save"})), before);
+    }
+    for (q, path, val) in [
+        (&strike, "/warheads", json!(0)),
+        (&strike, "/warheads", json!(9)),
+        (&strike, "/world/ships", json!(u32::MAX)),
+        (&strike, "/world/lattice", json!(6)),
+        (&strike, "/mode", json!("skirmish")),
+        (&battle, "/mode", json!("opening")),
+        (&battle, "/attacker/ships", json!(0)),
+        (&battle, "/attacker/troops", json!(-5)),
+        (&battle, "/world/ships", json!(3.2)),
+        (&battle, "/world/ground_site", json!(6)),
+        (&battle, "/world/stance", json!("unknown")),
+        (&battle, "/attacker/orbital_warfare", json!(3)),
+    ] {
+        let mut q = q.clone();
+        *q.pointer_mut(path).unwrap() = val;
+        let r = request(&mut sim, q);
+        assert_eq!(r["ok"], false);
+        assert!(r["code"].is_string() && r["message"].as_str().unwrap().ends_with('.'));
+    }
+    let mut q = battle;
+    q["attacker"]["coordinator_tier"] = json!(1);
+    assert_eq!(request(&mut sim, q)["ok"], false);
+    assert_eq!(ok(&mut sim, json!({"op":"save"})), before);
+}

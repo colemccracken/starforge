@@ -1,5 +1,6 @@
 // Exercise the same buffers and JSON messages as the browser, with no imports.
 import { readFileSync } from 'node:fs';
+import {client} from './client.mjs';
 import assert from 'node:assert/strict';
 
 const module = new WebAssembly.Module(readFileSync(process.argv[2] ?? process.env.STARFORGE_WASM));
@@ -8,30 +9,18 @@ assert.deepEqual(WebAssembly.Module.exports(module).map(e => [e.name, e.kind]).s
     ['memory', 'memory'], ['sf_alloc', 'function'], ['sf_call', 'function'],
     ['sf_free', 'function'], ['sf_last_len', 'function'],
 ]);
-const {memory, sf_alloc, sf_call, sf_free, sf_last_len} = new WebAssembly.Instance(module, {}).exports;
-function callRaw(bytes) {
-    const ptr = sf_alloc(bytes.length);
-    assert.ok(ptr);
-    new Uint8Array(memory.buffer, ptr, bytes.length).set(bytes);
-    const result = sf_call(ptr, bytes.length);
-    const length = sf_last_len();
-    try {
-        return JSON.parse(new TextDecoder().decode(new Uint8Array(memory.buffer, result, length)));
-    } finally {
-        sf_free(result, length);
-        sf_free(ptr, bytes.length);
-    }
-}
-function call(request) {
-    const response = callRaw(new TextEncoder().encode(JSON.stringify(request)));
-    assert.equal(response.ok, true, response.message);
-    return response;
-}
-const frame = (events_from = 0) => call({op:'frame', events_from}).frame;
-const command = command => call({op:'command', command});
-const step = ticks => call({op:'step', ticks}).tick;
+const {call,callRaw,command,frame,step} = client(module);
 
 assert.equal(callRaw(new Uint8Array([255])).ok, false);
+const guide = call({op:'rules',mode:'full'}).rules;
+const unit = guide.unlocks.find(n => n.id === 'warship');
+const fleet = {ships:1,troops:1,orbital_warfare:0,stance:'steady'};
+const fight = call({op:'forecast_battle',mode:'full',attacker:fleet,
+    world:{...fleet,lattice:0,ground_site:0,cut_off:false}}).forecast;
+assert.equal(fight.result,'repelled_in_orbit');
+assert.equal(fight.stages[0].attacker.strength,unit.strength);
+assert.equal(call({op:'forecast_strike',mode:'full',warheads:2,yield:'destroy',
+    world:{lattice:1,ground_site:0,ships:0,blockaded:false}}).forecast.result,'crippled');
 call({op:'new_game', seed:42});
 assert.equal(frame().compute.free, 30);
 command({type:'survey', target:4});
@@ -622,6 +611,8 @@ function midBattleOrders() {
 midBattleOrders();
 
 // A passive defender develops only the home garrison. Stop on the first public defeat or victory.
+// When this budget is hit, split data that never changes within a game into its own operation.
+const FRAME_BUDGET_BYTES = 96 * 1024;
 function watchRivals(mode, rivals, expectedTick, seed = 42) {
     call({op: 'new_game', mode, rivals, seed});
     let cursor = 0;
@@ -633,6 +624,11 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
         if (defeated) {
             assert.ok(defeated.target_id && defeated.target_id !== f.you);
             assert.equal(defeated.tick, expectedTick);
+            if (f.players.length === 4 && mode === 'full') {
+                const bytes = Buffer.byteLength(JSON.stringify(f));
+                console.log(`Late four-seat full frame: ${bytes} bytes at tick ${f.tick} (budget ${FRAME_BUDGET_BYTES}).`);
+                assert.ok(bytes <= FRAME_BUDGET_BYTES, 'late frame exceeded its JSON budget');
+            }
             console.log(`ABI ${f.players.length}-seat ${mode}: P${defeated.target_id} took P${defeated.actor_id}'s last world at tick ${defeated.tick}.`);
             return;
         }

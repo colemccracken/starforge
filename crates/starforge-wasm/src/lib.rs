@@ -6,6 +6,7 @@ use starforge_core::{
     frame::{Command, MatchMode, SeatCall},
 };
 
+const MAX_RIVALS: usize = 3;
 const PLAYER: PlayerId = PlayerId(1);
 const RULESET: &str = include_str!("../../../content/ruleset.opening.yaml");
 const SCENARIO: &str = include_str!("../../../scenarios/opening.yaml");
@@ -13,6 +14,20 @@ const SCENARIO: &str = include_str!("../../../scenarios/opening.yaml");
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
+    Rules {
+        mode: MatchMode,
+    },
+    ForecastBattle {
+        mode: MatchMode,
+        attacker: starforge_core::session::guide::Combatant,
+        world: starforge_core::session::guide::BattleWorld,
+    },
+    ForecastStrike {
+        mode: MatchMode,
+        #[serde(flatten)]
+        salvo: starforge_core::escalation::Salvo,
+        world: starforge_core::session::guide::StrikeWorld,
+    },
     NewGame {
         seed: u64,
         #[serde(default)]
@@ -57,7 +72,7 @@ fn new_game_with_rivals(
     rivals: &[starforge_core::config::Personality],
 ) -> Result<GameSession, ValidationError> {
     use starforge_core::config::Personality::*;
-    if rivals.len() > 3
+    if rivals.len() > MAX_RIVALS
         || rivals
             .iter()
             .any(|r| !matches!(r, Easy | Standard | Aggressor))
@@ -109,7 +124,17 @@ impl Simulator {
     /// The host supplies the viewing seat. Offline browser games use seat one.
     pub fn dispatch_for(&mut self, seat: PlayerId, input: &[u8]) -> Value {
         let result = serde_json::from_slice(input)
-            .map_err(|e| ValidationError::new("invalid_request", e.to_string()))
+            .map_err(|e| {
+                let raw = serde_json::from_slice::<Value>(input).ok();
+                let op = raw.as_ref().and_then(|v| v["op"].as_str());
+                let message = match op {
+                    Some("forecast_battle") => "Choose a supported mode, whole nonnegative force and level counts, and a stance for each side.".into(),
+                    Some("forecast_strike") => "Choose a supported mode, whole nonnegative counts, a blockade status and a strike yield.".into(),
+                    Some("rules") => "Choose opening, skirmish or full mode.".into(),
+                    _ => e.to_string(),
+                };
+                ValidationError::new("invalid_request", message)
+            })
             .and_then(|request| self.handle(seat, request));
         result.unwrap_or_else(|e| json!({"ok":false,"code":e.code,"message":e.message}))
     }
@@ -120,7 +145,21 @@ impl Simulator {
     }
 
     fn handle(&mut self, seat: PlayerId, request: Request) -> Result<Value, ValidationError> {
+        let standalone = |mode| new_game_with_rivals(0, mode, &[Default::default(); MAX_RIVALS]);
         match request {
+            Request::Rules { mode } => {
+                Ok(json!({"ok":true,"rules":standalone(mode)?.guide_rules(mode)}))
+            }
+            Request::ForecastBattle {
+                mode,
+                attacker,
+                world,
+            } => {
+                Ok(json!({"ok":true,"forecast":standalone(mode)?.forecast_battle(attacker,world)?}))
+            }
+            Request::ForecastStrike { mode, salvo, world } => {
+                Ok(json!({"ok":true,"forecast":standalone(mode)?.forecast_strike(salvo,world)?}))
+            }
             Request::Preview { command } => {
                 SeatCall::Preview { command }.dispatch(self.game()?, seat)
             }

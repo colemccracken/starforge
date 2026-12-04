@@ -22,11 +22,20 @@ pub enum Stance {
     Steady,
     Press,
 }
+pub const ROUND_DAMAGE_PERCENT: u32 = 20;
+pub const ROUT_RATIO: u32 = 3;
+pub const MINIMUM_VOLLEY_LOSS: u32 = 1;
+
+/// Defender holds equal effective firepower.
+pub(crate) fn attacker_wins(attack: u64, defence: u64) -> bool {
+    attack > defence
+}
+
 impl Stance {
-    fn fire(self) -> u32 {
+    pub fn fire(self) -> u32 {
         if self == Self::Press { 135 } else { 100 }
     }
-    fn exposure(self) -> u32 {
+    pub fn exposure(self) -> u32 {
         if self == Self::Press { 125 } else { 100 }
     }
 }
@@ -96,7 +105,8 @@ impl Line {
 
     /// Damage in thousandths of an enemy unit, with the residue carried across rounds.
     pub fn hits(self, target: Self, carry: &mut u32) -> u32 {
-        let damage = self.fire(target) / (50 * u64::from(target.unit.max(1)));
+        let damage = self.fire(target) * u64::from(ROUND_DAMAGE_PERCENT)
+            / (1000 * u64::from(target.unit.max(1)));
         let amount = damage + u64::from(*carry);
         *carry = (amount % 1000) as u32;
         (amount / 1000).min(u64::from(target.units)) as u32
@@ -114,7 +124,7 @@ impl Exchange {
     pub fn volley(&mut self) -> (Losses, Option<bool>) {
         let [a, d] = self.lines;
         let power = [a.fire(d), d.fire(a)];
-        let win = power[0] > power[1];
+        let win = attacker_wins(power[0], power[1]);
         let winner = usize::from(!win);
         let loser = 1 - winner;
         let mut losses = [
@@ -123,8 +133,8 @@ impl Exchange {
         ];
         let weak = self.lines[loser];
         let strong = self.lines[winner];
-        losses[loser] = losses[loser].max(1).min(weak.units);
-        if power[winner] >= 3 * power[loser] || d.units == 0 || a.units == 0 {
+        losses[loser] = losses[loser].max(MINIMUM_VOLLEY_LOSS).min(weak.units);
+        if power[winner] >= u64::from(ROUT_RATIO) * power[loser] || d.units == 0 || a.units == 0 {
             losses[loser] = weak.units;
         }
         // Whole-unit rounding alone cannot reverse the stronger line. Preserve

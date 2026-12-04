@@ -208,7 +208,7 @@ impl GameSession {
                 format!("{} already has a research project.", track.name()),
             ));
         }
-        if track == Track::StrategicOrdnance && p.model_tier < 3 {
+        if track == Track::StrategicOrdnance && p.model_tier < crate::balance::STRATEGIC {
             return Some(ValidationError::new(
                 "tier_required",
                 "Reach Strategic to research strategic ordnance.",
@@ -313,7 +313,7 @@ impl GameSession {
             ));
         }
         let need = self.config.balance.mind.as_ref()?.complex_datacenter;
-        if tier < 4
+        if tier < crate::balance::TRANSCENDENT
             || infrastructure_family_level(&l.infrastructure, InfrastructureKind::Datacenter) < need
         {
             return Some(ValidationError::new(
