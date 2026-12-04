@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Frame } from "./contract";
-import { MockSim } from "./mock/mock";
-import { PRESET_SEED, applyPreset } from "./mock/presets";
+import { analytical, firstFrame, idleUntil, newGame, surveyedAll } from "../test/engine";
 import { EMPTY_FORECAST, normalizeFrame, normalizePreview, type RawFrame } from "./normalize";
 
 const SKIRMISH_BODY_KEYS = ["owner", "in_sensor_range", "sensor_radius", "site", "relay", "garrison", "pacify", "raid", "assault"] as const;
@@ -24,16 +23,36 @@ function strip(f: Frame): RawFrame {
   return raw as unknown as RawFrame;
 }
 
-function opening(preset: string): Frame {
-  const sim = new MockSim(PRESET_SEED);
-  applyPreset(sim, preset);
-  return sim.frame(0);
+type OpeningState = "start" | "probe" | "colony" | "training";
+
+/** The opening played for real, a frame at each step: the start, a probe out, a colony, the training under way. */
+function playOpening(): Record<OpeningState, Frame> {
+  const game = newGame("opening");
+  const start = game.frame();
+  const target = game.nearestUnsurveyed().id;
+  game.order({ type: "survey", target });
+  const probe = game.step(1);
+  game.until((f) => f.bodies.find((b) => b.id === target)!.intel !== "obscured", 2000, "the survey");
+  game.claim(target);
+  const colony = game.frame();
+  for (let i = 0; i < 40 && !game.frame().training_option?.enabled; i++) if (!game.raiseThroughput()) game.step(20);
+  game.order({ type: "start_training" });
+  const training = game.step(1);
+  return { start, probe, colony, training };
 }
+let openingStates: Record<OpeningState, Frame> | null = null;
+function opening(state: OpeningState): Frame {
+  openingStates ??= playOpening();
+  return structuredClone(openingStates[state]);
+}
+
+/** An aggressor's fleet in orbit over a world of yours in a skirmish nobody plays on your side. */
+const besieged = (): Frame => idleUntil("skirmish", ["aggressor"], (f) => f.bodies.some((b) => b.owner === "you" && b.contest), "a siege of yours", 4000, 10);
 
 describe("normalizeFrame", () => {
   it("fills an old opening frame with the contract's not-applicable values", () => {
-    for (const preset of ["opening", "probe", "colony", "training"]) {
-      const f = opening(preset);
+    for (const state of ["start", "probe", "colony", "training"] as const) {
+      const f = opening(state);
       const n = normalizeFrame(strip(f));
       expect(n.match).toEqual({ mode: "opening", winning_tier: 2, outcome: null, players: 1, strikes: false });
       expect(n.rival).toBeNull();
@@ -51,7 +70,7 @@ describe("normalizeFrame", () => {
   });
 
   it("matches what a current build sends for the opening, but for the relay state it cannot know", () => {
-    // a current build (mock and wasm alike) reports an owned world's relay as online in the opening;
+    // a current build reports an owned world's relay as online in the opening;
     // an old build says nothing, and normalising does not guess
     const f = opening("colony");
     const n = normalizeFrame(strip(f));
@@ -61,9 +80,7 @@ describe("normalizeFrame", () => {
   });
 
   it("never changes a value the sim sent", () => {
-    const sim = new MockSim(PRESET_SEED);
-    applyPreset(sim, "sk-raid-inbound");
-    const f = sim.frame(0);
+    const f = besieged();
     expect(normalizeFrame(f)).toEqual(f);
     const partial = { ...strip(f), match: { mode: "skirmish" as const, winning_tier: 3 } };
     expect(normalizeFrame(partial).match).toEqual({ mode: "skirmish", winning_tier: 3, outcome: null, players: 1, strikes: false });
@@ -94,10 +111,10 @@ function prewar(f: Frame): RawFrame {
 
 describe("normalizeFrame, the war", () => {
   it("fills a frame from before the war with neutral values, and unknown numbers as not stated", () => {
-    const sim = new MockSim(PRESET_SEED);
-    applyPreset(sim, "sk-hostile");
-    const n = normalizeFrame(prewar(sim.frame(0)));
+    // a skirmish against a standard rival, every world surveyed: its raid and assault options are offered
+    const n = normalizeFrame(prewar(surveyedAll("skirmish", ["standard"])));
     expect(n.path).toEqual([]);
+    // the personality the frame no longer says: the easy default, not the standard it was
     expect(n.rival!.personality).toBe("easy");
     for (const b of n.bodies) {
       for (const k of ["forces", "orbital_slots", "units", "contest", "pacifying_ticks"] as const) expect(b[k]).toBeNull();
@@ -118,9 +135,7 @@ describe("normalizeFrame, the war", () => {
   });
 
   it("keeps the old raid strength field an older build sent", () => {
-    const sim = new MockSim(PRESET_SEED);
-    applyPreset(sim, "sk-hostile");
-    const raw = prewar(sim.frame(0)) as unknown as { bodies: Array<{ raid: Record<string, unknown> | null }> };
+    const raw = prewar(surveyedAll("skirmish", ["standard"])) as unknown as { bodies: Array<{ raid: Record<string, unknown> | null }> };
     const b = raw.bodies.find((x) => x.raid)!;
     b.raid!.raid_strength = 6;
     const n = normalizeFrame(raw as unknown as RawFrame);
@@ -128,9 +143,9 @@ describe("normalizeFrame, the war", () => {
   });
 
   it("gives a frame from before escalation and friction neutral values, and ignores fields from later stages", () => {
-    const sim = new MockSim();
-    applyPreset(sim, "fr-combined", PRESET_SEED);
-    const raw = structuredClone(sim.frame(0)) as unknown as Record<string, unknown>;
+    // the full game at the Analytical model: agents on offer, each with its deploy order
+    const raw = analytical().frame() as unknown as Record<string, unknown>;
+    expect((raw.agents as unknown[]).length).toBeGreaterThan(0);
     delete raw.incidents;
     for (const b of raw.bodies as Array<Record<string, unknown>>) {
       for (const k of ["destroyed", "arsenal", "strike", "interception", "disconnected", "local_stock", "feeds_rival_compute", "known_rival_arsenal"]) delete b[k];
@@ -220,17 +235,14 @@ function prestage10(f: Frame): RawFrame {
 
 describe("normalizeFrame, stage 10", () => {
   it("leaves a current frame alone, mining and recycling included", () => {
-    const sim = new MockSim();
-    applyPreset(sim, "mine-choice", PRESET_SEED);
-    const f = sim.frame(0);
+    const f = firstFrame("full", { rivals: ["standard"] });
     expect(f.bodies.some((b) => b.mining)).toBe(true);
+    expect(f.bodies.some((b) => b.infrastructure?.some((i) => i.recycle))).toBe(true);
     expect(normalizeFrame(f)).toEqual(f);
   });
 
   it("boots a frame from before stage 10: yields from its one richness, no choice, nothing to recycle, the removed families dropped", () => {
-    const sim = new MockSim();
-    applyPreset(sim, "card-home", PRESET_SEED);
-    const n = normalizeFrame(prestage10(sim.frame(0)));
+    const n = normalizeFrame(prestage10(firstFrame("full", { rivals: ["standard"] })));
     for (const b of n.bodies) {
       expect(b.mining).toBeNull();
       if (b.traits) expect(b.traits.yields).toEqual({ common: "medium", volatiles: "medium", rare: "medium" });
@@ -245,10 +257,7 @@ describe("normalizeFrame, stage 10", () => {
 
 describe("normalizeFrame, more players", () => {
   it("reads a two-seat frame's ids off its own words", () => {
-    const sim = new MockSim();
-    applyPreset(sim, "war-besieged", PRESET_SEED);
-    const f = sim.frame(0);
-    const n = normalizeFrame(twoSeat(f));
+    const n = normalizeFrame(twoSeat(besieged()));
     expect(n.you).toBe(1);
     expect(n.rival!.id).toBe(2);
     expect(n.match.players).toBe(2);
@@ -273,9 +282,7 @@ describe("normalizeFrame, more players", () => {
   });
 
   it("makes the two-seat roster the frame describes", () => {
-    const sim = new MockSim();
-    applyPreset(sim, "war-captured", PRESET_SEED);
-    const f = sim.frame(0);
+    const f = besieged();
     const n = normalizeFrame(twoSeat(f));
     expect(n.players.map((p) => [p.id, p.you, p.colour])).toEqual([
       [1, true, 0],
@@ -298,18 +305,17 @@ describe("normalizeFrame, more players", () => {
   });
 
   it("keeps an outcome's winner as an id", () => {
-    const sim = new MockSim();
-    applyPreset(sim, "sk-lost-model", PRESET_SEED);
-    const n = normalizeFrame(twoSeat(sim.frame(0)));
+    // a skirmish a standard rival wins by its model while nobody plays your side
+    const lost = idleUntil("skirmish", ["standard"], (f) => !!f.match.outcome, "the rival's win", 4000, 10);
+    expect(lost.match.outcome!.path).toBe("model");
+    const n = normalizeFrame(twoSeat(lost));
     expect(n.match.outcome!.winner).toBe("rival");
     expect(n.match.outcome!.winner_id).toBe(2);
     expect(n.match.outcome!.worlds).toEqual([]);
   });
 
   it("never changes a value a four-seat frame sent", () => {
-    const sim = new MockSim();
-    applyPreset(sim, "tb-midgame", PRESET_SEED);
-    const f = sim.frame(0);
+    const f = newGame("full", { rivals: ["easy", "standard", "aggressor"] }).step(300);
     expect(f.players).toHaveLength(4);
     expect(normalizeFrame(f)).toEqual(f);
   });

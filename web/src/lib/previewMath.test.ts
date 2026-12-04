@@ -1,12 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { MockSim } from "../sim/mock/mock";
-import { applyPreset } from "../sim/mock/presets";
+import type { Frame } from "../sim/contract";
+import { newGame } from "../test/engine";
+import { bestSurveyTarget } from "./guide";
 import { costBlocked, findAction, largestPreviewRail, payment, previewAction } from "./previewMath";
 
-function fixture(preset = "opening") {
-  const sim = new MockSim(42);
-  applyPreset(sim, preset);
-  const frame = sim.frame(0);
+/** The opening on the real engine at one of its first steps, or left alone until wear degrades the datacenter. */
+function opening(at: "start" | "probe" | "surveyed" | "upgrading" | "bottleneck" | "damaged"): Frame {
+  const game = newGame("opening");
+  const home = game.home().id;
+  if (at === "damaged") {
+    const degraded = (f: Frame) => game.home(f).infrastructure!.find((i) => i.kind === "datacenter")!.condition !== "operational";
+    return game.until(degraded, 3000, "a degraded datacenter", 10);
+  }
+  if (at === "probe") {
+    game.order({ type: "survey", target: bestSurveyTarget(game.frame())!.id });
+    return game.step(2);
+  }
+  if (at === "surveyed") game.survey(bestSurveyTarget(game.frame())!.id);
+  if (at === "upgrading") {
+    game.order({ type: "upgrade", body: home, infra: "datacenter" });
+    return game.step(3);
+  }
+  // capacity raised first: energy limits
+  if (at === "bottleneck") game.upgrade(home, "datacenter");
+  return game.frame();
+}
+
+function fixture(at: Parameters<typeof opening>[0] = "start") {
+  const frame = opening(at);
   const home = frame.bodies.find(b => b.is_home)!;
   return { frame, home };
 }

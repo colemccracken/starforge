@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Frame } from "../sim/contract";
-import { MockSim } from "../sim/mock/mock";
+import { firstFrame } from "../test/engine";
 import { firstSteps, mindAwake } from "./firstSteps";
 
 /** A game's first frame (full rules, one Standard rival), cloned so a test can shape it. */
 function start(): Frame {
-  const sim = new MockSim(42);
-  sim.newGame(42, "full", ["standard"]);
-  return structuredClone(sim.frame(0));
+  return firstFrame("full", { rivals: ["standard"] });
 }
 
 /** Reveal `n` worlds besides home, as surveys would. */
@@ -62,9 +60,9 @@ describe("the first steps of a game", () => {
   });
 
   it("leaves a frame with the opening's own thread, and a decided game, alone", () => {
-    const sim = new MockSim(42);
-    expect(sim.frame(0).opening).not.toBeNull();
-    expect(firstSteps(sim.frame(0))).toBeNull();
+    const opening = firstFrame("opening");
+    expect(opening.opening).not.toBeNull();
+    expect(firstSteps(opening)).toBeNull();
     const f = start();
     f.match = { ...f.match, outcome: { winner: "rival", path: "conquest", tick: 9, worlds: [] } as unknown as Frame["match"]["outcome"] };
     expect(firstSteps(f)).toBeNull();
@@ -92,6 +90,6 @@ describe("the mind before it matters", () => {
     for (const t of f.research?.tracks ?? []) if (t.next) t.next.enabled = false;
     f.model = { ...f.model, tier: 2 };
     expect(mindAwake(f)).toBe(true);
-    expect(mindAwake(new MockSim(42).frame(0))).toBe(false);
+    expect(mindAwake(firstFrame("opening"))).toBe(false);
   });
 });

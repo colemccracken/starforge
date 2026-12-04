@@ -1,18 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Frame, Transit } from "../sim/contract";
-import { MockSim } from "../sim/mock/mock";
-import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
+import { incoming } from "../lib/war";
+import { idleUntil } from "../test/engine";
 import type { Palette } from "./palette";
 import { covered, transitLook } from "./skirmish";
 
 const pal = { alert: "#ef675c", ivory1: "#eee7d6" } as Palette;
 const owners = { you: "#e8d7a8", rival: "#18a0b8", slots: ["#e8d7a8", "#18a0b8", "#a866e8", "#a5cf45"] as const };
 
+/** A real rival attack in sight of your homeworld (an Aggressor's, in a skirmish you do not play), its craft taken as a raid. */
 function raidFrame(): { f: Frame; raid: Transit } {
-  const sim = new MockSim(PRESET_SEED);
-  applyPreset(sim, "sk-raid-inbound");
-  const f = sim.frame(0);
-  return { f, raid: f.transits.find((t) => t.owner === "rival" && t.kind === "raid")! };
+  const f = idleUntil("skirmish", ["aggressor"], (x) => incoming(x).length > 0, "a rival attack in sight", 4000, 10);
+  const fleet = f.transits.find((t) => t.owner === "rival" && t.kind === "fleet")!;
+  return { f, raid: { ...fleet, kind: "raid" } };
 }
 
 describe("how a craft looks on the map", () => {
@@ -37,7 +37,7 @@ describe("how a craft looks on the map", () => {
 
   it("is no threat when the rival strikes a world that is not yours", () => {
     const { f, raid } = raidFrame();
-    const theirs = f.bodies.find((b) => b.owner === "rival")!;
+    const theirs = f.bodies.find((b) => b.owner !== "you")!;
     expect(transitLook({ ...raid, destination: theirs.id }, f, pal, owners, f.tick).threat).toBe(false);
   });
 

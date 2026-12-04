@@ -139,13 +139,7 @@ export function writeName(stores: SeatStores, name: string): void {
   }
 }
 
-/** A name as the server will keep it: trimmed, no control characters, at most 24 characters (the frame's limit). */
-export function cleanName(raw: string): string {
-  // eslint-disable-next-line no-control-regex
-  return raw.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 24);
-}
-
-/** Storages that live in memory only: the hosted mock's presets, and tests. Seeded with a seat when given. */
+/** Storages that live in memory only: a hosted fixture on the in-page host (dev), and tests. Seeded with a seat when given. */
 export function memoryStores(origin?: string, seat?: SeatRecord | null): SeatStores {
   const make = () => {
     const m = new Map<string, string>();

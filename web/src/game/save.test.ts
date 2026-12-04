@@ -12,7 +12,7 @@ function memoryStorage() {
 
 const rec: SaveRecord = {
   v: 1,
-  sim: "mock",
+  sim: "wasm",
   seed: 1,
   tick: 42,
   tierName: "Foundation",
@@ -25,9 +25,9 @@ const rec: SaveRecord = {
 describe("save store", () => {
   it("keeps one slot per sim kind", () => {
     const s = memoryStorage();
-    localSaveStore(s, saveKey("mock")).write(rec);
-    expect(localSaveStore(s, saveKey("wasm")).read()).toBeNull();
-    expect(localSaveStore(s, saveKey("mock")).read()).toEqual(rec);
+    localSaveStore(s, saveKey("wasm")).write(rec);
+    expect(localSaveStore(s, saveKey("remote")).read()).toBeNull();
+    expect(localSaveStore(s, saveKey("wasm")).read()).toEqual(rec);
   });
 
   it("keeps the opening on its old key and gives the skirmish its own", () => {
@@ -36,18 +36,18 @@ describe("save store", () => {
     expect(saveKey("wasm", "opening")).toBe("starforge.save.v1.wasm");
     expect(saveKey("wasm", "skirmish")).toBe("starforge.save.v1.wasm.skirmish");
     const sk: SaveRecord = { ...rec, mode: "skirmish", tick: 900 };
-    localSaveStore(s, saveKey("mock", "skirmish")).write(sk);
-    localSaveStore(s, saveKey("mock")).write(rec);
-    expect(localSaveStore(s, saveKey("mock", "skirmish")).read()?.tick).toBe(900);
-    expect(localSaveStore(s, saveKey("mock")).read()?.tick).toBe(42);
+    localSaveStore(s, saveKey("wasm", "skirmish")).write(sk);
+    localSaveStore(s, saveKey("wasm")).write(rec);
+    expect(localSaveStore(s, saveKey("wasm", "skirmish")).read()?.tick).toBe(900);
+    expect(localSaveStore(s, saveKey("wasm")).read()?.tick).toBe(42);
     expect(recordMode(rec)).toBe("opening");
     expect(recordMode(sk)).toBe("skirmish");
   });
 
   it("refuses a record with an unknown mode", () => {
     const s = memoryStorage();
-    s.setItem(saveKey("mock"), JSON.stringify({ ...rec, mode: "campaign" }));
-    expect(localSaveStore(s, saveKey("mock")).read()).toBeNull();
+    s.setItem(saveKey("wasm"), JSON.stringify({ ...rec, mode: "campaign" }));
+    expect(localSaveStore(s, saveKey("wasm")).read()).toBeNull();
   });
 
   it("writes, reads and clears", () => {
@@ -63,8 +63,8 @@ describe("save store", () => {
     const s = memoryStorage();
     s.setItem("starforge.save.v1", "{nope");
     expect(localSaveStore(s).read()).toBeNull();
-    s.setItem(saveKey("mock"), "{nope");
-    expect(localSaveStore(s, saveKey("mock")).read()).toBeNull();
+    s.setItem(saveKey("wasm"), "{nope");
+    expect(localSaveStore(s, saveKey("wasm")).read()).toBeNull();
     expect(localSaveStore(s).read()).toBeNull();
     const broken = {
       getItem: () => {

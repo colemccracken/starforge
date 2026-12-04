@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MockSim } from "../sim/mock/mock";
+import { firstFrame } from "../test/engine";
 import { durationMs, homeActivity, idleShare, linkDensity, networkProfile, pulseTrain } from "./flowMath";
 
 describe("relay traffic", () => {
@@ -9,7 +9,7 @@ describe("relay traffic", () => {
   });
 
   it("counts connected colonies and scales to their strongest hue", () => {
-    const home = new MockSim(42).frame(0).bodies.find(b => b.is_home)!;
+    const home = firstFrame("opening").bodies.find(b => b.is_home)!;
     const colony = { ...home, is_home: false, output: { ...home.output!, energy: 240, capacity: 120 } };
     const profile = networkProfile([home, colony, { ...colony, connected: false, output: { ...colony.output, energy: 1000 } }]);
     expect(profile).toEqual({ maxPerHue: 3, peak: 240 });
@@ -20,7 +20,7 @@ describe("relay traffic", () => {
   });
 
   it("keeps moon links sparse and bounds the opening's combined arc count", () => {
-    const home = new MockSim(42).frame(0).bodies.find(b => b.is_home)!;
+    const home = firstFrame("opening").bodies.find(b => b.is_home)!;
     const colony = { ...home, is_home: false, output: { ...home.output!, energy: 120, capacity: 120 } };
     expect(linkDensity(40, 20, 48, networkProfile([home]))).toBe(1);
     for (let links = 1; links <= 16; links++) {

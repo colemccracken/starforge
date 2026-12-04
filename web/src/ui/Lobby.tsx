@@ -13,6 +13,8 @@ import type { RemoteSim } from "../sim/remote/remote";
 import type { SeatRecord } from "../sim/remote/seat";
 import { heldSeat, humansSeated, lobbySeats, lobbyView, type LobbySeat } from "../lib/lobby";
 import { countWord, fmtSeed } from "../lib/format";
+import { lastTier, leftOut } from "../lib/rules";
+import type { GuideRules } from "../sim/contract";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
 import { RIVAL_COPY } from "./StartScreen";
@@ -20,9 +22,13 @@ import { freeRect, rectOf, sameRect } from "./layout";
 
 /**
  * The rules, said only when they are not the game's own: a server started
- * with the short ruleset. The game's own rules need no words.
+ * with the short ruleset. The game's own rules need no words. What it leaves
+ * out and its last tier are the engine's.
  */
-const SHORT_RULES = "Short rules: no agents, research or strikes. First to Strategic wins, or the last one standing.";
+function shortRules(r: GuideRules | null): string {
+  const out = leftOut(r);
+  return `Short rules: ${out ? `${out}. ` : ""}First to ${lastTier(r)} wins, or the last one standing.`;
+}
 
 /** The address as people say it: no scheme for plain http. */
 export function addressOf(origin: string): string {
@@ -66,7 +72,7 @@ export function Lobby({ game }: { game: Game }) {
           <span class="lobby__where"> at {where}</span>
         </div>
         <p class="start__premise lobby__premise">{premise(view, info ? countWord(info.seats.length) : null, remembered?.name ?? null)}</p>
-        {info?.mode === "skirmish" ? <p class="lobby__mode">{SHORT_RULES}</p> : null}
+        {info?.mode === "skirmish" ? <p class="lobby__mode">{shortRules(game.rules.value)}</p> : null}
 
         {info ? <Seats seats={lobbySeats(info, seat?.seat ?? remembered?.seat ?? null)} seated={!!seat} lobby={info.state === "lobby"} /> : null}
 

@@ -163,18 +163,24 @@ describe("RemoteSim: seats and tokens", () => {
     expect(readSeat(h.stores, ORIGIN)).toEqual({ here: null, remembered: [] });
   });
 
-  it("joins: keeps the seat in this tab and this browser, and remembers the name", async () => {
+  it("joins: keeps the seat in this tab and this browser, remembers the name, and takes the name the table kept", async () => {
+    const lin = seat(3, { name: "Lin", claimed: true, connected: true });
     const h = harness((path, body) => {
+      if (path === "/match/call") return { body: { ok: true, frame: frame(10, [], 0), info: info({ seats: [seat(1, { name: "Ada", claimed: true, host: true }), seat(2), lin] }) } };
       expect(path).toBe("/match/join");
-      expect(body).toEqual({ name: "Lin", code: "c0ffee42" });
+      // the name goes as typed: the table trims it and drops control characters (or refuses it)
+      expect(body).toEqual({ name: "  Lin\u0007 ", code: "c0ffee42" });
       return { body: { ok: true, token: "t-lin", seat: 3, host: false } };
     });
     const res = await h.sim.join("  Lin\u0007 ", " c0ffee42 ");
     expect(res.ok).toBe(true);
-    expect(h.sim.seat.value).toEqual({ token: "t-lin", seat: 3, name: "Lin", host: false });
+    expect(h.sim.seat.value).toMatchObject({ token: "t-lin", seat: 3, host: false });
     expect(readSeat(h.stores, ORIGIN).here?.token).toBe("t-lin");
     expect(readSeat(h.stores, ORIGIN).remembered.map((r) => r.token)).toEqual(["t-lin"]);
-    expect(readName(h.stores)).toBe("Lin");
+    expect(readName(h.stores)).toBe("  Lin\u0007 ");
+    await h.sim.poll();
+    expect(h.sim.seat.value).toEqual({ token: "t-lin", seat: 3, name: "Lin", host: false });
+    expect(readSeat(h.stores, ORIGIN).here?.name).toBe("Lin");
   });
 
   it("passes the server's refusals through, and says when nothing answers", async () => {

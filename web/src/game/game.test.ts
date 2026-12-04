@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { MatchMode, Personality } from "../sim/contract";
-import { MockSim } from "../sim/mock/mock";
 import type { SimClient } from "../sim/client";
+import { WasmSim } from "../sim/wasm";
+import { engine, engineExports } from "../test/engine";
 import { DEFAULT_TABLE, Game, gameRules, latestSave, probeSolo, rememberedTable } from "./game";
 import { RULES, earlierRules, fromEarlierVersion, localSaveStore, type SaveRecord, type SaveStore } from "./save";
 
@@ -23,17 +24,17 @@ function stores(): Record<MatchMode, SaveStore> {
   };
 }
 
-/** A real mock save of a game under `mode`, a few ticks in. */
+/** A real engine save of a game under `mode`, a few ticks in. */
 function saved(mode: MatchMode, savedAt: number): SaveRecord {
-  const sim = new MockSim(7);
+  const sim = engine();
   sim.newGame(7, mode, mode === "opening" ? undefined : ["easy"]);
   sim.step(5);
-  return { v: 1, sim: "mock", rules: RULES, mode, seed: 7, tick: 5, tierName: "Foundation", worlds: 1, finished: false, savedAt, snapshot: sim.save() };
+  return { v: 1, sim: "wasm", rules: RULES, mode, seed: 7, tick: 5, tierName: "Foundation", worlds: 1, finished: false, savedAt, snapshot: sim.save() };
 }
 
 describe("one game", () => {
   it("starts every new game under the game's own rules, against the remembered table", () => {
-    const game = new Game(new MockSim(1), stores());
+    const game = new Game(engine(), stores());
     expect(game.mode.value).toBe("full");
     expect(game.rivals.value).toEqual(DEFAULT_TABLE);
     game.newGame(11);
@@ -55,7 +56,7 @@ describe("one game", () => {
     st.full.write(saved("full", 100));
     st.skirmish.write(saved("skirmish", 300));
     st.opening.write(saved("opening", 200));
-    const game = new Game(new MockSim(1), st);
+    const game = new Game(engine(), st);
     expect(game.save?.mode).toBe("skirmish");
     expect(earlierRules(game.save!)).toBe(true);
     expect(game.continueGame()).toBe(true);
@@ -70,7 +71,7 @@ describe("one game", () => {
   it("plays an old opening save to the end of its thread without a dead end", () => {
     const st = stores();
     st.opening.write(saved("opening", 50));
-    const game = new Game(new MockSim(1), st);
+    const game = new Game(engine(), st);
     expect(game.continueGame()).toBe(true);
     const f = game.frame.value!;
     expect(f.match.mode).toBe("opening");
@@ -93,7 +94,7 @@ describe("a save from an earlier version of the game", () => {
     const st = stores();
     const { rules: _rules, ...old } = saved("full", 100);
     st.full.write(old);
-    const game = new Game(new MockSim(1), st);
+    const game = new Game(engine(), st);
     expect(fromEarlierVersion(game.save!)).toBe(true);
     expect(game.continueGame()).toBe(false);
     expect(game.phase.value).toBe("start");
@@ -105,11 +106,11 @@ describe("a save from an earlier version of the game", () => {
   it("is marked when the engine refuses it, and stays shown as such", () => {
     const st = stores();
     const rec = saved("full", 100);
-    // a snapshot the engine refuses: the mock's own earlier version
+    // a snapshot the engine refuses: one from a version it does not know
     const snap = JSON.parse(rec.snapshot) as { version: number };
-    snap.version = 9;
+    snap.version = 999;
     st.full.write({ ...rec, snapshot: JSON.stringify(snap) });
-    const game = new Game(new MockSim(1), st);
+    const game = new Game(engine(), st);
     expect(fromEarlierVersion(game.save!)).toBe(false);
     expect(game.continueGame()).toBe(false);
     expect(game.error.value).toBeNull();
@@ -117,29 +118,35 @@ describe("a save from an earlier version of the game", () => {
     expect(game.save?.refused).toBe(true);
     expect(fromEarlierVersion(game.save!)).toBe(true);
     // remembered across a reload
-    expect(new Game(new MockSim(1), st).save?.refused).toBe(true);
+    expect(new Game(engine(), st).save?.refused).toBe(true);
   });
 
   it("marks every new save with the rules it was made under", () => {
     const st = stores();
-    const game = new Game(new MockSim(1), st);
+    const game = new Game(engine(), st);
     game.newGame(4);
     game.autosave(true);
     expect(st.full.read()?.rules).toBe(RULES);
   });
 });
 
-/** The mock, recording every table it is asked to seat. */
-class SeatingSim extends MockSim {
+/** The engine, recording every table it is asked to seat. */
+class SeatingSim extends WasmSim {
   readonly seated: Array<readonly Personality[] | undefined> = [];
+  constructor() {
+    super(engineExports());
+  }
   override newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void {
     this.seated.push(rivals);
     super.newGame(seed, mode, rivals);
   }
 }
 
-/** An engine from before solo games: an empty table is refused, and it seats its one rival. */
-class OldEngineSim extends MockSim {
+/** The engine as one from before solo games behaved: an empty table seats its one rival. */
+class OldEngineSim extends WasmSim {
+  constructor() {
+    super(engineExports());
+  }
   override newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void {
     super.newGame(seed, mode, rivals && rivals.length === 0 ? ["easy"] : rivals);
   }
@@ -147,14 +154,14 @@ class OldEngineSim extends MockSim {
 
 describe("a table of none", () => {
   it("learns that the build plays alone, and lets the last rival go", () => {
-    const game = new Game(new MockSim(1), stores());
+    const game = new Game(engine(), stores());
     expect(game.solo.value).toBe(true);
     game.setRivals([]);
     expect(game.rivals.value).toEqual([]);
   });
 
   it("hands the sim an empty list, not an omitted one, and plays one seat", () => {
-    const sim = new SeatingSim(1);
+    const sim = new SeatingSim();
     const game = new Game(sim, stores());
     game.setRivals([]);
     sim.seated.length = 0;
@@ -184,18 +191,18 @@ describe("a table of none", () => {
   });
 
   it("keeps at least one rival where the build cannot play alone", () => {
-    expect(probeSolo(new OldEngineSim(1), "full")).toBe(false);
-    expect(probeSolo(new MockSim(1), "full")).toBe(true);
-    expect(probeSolo(new MockSim(1), "opening")).toBe(false);
-    const game = new Game(new OldEngineSim(1), stores());
+    expect(probeSolo(new OldEngineSim(), "full")).toBe(false);
+    expect(probeSolo(engine(), "full")).toBe(true);
+    expect(probeSolo(engine(), "opening")).toBe(false);
+    const game = new Game(new OldEngineSim(), stores());
     expect(game.solo.value).toBe(false);
     game.setRivals([]);
     expect(game.rivals.value).toEqual(DEFAULT_TABLE);
     // a refusing engine is no solo engine either
-    const refusing: SimClient = Object.assign(new MockSim(1), {
-      newGame(this: MockSim, seed: number, mode?: MatchMode, rivals?: readonly Personality[]) {
+    const refusing: SimClient = Object.assign(engine(), {
+      newGame(this: WasmSim, seed: number, mode?: MatchMode, rivals?: readonly Personality[]) {
         if (rivals && rivals.length === 0) throw new Error("invalid_request");
-        MockSim.prototype.newGame.call(this, seed, mode, rivals);
+        WasmSim.prototype.newGame.call(this, seed, mode, rivals);
       },
     });
     expect(probeSolo(refusing, "full")).toBe(false);
@@ -203,7 +210,7 @@ describe("a table of none", () => {
 
   it("saves a solo game with no rival in its label, and continues it alone", () => {
     const st = stores();
-    const game = new Game(new MockSim(1), st);
+    const game = new Game(engine(), st);
     game.setRivals([]);
     game.newGame(33);
     game.stepNow(30);
@@ -212,7 +219,7 @@ describe("a table of none", () => {
     expect(rec.rivals).toBe(0);
     expect(rec.rival).toBeUndefined();
     expect(rec.rivalTierName).toBeUndefined();
-    const again = new Game(new MockSim(2), st);
+    const again = new Game(engine(), st);
     expect(again.continueGame()).toBe(true);
     const f = again.frame.value!;
     expect([f.match.players, f.rival, f.tick >= 30]).toEqual([1, null, true]);

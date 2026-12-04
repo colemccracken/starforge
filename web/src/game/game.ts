@@ -10,12 +10,13 @@
  * save, load or start asks first.
  */
 import { batch, computed, effect, signal } from "@preact/signals";
-import type { Body, Command, EventTone, Forces, Frame, GameEvent, InfraKind, MatchMode, Material, Outcome, Owner, Personality, Player, StrikeYield } from "../sim/contract";
-import { SimError, type PreviewResult, type SimClient } from "../sim/client";
+import type { Body, Command, EventTone, Forces, Frame, GameEvent, GuideRules, InfraKind, MatchMode, Material, Outcome, Owner, Personality, Player, StrikeYield } from "../sim/contract";
+import { SimError, type PreviewResult, type RulesSource, type SimClient } from "../sim/client";
 import { normalizeFrame } from "../sim/normalize";
 import { isMatch } from "../lib/mode";
 import { isSolo } from "../lib/players";
 import { glossaryAlone } from "../lib/text";
+import { RulesBook, rulesOnScreen } from "../lib/rules";
 import { availableAt, clampFleet, defaultOrigin, incoming, purposeOf } from "../lib/war";
 import { arsenals, clampWarheads, incomingSalvos, interceptCount, openingCount, optionFor } from "../lib/strike";
 import { RULES, fromEarlierVersion, localSaveStore, recordMode, saveKey, type SaveRecord, type SaveStore } from "./save";
@@ -252,6 +253,11 @@ export class Game {
 
   private readonly stores: Record<MatchMode, SaveStore>;
 
+  /** Where the rules come from: the engine in the page, or (hosted) one loaded beside the match. */
+  private readonly rulesBook = signal<RulesBook | null>(null);
+  /** The rules of the game on screen (or of the hosted table's mode before a frame, or of the mode the start screen would start); null until an engine gives them. */
+  readonly rules = computed<GuideRules | null>(() => this.rulesBook.value?.get(this.frame.value?.match.mode ?? this.hosted?.info.value?.mode ?? this.mode.value) ?? null);
+
   constructor(
     readonly sim: SimClient,
     stores?: Partial<Record<MatchMode, SaveStore>>,
@@ -272,6 +278,11 @@ export class Game {
     effect(() => {
       const f = this.frame.value;
       glossaryAlone.value = !!f && isSolo(f);
+    });
+    // and they state the rules of the game on screen, read from the engine
+    if (sim.rules) this.useRulesFrom(sim as RulesSource);
+    effect(() => {
+      rulesOnScreen.value = this.rules.value;
     });
     this.readSaves();
     this.hosted = sim instanceof RemoteSim ? sim : null;
@@ -1351,6 +1362,11 @@ export class Game {
   }
 
   /** The game's own rules, unless the address asks for a fixture ruleset (`?mode=opening|skirmish`, dev). */
+  /** Read the rules from this engine: a hosted match's page loads one of its own for them. */
+  useRulesFrom(source: RulesSource): void {
+    this.rulesBook.value = new RulesBook(source);
+  }
+
   private initialMode(): MatchMode {
     let want: string | null = null;
     try {

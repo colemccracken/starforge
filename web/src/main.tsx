@@ -21,64 +21,98 @@ import "./styles/hosted.css";
 
 import { render } from "preact";
 import { Game } from "./game/game";
-import { randomSeed, type SimClient } from "./sim/client";
-import { MockSim } from "./sim/mock/mock";
-import { applyPreset } from "./sim/mock/presets";
+import { randomSeed, type RulesSource, type SimClient } from "./sim/client";
 import { hostOrigin, probeHost } from "./sim/remote/api";
-import { hostedPreset } from "./sim/remote/presets";
 import { RemoteSim, browserDeps } from "./sim/remote/remote";
-import { browserStores, memoryStores } from "./sim/remote/seat";
-import { EngineMissing, chooseSim, simPreference } from "./sim/select";
+import { browserStores } from "./sim/remote/seat";
+import { EngineMissing, chooseSim } from "./sim/select";
+import type { WasmSim } from "./sim/wasm";
+import type { FixtureMissing } from "./dev/fixtures";
+import type { PageHost } from "./dev/pageHost";
 import { App } from "./ui/App";
-import { adoptPreset } from "./ui/DevPanel";
+
+interface Picked {
+  sim: SimClient;
+  note: string | null;
+  hostError?: string;
+  /** The engine in the page, when the game is hosted: the rules come from it. */
+  engine?: SimClient;
+  /** Dev: the in-page host playing a hosted fixture, for the dev panel's knobs. */
+  pageHost?: PageHost;
+  /** Dev: the hosted fixture asked for is not there. */
+  problem?: FixtureMissing;
+}
 
 /**
  * Which client the page plays with:
- * - a hosted mock preset (`?state=hs-...`, dev);
+ * - a hosted fixture (`?state=hs-...`, dev): the engine's match table, run in the page;
  * - a match server named by `?host=` (dev, or a link someone shared);
  * - the match server that served this page (a quick probe of /match/info on
- *   this origin, skipped with `?local`, `?sim=` or a preset, and raced against
+ *   this origin, skipped with `?local` or a fixture, and raced against
  *   loading the wasm so it never holds up the start screen);
- * - otherwise the local sim, as always.
+ * - otherwise the real engine in the page. There is no other local sim.
  */
-async function pickSim(params: URLSearchParams): Promise<{ sim: SimClient; note: string | null; hostError?: string }> {
+async function pickSim(params: URLSearchParams): Promise<Picked> {
   const state = params.get("state");
-  if (state?.startsWith("hs-")) {
-    const p = hostedPreset(state);
-    return { sim: new RemoteSim(p.origin, { ...browserDeps(memoryStores(p.origin, p.seat), p.host.fetch) }), note: "Hosted mock: a fake match server in the page." };
+  if (import.meta.env.DEV && state?.startsWith("hs-")) {
+    const local = await chooseSim();
+    const { loadHosted } = await import("./dev/hosted");
+    const h = await loadHosted(state, local as WasmSim);
+    if (h instanceof Error) return { sim: local, note: null, engine: local, problem: h };
+    return { sim: h.sim, note: h.note, engine: local, pageHost: h.host };
   }
   const asked = params.get("host");
   if (asked !== null) {
     const origin = hostOrigin(asked);
     if (origin) return { sim: new RemoteSim(origin, browserDeps(browserStores())), note: null };
-    const local = await chooseSim(simPreference(location.search));
-    return { ...local, hostError: `“${asked}” is not an address a match can be at. Try one like 127.0.0.1:7777.` };
+    return { sim: await chooseSim(), note: null, hostError: `“${asked}” is not an address a match can be at. Try one like 127.0.0.1:7777.` };
   }
-  // presets are a mock feature; asking for one implies the mock
-  const pref = state ? "mock" : simPreference(location.search);
-  const probing = !state && !params.has("local") && !params.has("sim");
+  // a fixture is a saved game of the engine in the page: there is no host to look for
+  const probing = !(import.meta.env.DEV && state) && !params.has("local");
   const probe = probing ? probeHost(location.origin, (i, init) => fetch(i, init)) : Promise.resolve(null);
-  const [served, local] = await Promise.all([probe, chooseSim(pref)]);
-  if (served) return { sim: new RemoteSim(location.origin, browserDeps(browserStores())), note: null };
-  return local;
+  const [served, local] = await Promise.all([probe, chooseSim()]);
+  if (served) return { sim: new RemoteSim(location.origin, browserDeps(browserStores())), note: null, engine: local };
+  return { sim: local, note: null };
 }
 
 async function boot(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const state = params.get("state");
-  const { sim, note, hostError } = await pickSim(params);
-  const game = new Game(sim);
+  const { sim, note: simNote, hostError, engine, pageHost, problem } = await pickSim(params);
+  // dev only (a release folds this away, and with it the fixtures' code)
+  if (import.meta.env.DEV && problem) {
+    const dev = await import("./dev/boot");
+    await dev.showMissing(document.getElementById("app")!, problem);
+    return;
+  }
+  // dev: `?state=<name>` is an engine fixture (web/fixtures), played in memory so no real save is touched
+  const fixture = import.meta.env.DEV && state && !state.startsWith("hs-") && sim.kind === "wasm" ? state : null;
+  const dev = fixture ? await import("./dev/boot") : null;
+  const game = new Game(sim, dev ? dev.memoryStores() : undefined);
   if (hostError) game.notify(hostError, "warn");
+  // a hosted match: the page still reads the rules from an engine of its own (the copy states them)
+  if (!sim.rules) {
+    void (engine ? Promise.resolve(engine) : chooseSim())
+      .then((local) => {
+        if (local.rules) game.useRulesFrom(local as RulesSource);
+      })
+      .catch((err: unknown) => console.warn("[starforge] no engine for the rules; the copy goes without numbers:", err));
+  }
   const seedParam = Number(params.get("seed"));
   const seed = Number.isFinite(seedParam) && seedParam > 0 ? Math.floor(seedParam) : randomSeed();
+  const root = document.getElementById("app")!;
 
-  if (state && sim instanceof MockSim) {
-    adoptPreset(game, applyPreset(sim, state));
+  if (dev && fixture) {
+    const problem = await dev.loadFixture(game, fixture);
+    if (problem) {
+      await dev.showMissing(root, problem);
+      return;
+    }
   }
+  const note = fixture ? `Fixture “${fixture}”: a saved game from web/fixtures, played in memory. Nothing here is saved.` : simNote;
 
   game.run();
-  const root = document.getElementById("app")!;
-  render(<App game={game} seed={seed} note={note} />, root);
+  render(<App game={game} seed={seed} note={note} fixture={fixture} pageHost={import.meta.env.DEV ? (pageHost ?? null) : null} />, root);
   document.documentElement.dataset.sim = sim.kind;
   if (import.meta.env.DEV) (window as unknown as { starforge: Game }).starforge = game;
 }
@@ -97,12 +131,18 @@ function bootFailed(err: unknown): void {
     err instanceof EngineMissing
       ? "The game engine did not load. Reload the page; if it keeps happening, the site is missing a file and no game can be played here yet."
       : "Something failed while the game was loading. Reload the page to try again.";
+  // a dev build says the same, and one line more for whoever is building it
+  const dev = import.meta.env.DEV && err instanceof EngineMissing ? document.createElement("p") : null;
+  if (dev) {
+    dev.className = "bootfail__dev";
+    dev.textContent = `Dev build: ${err instanceof Error ? err.message : ""} Run \`make wasm\` at the repo root, then reload.`;
+  }
   const again = document.createElement("button");
   again.type = "button";
   again.className = "btn btn--primary";
   again.textContent = "Reload";
   again.addEventListener("click", () => location.reload());
-  box.append(h, p, again);
+  box.append(h, p, ...(dev ? [dev] : []), again);
   root.replaceChildren(box);
 }
 

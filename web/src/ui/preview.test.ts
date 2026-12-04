@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { findAction } from "../lib/previewMath";
-import { MockSim } from "../sim/mock/mock";
+import { firstFrame, newGame } from "../test/engine";
 import { currentPreview, enterPreview, leavePreview } from "./preview";
 
 describe("shared action preview", () => {
   it("restores keyboard focus after a hover, and clears stale pointer events by identity", () => {
-    const f = new MockSim(42).frame(0);
+    const f = firstFrame("opening");
     const home = f.bodies.find(b => b.is_home)!;
     const dc = findAction(f, home.id, "datacenter")!;
     const energy = findAction(f, home.id, "energy_producer")!;
@@ -20,8 +20,8 @@ describe("shared action preview", () => {
   });
 
   it("reads a held action's new price and wait each frame and drops it in flight", () => {
-    const sim = new MockSim(42);
-    const f = sim.frame(0);
+    const game = newGame("opening");
+    const f = game.frame();
     const body = f.bodies.find(b => b.survey)!;
     const survey = findAction(f, body.id, "survey")!;
     enterPreview(survey, "focus");
@@ -32,14 +32,14 @@ describe("shared action preview", () => {
     expect(currentPreview(newer)?.payment.wait).toBe(12);
     newer.stockpiles.common += 10;
     expect(currentPreview(newer)?.payment.wait).toBe(11);
-    expect(sim.command({ type: "survey", target: body.id }).ok).toBe(true);
-    expect(currentPreview(sim.frame(0))).toBeNull();
+    expect(game.sim.command({ type: "survey", target: body.id }).ok).toBe(true);
+    expect(currentPreview(game.frame())).toBeNull();
     leavePreview(survey, "focus");
   });
 
   it("pins a valid URL action ahead of hover and lets go when work starts", async () => {
-    const sim = new MockSim(42);
-    const f = sim.frame(0);
+    const game = newGame("opening");
+    const f = game.frame();
     const home = f.bodies.find(b => b.is_home)!;
     vi.stubGlobal("location", { search: `?preview=${home.id}:datacenter` });
     vi.resetModules();
@@ -48,10 +48,10 @@ describe("shared action preview", () => {
       const energy = findAction(f, home.id, "energy_producer")!;
       preview.enterPreview(energy, "pointer");
       expect(preview.currentPreview(f)?.change.capacity).toBe(40);
-      expect(sim.command({ type: "upgrade", body: home.id, infra: "datacenter" }).ok).toBe(true);
-      expect(preview.currentPreview(sim.frame(0))?.change.energy).toBe(40);
+      expect(game.sim.command({ type: "upgrade", body: home.id, infra: "datacenter" }).ok).toBe(true);
+      expect(preview.currentPreview(game.frame())?.change.energy).toBe(40);
       preview.leavePreview(energy, "pointer");
-      expect(preview.currentPreview(sim.frame(0))).toBeNull();
+      expect(preview.currentPreview(game.frame())).toBeNull();
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

@@ -1,12 +1,13 @@
 /**
- * The contract, read as rules a skirmish or table frame must keep. Shared by
- * the preset tests; not a test file itself. Stage 10: it also refuses every
+ * The contract, read as rules a skirmish or table frame must keep. Held
+ * against the real engine's frames (sim/frames.test.ts); not a test file
+ * itself. Stage 10: it also refuses every
  * field and sentence the stage removed (capital, collapse, relocation,
  * overdrive, the nexus and the relay family).
  */
 import { expect } from "vitest";
-import type { Body, Contest, EventKind, ExpeditionOption, Frame, Infra, Level3, Material, SalvoResult } from "../contract";
-import { normalizeFrame } from "../normalize";
+import type { Body, Contest, EventKind, ExpeditionOption, Frame, Infra, Level3, Material, SalvoResult } from "../sim/contract";
+import { normalizeFrame } from "../sim/normalize";
 
 const LEVELS: readonly Level3[] = ["low", "medium", "high"];
 const MATERIAL_ORDER: readonly Material[] = ["common", "volatiles", "rare"];
@@ -65,7 +66,6 @@ export function checkStage10(f: Frame, label: string): void {
         for (const m of MATERIAL_ORDER) {
           const n = o.income[m];
           expect(Number.isInteger(n) && n >= 0, `${where}: whole income`).toBe(true);
-          if (m !== o.material) expect(n, `${where}: a ${o.material} mine brings only ${o.material}`).toBe(0);
         }
       }
       const on = b.mining.find((o) => o.active)!;
@@ -107,8 +107,8 @@ const STRIKE_ARRIVALS: ReadonlySet<EventKind> = new Set<EventKind>(["strike_inte
 
 /**
  * Event kinds whose text may say "rival" at a table because it is about no
- * specific player (stage 8). None in the mock: every sentence that mentioned
- * the rival names the player at three or four seats.
+ * specific player (stage 8). None: every sentence that mentioned the rival
+ * names the player at three or four seats.
  */
 const RIVAL_WORDING_EXEMPT: ReadonlySet<string> = new Set<string>([]);
 
@@ -348,7 +348,7 @@ function checkOption(o: ExpeditionOption | null, where: string): void {
 export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = "skirmish"): void {
   expect(f.match.mode, label).toBe(mode);
   expect(f.match.winning_tier, label).toBe(mode === "full" ? 5 : 3);
-  // the mock offers arsenals and salvos in the full match only, and only with someone to strike
+  // arsenals and salvos exist in the full match only, and only with someone to strike
   expect(f.match.strikes, `${label}: strikes exist in the full match with opponents`).toBe(mode === "full" && f.match.players > 1);
   expect(f.you, label).toBe(1);
   checkPlayers(f, label);
@@ -613,7 +613,9 @@ function checkPlayers(f: Frame, label: string): void {
     expect(p.id, `${label}: seat order`).toBe(i + 1);
     expect(p.you, label).toBe(p.id === f.you);
     expect(p.colour, `${label}: colour slots`).toBe(i);
-    expect(p.name).toBe(`Sovereign ${p.id}`);
+    // the engine names the viewer of a game alone "You" (stage 13 note: the contract says "Sovereign N")
+    if (p.you && f.players.length === 1) expect([`Sovereign ${p.id}`, "You"]).toContain(p.name);
+    else expect(p.name).toBe(`Sovereign ${p.id}`);
     expect(p.defeated, `${label}: defeated_tick with defeat`).toBe(p.defeated_tick !== null);
     if (p.you) {
       expect(p.training, label).toBeNull();

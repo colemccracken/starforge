@@ -15,8 +15,7 @@ import type {
 import type { Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
 import {
-  PRESS_EFFECT,
-  PRESS_WORDS,
+  pressWords,
   STEADY_WORDS,
   aboutTime,
   battleOutlook,
@@ -36,6 +35,7 @@ import {
 import { ForcesInline, ForecastView } from "./Forecast";
 import { Glyph } from "./Glyph";
 import { purseFor } from "../lib/friction";
+import { pressEffect } from "../lib/rules";
 import { Cost, Label, Ring, Term } from "./bits";
 import { HoldConfirm } from "./PreviewButton";
 import { asSlot, isTable, playerOf } from "../lib/players";
@@ -266,7 +266,7 @@ function BattleView({
                 {!v.you && v.slot !== null && isTable(frame) ? <Mark slot={asSlot(v.slot)} size={8} /> : null}
                 {v.name}
                 {v.side.stance === "press" ? (
-                  <span class="battle__press" data-tip={`Pressing: ${PRESS_EFFECT}.`}>
+                  <span class="battle__press" data-tip={`Pressing: ${pressEffect()}.`}>
                     press
                   </span>
                 ) : null}
@@ -401,7 +401,7 @@ function BattleOrders({
             aria-checked={st.current === s}
             aria-disabled={!st.enabled}
             class={`stance__opt${st.current === s ? " is-on" : ""}`}
-            data-tip={s === "press" ? PRESS_WORDS : STEADY_WORDS}
+            data-tip={s === "press" ? pressWords() : STEADY_WORDS}
             onClick={() => set(s)}
           >
             {s === "press" ? "Press" : "Steady"}
@@ -410,7 +410,7 @@ function BattleOrders({
       </div>
       <span class="stance__note">
         <Term k="stance">{st.current === "press" ? "Pressing" : "Press"}</Term>
-        {st.current === "press" ? `: ${PRESS_EFFECT}` : ` ${PRESS_EFFECT}`}
+        {st.current === "press" ? `: ${pressEffect()}` : ` ${pressEffect()}`}
       </span>
       <span class="battle__acts">
         {rt ? (

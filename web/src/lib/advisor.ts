@@ -78,8 +78,6 @@ const URGENT: ReadonlySet<Observation["kind"]> = new Set(["salvo", "inbound", "b
 /** Ticks advice is shown before it retires, and ticks it then stays quiet. */
 export const ADVICE_HOLD = 30;
 export const ADVICE_REST = 240;
-/** A window is worth mentioning when it opens this soon. */
-export const WINDOW_SOON = 40;
 
 function bodyById(f: Frame, id: number | null): Body | null {
   return id === null ? null : f.bodies.find((b) => b.id === id) ?? null;
@@ -205,14 +203,19 @@ function theirs(f: Frame): Array<{ key: string; id: { player?: number }; trainin
   return [{ key: "", id: r.id !== undefined ? { player: r.id } : {}, training: r.training, home: r.home }];
 }
 
-/** Launch windows about to open on worlds worth reaching, soonest first. */
+/**
+ * Launch windows on worlds worth reaching, soonest first. The engine offers a
+ * window only when waiting saves enough within its own horizon
+ * (`rules.navigation`: window_horizon, window_min, window_percent), so every
+ * window it offers is worth a mention; the page adds no threshold of its own.
+ */
 export function windowsSoon(f: Frame): Extract<Observation, { kind: "window" }>[] {
   const out: Extract<Observation, { kind: "window" }>[] = [];
   for (const b of f.bodies) {
     if (b.owner === "you" || b.owner === "rival") continue;
     for (const action of ["pacify", "claim", "survey"] as const) {
       const o = b[action];
-      if (!o?.window || !o.enabled || o.window.wait_ticks > WINDOW_SOON) continue;
+      if (!o?.window || !o.enabled) continue;
       if (f.transits.some((t) => t.owner === "you" && t.destination === b.id)) continue;
       out.push({ kind: "window", key: `window:${action}:${b.id}`, body: b, action, now: o.ticks, best: o.window.best_ticks, wait: o.window.wait_ticks });
       break;

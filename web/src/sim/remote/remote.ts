@@ -31,10 +31,10 @@ import { normalizePreview } from "../normalize";
 import { HostApi, HostUnreachable, type Fetch } from "./api";
 import { RemoteClock } from "./clock";
 import type { ControlRequest, JoinResponse, MatchInfo } from "./protocol";
-import { cleanName, forgetSeat, readName, readPeak, readSeat, writeName, writePeak, writeSeat, type SeatRecord, type SeatStores } from "./seat";
+import { forgetSeat, readName, readPeak, readSeat, writeName, writePeak, writeSeat, type SeatRecord, type SeatStores } from "./seat";
 
-/** The hosted mock's pretend address (dev presets): the dev panel stays for it. */
-export const MOCK_HOST_ORIGIN = "http://mock.host";
+/** The in-page host's pretend address (dev, `?state=hs-…`): the dev panel stays for it. */
+export const PAGE_HOST_ORIGIN = "http://page.host";
 
 /** A hosted client: the host owns the clock, the save and the start. */
 export const HOSTED: SimCapabilities = { ownsClock: false, canSave: false, canStart: false };
@@ -215,17 +215,16 @@ export class RemoteSim implements SimClient {
 
   // ------------------------------------------------------------- seating
 
-  /** Take a seat: the first free human seat. */
+  /** Take a seat: the first free human seat. The table decides the name (it trims it and may refuse it); the seat takes the table's name at the next answer. */
   async join(name: string, code?: string): Promise<JoinResult> {
-    const clean = cleanName(name);
-    if (clean) writeName(this.deps.stores, clean);
+    if (name.trim()) writeName(this.deps.stores, name);
     let res: JoinResponse;
     try {
-      res = await this.api.join(code ? { name: clean, code: code.trim() } : { name: clean });
+      res = await this.api.join(code ? { name, code: code.trim() } : { name });
     } catch (err) {
       return { ok: false, code: "unreachable", message: err instanceof Error ? err.message : String(err) };
     }
-    if (res.ok) this.seatWith({ token: res.token, seat: res.seat, host: res.host, name: clean });
+    if (res.ok) this.seatWith({ token: res.token, seat: res.seat, host: res.host, name });
     return res;
   }
 
@@ -381,11 +380,11 @@ export class RemoteSim implements SimClient {
     const prev = this.info.peek();
     if (prev && JSON.stringify(prev) === JSON.stringify(info)) return;
     this.info.value = info;
-    // the server may have given this seat the controls since (only ever the first human)
+    // the seat as the table keeps it: the controls (the server may have given them since) and the name it took
     const rec = this.seat.peek();
     const mine = rec ? info.seats.find((s) => s.seat === rec.seat) : null;
-    if (rec && mine && mine.host !== rec.host) {
-      const next = { ...rec, host: mine.host };
+    if (rec && mine && (mine.host !== rec.host || (mine.name !== null && mine.name !== rec.name))) {
+      const next = { ...rec, host: mine.host, name: mine.name ?? rec.name };
       writeSeat(this.deps.stores, this.origin, next);
       this.seat.value = next;
     }

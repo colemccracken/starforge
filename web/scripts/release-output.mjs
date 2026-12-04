@@ -29,6 +29,9 @@ const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (
 const files = walk(site);
 const maps = files.filter((f) => f.endsWith(".map"));
 if (maps.length) fail(`source maps in a release build: ${maps.map((f) => f.slice(site.length + 1)).join(", ")}`);
+// engine fixtures are dev data (served by the dev server only): never published
+const fixtures = files.filter((f) => /(^|\/)(__)?fixtures(\/|$)/.test(f.slice(site.length + 1)));
+if (fixtures.length) fail(`engine fixtures in a release build: ${fixtures.map((f) => f.slice(site.length + 1)).join(", ")}`);
 for (const need of ["index.html", "favicon.svg", "conquest-guide.html"]) {
   if (!files.includes(join(site, need))) fail(`${need} is missing from the build.`);
 }

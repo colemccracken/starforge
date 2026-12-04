@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BattleForecast, Frame, GameEvent, Transit } from "../sim/contract";
-import { MockSim } from "../sim/mock/mock";
-import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
+import { idleUntil } from "../test/engine";
+import { fixtureFrame } from "../test/fixtures";
 import { EMPTY_FORECAST } from "../sim/normalize";
 import {
   availableAt,
@@ -27,11 +27,14 @@ import { fmtClock } from "./format";
 import { lastWorldOf, resultCopy } from "./outcome";
 import { eventTone } from "./text";
 
-function preset(name: string): { sim: MockSim; f: Frame } {
-  const sim = new MockSim(PRESET_SEED);
-  applyPreset(sim, name);
-  return { sim, f: sim.frame(0) };
+/** A state from the engine's saved games (web/fixtures). */
+function preset(name: string): { f: Frame } {
+  return { f: fixtureFrame(name) };
 }
+
+/** Real skirmishes you do not play: an Aggressor's attack in sight, and its conquest of your last world. */
+const attacked = () => idleUntil("skirmish", ["aggressor"], (f) => incoming(f).length > 0, "a rival attack in sight", 4000, 10);
+const conquered = () => idleUntil("skirmish", ["aggressor"], (f) => !!f.match.outcome, "the conquest", 4000, 10);
 
 const home = (f: Frame) => f.bodies.find((b) => b.is_home)!;
 
@@ -59,10 +62,13 @@ describe("forces", () => {
   });
 
   it("finds every world that can send, including a siege of yours (a withdrawal)", () => {
+    // fixture: war-compose-win (a fleet at home, ready to go)
+    const ready = preset("war-compose-win").f;
+    expect(origins(ready).find((o) => o.body.id === home(ready).id)?.besieging).toBe(false);
+    // fixture: war-blockading (every ship you have holds the blockade; home has nothing to send)
     const { f } = preset("war-blockading");
     const list = origins(f);
-    const h = home(f);
-    expect(list.find((o) => o.body.id === h.id)?.besieging).toBe(false);
+    expect(list.find((o) => o.body.id === home(f).id)).toBeUndefined();
     const siege = list.find((o) => o.besieging)!;
     expect(siege.body.owner).toBe("rival");
     expect(siege.forces).toEqual({ ships: 3, troops: 0 });
@@ -71,6 +77,7 @@ describe("forces", () => {
   });
 
   it("totals your forces stationed, besieging and in flight", () => {
+    // fixture: war-fleet
     const { f } = preset("war-fleet");
     // 4 + 6 at home, minus two fleets that are in flight: still 4 and 6 in all
     expect(totalForces(f)).toEqual({ ships: 4, troops: 6 });
@@ -85,17 +92,19 @@ describe("forces", () => {
 
 describe("what an order is for", () => {
   it("tells attack, relief, reinforcement, withdrawal and flyby apart", () => {
+    // fixtures: war-compose-win, war-blockading, war-besieged
+    const ready = preset("war-compose-win").f;
+    const h = home(ready);
+    const rival = ready.bodies.find((b) => b.owner === "rival")!;
+    const colony = ready.bodies.find((b) => b.owner === "you" && !b.is_home)!;
+    const neutral = ready.bodies.find((b) => !b.owner && !b.destroyed)!;
+    expect(purposeOf(ready, h.id, rival.id)).toBe("attack");
+    expect(purposeOf(ready, h.id, colony.id)).toBe("reinforce");
+    expect(purposeOf(ready, h.id, neutral.id)).toBe("flyby");
+    expect(purposeOf(ready, h.id, null)).toBeNull();
     const { f } = preset("war-blockading");
-    const h = home(f);
     const siege = sieges(f).find((s) => s.side === "attacking")!.body;
-    const colony = f.bodies.find((b) => b.owner === "you" && !b.is_home)!;
-    const neutral = f.bodies.find((b) => !b.owner && b.intel === "surveyed")!;
-    const rival = f.bodies.find((b) => b.owner === "rival" && b.id !== siege.id)!;
-    expect(purposeOf(f, h.id, rival.id)).toBe("attack");
-    expect(purposeOf(f, h.id, colony.id)).toBe("reinforce");
-    expect(purposeOf(f, siege.id, h.id)).toBe("withdraw");
-    expect(purposeOf(f, h.id, neutral.id)).toBe("flyby");
-    expect(purposeOf(f, h.id, null)).toBeNull();
+    expect(purposeOf(f, siege.id, home(f).id)).toBe("withdraw");
     const besieged = preset("war-besieged").f;
     const held = sieges(besieged).find((s) => s.side === "defending")!.body;
     expect(purposeOf(besieged, home(besieged).id, held.id)).toBe("relief");
@@ -142,6 +151,7 @@ describe("what an order is for", () => {
   });
 
   it("starts an attack from the shorthand's origin when the frame offers one", () => {
+    // fixture: war-compose-win
     const { f } = preset("war-compose-win");
     const target = f.bodies.find((b) => b.owner === "rival" && b.assault?.enabled)!;
     expect(defaultOrigin(f, target)).toBe(target.assault!.origin);
@@ -150,7 +160,7 @@ describe("what an order is for", () => {
 
 describe("fleets", () => {
   it("calls a fleet bound for a world its owner does not hold an attack", () => {
-    const { f } = preset("war-incoming");
+    const f = attacked();
     const t = f.transits.find((x) => x.owner === "rival" && x.kind === "fleet")!;
     expect(isAttack(t, f)).toBe(true);
     const reinforce: Transit = { ...t, owner: "you" };
@@ -158,12 +168,19 @@ describe("fleets", () => {
   });
 
   it("lists rival attacks on your worlds, soonest first, with both sides' numbers", () => {
-    const { f } = preset("war-incoming");
+    const f = attacked();
     const list = incoming(f);
+    const fleet = f.transits.find((x) => x.owner === "rival" && x.kind === "fleet")!;
     expect(list.length).toBe(1);
     expect(list[0]!.body.owner).toBe("you");
-    expect(list[0]!.theirs).toEqual({ ships: 3, troops: 4 });
-    expect(list[0]!.yours).toEqual({ ships: 1, troops: 1 });
+    expect(list[0]!.transit.id).toBe(fleet.id);
+    // theirs as the sensors read the craft, yours as stationed there
+    expect(list[0]!.theirs).toEqual(fleet.forces);
+    expect(list[0]!.yours).toEqual(list[0]!.body.forces);
+    // two at once, the sooner first
+    const two = structuredClone(f);
+    two.transits.push({ ...fleet, id: 999, arrive_tick: fleet.arrive_tick - 5 });
+    expect(incoming(two).map((i) => i.transit.id)).toEqual([999, fleet.id]);
   });
 });
 
@@ -228,8 +245,8 @@ describe("the war in the log", () => {
   });
 
   it("tells the last-world story on the result card: out the moment the last one is taken", () => {
-    const { sim, f } = preset("war-lost-conquest");
-    const events = sim.frame(0).events;
+    const f = conquered();
+    const events = f.events;
     const last = lastWorldOf(events, f.you, f.bodies)!;
     expect(last.name).toBe(home(f).name);
     expect(last.by).toBe(f.rival!.id);
@@ -238,20 +255,23 @@ describe("the war in the log", () => {
     expect(copy.won).toBe(false);
     expect(copy.title).toBe("You lost your last world.");
     expect(copy.line).toBe(`${f.rival!.name} took ${home(f).name} at ${fmtClock(last.tick)}.`);
-    const won = preset("war-won-conquest");
-    // the rival is out, so no longer frame.rival: the roster still names it
-    expect(won.f.rival).toBeNull();
-    const them = won.f.players.find((p) => !p.you)!;
-    const wcopy = resultCopy(won.f.match.outcome!, won.f, won.sim.frame(0).events);
-    expect(wcopy.won).toBe(true);
-    expect(wcopy.title).toBe(`${them.name} lost their last world.`);
-    expect(wcopy.line).toMatch(/^You took \w+ at \d+:\d\d: you are the last sovereign standing\.$/);
-    // without the log, the plain conquest card
-    expect(resultCopy(won.f.match.outcome!, won.f).line).toBe("You are the last sovereign standing.");
     // a destroyed last world has no taker
     const burnt = events.map((e) => (e.kind === "world_lost" ? { ...e, kind: "world_destroyed" as const } : e.kind === "player_defeated" ? { ...e, target_id: null } : e));
     expect(lastWorldOf(burnt, f.you, f.bodies)).toMatchObject({ name: home(f).name, by: null, destroyed: true });
     expect(resultCopy(f.match.outcome!, f, burnt).line).toBe(`${home(f).name} was destroyed at ${fmtClock(last.tick)}.`);
   });
-});
 
+  it("tells the winner's story: the last rival out, named from the roster", () => {
+    // fixture: war-won-conquest
+    const won = preset("war-won-conquest");
+    // the rival is out, so no longer frame.rival: the roster still names it
+    expect(won.f.rival).toBeNull();
+    const them = won.f.players.find((p) => !p.you)!;
+    const wcopy = resultCopy(won.f.match.outcome!, won.f, won.f.events);
+    expect(wcopy.won).toBe(true);
+    expect(wcopy.title).toBe(`${them.name} lost their last world.`);
+    expect(wcopy.line).toMatch(/^You took \w+ at \d+:\d\d: you are the last sovereign standing\.$/);
+    // without the log, the plain conquest card
+    expect(resultCopy(won.f.match.outcome!, won.f).line).toBe("You are the last sovereign standing.");
+  });
+});

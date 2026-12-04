@@ -4,8 +4,7 @@ import type { SimKind } from "../sim/client";
 const KEY = "starforge.save.v1";
 
 /**
- * One slot per sim kind and ruleset, so a mock session never overwrites a
- * real save and a new game never overwrites one kept under earlier rules
+ * One slot per sim kind and ruleset, so a new game never overwrites one kept under earlier rules
  * (the opening, the skirmish). The opening keeps the key it always had, so
  * the oldest saves still continue.
  */
@@ -76,7 +75,7 @@ function isRecord(v: unknown): v is SaveRecord {
   if (!v || typeof v !== "object") return false;
   const r = v as Record<string, unknown>;
   const modeOk = r.mode === undefined || r.mode === "opening" || r.mode === "skirmish" || r.mode === "full";
-  return r.v === 1 && (r.sim === "wasm" || r.sim === "mock") && modeOk && typeof r.snapshot === "string" && typeof r.tick === "number";
+  return r.v === 1 && r.sim === "wasm" && modeOk && typeof r.snapshot === "string" && typeof r.tick === "number";
 }
 
 export function localSaveStore(

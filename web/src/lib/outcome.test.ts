@@ -1,20 +1,26 @@
 import { describe, expect, it } from "vitest";
 import type { Frame } from "../sim/contract";
-import { MockSim } from "../sim/mock/mock";
-import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
+import { firstFrame, idleUntil } from "../test/engine";
+import { fixtureFrame } from "../test/fixtures";
 import { resultCopy, soloResultCopy } from "./outcome";
 import { isSolo, isTable } from "./players";
 import { GLOSSARY, glossaryText, SOLO_GLOSSARY } from "./text";
 
-function decided(preset: string): Frame {
-  const sim = new MockSim(PRESET_SEED);
-  applyPreset(sim, preset);
-  return sim.frame(0);
+/**
+ * A decided skirmish. The two losses are real: a skirmish you do not play,
+ * until the rival's run wins (a Standard rival) or its conquest does (an
+ * Aggressor). The wins need the fixtures of those names.
+ */
+function decided(result: "sk-won-model" | "sk-lost-model" | "sk-won-conquest" | "sk-lost-conquest" | "solo-won" | "tb-won-sovereign"): Frame {
+  if (result === "sk-lost-model" || result === "sk-lost-conquest") {
+    return idleUntil("skirmish", [result === "sk-lost-model" ? "standard" : "aggressor"], (f) => !!f.match.outcome, result, 4000, 10);
+  }
+  return fixtureFrame(result);
 }
 
 describe("result copy", () => {
   it("maps each of the four results to its own card", () => {
-    const cards = ["sk-won-model", "sk-lost-model", "sk-won-conquest", "sk-lost-conquest"].map((p) => {
+    const cards = (["sk-won-model", "sk-lost-model", "sk-won-conquest", "sk-lost-conquest"] as const).map((p) => {
       const f = decided(p);
       return { f, c: resultCopy(f.match.outcome!, f) };
     });
@@ -61,7 +67,7 @@ describe("a game played alone", () => {
     expect(isTable(alone)).toBe(false);
     expect(isSolo(decided("sk-won-model"))).toBe(false);
     expect(isSolo(decided("tb-won-sovereign"))).toBe(false);
-    expect(isSolo(new MockSim(1).frame(0))).toBe(false);
+    expect(isSolo(firstFrame("opening"))).toBe(false);
   });
 
   it("ends on the time it took and what it stood on, with no race and no rival", () => {

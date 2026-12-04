@@ -6,7 +6,7 @@
 import { signal } from "@preact/signals";
 import type { Body, EventTone, Frame, GameEvent, Level3, Material, SiteKind, Traits, Transit } from "../sim/contract";
 import { INFRA_NAME, fmtDuration } from "./format";
-import { PRESS_EFFECT } from "./war";
+import { deepVein, pressEffect, recycleRefund, roundSeconds, rulesOnScreen } from "./rules";
 
 export type GlossaryKey =
   | "throughput"
@@ -147,11 +147,16 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   battle: {
     term: "Battle",
-    text: "Fought in rounds a few seconds apart. Each round both sides lose units in proportion to the other's strength; fixed defences fire every round and are never damaged, and the defender holds ties. Units that join count from the next round.",
+    get text() {
+      const s = roundSeconds();
+      return `Fought in rounds ${s === null ? "a few seconds" : `${s} seconds`} apart. Each round both sides lose units in proportion to the other's strength; fixed defences fire every round and are never damaged, and the defender holds ties. Units that join count from the next round.`;
+    },
   },
   stance: {
     term: "Stance",
-    text: `How a side fights from the next round. Steady is the default; press ${PRESS_EFFECT}. Either side can change it at any time.`,
+    get text() {
+      return `How a side fights from the next round. Steady is the default; press ${pressEffect()}. Either side can change it at any time.`;
+    },
   },
   retreat: {
     term: "Retreat",
@@ -187,7 +192,9 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   recycle: {
     term: "Recycle",
-    text: "Tear an installation down to nothing: about half of what it cost comes back, and its berth or site is free again.",
+    get text() {
+      return `Tear an installation down to nothing: ${recycleRefund()} comes back, and its berth or site is free again.`;
+    },
   },
   berth: {
     term: "Berth",
@@ -233,8 +240,9 @@ export const TIER_NAME: Record<number, string> = {
   5: "Superintelligence",
 };
 
+/** A tier's name: the engine's (`rules.tiers`) when the game on screen has rules, else the names it has always had. */
 export function tierName(tier: number): string {
-  return TIER_NAME[tier] ?? `Tier ${tier}`;
+  return rulesOnScreen.value?.tiers.find((t) => t.tier === tier)?.name ?? TIER_NAME[tier] ?? `Tier ${tier}`;
 }
 
 export const SITE_NAME: Record<SiteKind, string> = {
@@ -245,7 +253,9 @@ export const SITE_NAME: Record<SiteKind, string> = {
 
 export const SITE_LINE: Record<SiteKind, string> = {
   dormant_array: "A level 3 datacenter, built long ago and still standing. Whoever holds the world has it.",
-  deep_vein: "A seam of rare ore. Mining here yields three times as much.",
+  get deep_vein() {
+    return `A seam of rare ore. Mining here ${deepVein()}.`;
+  },
   tidal_furnace: "The star's pull heats the crust. Energy here rises and falls with the orbit.",
 };
 

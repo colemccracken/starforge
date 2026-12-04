@@ -7,7 +7,8 @@
  * nothing to say, never as zero.
  */
 import { fmtDuration } from "./format";
-import type { BattleForecast, Body, Contest, Engagement, EngagementSide, Forces, Frame, StageForecast, StrikeForecast, Transit } from "../sim/contract";
+import type { BattleForecast, Body, Contest, Engagement, EngagementSide, Forces, Frame, GuideRules, StageForecast, StrikeForecast, Transit } from "../sim/contract";
+import { pressEffect, rulesOnScreen } from "./rules";
 
 export const known = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
 
@@ -346,8 +347,10 @@ export function fixedShare(s: Pick<EngagementSide, "strength" | "fixed">): numbe
 }
 
 /** What the stance rule does, in plain words: the one place the numbers are said. */
-export const PRESS_EFFECT = "deals 35% more and takes 25% more";
-export const PRESS_WORDS = `Press ${PRESS_EFFECT}, from the next round.`;
+/** Press, in the engine's numbers: "Press deals 35% more and takes 25% more, from the next round." */
+export function pressWords(r: GuideRules | null = rulesOnScreen.value): string {
+  return `Press ${pressEffect(r)}, from the next round.`;
+}
 export const STEADY_WORDS = "Steady: the default. Each side loses units in proportion to the other's strength.";
 
 /**

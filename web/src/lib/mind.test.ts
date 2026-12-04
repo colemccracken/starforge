@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Body, Compute, Frame, GameEvent } from "../sim/contract";
-import { MockSim } from "../sim/mock/mock";
-import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
+import { analytical, newGame } from "../test/engine";
+import { fixtureFrame } from "../test/fixtures";
 import { normalizeFrame, type RawFrame } from "../sim/normalize";
 import { fragilityLine, newestProject, reserve, shedFirst, shedOf, shedSentence, splitOf, worstExposure } from "./allocation";
 import { ascensionOf, ascensions, counters, interruptionReason, latestAscensionNote, raidStrength } from "./ascension";
@@ -13,10 +13,44 @@ import { agentOf, foldable, foldedLine, logEntries, FOLD_WINDOW } from "./log";
 import { findMindAction, previewAction, resolveAction } from "./previewMath";
 import { observations } from "./advisor";
 
-function preset(name: string): Frame {
-  const sim = new MockSim(PRESET_SEED);
-  applyPreset(sim, name);
-  return sim.frame(0);
+/** The real Analytical model, a full game against one rival: agents and research open, none deployed or started. */
+const ready: Frame = analytical().frame();
+
+/** One research project running. */
+function researching(): Frame {
+  const game = analytical();
+  game.order({ type: "start_research", track: "datacenter_systems" });
+  return game.step(1);
+}
+
+/**
+ * Two projects started into nearly all the free throughput; then the rival's
+ * fleet blockades a colony, its relay goes dark, throughput falls, and the
+ * newer project pauses.
+ */
+function twoProjects(): Frame {
+  const game = analytical();
+  game.order({ type: "start_research", track: "datacenter_systems" });
+  game.order({ type: "start_research", track: "sensors_and_intelligence" });
+  return game.until((f) => f.research!.projects.some((p) => p.paused), 400, "a paused project");
+}
+
+/** Four agents deployed into nearly all the free throughput; the same blockade suspends the last ones deployed. */
+function suspended(): Frame {
+  const game = analytical();
+  for (const agent of ["maintenance_overseer", "logistics_coordinator", "scout_director", "economic_optimizer"] as const) game.order({ type: "deploy_agent", agent });
+  return game.until((f) => f.agents.some((a) => a.suspended), 400, "a suspended agent");
+}
+
+/** A full game where you surveyed every world, then left the rival to it until it began its ascension. */
+let rivalAscendingFrame: Frame | null = null;
+function rivalAscending(): Frame {
+  if (!rivalAscendingFrame) {
+    const game = newGame("full", { rivals: ["standard"] });
+    game.surveyAll();
+    rivalAscendingFrame = game.until((f) => ascensions(f).some((a) => a.side === "rival"), 4000, "the rival's ascension", 25);
+  }
+  return structuredClone(rivalAscendingFrame);
 }
 
 const C: Compute = { energy: 500, capacity: 400, throughput: 400, limiter: "capacity", upkeep: 20, training: 100, agents: 80, research: 55, free: 145 };
@@ -54,34 +88,37 @@ describe("allocation", () => {
   });
 
   it("reads shed state from the frame, last first", () => {
-    const paused = preset("mind-paused");
+    const paused = twoProjects();
     const s = shedOf(paused);
     expect(s.researchPaused).toBe(true);
     expect(s.research).toBeGreaterThan(0);
-    expect(shedSentence(paused)).toMatch(/^Extraction and Industry paused\./);
+    expect(shedSentence(paused)).toMatch(/^Sensors and Intelligence paused\./);
 
-    const suspended = preset("mind-suspended");
-    const t = shedOf(suspended);
-    expect(t.agents).toHaveLength(1);
-    expect(shedSentence(suspended)).toContain("suspended");
+    const asleep = suspended();
+    const t = shedOf(asleep);
+    expect(t.agents.length).toBeGreaterThan(0);
+    expect(t.agents.length).toBeLessThan(asleep.agents.filter((a) => a.active).length);
+    expect(shedSentence(asleep)).toContain("suspended");
 
-    expect(shedSentence(preset("mind-agents"))).toBeNull();
+    expect(shedSentence(ready)).toBeNull();
   });
 
   it("counts each research project by itself (stage 11)", () => {
-    const f = preset("mind-parallel");
+    const f = twoProjects();
     const s = shedOf(f);
-    expect(s.projects.map((p) => p.track)).toEqual(["propulsion_and_logistics"]);
-    expect(s.research).toBe(55);
-    expect(newestProject(f.research)?.track).toBe("extraction_and_industry");
-    expect(shedSentence(f)).toMatch(/^Propulsion and Logistics paused\. \d+ more throughput runs it/);
+    const newer = f.research!.projects.find((p) => p.track === "sensors_and_intelligence")!;
+    expect(s.projects.map((p) => p.track)).toEqual(["sensors_and_intelligence"]);
+    expect(s.research).toBe(newer.throughput);
+    // the newest of those still running: the one the sim would pause next
+    expect(newestProject(f.research)?.track).toBe("datacenter_systems");
+    expect(shedSentence(f)).toMatch(/^Sensors and Intelligence paused\. \d+ more throughput runs it/);
     const two = structuredClone(f);
-    two.research!.projects[2]!.paused = true;
+    for (const p of two.research!.projects) p.paused = true;
     expect(shedSentence(two)).toMatch(/^2 research projects paused\. \d+ more throughput runs them all/);
   });
 
   it("finds the world whose cut relay would cost the most throughput", () => {
-    const f = preset("mind-agents");
+    const f = ready;
     const w = worstExposure(f);
     expect(w).not.toBeNull();
     expect(w!.body.owner).toBe("you");
@@ -92,16 +129,17 @@ describe("allocation", () => {
 
 describe("mind previews", () => {
   it("previews a deploy as free throughput moving to agents", () => {
-    const f = preset("mind-agents");
+    const f = ready;
     const action = findMindAction(f, "deploy", "scout_director")!;
     expect(action).not.toBeNull();
+    expect(action.throughput).toBeGreaterThan(0);
     const p = previewAction(f, action);
-    expect(p.allocation!.after.agents - p.allocation!.before.agents).toBe(24);
-    expect(p.verdict).toMatch(new RegExp(`^Free ${f.compute.free} → ${f.compute.free - 24}\\.`));
+    expect(p.allocation!.after.agents - p.allocation!.before.agents).toBe(action.throughput);
+    expect(p.verdict).toMatch(new RegExp(`^Free ${f.compute.free} → ${f.compute.free - action.throughput}\\.`));
   });
 
   it("a retire frees the agent's throughput, or nothing while it is suspended", () => {
-    const f = preset("mind-suspended");
+    const f = suspended();
     const running = f.agents.find((a) => a.active && !a.suspended)!;
     const asleep = f.agents.find((a) => a.active && a.suspended)!;
     const r = previewAction(f, findMindAction(f, "retire", running.kind)!);
@@ -112,7 +150,7 @@ describe("mind previews", () => {
   });
 
   it("previews a second project beside a running one as its own share (stage 11)", () => {
-    const f = preset("mind-research");
+    const f = researching();
     expect(f.research!.projects).toHaveLength(1);
     const action = findMindAction(f, "research", "sensors_and_intelligence")!;
     expect(action.option.enabled).toBe(true);
@@ -124,7 +162,7 @@ describe("mind previews", () => {
   });
 
   it("resolves pins for mind actions and refuses unknown ones", () => {
-    const f = preset("mind-research");
+    const f = researching();
     expect(resolveAction(f, { bodyId: null, kind: "research", name: "power_systems" })).not.toBeNull();
     expect(resolveAction(f, { bodyId: null, kind: "deploy", name: "nobody" })).toBeNull();
     expect(resolveAction(f, { bodyId: null, kind: "retire", name: "battle_coordinator" })).toBeNull();
@@ -133,7 +171,7 @@ describe("mind previews", () => {
 
 describe("the ascension, read from the frame", () => {
   it("knows your sequence and where it channels", () => {
-    const f = preset("full-ascending");
+    const f = fixtureFrame("full-ascending"); // fixture: full-ascending
     const a = ascensionOf(f, "you")!;
     expect(a.site?.id).toBe(f.training!.site);
     expect(a.progress).toBeGreaterThan(0);
@@ -141,9 +179,7 @@ describe("the ascension, read from the frame", () => {
   });
 
   it("an interrupted sequence says why, in the sim's words", () => {
-    const sim = new MockSim(PRESET_SEED);
-    applyPreset(sim, "full-interrupted");
-    const f = sim.frame(0);
+    const f = fixtureFrame("full-interrupted"); // fixture: full-interrupted
     expect(ascensionOf(f, "you")!.stalled).toBe(true);
     const note = latestAscensionNote(f.events, "you");
     expect(note?.kind).toBe("ascension_interrupted");
@@ -151,7 +187,7 @@ describe("the ascension, read from the frame", () => {
   });
 
   it("lists the frame's own options against the rival's sequence, site first", () => {
-    const f = preset("full-rival-asc");
+    const f = rivalAscending();
     const a = ascensionOf(f, "rival")!;
     expect(a.site).not.toBeNull();
     const list = counters(f, a);
@@ -159,7 +195,7 @@ describe("the ascension, read from the frame", () => {
     expect(list[0]!.body.id).toBe(a.site!.id);
     expect(list.every((c) => c.option === (c.kind === "raid" ? c.body.raid : c.body.assault))).toBe(true);
     // never against your own sequence
-    expect(counters(f, ascensionOf(preset("full-ascending"), "you"))).toEqual([]);
+    expect(counters(f, ascensionOf(fixtureFrame("full-ascending"), "you"))).toEqual([]); // fixture: full-ascending
   });
 
   it("reads a raid's strength only when the sim sends a number", () => {
@@ -173,7 +209,7 @@ describe("the ascension, read from the frame", () => {
   });
 
   it("the advisor holds the rival's ascension above everything but an inbound strike", () => {
-    const f = preset("full-rival-asc");
+    const f = rivalAscending();
     const kinds = observations(f).map((o) => o.kind);
     expect(kinds).toContain("rival_ascension");
     expect(kinds).not.toContain("rival_run");
@@ -181,7 +217,7 @@ describe("the ascension, read from the frame", () => {
   });
 
   it("is empty outside an ascension", () => {
-    expect(ascensions(preset("mind-agents"))).toEqual([]);
+    expect(ascensions(ready)).toEqual([]);
   });
 });
 
@@ -245,8 +281,7 @@ describe("the log", () => {
 
 describe("normalize: the mind's fields", () => {
   it("fills neutral defaults for a module that predates agents and research", () => {
-    const f = preset("mind-agents");
-    const raw = structuredClone(f) as unknown as Record<string, unknown>;
+    const raw = structuredClone(ready) as unknown as Record<string, unknown>;
     delete raw.agents;
     delete raw.research;
     const model = raw.model as Record<string, unknown>;
@@ -278,7 +313,7 @@ describe("normalize: the mind's fields", () => {
 
 describe("normalize: research in parallel (stage 11)", () => {
   it("makes a list of one from a module that sends only `active`", () => {
-    const f = preset("mind-research");
+    const f = researching();
     const raw = structuredClone(f) as unknown as { research: Record<string, unknown> };
     delete raw.research.projects;
     const n = normalizeFrame(raw as unknown as RawFrame);
@@ -289,11 +324,11 @@ describe("normalize: research in parallel (stage 11)", () => {
   });
 
   it("keeps a stage 11 module's list as sent, and fills `active` from it if missing", () => {
-    const f = preset("mind-parallel");
+    const f = twoProjects();
     const raw = structuredClone(f) as unknown as { research: Record<string, unknown> };
     delete raw.research.active;
     const n = normalizeFrame(raw as unknown as RawFrame);
-    expect(n.research!.projects).toHaveLength(4);
+    expect(n.research!.projects).toHaveLength(2);
     expect(n.research!.active).toEqual(f.research!.projects[0]);
   });
 });

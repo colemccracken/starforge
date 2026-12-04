@@ -11,11 +11,11 @@ import { earlierRules, fromEarlierVersion, recordMode, type SaveRecord } from ".
 import type { MatchMode, Personality } from "../sim/contract";
 import { randomSeed } from "../sim/client";
 import { countWord, fmtAgo, fmtClock, fmtSeed } from "../lib/format";
-import { tierName } from "../lib/text";
+import { lastTier, leftOut } from "../lib/rules";
 import type { Slot } from "../lib/players";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
-import { setDevRules } from "./DevPanel";
+import { setDevRules } from "./devRules";
 import { freeRect, rectOf, sameRect } from "./layout";
 import { HostApi, HostUnreachable, hostOrigin } from "../sim/remote/api";
 
@@ -84,7 +84,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
           Your model runs on <span class="t-throughput">throughput</span>: the lesser of your <span class="t-energy">energy</span> and
           your <span class="t-capacity">datacenter capacity</span>. Survey, claim, balance the two, and train it tier by tier.
           {mode === "opening" ? null : rivals === 0 ? (
-            <> {mode === "full" ? "Completing its ascension wins" : `Reaching ${tierName(3)} wins`}; the clock keeps the score.</>
+            <> {mode === "full" ? "Completing its ascension wins" : `Reaching ${lastTier(game.rules.value)} wins`}; the clock keeps the score.</>
           ) : mode === "full" ? (
             <> The first mind to complete its ascension wins; so does the last sovereign standing.</>
           ) : null}
@@ -210,10 +210,14 @@ function EarlierSave({ game, save }: { game: Game; save: SaveRecord }) {
 
 /** Shown only under a dev escape: which fixture rules a new game would start with, and the way back. */
 function DevRulesNote({ game, mode }: { game: Game; mode: MatchMode }) {
+  // the ruleset's last tier and what it leaves out, as the engine states them
+  const r = game.rules.value;
+  const last = r?.tiers.at(-1)?.name ?? "its last tier";
+  const out = leftOut(r);
   return (
     <p class="dev-rules">
       <span class="dev-rules__tag">dev</span>
-      {mode === "opening" ? "Opening rules: alone, to Analytical." : "Skirmish rules: no agents, research or strikes; first to Strategic."}
+      {mode === "opening" ? `Opening rules: alone, to ${last}.` : `Skirmish rules: ${out ? `${out}; ` : ""}first to ${last}.`}
       <button class="dev-rules__back" onClick={() => setDevRules(game, "full")}>
         Back to the game
       </button>

@@ -482,8 +482,8 @@ mode: no mode cards, no "skirmish", no "full match".
 One human, none to three scripted rivals, one system, and the whole climb:
 five tiers, agents and research, fleets and strikes, the exchange, and the
 ascension as the last run. The opening and the skirmish survive only as
-fixture rulesets (the mock, presets, tests, the dev escape) and in saves
-made under them; they look as they always did.
+rulesets of the engine (its fixtures, the tests, the dev escape) and in
+saves made under them; they look as they always did.
 
 - **The first minutes** teach what the opening taught, through the advisor
   line (`src/lib/firstSteps.ts`): survey a world, claim worlds until the
@@ -1083,9 +1083,11 @@ frame and sends orders. Nothing here changes local play.
   restarts the server: this page finds the new table by itself." with
   **Look at the system** and **Leave**. Leave (also the menu button) keeps
   the seat.
-- **No local control.** No dev panel, no step, no presets, no save or
-  continue in a hosted match. The hosted mock (`?state=hs-...`) keeps the dev
-  panel for its presets.
+- **No local control.** No dev panel, no step, no fixtures, no save or
+  continue in a hosted match. A hosted fixture (`?state=hs-...`, dev only)
+  keeps the dev panel: the engine's match table runs in the page (the
+  in-page host), and the panel's knobs hold a seat connected or
+  disconnected, or drop the link for a while.
 
 ## Voice
 
@@ -1147,6 +1149,32 @@ Terse, concrete, a little dry, like an engineer's log.
 | Say "the host restarts the server" for another match | Offer "new match" in a session the page does not own |
 | Point a material shortage at its fix: a mine to switch (one click), the exchange, a world that yields it | Leave a player opening every world to find rare |
 | Say "lost their last world" | Mention a capital, a collapse or a relocation anywhere |
-| Offer one game, "New game", and say rules in plain words only where they differ ("Short rules: no agents, research or strikes") | Name a mode ("skirmish", "full match", "opening") anywhere a player reads |
+| Offer one game, "New game", and say rules in plain words only where they differ ("Short rules: no strikes", read from the engine's rules) | Name a mode ("skirmish", "full match", "opening") anywhere a player reads |
 | Keep locked agents, research and later families quiet until something in them can be done | Show a newcomer every locked feature with its reason in the first minute |
 | Let the table empty to You alone, and fold away what only answers another player | Call it "solo mode", or leave a rival's empty plate, standings or a "vs" in a game played alone |
+
+## Development and tests
+
+There is one game, the engine's. The page runs `web/public/starforge.wasm`
+(and, hosted, a match server running the same Rust); there is no other sim.
+Every rule number the copy states comes from the engine's `rules` (fetched
+once per game mode), and the guide's calculators ask its forecasts.
+
+- **`make wasm`** at the repo root builds the module into `web/public/`.
+  Without it a dev build shows the same "could not start" notice a release
+  does, with one line telling a developer to run `make wasm`.
+- **`make fixtures`** (after `make wasm`) writes `web/fixtures/*.json`: game
+  states saved by the same build, and the nine hosted ones (`hs-...`) as
+  saved match tables with the seat and token the page plays.
+- **`npm test`** needs both. A missing module or fixture fails with one
+  sentence saying which `make` target to run. Tests play the engine for
+  real (`src/test/engine.ts`) or load a fixture (`src/test/fixtures.ts`).
+- **`?state=<name>`** (dev build only) opens a fixture; the dev panel
+  (backtick) lists them all. An `hs-...` name loads the saved table into
+  the page's module and plays it through the in-page host
+  (`src/dev/pageHost.ts`): protocol v1 answered by the module's `table_*`
+  operations, on a 25 ms clock. Each human seat has its own view; the bots
+  play on after the humans are out.
+- **A release** (`npm run build:release`) has no fixtures, no fixture lists,
+  no in-page host and no dev panel data: all of it is reached only through
+  dev-build dynamic imports.

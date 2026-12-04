@@ -7,6 +7,7 @@
  * none there.
  */
 import type { Body, BodyKind, InfraKind } from "../sim/contract";
+import { claimShare, levelCap, rulesOnScreen } from "./rules";
 
 export interface RoleCopy {
   /** The role in a word or two, for the serif line. */
@@ -22,7 +23,15 @@ export const ROLE: Record<BodyKind, RoleCopy> = {
   volcanic_world: { name: "Energy", line: "The highest energy ceiling. Always hazardous, so the wear never stops." },
   ice_world: { name: "Compute", line: "Free cooling lifts datacenter capacity. Poor for energy." },
   barren_world: { name: "Bulk materials", line: "Common materials, cheap and plentiful. The filler." },
-  moon: { name: "Outpost", line: "Half the claim cost and half the levels. It travels with its planet: a forward base." },
+  moon: {
+    name: "Outpost",
+    get line() {
+      const r = rulesOnScreen.value;
+      const cap = r ? levelCap(r, "moon") : null;
+      const cost = claimShare(r, "moon") ?? "A cheaper claim";
+      return `${cost}${cap === null ? " and fewer levels" : `, and no family above level ${cap}`}. It travels with its planet: a forward base.`;
+    },
+  },
 };
 
 /** The three families a player builds; the rest are fixed. */

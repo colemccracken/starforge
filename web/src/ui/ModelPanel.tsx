@@ -13,8 +13,6 @@ import { HoldConfirm, PreviewButton } from "./PreviewButton";
 import { Sigil } from "./Sigil";
 import { Cost, Label, Ring, Term } from "./bits";
 
-const OPENING_TIERS = 4;
-
 export function ModelPanel({ game }: { game: Game }) {
   const f = game.frame.value;
   if (!f) return null;
@@ -27,7 +25,8 @@ export function ModelPanel({ game }: { game: Game }) {
   const preview = currentPreview(f);
   const target = training?.target_name ?? opt?.target_name ?? null;
   const match = isMatch(f.match.mode);
-  const top = match ? f.match.winning_tier : OPENING_TIERS;
+  // the last tier, as the engine states it (the opening's is Analytical)
+  const top = f.match.winning_tier;
   const t = game.clock.value;
   const runProgress = training
     ? Math.min(1, (training.progress_ticks + (training.stalled ? 0 : Math.max(0, Math.min(1, t - f.tick)))) / Math.max(1, training.required_ticks))
@@ -50,7 +49,7 @@ export function ModelPanel({ game }: { game: Game }) {
             />
           ) : null}
           <h2 id="model-title" class="model__tier">{f.model.tier_name}</h2>
-          {match ? null : <TierRings tier={f.model.tier} training={!!training} />}
+          {match ? null : <TierRings tier={f.model.tier} top={top} training={!!training} />}
         </div>
         {match && f.model.benefits.length ? (
           <p class="model__grants" data-tip={f.model.benefits.join(" ")} data-tip-title={`${f.model.tier_name} grants`}>
@@ -72,9 +71,9 @@ export function ModelPanel({ game }: { game: Game }) {
   );
 }
 
-function TierRings({ tier, training }: { tier: number; training: boolean }) {
+function TierRings({ tier, top, training }: { tier: number; top: number; training: boolean }) {
   const items = [];
-  for (let i = 1; i <= OPENING_TIERS; i++) {
+  for (let i = 1; i <= top; i++) {
     const cls = i <= tier ? "on" : i === tier + 1 && training ? "next" : "";
     items.push(<i key={i} class={cls} />);
   }
@@ -98,7 +97,7 @@ function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; p
             ? isSolo(frame)
               ? "The game is won."
               : "The match is decided."
-            : frame.model.tier >= (match ? frame.match.winning_tier : OPENING_TIERS)
+            : frame.model.tier >= frame.match.winning_tier
               ? "The model is at its final tier."
               : "No further training run is offered yet."}
         </p>

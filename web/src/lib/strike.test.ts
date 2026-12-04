@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Body, Frame, GameEvent, Infra, Transit } from "../sim/contract";
-import { MockSim } from "../sim/mock/mock";
-import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
 import { normalizeFrame } from "../sim/normalize";
+import { firstFrame, surveyedAll } from "../test/engine";
 import {
   arsenals,
   clampWarheads,
@@ -21,13 +20,8 @@ import {
 } from "./strike";
 import { afterName, eventLine, launchOf } from "./text";
 
-function frameOf(preset: string): Frame {
-  const sim = new MockSim();
-  applyPreset(sim, preset, PRESET_SEED);
-  return sim.frame(0);
-}
-
-const base = frameOf("esc-arsenal");
+/** A real full game where every world is surveyed: yours, the rival's, and the neutral ones. */
+const base: Frame = surveyedAll("full", ["standard"]);
 const mine = base.bodies.find((b) => b.owner === "you" && b.is_home)!;
 const theirs = base.bodies.find((b) => b.owner === "rival")!;
 const neutral = base.bodies.find((b) => b.owner === null && !b.destroyed)!;
@@ -83,9 +77,7 @@ describe("arsenals and targets", () => {
 
   it("knows whether the match has strikes at all, as the sim says", () => {
     expect(strikesExist(base)).toBe(true);
-    const sim = new MockSim();
-    applyPreset(sim, "sk-hostile", PRESET_SEED);
-    const skirmish = normalizeFrame(sim.frame(0));
+    const skirmish = firstFrame("skirmish", { rivals: ["standard"] });
     expect(skirmish.match.strikes).toBe(false);
     expect(strikesExist(skirmish)).toBe(false);
     // where there are none, the interception figure is not sent

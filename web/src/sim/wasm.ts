@@ -1,14 +1,20 @@
 import type {
+  BattleForecastRequest,
+  BattleForecastResponse,
   Command,
   CommandResponse,
   Frame,
   FrameResponse,
+  GuideRules,
   MatchMode,
   Personality,
   PreviewResponse,
   Request,
   SaveResponse,
+  RulesResponse,
   StepResponse,
+  StrikeForecastRequest,
+  StrikeForecastResponse,
 } from "./contract";
 import { LOCAL, SimError, type CommandResult, type PreviewResult, type SimCapabilities, type SimClient } from "./client";
 import { normalizePreview } from "./normalize";
@@ -138,6 +144,21 @@ export class WasmSim implements SimClient {
 
   step(ticks: number): number {
     return this.expect<Extract<StepResponse, { ok: true }>>({ op: "step", ticks: Math.max(1, Math.floor(ticks)) }).tick;
+  }
+
+  /** The rules of a mode, from the engine's own tables. Throws SimError when the engine refuses (an engine from before stage 13 does). */
+  rules(mode: MatchMode): GuideRules {
+    return this.expect<Extract<RulesResponse, { ok: true }>>({ op: "rules", mode }).rules;
+  }
+
+  /** How a fleet against a world would go. A refusal (an impossible fleet or bonus) is an answer, not an error. */
+  forecastBattle(request: Omit<BattleForecastRequest, "op">): BattleForecastResponse {
+    return this.call<Extract<BattleForecastResponse, { ok: true }>>({ op: "forecast_battle", ...request });
+  }
+
+  /** How a salvo against a world would go. A refusal is an answer, not an error. */
+  forecastStrike(request: Omit<StrikeForecastRequest, "op">): StrikeForecastResponse {
+    return this.call<Extract<StrikeForecastResponse, { ok: true }>>({ op: "forecast_strike", ...request });
   }
 
   frame(eventsFrom: number): Frame {

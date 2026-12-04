@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Frame, GameEvent, Incident } from "../sim/contract";
-import { MockSim } from "../sim/mock/mock";
-import { PRESET_SEED, applyPreset } from "../sim/mock/presets";
+import { analytical } from "../test/engine";
 import { newestAgent } from "./allocation";
 import { runInterruption } from "./ascension";
 import { anyStock, covers, cutOff, defaultResponse, incidentLeft, isOutage, openIncident, purseFor, responsesInOrder } from "./friction";
 import { agentOf } from "./log";
 
-const sim = new MockSim();
-applyPreset(sim, "fr-cutoff", PRESET_SEED);
-const f: Frame = sim.frame(0);
+/**
+ * A real full game at the Analytical model, played on until the rival's fleet
+ * blockades a colony of yours: it is cut off, the homeworld still in the network.
+ */
+const f: Frame = analytical().until((x) => x.bodies.some((b) => b.owner === "you" && b.disconnected), 600, "a colony cut off");
 const home = f.bodies.find((b) => b.owner === "you" && b.is_home)!;
 const cut = f.bodies.find((b) => b.owner === "you" && b.disconnected)!;
 
@@ -19,7 +20,7 @@ function incident(over: Partial<Incident> = {}): Incident {
   return {
     id: 1,
     kind: "reactor_fault",
-    body: home.id,
+    body: 1,
     infra: "energy_producer",
     title: "Reactor fault",
     text: "Wear strained the installation.",

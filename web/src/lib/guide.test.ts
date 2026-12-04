@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { MockSim } from "../sim/mock/mock";
-import { applyPreset } from "../sim/mock/presets";
+import { firstFrame, newGame } from "../test/engine";
 import { bestClaimTarget, bestSurveyTarget, computeProject, raiseTarget, sideToRaise } from "./guide";
 
 describe("guidance targets", () => {
   it("points the first survey at a planet that can be surveyed now", () => {
-    const f = new MockSim(482913).frame(0);
+    const f = firstFrame("opening");
     const t = bestSurveyTarget(f)!;
     expect(t.intel).toBe("obscured");
     expect(t.survey!.enabled).toBe(true);
@@ -13,23 +12,22 @@ describe("guidance targets", () => {
   });
 
   it("sticks with a preferred target while it remains valid", () => {
-    const f = new MockSim(482913).frame(0);
-    const other = f.bodies.find((b) => b.kind === "gas_giant")!;
+    const f = firstFrame("opening");
+    const other = f.bodies.find((b) => b.kind === "gas_giant" && b.intel === "obscured")!;
     expect(bestSurveyTarget(f, other.id)!.id).toBe(other.id);
     expect(bestSurveyTarget(f, f.bodies.find((b) => b.is_home)!.id)!.intel).toBe("obscured");
   });
 
   it("finds the claimable world once surveyed", () => {
-    const sim = new MockSim(482913);
-    applyPreset(sim, "surveyed");
-    const f = sim.frame(0);
-    expect(bestClaimTarget(f)!.intel).toBe("surveyed");
+    const game = newGame("opening");
+    game.survey(bestSurveyTarget(game.frame())!.id);
+    expect(bestClaimTarget(game.frame())!.intel).toBe("surveyed");
   });
 
   it("sends the player to the limiter's family", () => {
-    const sim = new MockSim(482913);
-    applyPreset(sim, "bottleneck");
-    const f = sim.frame(0);
+    const game = newGame("opening");
+    // capacity first: the datacenter raised, energy is what limits
+    const f = game.upgrade(game.home().id, "datacenter");
     expect(sideToRaise(f)).toBe("energy");
     const t = raiseTarget(f, "energy")!;
     expect(t.infra).toBe("energy_producer");
@@ -38,9 +36,9 @@ describe("guidance targets", () => {
   });
 
   it("reports compute work in progress", () => {
-    const sim = new MockSim(482913);
-    applyPreset(sim, "upgrading");
-    const p = computeProject(sim.frame(0))!;
+    const game = newGame("opening");
+    game.order({ type: "upgrade", body: game.home().id, infra: "datacenter" });
+    const p = computeProject(game.step(3))!;
     expect(p.infra).toBe("datacenter");
     expect(p.remaining).toBeGreaterThan(0);
   });

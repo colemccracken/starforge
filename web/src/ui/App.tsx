@@ -3,13 +3,14 @@ import type { Game } from "../game/game";
 import { MapView } from "../map/MapView";
 import { Celebration } from "./Celebration";
 import { DevPanel } from "./DevPanel";
+import type { PageHost } from "../dev/pageHost";
 import { Hud } from "./Hud";
 import { Lobby } from "./Lobby";
 import { StartScreen } from "./StartScreen";
 import { TooltipLayer } from "./bits";
 import { mindAwake } from "../lib/firstSteps";
 
-export function App({ game, seed, note }: { game: Game; seed: number; note: string | null }) {
+export function App({ game, seed, note, fixture = null, pageHost = null }: { game: Game; seed: number; note: string | null; fixture?: string | null; pageHost?: PageHost | null }) {
   const phase = game.phase.value;
   const error = game.error.value;
 
@@ -62,7 +63,7 @@ export function App({ game, seed, note }: { game: Game; seed: number; note: stri
           </button>
         </div>
       ) : null}
-      <DevPanel game={game} note={note} />
+      <DevPanel game={game} note={note} fixture={fixture} pageHost={pageHost} />
       <TooltipLayer />
     </div>
   );

@@ -1,44 +1,14 @@
-/** Dev-only tools for the mock sim: presets, stepping, materials. */
-import { useEffect, useState } from "preact/hooks";
-import { gameRules, type Game } from "../game/game";
-import type { MatchMode } from "../sim/contract";
-import { MockSim } from "../sim/mock/mock";
-import { PRESETS, applyPreset, type PresetResult } from "../sim/mock/presets";
-import { HOSTED_PRESETS } from "../sim/remote/presets";
-import { MOCK_HOST_ORIGIN } from "../sim/remote/remote";
-
-/** Put the game into a preset's state: play (with whatever it opens), or the start screen. */
-export function adoptPreset(game: Game, res: PresetResult): void {
-  game.adoptCurrent(res.select, { showEndCard: res.showEndCard, announce: res.announce, mind: res.mind });
-  if (res.composer) game.openComposer(res.composer);
-  if (res.strike) game.openStrike(res.strike);
-  if (res.table) game.table.value = true;
-  if (res.exchange) game.openExchange(res.exchange);
-  if (res.start) {
-    game.chooseMode(res.start);
-    if (res.rivals && res.start !== "opening") game.setRivals(res.rivals);
-    game.phase.value = "start";
-  }
-  // what the next ticks bring (a salvo landing) arrives as it would in play
-  if (res.after) game.stepNow(res.after);
-  if (res.pause) game.setSpeed(0);
-}
-
-const RULES: readonly MatchMode[] = ["full", "skirmish", "opening"];
-
 /**
- * Dev escape: which rules the next new game starts with. The game is "full";
- * the opening and the skirmish are fixtures for testing and for making saves
- * under the earlier rules. The choice goes into the address (`?mode=`), so a
- * reload keeps it and a plain address is the game again.
+ * Dev tools behind the backtick key: the rules for a new game and a few ticks
+ * forward, and in a dev build the engine fixtures and the in-page host's
+ * presets. Those lists are loaded only in a dev build, so a release has none
+ * of their data.
  */
-export function setDevRules(game: Game, mode: MatchMode): void {
-  game.chooseMode(mode);
-  const url = new URL(location.href);
-  if (mode === gameRules(game.modes.peek())) url.searchParams.delete("mode");
-  else url.searchParams.set("mode", mode);
-  history.replaceState(null, "", url);
-}
+import type { FunctionComponent } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import type { Game } from "../game/game";
+import type { PageHost } from "../dev/pageHost";
+import { DEV_RULES, setDevRules } from "./devRules";
 
 function DevRules({ game }: { game: Game }) {
   const on = game.mode.value;
@@ -47,14 +17,14 @@ function DevRules({ game }: { game: Game }) {
     <div>
       <div class="dev__group label">rules for a new game · dev only</div>
       <div class="dev__grid">
-        {RULES.map((m) => (
+        {DEV_RULES.map((m) => (
           <button
             key={m}
             class={`dev__btn${m === on ? " is-on" : ""}`}
             disabled={!can.includes(m)}
             aria-pressed={m === on}
             onClick={() => setDevRules(game, m)}
-            title={m === "full" ? "The game" : `Fixture: ${m} rules (also ?mode=${m})`}
+            title={m === "full" ? "The game" : `The ${m} rules for a test game (also ?mode=${m})`}
           >
             {m === "full" ? "the game" : m}
           </button>
@@ -64,12 +34,19 @@ function DevRules({ game }: { game: Game }) {
   );
 }
 
-export function DevPanel({ game, note }: { game: Game; note: string | null }) {
+type Lists = FunctionComponent<{ current: string | null }>;
+type Knobs = FunctionComponent<{ host: PageHost }>;
+
+export function DevPanel({ game, note, fixture: named = null, pageHost = null }: { game: Game; note: string | null; fixture?: string | null; pageHost?: PageHost | null }) {
   const [open, setOpen] = useState(false);
-  const mock = game.sim instanceof MockSim ? game.sim : null;
-  // a real hosted match has no dev tools (nothing here would be honest there); the hosted mock keeps its presets
-  const hostedMock = game.hosted?.origin === MOCK_HOST_ORIGIN;
+  const [Lists, setLists] = useState<Lists | null>(null);
+  const [HostKnobs, setKnobs] = useState<Knobs | null>(null);
+  // a real hosted match has no dev tools (nothing here would be honest there); a hosted fixture on the in-page host keeps them.
+  // Both it and the fixtures are dev-build only: a release folds these to null and drops their words.
+  const host = import.meta.env.DEV ? pageHost : null;
+  const fixture = import.meta.env.DEV ? named : null;
   const local = game.sim.capabilities.ownsClock;
+  const current = fixture ?? (host ? new URLSearchParams(location.search).get("state") : null);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "`") setOpen((o) => !o);
@@ -77,93 +54,42 @@ export function DevPanel({ game, note }: { game: Game; note: string | null }) {
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   }, []);
+  useEffect(() => {
+    if (!import.meta.env.DEV || !open || Lists) return;
+    void import("../dev/DevFixtures").then((m) => setLists(() => m.DevFixtures));
+    if (host) void import("../dev/HostKnobs").then((m) => setKnobs(() => m.HostKnobs));
+  }, [open]);
 
-  const run = (name: string) => {
-    // a hosted preset needs the hosted client, and leaving one needs the mock: both start the page again
-    if (name.startsWith("hs-") || !mock) {
-      const url = new URL(location.href);
-      url.searchParams.set("state", name);
-      url.searchParams.delete("host");
-      location.assign(url);
-      return;
-    }
-    adoptPreset(game, applyPreset(mock, name));
-    const url = new URL(location.href);
-    url.searchParams.set("state", name);
-    history.replaceState(null, "", url);
-  };
-
-  if (game.hosted && !hostedMock) return null;
+  if (game.hosted && !host) return null;
 
   return (
     <>
-      {mock || hostedMock ? (
-        <button class="dev-marker" onClick={() => setOpen(!open)} data-tip={note ?? "Mock simulation. Press ` for dev tools."}>
-          {hostedMock ? "hosted mock" : "mock sim"}
+      {fixture || host ? (
+        <button class="dev-marker" onClick={() => setOpen(!open)} data-tip={note ?? "Press ` for dev tools."}>
+          {host ? `hosted fixture · ${current ?? ""}` : `fixture · ${fixture}`}
         </button>
       ) : null}
       {open ? (
         <div class="dev" role="dialog" aria-label="Developer tools">
           <div class="dev__head">
-            <span class="label">Dev · {mock ? "mock" : hostedMock ? "hosted mock" : "wasm"}</span>
+            <span class="label">Dev · {host ? "in-page host" : fixture ? "fixture" : "engine"}</span>
             <button class="icon-btn" onClick={() => setOpen(false)} aria-label="Close dev tools">
               ×
             </button>
           </div>
           {note ? <p class="dev__note">{note}</p> : null}
-          {mock || hostedMock
-            ? (["opening", "skirmish", "mind", "war", "full", "escalation", "friction", "table", "solo", "stage10"] as const).map((group) => (
-                <div key={group}>
-                  <div class="dev__group label">{group}</div>
-                  <div class="dev__grid">
-                    {PRESETS.filter((p) => p.group === group).map((p) => (
-                      <button key={p.name} class="dev__btn" onClick={() => run(p.name)} title={p.note}>
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))
-            : null}
-          {mock || hostedMock ? (
-            <div>
-              <div class="dev__group label">hosted</div>
-              <div class="dev__grid">
-                {HOSTED_PRESETS.map((p) => (
-                  <button key={p.name} class="dev__btn" onClick={() => run(p.name)} title={p.note}>
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
+          {host && HostKnobs ? <HostKnobs host={host} /> : null}
+          {Lists ? <Lists current={current} /> : null}
           {game.sim.capabilities.canStart ? <DevRules game={game} /> : null}
           {local ? (
-          <div class="dev__row">
-            <button
-              class="dev__btn"
-              onClick={() => game.stepNow(10)}
-            >
-              +10 ticks
-            </button>
-            <button
-              class="dev__btn"
-              onClick={() => game.stepNow(60)}
-            >
-              +60 ticks
-            </button>
-            {mock ? (
-              <button
-                class="dev__btn"
-                onClick={() => {
-                  mock.grant({ common: 500, volatiles: 200, rare: 50 });
-                  game.refreshNow();
-                }}
-              >
-                +materials
+            <div class="dev__row">
+              <button class="dev__btn" onClick={() => game.stepNow(10)}>
+                +10 ticks
               </button>
-            ) : null}
-          </div>
+              <button class="dev__btn" onClick={() => game.stepNow(60)}>
+                +60 ticks
+              </button>
+            </div>
           ) : null}
         </div>
       ) : null}

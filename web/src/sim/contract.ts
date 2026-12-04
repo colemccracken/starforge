@@ -77,7 +77,13 @@ export type Request =
   | { op: "frame"; events_from: number }
   /** Issue a player command; it applies immediately (before the next tick). */
   | { op: "command"; command: Command }
-  | PreviewRequest;
+  | PreviewRequest
+  /** Stage 13: the rules of a mode, read from the engine's own tables. Needs no game; changes nothing. */
+  | RulesRequest
+  /** Stage 13: how a fleet against a world would go, by the engine's battle kernel. Needs no game; changes nothing. */
+  | BattleForecastRequest
+  /** Stage 13: how a salvo against a world would go. Needs no game; changes nothing. */
+  | StrikeForecastRequest;
 
 /**
  * new_game gains the rival's personality. Defaults to "easy".
@@ -1491,4 +1497,210 @@ export interface Opening {
   completed: OpeningStep[];
   /** True once the model reaches Analytical. */
   finished: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Stage 13: the rules and the calculators, read from the engine
+// ---------------------------------------------------------------------------
+//
+// Stateless queries: they accept a mode and work before or during a game,
+// leaving the current save and event cursor alone. Every rule number the page
+// states in words comes from `rules`; nothing is typed into the copy when the
+// engine supplies it. All times are ticks.
+
+export type RulesRequest = { op: "rules"; mode: MatchMode };
+export type RulesResponse = { ok: true; rules: GuideRules } | { ok: false; code: string; message: string };
+
+/** One side of a forecast battle. */
+export interface Combatant extends Forces {
+  orbital_warfare: number;
+  /** Defaults to zero. A defender loses this bonus once its orbit falls. */
+  planetary_warfare?: number;
+  /** Model tier of an active Battle Coordinator; null or absent for none. */
+  coordinator_tier?: number | null;
+  /** The order in the first defended stage; a later engagement starts steady. */
+  stance: Stance;
+}
+
+export type BattleForecastRequest = {
+  op: "forecast_battle";
+  mode: MatchMode;
+  attacker: Combatant;
+  /** `cut_off`: a prior raid disconnected the world before the fleet arrived. */
+  world: Combatant & { lattice: number; ground_site: number; cut_off: boolean };
+};
+
+export type StrikeForecastRequest = {
+  op: "forecast_strike";
+  mode: MatchMode;
+  warheads: number;
+  yield: StrikeYield;
+  world: { lattice: number; ground_site: number; ships: number; blockaded: boolean };
+};
+
+export interface ForecastStageSide {
+  /** Total at the start, fixed defences included, before stances. */
+  strength: number;
+  /** The part of `strength` installations supply. */
+  fixed: number;
+  /** Embarked troops lost with their escorts included. */
+  losses: Forces;
+}
+
+export interface BattleForecastResult {
+  /** Chronological; undefended stages are left out. */
+  stages: { stage: "orbit" | "surface"; winner: "attacker" | "defender"; attacker: ForecastStageSide; defender: ForecastStageSide; rounds: number; ticks: number }[];
+  result: "repelled_in_orbit" | "blockade" | "landing_repelled" | "occupation";
+  attacker_left: Forces;
+  defender_left: Forces;
+  /** Starts after a successful landing. */
+  hold_ticks: number | null;
+  /** The serial production bill and the empire-wide support levels it needs. */
+  build: { cost: Resources; ticks: number; shipyard_levels: number; works_levels: number };
+}
+
+export interface StrikeForecastResult {
+  intercepted: number;
+  landed: number;
+  result: "stopped" | "crippled" | "destroyed";
+  needed_to_cripple: number;
+  /** Total to launch against these defences, interceptions included. */
+  needed_to_destroy: number;
+  build: { cost: Resources; ticks: number; arsenal_levels: number };
+}
+
+export type BattleForecastResponse = { ok: true; forecast: BattleForecastResult } | { ok: false; code: string; message: string };
+export type StrikeForecastResponse = { ok: true; forecast: StrikeForecastResult } | { ok: false; code: string; message: string };
+
+export interface GuideTier {
+  tier: number;
+  name: string;
+  benefits: string[];
+  upkeep: number;
+  /** Percentage added to connected energy generation and datacenter capacity. */
+  efficiency_percent: number;
+  /** What reaching this tier takes; Foundation has none. */
+  training: null | { cost: Resources; throughput: number; ticks: number; connected_worlds: number; datacenter_level: number; complex: boolean };
+}
+
+/** One entry of the tech tree: a stable id (command, family or track spelling; research ends `_1`/`_2`; training is `train_N`). */
+export interface GuideUnlockBase {
+  id: string;
+  /** Model tier needed to use it. */
+  tier: number;
+  /** Parent ids, not counting the tier itself or contextual blockers. */
+  requires: string[];
+  /** Available with no rival seats. */
+  solo: boolean;
+}
+
+export interface GuideInstallation extends GuideUnlockBase {
+  kind: "installation";
+  placement: "orbital" | "surface";
+  max_level: number;
+  /** By world kind; zero forbids the family there. */
+  world_caps: Partial<Record<BodyKind, number>>;
+  /** Same-world working datacenter level needed (the strategic arsenal). */
+  datacenter_level: number | null;
+  /** A further cap before Analytical. */
+  foundation_cap: number | null;
+  /** Per upgrade at standard capacity, no hazard or bonuses. */
+  levels: { level: number; cost: Resources; cost_multiplier: number; ticks: number }[];
+  /** The family's effect per working level; keys depend on the family. */
+  effect: Record<string, number>;
+}
+
+export interface GuideUnit extends GuideUnlockBase {
+  kind: "unit";
+  name: string;
+  factory: string;
+  cost: Resources;
+  ticks: number;
+  strength: number;
+  /** Support per working factory level. */
+  support: number;
+}
+
+export interface GuideResearch extends GuideUnlockBase {
+  kind: "research";
+  track: string;
+  name: string;
+  level: number;
+  ticks: number;
+  throughput: number;
+  cost: Resources;
+  effect: number;
+  /** The total effect at this level (it replaces the previous level's). */
+  description: string;
+}
+
+export interface GuideAgent extends GuideUnlockBase {
+  kind: "agent";
+  name: string;
+  throughput: number;
+  effect_by_tier: number[];
+  /** Scout Director only; index zero is Foundation. */
+  probe_ticks_by_tier: (number | null)[] | null;
+}
+
+export type GuideUnlock =
+  | GuideInstallation
+  | GuideUnit
+  | GuideResearch
+  | GuideAgent
+  | (GuideUnlockBase & { kind: "training"; target_tier: number })
+  | (GuideUnlockBase & { kind: "order"; cost?: Resources; ticks?: number; rate?: number; command?: "launch_strike"; landed?: number; description?: string });
+
+export interface GuideRules {
+  mode: MatchMode;
+  tick_seconds: number;
+  tiers: GuideTier[];
+  unlocks: GuideUnlock[];
+  /** Divide distance by speed, add base (and extra for a claim) and clamp; probes divide the claim time, rounding up. */
+  travel: { base: number; speed: number; min: number; max: number; claim_extra: number; probe_divisor: number; probe_min: number };
+  navigation: null | { attack_warning: number; fleet_signature: number; window_min: number; window_percent: number; window_horizon: number; window_sample: number; fleet_travel_multiplier: number };
+  battle: null | {
+    round_ticks: number;
+    damage_percent: number;
+    rout_ratio: number;
+    min_escort: number;
+    min_volley_loss: number;
+    tie_winner: "defender";
+    stances: { id: Stance; fire_percent: number; exposure_percent: number }[];
+    hold_ticks: number;
+    pacification_ticks: number;
+    pacification_output_percent: number;
+    pacification_strength_divisor: number;
+    pacification_ground_defence: number;
+  };
+  /** A successful raid consumes the ascension run's exposure bonus. */
+  raid: null | { cost: Resources; strength: number; cut_ticks: number; ascension_strength: number | null };
+  /** Ground interception rounds up, ship interception rounds down. */
+  strike: null | {
+    cost: Resources;
+    ticks: number;
+    capacity_per_level: number;
+    warning_ticks: number;
+    travel_multiplier: number;
+    lattice_per_level: number;
+    ground_level_interval: number;
+    intercepting_ground_levels: number[];
+    ships_per_intercept: number;
+    cripple_landed: number;
+    destroy_landed: number;
+    cripple_survivor_divisor: number;
+    offline_repair_percent: number;
+  };
+  sensors: null | { base: number; array_per_level: number; track: string; agent: string };
+  /** Trait modifiers low to high; world kinds not listed are at 100%. */
+  production: {
+    energy_percent: [number, number, number];
+    capacity_percent: [number, number, number];
+    world_modifiers: Partial<Record<BodyKind, { energy_percent: number; capacity_percent: number; claim_percent: number }>>;
+  };
+  mining: { base_half_units: { low: number; medium: number; high: number; home: number }; units_divisor: number; off_focus_percent: number; retool_ticks: number; deep_vein_multiplier: number };
+  recycling: { refund_percent: number; ticks: number };
+  /** Pairs are warships and ground forces. */
+  bots: null | { easy_muster_tick: number; easy_lattice_level: number; easy_force: [number, number]; aggressor_force: [number, number]; aggressor_limit: [number, number] };
+  solo: { rivals: 0; conquest: false; strikes: false };
 }

@@ -1,6 +1,7 @@
-import type { Command, CommandPreview, Frame, MatchMode, Personality } from "./contract";
+import type { BattleForecastRequest, BattleForecastResponse, Command, CommandPreview, Frame, GuideRules, MatchMode, Personality, StrikeForecastRequest, StrikeForecastResponse } from "./contract";
 
-export type SimKind = "wasm" | "mock" | "remote";
+/** The engine in the page, or a match server's seat. */
+export type SimKind = "wasm" | "remote";
 
 export type CommandResult = { ok: true } | { ok: false; code: string; message: string };
 
@@ -8,8 +9,8 @@ export type CommandResult = { ok: true } | { ok: false; code: string; message: s
 export type PreviewResult = { ok: true; preview: CommandPreview } | { ok: false; code: string; message: string };
 
 /**
- * What a client lets the page do. The two local clients (wasm and mock) run
- * the session in the page: the page advances the clock with `step`, sets the
+ * What a client lets the page do. A local client (the engine in the page)
+ * runs the session in the page: the page advances the clock with `step`, sets the
  * speed, pauses, and keeps a save in local storage. A hosted client (a match
  * served by another process) does none of that: the host owns the clock, the
  * speed and the pause, and there is no local save; the page only polls
@@ -25,13 +26,12 @@ export interface SimCapabilities {
   readonly canStart: boolean;
 }
 
-/** Both local clients: the page owns the session. */
+/** A local client: the page owns the session. */
 export const LOCAL: SimCapabilities = { ownsClock: true, canSave: true, canStart: true };
 
 /**
- * The UI's view of a simulation. Both the WebAssembly module and the
- * TypeScript mock implement this; the UI never knows which it is talking to
- * except for the dev marker. All calls are synchronous once constructed.
+ * The UI's view of a simulation: the WebAssembly engine in the page, or a
+ * hosted match (src/sim/remote). All calls are synchronous once constructed.
  */
 export interface SimClient {
   readonly kind: SimKind;
@@ -57,7 +57,18 @@ export interface SimClient {
   command(command: Command): CommandResult;
   /** What `command` would cost, take and (for an attack) lead to, now. Changes nothing. */
   preview(command: Command): PreviewResult;
+  /**
+   * Stage 13, the engine in the page only (a hosted client has none; the page
+   * then asks an engine of its own): the rules of a mode, and the two
+   * calculators. Stateless: they need no game and change nothing.
+   */
+  rules?(mode: MatchMode): GuideRules;
+  forecastBattle?(request: Omit<BattleForecastRequest, "op">): BattleForecastResponse;
+  forecastStrike?(request: Omit<StrikeForecastRequest, "op">): StrikeForecastResponse;
 }
+
+/** What the page needs to read the rules: the engine in the page, or one loaded beside a hosted match. */
+export type RulesSource = Required<Pick<SimClient, "rules">>;
 
 export class SimError extends Error {
   readonly code: string;
