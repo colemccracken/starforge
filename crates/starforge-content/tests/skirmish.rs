@@ -242,7 +242,7 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
     let effect = family(gas, "mining_site").unwrap().effect.unwrap();
     assert_eq!(
         (effect.stat.as_str(), effect.current, effect.next),
-        ("volatiles", 2, 2)
+        ("volatiles", 2, 3)
     );
     let ice = body("ice_world");
     assert_eq!(family(ice, "datacenter").unwrap().effect.unwrap().next, 128);

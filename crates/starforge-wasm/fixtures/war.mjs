@@ -160,9 +160,9 @@ export function war() {
     record(
         'war-holding',
         3,
-        'Your three ships and four troops have started a 96-tick occupation.',
+        'Your three ships and four troops have started an 80-tick occupation.',
         (_, b) =>
-            b.contest.stage === 'hold' && b.contest.attacker === 'you' && b.contest.remaining_ticks === 96,
+            b.contest.stage === 'hold' && b.contest.attacker === 'you' && b.contest.remaining_ticks === 80,
     );
     step(body(3).contest.remaining_ticks);
     record(

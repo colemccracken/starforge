@@ -246,10 +246,11 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
     let b = &f.bodies[1];
     assert_eq!(b.connected, Some(false));
     let contest = b.contest.as_ref().unwrap();
-    assert_eq!(contest.remaining_ticks, Some(96));
+    let hold = g.config().balance.war().unwrap().hold;
+    assert_eq!(contest.remaining_ticks, Some(u64::from(hold)));
     assert_eq!(contest.forces, Some(forces(4, 6)));
     roundtrip(&g, 75);
-    g.advance_ticks(96);
+    g.advance_ticks(hold);
     let f = g.frame(PLAYER, 0).unwrap();
     assert_eq!(f.bodies[1].forces, Some(forces(4, 6)));
     assert_eq!(f.bodies[1].pacifying_ticks, Some(90));
@@ -578,7 +579,7 @@ fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() 
         &f["path"][0],
         "tier name kind required_throughput required_ticks required_worlds cost requirements",
     );
-    g.advance_ticks(96);
+    g.advance_ticks(g.config().balance.war().unwrap().hold);
     assert_eq!(
         g.frame(ENEMY, 0).unwrap().r#match.outcome.unwrap().path,
         "conquest"

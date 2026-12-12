@@ -348,7 +348,7 @@ fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
         g.advance_ticks(700);
         g.state_hash()
     });
-    assert_eq!(hashes, [0x2cae776fa9e7ce64, 0x8346f9bc1a100deb]);
+    assert_eq!(hashes, [0x5532cae1999fc0b1, 0x217e3b4b8f68dd96]);
 }
 
 #[test]
@@ -501,7 +501,11 @@ fn third_party_fights_orbital_holder_and_starts_a_fresh_surface_hold() {
         assert_eq!(contest.attacker_id, if won { PlayerId(3) } else { PLAYER });
         assert_eq!(
             contest.remaining_ticks,
-            Some(if won { 96 } else { 50 - g.current_tick().0 })
+            Some(if won {
+                u64::from(g.config().balance.war().unwrap().hold)
+            } else {
+                50 - g.current_tick().0
+            })
         );
         let fight = frame(&g, 3)
             .events
@@ -710,7 +714,7 @@ fn last_world_changes_hands_before_other_arrivals_at_every_table_size() {
                 landing_deferred: false,
                 attacker,
                 capture_at,
-                hold_ticks: Some(96),
+                hold_ticks: Some(g.config().balance.war().unwrap().hold),
                 forces: Forces {
                     ships: 2,
                     troops: 2,

@@ -128,6 +128,18 @@ describe("allocation", () => {
 });
 
 describe("mind previews", () => {
+  it("offers a choice between faster construction and a second research project at Analytical", () => {
+    const game = analytical();
+    game.order({ type: "start_research", track: "datacenter_systems" });
+    const building = game.order({ type: "deploy_agent", agent: "economic_optimizer" });
+    const second = (f: Frame) => findMindAction(f, "research", "sensors_and_intelligence")!;
+    expect(second(building).option.enabled).toBe(false);
+    expect(findMindAction(building, "deploy", "research_director")!.option.enabled).toBe(true);
+    game.order({ type: "retire_agent", agent: "economic_optimizer" });
+    const scouting = game.order({ type: "deploy_agent", agent: "scout_director" });
+    expect(second(scouting).option.enabled).toBe(true);
+  });
+
   it("previews a deploy as free throughput moving to agents", () => {
     const f = ready;
     const action = findMindAction(f, "deploy", "scout_director")!;

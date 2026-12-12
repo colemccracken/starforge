@@ -189,7 +189,8 @@ export function fromSave(snapshot: string): Play {
  */
 export function analytical(): Play {
   if (!analyticalSave) {
-    const game = newGame("full", { rivals: ["standard"] });
+    // On this seed the first blockade cuts one colony just after Analytical.
+    const game = newGame("full", { seed: 8, rivals: ["standard"] });
     for (let i = 0; i < 80; i++) {
       const f = game.frame();
       const t = f.training_option;

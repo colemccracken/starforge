@@ -19,16 +19,16 @@ balance:
     incident_window: 24
     incident_repair: { common_materials: 60, volatiles: 20, rare_materials: 12 }
   mind:
-    mine_marginal_percent: 48
+    mine_marginal_percent: 50
     ascension_raid_strength: 52
     efficiency: [0, 0, 8, 12]
     complex_datacenter: 4
     agents:
       maintenance_overseer: { throughput: 32, strength: [0, 35, 50, 65] }
-      economic_optimizer: { throughput: 20, strength: [0, 80, 100, 120] }
-      logistics_coordinator: { throughput: 54, strength: [0, 15, 25, 35] }
+      economic_optimizer: { throughput: 35, strength: [0, 50, 70, 90] }
+      logistics_coordinator: { throughput: 39, strength: [0, 15, 25, 35] }
       scout_director: { throughput: 24, strength: [0, 50, 75, 100] }
-      research_director: { throughput: 64, strength: [0, 50, 75, 100] }
+      research_director: { throughput: 48, strength: [0, 50, 75, 100] }
       battle_coordinator: { throughput: 82, strength: [0, 20, 35, 50] }
     tracks:
       power_systems: [28, 48]
@@ -40,11 +40,11 @@ balance:
       orbital_warfare: [25, 50]
       planetary_warfare: [25, 50]
     levels:
-      - { tier: 2, ticks: 75, throughput: 55, cost: { common_materials: 240, volatiles: 90, rare_materials: 175 } }
-      - { tier: 3, ticks: 135, throughput: 105, cost: { common_materials: 520, volatiles: 195, rare_materials: 340 } }
+      - { tier: 2, ticks: 75, throughput: 55, cost: { common_materials: 200, volatiles: 120, rare_materials: 175 } }
+      - { tier: 3, ticks: 135, throughput: 105, cost: { common_materials: 420, volatiles: 300, rare_materials: 340 } }
     training_costs:
       2: { common_materials: 220, volatiles: 75, rare_materials: 80 }
-      3: { common_materials: 1050, volatiles: 640, rare_materials: 900 }
+      3: { common_materials: 950, volatiles: 900, rare_materials: 900 }
       4: { common_materials: 1700, volatiles: 710, rare_materials: 1200 }
       5: { common_materials: 2200, volatiles: 1500, rare_materials: 1650 }
   skirmish:
@@ -58,7 +58,7 @@ balance:
       sensor: 95
       capacity: 38
       harvest: 2
-      hold: 96
+      hold: 80
       pacification: 90
       window_percent: 9
       window_min: 3
@@ -101,7 +101,7 @@ balance:
   buildable: [ShipyardRing, DefenseLattice, SensorArray, ComputePlatform, HarvestPlatform, MiningSite, EnergyProducer, Datacenter, GroundDefenseSite, MilitaryWorks]
   build_costs:
     ShipyardRing: { common_materials: 330, volatiles: 120, rare_materials: 170 }
-    DefenseLattice: { common_materials: 180, volatiles: 38, rare_materials: 48 }
+    DefenseLattice: { common_materials: 210, volatiles: 60, rare_materials: 70 }
     SensorArray: { common_materials: 110, volatiles: 36, rare_materials: 65 }
     ComputePlatform: { common_materials: 185, volatiles: 50, rare_materials: 115 }
     HarvestPlatform: { common_materials: 145, volatiles: 40, rare_materials: 65 }
@@ -117,7 +117,7 @@ balance:
   world_roles:
     HabitablePlanet: { level_cap: 5 }
     GasGiant: { level_cap: 3, forbidden: [Datacenter] }
-    AsteroidCluster: { level_cap: 2, claim_percent: 50 }
+    AsteroidCluster: { level_cap: 2, claim_percent: 100 }
     VolcanicWorld: { level_cap: 3, family_caps: { EnergyProducer: 5 }, energy_percent: 180, forced_hazard: true }
     IceWorld: { level_cap: 3, family_caps: { Datacenter: 5 }, capacity_percent: 160, energy_percent: 50 }
     BarrenWorld: { level_cap: 3, family_caps: { Datacenter: 1 }, claim_percent: 75 }

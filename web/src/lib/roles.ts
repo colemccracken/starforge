@@ -18,8 +18,8 @@ export interface RoleCopy {
 
 export const ROLE: Record<BodyKind, RoleCopy> = {
   habitable_planet: { name: "Core world", line: "Balanced. The only kind that builds every family to the top." },
-  gas_giant: { name: "Volatiles", line: "The only large source of volatiles. No surface, so no datacenter." },
-  asteroid_cluster: { name: "Rare materials", line: "The only large source of rare materials. Small, cheap to claim, easy to raid." },
+  gas_giant: { name: "Volatiles", line: "Harvest platforms produce extra volatiles here. No surface, so no datacenter." },
+  asteroid_cluster: { name: "Rare materials", line: "Rich in rare materials, especially at a deep vein. Little room for upgrades." },
   volcanic_world: { name: "Energy", line: "The highest energy ceiling. Always hazardous, so the wear never stops." },
   ice_world: { name: "Compute", line: "Free cooling lifts datacenter capacity. Poor for energy." },
   barren_world: { name: "Bulk materials", line: "Common materials, cheap and plentiful. The filler." },
