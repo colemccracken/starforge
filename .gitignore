@@ -3,4 +3,5 @@
 /web/public/starforge.wasm
 /web/.stable/
 /web/.vercel/
+/.vercel/
 /web/fixtures/

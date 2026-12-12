@@ -331,15 +331,27 @@ fixtures replay legal orders from a fresh lobby.
 
 ## Deploying the browser game
 
+The Starforge Vercel project tracks this repository with its root directory
+set to `.` and production branch set to `main`. Every push to `main` triggers
+a production build. Other branches get previews. Keep the project root at
+the repository root so the build can read the Rust workspace and `web/`.
+
+`vercel.json` installs the web dependencies with `npm ci --prefix web`.
+`scripts/vercel-build.sh` installs Rust and the Wasm target, fetches locked
+Cargo dependencies, runs `make wasm-smoke web-release`, and copies the
+validated Build Output API files to `.vercel/output/`. A failed build leaves
+the current production deployment in place.
+
+For a manual build or upload from this machine:
+
 ```bash
 make web-release                   # Compile the engine, build web/ for release
 make deploy-preview                # web-release, then a Vercel preview URL
 make deploy                        # web-release, then Vercel production
 ```
 
-- Builds happen on this machine; Vercel only receives the finished files
-  (`web/.vercel/output`, not in git). There is no CI yet.
-- Needs `vercel login` once, and `web/.vercel/project.json` from `vercel link`.
+- The manual deploy targets upload `web/.vercel/output` prebuilt. They require
+  `vercel login` once and `cd web && vercel link` to the existing Starforge project.
 - A release build has no source maps and refuses to finish without a working
   `starforge.wasm`. A published page that cannot load its engine shows an
   error instead of falling back to the mock.
