@@ -471,6 +471,8 @@ async fn static_root_transport_errors_and_local_cors() {
         ("a.woff2", "font/woff2"),
         ("a.svg", "image/svg+xml"),
         ("a.png", "image/png"),
+        ("a.jpg", "image/jpeg"),
+        ("a.mp4", "video/mp4"),
         ("a.json", "application/json"),
     ] {
         std::fs::write(web.join(name), "asset").unwrap();

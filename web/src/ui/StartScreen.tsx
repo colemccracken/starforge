@@ -15,6 +15,7 @@ import { lastTier, leftOut } from "../lib/rules";
 import type { Slot } from "../lib/players";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
+import { Trailer } from "./Trailer";
 import { setDevRules } from "./devRules";
 import { freeRect, rectOf, sameRect } from "./layout";
 import { HostApi, HostUnreachable, hostOrigin } from "../sim/remote/api";
@@ -25,6 +26,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
   const [seed, setSeed] = useState(initialSeed);
   const [draft, setDraft] = useState(fmtSeed(initialSeed));
   const stage = useRef<HTMLDivElement>(null);
+  const newGame = useRef<HTMLButtonElement>(null);
   const save = game.latestSave.value;
   const f = game.frame.value;
   const table = game.rivals.value;
@@ -37,6 +39,8 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
   }, [seed, mode, rivals]);
 
   useEffect(() => {
+    // Keep the title and trailer in view when the menu needs to scroll.
+    newGame.current?.focus({ preventScroll: true });
     const el = stage.current;
     if (!el) return;
     const update = () => {
@@ -63,7 +67,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
   return (
     <div class="start">
       <div class="start__veil" aria-hidden="true" />
-      <div class="start__body">
+      <div class="start__body start__body--menu">
         <div class="start__mark" aria-hidden="true">
           <Glyph name="mark" size={30} />
         </div>
@@ -90,12 +94,14 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
           ) : null}
         </p>
 
+        <Trailer />
+
         {mode !== "full" ? <DevRulesNote game={game} mode={mode} /> : null}
 
         {mode !== "opening" ? <TableSetter game={game} list={table} alone={game.solo.value} /> : null}
 
         <div class="start__actions">
-          <button class="btn btn--primary btn--large" onClick={start} autoFocus>
+          <button class="btn btn--primary btn--large" onClick={start} ref={newGame}>
             New game
           </button>
           <div class="seed">

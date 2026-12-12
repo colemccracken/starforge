@@ -56,6 +56,105 @@
   margin-bottom: var(--sp-5);
 }
 
+/* Keep the launch controls reachable on short screens and with a full table. */
+.start__body--menu {
+  container-type: inline-size;
+  min-width: 0;
+  overflow: auto;
+  justify-content: safe center;
+}
+.start__body--menu > * {
+  flex-shrink: 0;
+}
+.start__body--menu .start__title {
+  font-size: min(15.8cqi, var(--fs-hero));
+}
+
+.trailer {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  max-width: 460px;
+  height: clamp(var(--sp-8), 23cqi, 104px);
+  margin-bottom: var(--sp-5);
+  padding: 0 var(--sp-4);
+  border: var(--hair) solid var(--line-2);
+  border-radius: var(--radius);
+  background: linear-gradient(90deg, var(--ink-1), var(--veil-solid) max(32%, 9em), transparent max(58%, 13em)),
+    var(--ink-1) url("../assets/trailer.jpg") right center / 63% auto no-repeat;
+  text-align: left;
+  font-weight: 500;
+  transition: border-color var(--dur-1);
+}
+.trailer__play {
+  display: grid;
+  place-items: center;
+  width: var(--sp-6);
+  height: var(--sp-6);
+  border: var(--hair) solid currentColor;
+  border-radius: var(--radius-round);
+  color: var(--empire);
+  transition: background var(--dur-1), color var(--dur-1);
+}
+.trailer__play svg {
+  fill: currentColor;
+}
+.trailer__time {
+  display: block;
+  font-size: var(--fs-num-s);
+  font-weight: 400;
+  color: var(--ivory-2);
+}
+.trailer:is(:hover, :focus-visible) {
+  border-color: var(--empire);
+}
+.trailer:is(:hover, :focus-visible) .trailer__play {
+  background: var(--empire);
+  color: var(--ink-0);
+  border-color: var(--empire);
+}
+.cinema {
+  width: min(94vw, calc((96dvh - var(--sp-7)) * 16 / 9));
+  max-width: none;
+  max-height: 96dvh;
+  padding: 0;
+  border: var(--hair) solid var(--line-2);
+  background: var(--ink-0);
+  color: var(--ivory-1);
+}
+.cinema::backdrop {
+  background: var(--veil-solid);
+}
+.cinema__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--sp-7);
+  padding-inline: var(--sp-4) var(--sp-1);
+  color: var(--empire);
+}
+.cinema__bar .label {
+  color: var(--ivory-2);
+}
+.cinema__bar .icon-btn {
+  margin-left: auto;
+  width: var(--sp-7);
+  height: var(--sp-7);
+  color: var(--ivory-1);
+}
+.cinema video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+.cinema p {
+  padding: var(--sp-4);
+}
+.cinema a {
+  color: var(--empire);
+}
+
 /* the table: one hairline row per seat, in the lobby's manner, in the colour and mark each will wear */
 .tableset {
   max-width: 460px;
@@ -322,14 +421,12 @@ button.tseat__drop:focus-visible {
 /* a window 900 high still fits a table of four, Continue and the keys: the mark goes, the title steps down */
 @media (max-height: 960px) {
   .start__body {
+    --fs-hero: var(--fs-display);
     padding-top: var(--sp-6);
     padding-bottom: var(--sp-6);
   }
   .start__mark {
     display: none;
-  }
-  .start__title {
-    font-size: 72px;
   }
   .start__keys {
     margin-top: var(--sp-5);
@@ -338,14 +435,18 @@ button.tseat__drop:focus-visible {
 /* and one 800 high (1280 × 800): the rest tightens too */
 @media (max-height: 860px) {
   .start__body {
+    --fs-hero: 64px;
     padding-top: var(--sp-5);
     padding-bottom: var(--sp-5);
   }
   .start__mark {
     display: none;
   }
+  .trailer {
+    margin-bottom: var(--sp-4);
+    max-height: 80px;
+  }
   .start__title {
-    font-size: 64px;
     margin-bottom: var(--sp-4);
   }
   .start__premise {
@@ -387,6 +488,35 @@ button.tseat__drop:focus-visible {
   .start__stage {
     position: absolute;
     inset: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .start__body--menu {
+    padding: var(--sp-5) var(--sp-4);
+  }
+}
+@container (max-width: 400px) {
+  .tseat {
+    grid-template-columns: var(--sp-4) 1fr auto 18px;
+    grid-template-areas:
+      "mark name name drop"
+      ". pick pick pick"
+      ". line line line";
+    row-gap: var(--sp-1);
+  }
+  .tseat__tag {
+    grid-column: 3 / 5;
+  }
+  .tseat__pick {
+    justify-self: start;
+  }
+  .start__actions {
+    gap: var(--sp-3);
+  }
+  .trailer {
+    padding: 0 var(--sp-3);
+    gap: var(--sp-2);
   }
 }
 

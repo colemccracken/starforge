@@ -123,6 +123,8 @@ impl WebRoot {
             "woff2" => "font/woff2",
             "svg" => "image/svg+xml",
             "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "mp4" => "video/mp4",
             "json" => "application/json",
             _ => "application/octet-stream",
         };
