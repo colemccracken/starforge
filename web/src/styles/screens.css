@@ -418,7 +418,7 @@ button.tseat__drop:focus-visible {
   pointer-events: none;
 }
 
-/* a window 900 high still fits a table of four, Continue and the keys: the mark goes, the title steps down */
+/* a window 900 high still fits a table of four, Continue and the keys: the title steps down */
 @media (max-height: 960px) {
   .start__body {
     --fs-hero: var(--fs-display);
@@ -426,7 +426,7 @@ button.tseat__drop:focus-visible {
     padding-bottom: var(--sp-6);
   }
   .start__mark {
-    display: none;
+    margin-bottom: var(--sp-2);
   }
   .start__keys {
     margin-top: var(--sp-5);
@@ -438,9 +438,6 @@ button.tseat__drop:focus-visible {
     --fs-hero: 64px;
     padding-top: var(--sp-5);
     padding-bottom: var(--sp-5);
-  }
-  .start__mark {
-    display: none;
   }
   .trailer {
     margin-bottom: var(--sp-4);

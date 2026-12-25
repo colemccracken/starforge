@@ -68,8 +68,13 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
     <div class="start">
       <div class="start__veil" aria-hidden="true" />
       <div class="start__body start__body--menu">
-        <div class="start__mark" aria-hidden="true">
+        <div class="start__mark">
           <Glyph name="mark" size={30} />
+          {game.rules.value && (
+            <button type="button" class="tree-link" aria-haspopup="dialog" onClick={() => game.techTree.value = mode === "opening" ? "upgrades" : "research"}>
+              <Glyph name="research" size={15} /> Research &amp; upgrades <Glyph name="arrow" size={12} />
+            </button>
+          )}
         </div>
         <h1 class="start__title">Starforge</h1>
 

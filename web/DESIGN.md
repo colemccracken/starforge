@@ -420,12 +420,30 @@ between its two tabs. Plates and toasts move into the space beside it.
   project is a hold-to-confirm control (`HoldConfirm`, `--hold-ms`), with
   "Progress is lost; materials are not refunded." beside it.
 
+## Technology tree (`src/ui/TechTree.tsx`)
+
+Open **Research & upgrades** on the start screen, press **T** while playing,
+or follow **Tech tree** from the model panel. A building name on a world
+opens that installation at its next level. The Research drawer links back to
+the whole tree. The addresses `?tree=research` and `?tree=upgrades` open the
+same views before play.
+
+The dialog uses `--tech-width` and `--tech-height`. Model sigils run across
+the top. In Research, two supporting technologies converge on each
+specialization. In Upgrades, each numbered step shows the price for that
+step alone. Links connect the two views and the required model tiers.
+The engine supplies prerequisites, costs, effects and world limits. During
+play, the selected colony supplies the actual quote for the next upgrade.
+
+Browsing never places an order. A local clock pauses and returns to its
+previous speed on close. A hosted clock stays under the host's control.
+
 ## The start screen (`src/ui/StartScreen.tsx`)
 
 There is one game, and the start screen sets it up. Nothing on it names a
 mode: no mode cards, no "skirmish", no "full match".
 
-- **Order.** The mark (it goes in a window under 960px high), the title, one
+- **Order.** The mark and Research & upgrades link, the title, one
   italic serif line ("One star, 21 worlds, and two minds racing to
   ascend.", the worlds counted from the system behind it), one plain
   paragraph that says what the game is: the model runs on throughput, the

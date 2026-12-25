@@ -801,6 +801,13 @@ function BuildList({ game, frame, body, rows, orbit }: { game: Game; frame: Fram
   const passive = rows.filter((r) => !active.includes(r));
   // families the sim keeps for later (a tier or a research to reach first) stay one quiet line each, at the foot
   const later = active.filter(isLater);
+  const hl = game.highlight.value;
+  const reveal = hl?.body === body.id && performance.now() - hl.at < 4000 ? hl.infra : null;
+  useEffect(() => {
+    if (reveal && later.some((r) => r.kind === reveal)) {
+      document.getElementById(`infra-${body.id}-${reveal}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [hl?.at, body.id, orbit]);
   // alone, families that only answer another player fold away below everything (still there, still buildable)
   const alone = isSolo(frame);
   const guard = alone ? active.filter((r) => !isLater(r) && foldsAlone(r)) : [];
@@ -863,11 +870,11 @@ function BuildList({ game, frame, body, rows, orbit }: { game: Game; frame: Fram
       {later.length ? (
         <ul class="infra-later">
           {later.map((inf) => (
-            <li key={inf.kind} class="infra-later__row" id={`infra-${body.id}-${inf.kind}`}>
+            <li key={inf.kind} class={`infra-later__row${reveal === inf.kind ? " infra--lit" : ""}`} id={`infra-${body.id}-${inf.kind}`}>
               <span class="infra-later__glyph" aria-hidden="true">
                 <Glyph name={inf.kind} size={13} />
               </span>
-              <span class="infra-later__name">{INFRA_NAME[inf.kind]}</span>
+              <InstallationName game={game} frame={frame} kind={inf.kind} later />
               <span class="infra-later__why">{inf.upgrade?.reason}</span>
             </li>
           ))}
@@ -973,6 +980,18 @@ function featured(r: Infra): boolean {
   return r.kind === "ascension_complex" && r.level > 0;
 }
 
+function InstallationName({ game, frame, kind, later, purpose }: { game: Game; frame: Frame; kind: InfraKind; later?: boolean; purpose?: string }) {
+  const cls = later ? "infra-later__name" : "infra__name";
+  const name = INFRA_NAME[kind];
+  const available = game.rules.value?.unlocks.some((u) => u.kind === "installation" && u.id === kind && (u.solo || !isSolo(frame)));
+  if (!available) return <span class={cls} data-tip={purpose}>{name}</span>;
+  return (
+    <button class={cls} aria-haspopup="dialog" aria-label={`${name} upgrade tree`}
+      data-tip={purpose ? `${purpose} Click for upgrade levels.` : "View upgrade levels and prerequisites"}
+      onClick={() => game.techTree.value = kind}>{name}</button>
+  );
+}
+
 /**
  * One installation in two lines: what it is and does (its purpose on hover),
  * then its order with cost and time. A mine adds its choice of material; a
@@ -985,7 +1004,10 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
   const hl = game.highlight.value;
   const lit = !!hl && hl.body === body.id && hl.infra === infra.kind && performance.now() - hl.at < 4000;
   useEffect(() => {
-    if (lit) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (!lit) return;
+    const fold = ref.current?.closest("details");
+    if (fold) fold.open = true;
+    ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [lit, hl?.at]);
 
   const over = !!frame.match.outcome;
@@ -1014,9 +1036,7 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
         <span class={`infra__glyph ${eff ? `t-${eff.stat}` : ""}`}>
           <Glyph name={infra.kind} size={14} />
         </span>
-        <span class="infra__name" data-tip={purpose || undefined}>
-          {INFRA_NAME[infra.kind]}
-        </span>
+        <InstallationName game={game} frame={frame} kind={infra.kind} purpose={purpose} />
         {cond && cond !== "operational" ? <span class={`chip chip--${cond}`}>{CONDITION_NAME[cond]}</span> : null}
         {eff && (built || eff.next !== eff.current) ? (
           <span

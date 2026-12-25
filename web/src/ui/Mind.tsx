@@ -14,17 +14,12 @@ import { shedOf } from "../lib/allocation";
 import { mindAwake } from "../lib/firstSteps";
 import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { findMindAction } from "../lib/previewMath";
+import { researchPaths } from "../lib/technology";
 import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
 import { ActionReason, HoldConfirm, PreviewButton } from "./PreviewButton";
 import { Sigil } from "./Sigil";
 import { Bar, Cost, Label, Pips, Term } from "./bits";
-
-const PATHS: Partial<Record<TrackKind, string>> = {
-  model_distillation: "Training",
-  embodied_intelligence: "Construction",
-  swarm_tactics: "Conquest",
-};
 
 export function MindDrawer({ game }: { game: Game }) {
   const tab = game.mind.value;
@@ -181,6 +176,18 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
   const projects = research?.projects ?? [];
   const tracks = research?.tracks ?? [];
   const [open, setOpen] = useState<TrackKind | null>(null);
+  const reveal = game.revealTrack.value;
+  useEffect(() => {
+    if (!reveal) return;
+    setOpen(reveal);
+    const raf = requestAnimationFrame(() => {
+      game.revealTrack.value = null;
+      const button = document.querySelector<HTMLButtonElement>(`[aria-controls="track-${reveal}"]`);
+      button?.focus({ preventScroll: true });
+      button?.closest("li")?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [reveal, game]);
   if (!research) return <p class="mind__intro">There is no research in this match.</p>;
   const byKind = new Map(tracks.map((t) => [t.kind, t]));
   const byTrack = new Map(projects.map((p) => [p.track, p]));
@@ -195,6 +202,11 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
   );
   return (
     <>
+      {game.rules.value && (
+        <button class="tree-link" aria-haspopup="dialog" onClick={() => game.techTree.value = "research"}>
+          <Glyph name="research" size={14} /> Research &amp; upgrade tree <Glyph name="arrow" size={12} />
+        </button>
+      )}
       {projects.length > 0 && <Projects game={game} f={f} research={research} />}
       {paths.length > 0 && (
         <p class="mind__intro">
@@ -214,8 +226,8 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
         const status = chosen === path ? "Chosen" : pending === path ? "In progress" : excluded ? "Locked"
           : complete === parents.length ? "Unlocked" : `${complete} / ${parents.length} prerequisites`;
         return (
-          <section class="tracks branch" key={path.kind} aria-label={PATHS[path.kind]}>
-            <h3 class="tracks__head label">{PATHS[path.kind]}<span>{status}</span></h3>
+          <section class="tracks branch" key={path.kind} aria-label={researchPaths[path.kind]}>
+            <h3 class="tracks__head label">{researchPaths[path.kind]}<span>{status}</span></h3>
             <ul class="branch__tree">
               {parents.map(row)}
               {row(path)}

@@ -10,7 +10,7 @@
  * save, load or start asks first.
  */
 import { batch, computed, effect, signal } from "@preact/signals";
-import type { Body, Command, EventTone, Forces, Frame, GameEvent, GuideRules, InfraKind, MatchMode, Material, Outcome, Owner, Personality, Player, StrikeYield } from "../sim/contract";
+import type { Body, Command, EventTone, Forces, Frame, GameEvent, GuideRules, InfraKind, MatchMode, Material, Outcome, Owner, Personality, Player, StrikeYield, TrackKind } from "../sim/contract";
 import { SimError, type PreviewResult, type RulesSource, type SimClient } from "../sim/client";
 import { normalizeFrame } from "../sim/normalize";
 import { isMatch } from "../lib/mode";
@@ -25,6 +25,7 @@ import { RemoteSim, hostName } from "../sim/remote/remote";
 export type Speed = 0 | 1 | 2 | 4;
 /** "lobby": a hosted match before it starts, or before this tab has a seat. */
 export type Phase = "start" | "lobby" | "playing";
+export type TreePage = "research" | "upgrades";
 /** The mind drawer's tabs. */
 export type MindTab = "agents" | "research";
 
@@ -214,6 +215,9 @@ export class Game {
   readonly recentreRequest = signal(0);
   /** The mind drawer, open on a tab, or closed. */
   readonly mind = signal<MindTab | null>(null);
+  /** Open the technology tree on a page or a particular installation. */
+  readonly techTree = signal<TreePage | InfraKind | null>(null);
+  readonly revealTrack = signal<TrackKind | null>(null);
   readonly stats = signal<Stats>({ peakThroughput: 0, probes: 0, colonies: 0 });
   readonly error = signal<string | null>(null);
   /** The table set on the start screen: one personality per opponent, none to three (none where the build plays solo games). Remembered. */

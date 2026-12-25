@@ -157,7 +157,7 @@ main.failed { display: none; }
   <p>Every world is taken by the same two fights, orbit then surface, followed by a hold. Each fight runs in rounds, and both sides can act while it lasts. This page is the whole military side of the game: what unlocks when, what each thing costs, and two calculators that ask the game's own engine, so you can try an attack before you build it.</p>
   <p class="meta" data-fill>One tick is {r.tick_seconds|of:second} at 1× speed. Costs are common · volatiles · rare.</p>
   <nav aria-label="Sections">
-    <a href="#sequence">Taking a world</a><a href="#tree">Tech tree</a><a href="#battle">Battle calculator</a><a href="#strikes">Strike calculator</a><a href="#rules">Rules in full</a><a href="#bots">What the bots do</a>
+    <a href="#sequence">Taking a world</a><a href="#tree">Military tech tree</a><a href="./?tree=research">Research &amp; upgrades</a><a href="#battle">Battle calculator</a><a href="#strikes">Strike calculator</a><a href="#rules">Rules in full</a><a href="#bots">What the bots do</a>
   </nav>
 </header>
 <div id="engine" class="meta" role="status">Reading the rules from the engine…</div>
@@ -177,7 +177,7 @@ main.failed { display: none; }
 </section>
 
 <section id="tree">
-  <h2>Tech tree</h2>
+  <h2>Military tech tree</h2>
   <p>At Analytical you can specialize in faster training, construction or conquest. Each path needs two level-one technologies. You can switch paths by abandoning an unfinished project. Completing the first level of a specialization makes that choice permanent.</p>
   <p class="sub">Everything military, placed under the model tier that unlocks it. Select anything to see its cost, what it needs and what it leads to.</p>
   <div class="tree" id="treeEl"><svg id="links" aria-hidden="true"></svg></div>
@@ -348,7 +348,7 @@ main.failed { display: none; }
 </section>
 </main>
 
-<footer class="meta">Every number, cost and time on this page, and the shape of the tech tree, is read from the game's engine (starforge.wasm, full ruleset) when the page loads, and both calculators ask the engine for their forecasts. The figures in the last paragraph of What the bots do are measurements, not rules.</footer>
+<footer class="meta">Every number, cost and time on this page, and the shape of the tech tree, is read from the game's engine (starforge.wasm, full ruleset) when the page loads, and both calculators ask the engine for their forecasts.</footer>
 </div>
 
 <!-- The guide's own words, keyed by the engine's unlock ids. Every unlock the engine has needs an entry

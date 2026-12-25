@@ -1096,8 +1096,17 @@ button.log__row:focus-visible .log__go {
     overflow-wrap: anywhere;
   }
 }
-.infra__name[data-tip] {
-  cursor: help;
+.infra__name[data-tip] { cursor: help; }
+button.infra__name, button.infra-later__name {
+  cursor: pointer;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+button.infra__name:hover, button.infra-later__name:hover {
+  color: var(--empire);
+  text-decoration: underline;
 }
 /* what it does, now and at the next level, in its stat's colour; the stat named on hover */
 .infra__effect {

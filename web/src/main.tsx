@@ -111,6 +111,8 @@ async function boot(): Promise<void> {
   }
   const note = fixture ? `Fixture “${fixture}”: a saved game from web/fixtures, played in memory. Nothing here is saved.` : simNote;
 
+  const tree = params.get("tree");
+  if ((tree === "research" || tree === "upgrades") && game.rules.peek()) game.techTree.value = tree;
   game.run();
   render(<App game={game} seed={seed} note={note} fixture={fixture} pageHost={import.meta.env.DEV ? (pageHost ?? null) : null} />, root);
   document.documentElement.dataset.sim = sim.kind;

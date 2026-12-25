@@ -8,6 +8,7 @@ import { Hud } from "./Hud";
 import { Lobby } from "./Lobby";
 import { StartScreen } from "./StartScreen";
 import { TooltipLayer } from "./bits";
+import { TechTree } from "./TechTree";
 import { mindAwake } from "../lib/firstSteps";
 
 export function App({ game, seed, note, fixture = null, pageHost = null }: { game: Game; seed: number; note: string | null; fixture?: string | null; pageHost?: PageHost | null }) {
@@ -16,11 +17,14 @@ export function App({ game, seed, note, fixture = null, pageHost = null }: { gam
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (game.techTree.peek()) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (game.phase.peek() !== "playing") return;
-      if (e.key === " ") {
+      if (e.key.toLowerCase() === "t" && !game.celebration.peek() && game.rules.peek()) {
+        game.techTree.value = game.frame.peek()?.research ? "research" : "upgrades";
+      } else if (e.key === " ") {
         e.preventDefault();
         game.togglePause();
       } else if (e.key === "1" || e.key === "2" || e.key === "4") {
@@ -53,6 +57,9 @@ export function App({ game, seed, note, fixture = null, pageHost = null }: { gam
     <div class={`app app--${phase}`}>
       <MapView game={game} />
       {phase === "playing" ? <Hud game={game} /> : phase === "lobby" ? <Lobby game={game} /> : <StartScreen game={game} initialSeed={seed} />}
+      {game.techTree.value && game.rules.value && (
+        <TechTree game={game} initial={game.techTree.value} rules={game.rules.value} />
+      )}
       <Celebration game={game} />
       {error ? (
         <div class="fault" role="alert">
