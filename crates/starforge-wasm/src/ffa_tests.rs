@@ -329,7 +329,7 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
                 if n > 2 {
                     assert_eq!(
                         bodies.len(),
-                        n * (if mode == MatchMode::Full { 8 } else { 7 }) + 3
+                        n * (if mode == MatchMode::Full { 6 } else { 5 }) + 3
                     );
                 }
             }
@@ -348,7 +348,7 @@ fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
         g.advance_ticks(700);
         g.state_hash()
     });
-    assert_eq!(hashes, [0x5532cae1999fc0b1, 0x217e3b4b8f68dd96]);
+    assert_eq!(hashes, [0xa680d96cede92e56, 0xe5ff5e513ceedb87]);
 }
 
 #[test]
@@ -403,7 +403,15 @@ fn survey_is_private_and_live_third_party_capture_requires_sensors() {
         .unwrap()
         .location_id;
     s.config.balance.skirmish.as_mut().unwrap().sensor_radius = 65;
-    for target in [colony, b] {
+    // Capture two colonies so neither occupation ends with homeworld loss.
+    let distant = s
+        .state
+        .locations
+        .iter()
+        .find(|l| l.orbit.unwrap().parent == Some(b))
+        .unwrap()
+        .location_id;
+    for target in [colony, distant] {
         let l = s
             .state
             .locations
@@ -687,7 +695,7 @@ fn crowded_matches_are_deterministic_and_all_bot_commands_validate() {
 }
 
 #[test]
-fn last_world_changes_hands_before_other_arrivals_at_every_table_size() {
+fn homeworld_loss_eliminates_even_with_colonies_before_other_arrivals_at_every_table_size() {
     for n in 2..=4 {
         let mut g = game(MatchMode::Full, n);
         for seat in 2..=n as u8 {
@@ -720,6 +728,17 @@ fn last_world_changes_hands_before_other_arrivals_at_every_table_size() {
                     troops: 2,
                 },
             };
+            let colony = snap
+                .state
+                .locations
+                .iter_mut()
+                .find(|l| l.orbit.unwrap().parent == Some(last))
+                .unwrap();
+            colony.controller = Some(victim);
+            colony.territory = TerritoryState::Owned;
+            colony.relay_status = RelayStatus::Connected;
+            colony.military.siege = Some(siege(PLAYER, Some(next.next())));
+            let colony_id = colony.location_id;
             for location in &mut snap.state.locations {
                 if location.location_id == last {
                     location.military.siege = Some(siege(PLAYER, Some(next)));
@@ -750,6 +769,20 @@ fn last_world_changes_hands_before_other_arrivals_at_every_table_size() {
                     assert_eq!(defeated.home, Some(last));
                 }
             }
+            let abandoned = g
+                .state()
+                .locations
+                .iter()
+                .find(|l| l.location_id == colony_id)
+                .unwrap();
+            assert_eq!(abandoned.territory, TerritoryState::Neutral);
+            assert!(abandoned.controller.is_none() && abandoned.military.siege.is_none());
+            assert!(
+                g.state()
+                    .transits
+                    .iter()
+                    .any(|t| t.origin_id == colony_id && t.player_id == PLAYER)
+            );
             assert!(g.state().players[usize::from(seat - 1)].visibility.surveys[&last].connected);
             assert!(g.state().transits.iter().all(|t| t.player_id != victim));
             assert!(g.state().locations.iter().all(|l| {

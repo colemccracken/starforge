@@ -205,8 +205,9 @@ pub fn compile_scenario_bundle(
             friction.ordnance = None;
         }
         if let Some(mind) = &mut game_config.balance.mind {
-            mind.tracks
-                .remove(&starforge_core::mind::Track::StrategicOrdnance);
+            use starforge_core::mind::Track;
+            mind.tracks.remove(&Track::StrategicOrdnance);
+            mind.tracks.remove(&Track::SwarmTactics);
         }
     }
     Ok(CompiledScenario {

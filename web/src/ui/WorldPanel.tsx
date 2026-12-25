@@ -180,7 +180,7 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
                 Destroyed
               </span>
             ) : owned ? (
-              <span class="chip chip--empire" data-tip={body.connected ? "Yours, on your relay network." : undefined}>
+              <span class="chip chip--empire" data-tip={body.is_home && frame.match.players > 1 ? "Defend this world. Losing it ends your game." : body.connected ? "Yours, on your relay network." : undefined}>
                 <Glyph name="mark" size={12} />
                 {body.is_home ? "Homeworld" : "Yours"}
               </span>

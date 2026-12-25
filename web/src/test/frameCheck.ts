@@ -140,6 +140,7 @@ const EVENT_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "rival_sighted",
   "rival_claimed",
   "rival_incoming",
+  "training_relay_located",
   "rival_training_started",
   "rival_training_stalled",
   "rival_training_completed",
@@ -441,12 +442,12 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
 
   // the war, as the contract's comments state it. Stage 10: the exchange is the player's, never null outside the opening
   expect(f.exchange, `${label}: the exchange is never null outside the opening`).not.toBeNull();
-  // stage 10: a player is out the moment they hold no worlds; the winner by conquest holds one
+  // Homeworld loss eliminates the seat even if it still had other colonies.
   const me = f.players.find((p) => p.you)!;
-  if (f.match.players > 1 && !me.defeated) expect(f.bodies.some((b) => b.owner === "you"), `${label}: an undefeated viewer holds a world`).toBe(true);
+  if (f.match.players > 1 && !me.defeated) expect(f.bodies.some((b) => b.is_home && b.owner === "you"), `${label}: an undefeated viewer holds their homeworld`).toBe(true);
   if (me.defeated) expect(f.bodies.some((b) => b.owner === "you"), `${label}: a defeated viewer holds none`).toBe(false);
   for (const p of f.players) if (p.defeated && !p.you) expect(f.bodies.some((b) => b.owner_id === p.id), `${label}: Sovereign ${p.id} is out and holds none`).toBe(false);
-  if (f.match.outcome?.path === "conquest" && f.match.outcome.winner === "you") expect(f.bodies.some((b) => b.owner === "you"), `${label}: the conqueror holds a world`).toBe(true);
+  if (f.match.outcome?.path === "conquest" && f.match.outcome.winner === "you") expect(f.bodies.some((b) => b.is_home && b.owner === "you"), `${label}: the conqueror holds their homeworld`).toBe(true);
   for (const b of f.bodies) {
     const where = `${label} · ${b.name}`;
     if (b.forces) expect(b.forces.ships >= 0 && b.forces.troops >= 0, `${where}: forces`).toBe(true);

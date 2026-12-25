@@ -274,7 +274,7 @@ entries:
     title: PlayerDefeated
     kind: event
     parent_id: events
-    summary: Emits when a player is eliminated on the loss of their last world.
+    summary: Emits when a player is eliminated on the loss of their homeworld.
     status: implemented
     implementation_keys:
       - event_kind.player_defeated

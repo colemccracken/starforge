@@ -40,10 +40,10 @@
  * ## Stage 10 (the owner's playtest)
  *
  * Removed outright, in every ruleset: overdrive; the capital (no capital, no
- * collapse countdown, no relocation, no command nexus). A player is out the
- * moment they hold no worlds; the last player holding any world wins by
- * conquest. The homeworld is only where a player starts (`Body.is_home`, a
- * label). The exchange belongs to the player, not to a place.
+ * collapse countdown, no relocation, no command nexus). A player is out when their
+ * original homeworld is captured or destroyed. Their remaining colonies
+ * become neutral. The last player holding their homeworld wins by conquest.
+ * The exchange belongs to the player.
  *
  * Added: mining focus (`Traits.yields`, `Body.mining`, `set_mining`) and
  * recycling (`Infra.recycle`, `recycle`). Survey probes cover a route in
@@ -214,13 +214,13 @@ export type Command =
   | { type: "pacify"; target: number }
   /** Skirmish: send a raid to cut the relay uplink of a surveyed rival colony. */
   | { type: "raid"; target: number }
-  /** Skirmish: send an assault to take a surveyed rival world. Taking a player's last world puts them out. */
+  /** Skirmish: send an assault to take a surveyed rival world. Taking a player's homeworld puts them out. */
   | { type: "assault"; target: number }
   /** Activate an agent. It reserves its throughput from free throughput while active. */
   | { type: "deploy_agent"; agent: AgentKind }
   /** Retire an active agent, freeing its throughput at once. */
   | { type: "retire_agent"; agent: AgentKind }
-  /** Begin the next level of a research track. At most one project per track; throughput is the only other limit. */
+  /** Begin the next level of a research track. Specializations require both parents and exclude one another. */
   | { type: "start_research"; track: TrackKind }
   /**
    * Abandon a research project. Progress is lost; materials are not refunded.
@@ -395,11 +395,11 @@ export interface Player {
   model: { tier: number; name: string };
   /** Worlds the viewer knows this player holds (the viewer's own count is exact). */
   worlds: number;
-  /** Their homeworld's body id once the viewer has found it; the viewer's own always. A label only (stage 10). */
+  /** Their homeworld's body id once the viewer has found it; the viewer's own always. Losing this world eliminates the seat. */
   home: number | null;
   /** Their announced training run or ascension, as RivalTraining; null when none is known. Null for the viewer (see Frame.model). */
   training: RivalTraining | null;
-  /** Out of the match: they hold no worlds (stage 10: out the moment the last one is taken or destroyed). */
+  /** Out of the match: their homeworld has been taken or destroyed. */
   defeated: boolean;
   defeated_tick: number | null;
 }
@@ -423,7 +423,7 @@ export interface TierStep {
   required_ticks: number;
   required_worlds: number;
   cost: Resources;
-  /** Any other requirement, one plain-language line each (e.g. "A level 5 datacenter on the homeworld"). */
+  /** Any other requirement, one plain-language line each (e.g. "A level 3 connected datacenter"). */
   requirements: string[];
 }
 
@@ -464,9 +464,8 @@ export interface Match {
 export interface Outcome {
   winner: Owner;
   /**
-   * "model": reached the winning tier. "conquest": the last player holding
-   * any world (stage 10: every other player has lost their last world). A
-   * solo game ends only by "model", won.
+   * "model": reached the winning tier. "conquest": the last player still
+   * holding their original homeworld. Solo games end only by model victory.
    */
   path: "model" | "conquest";
   tick: number;
@@ -658,12 +657,15 @@ export type TrackKind =
   | "sensors_and_intelligence"
   | "orbital_warfare"
   | "planetary_warfare"
-  | "strategic_ordnance";
+  | "strategic_ordnance"
+  | "model_distillation"
+  | "embodied_intelligence"
+  | "swarm_tactics";
 
 /**
- * Research is limited only by throughput (stage 11): any number of projects
- * may run at once, at most one per track. Each reserves its own throughput
- * while it runs. Throughput is served upkeep, the training run, agents (in
+ * Projects run in parallel, one per track. Only one specialization may run
+ * or be completed. Cancelling before its first completion releases the choice.
+ * Each project reserves its own throughput while it runs. Throughput is served upkeep, the training run, agents (in
  * deployment order), then research projects in the order they were started.
  * A project that cannot be served pauses by itself, keeps its progress and
  * resumes when throughput returns; the others carry on.
@@ -680,6 +682,8 @@ export interface Research {
 export interface ResearchTrack {
   kind: TrackKind;
   name: string;
+  /** Specializations require level one of both parents. Absent on ordinary tracks. */
+  parents?: TrackKind[];
   level: number;
   max_level: number;
   /** What the track gives at its current level; null at level 0. */
@@ -691,7 +695,7 @@ export interface ResearchTrack {
 /**
  * The next level of a track. `enabled` is false with a `reason` when this
  * track already has a project running, the tier or materials are short, or
- * free throughput cannot cover it. Never merely because another track is busy.
+ * prerequisites are missing, another specialization was chosen or throughput is short.
  */
 export interface ResearchOption {
   cost: Resources;
@@ -782,7 +786,7 @@ export interface Body {
   kind: BodyKind;
   orbit: Orbit;
   intel: Intel;
-  /** True for the player's homeworld: where they started. A label only; no rule hangs on it (stage 10). */
+  /** True for the player's homeworld: losing it eliminates them. */
   is_home: boolean;
   /** Known once surveyed or owned. */
   traits: Traits | null;
@@ -822,7 +826,7 @@ export interface Body {
   garrison: number | null;
   /** Pacify action, when this body is surveyed and held by a remnant. */
   pacify: ExpeditionOption | null;
-  /** Raid action, when this body is a surveyed rival colony (never the rival homeworld). */
+  /** Raid action, when this body is a surveyed rival world, including its homeworld. */
   raid: RaidOption | null;
   /** Assault action, when this body is a surveyed rival world. */
   assault: AssaultOption | null;
@@ -1406,9 +1410,9 @@ export type EventKind =
   | "local_stock_delivered"
   // More players
   /**
-   * Public: a player is out, at once, the moment they hold no worlds.
+   * Public: a player is out, at once, when their homeworld falls.
    * `actor_id` is the defeated player; `target_id` the player who took their
-   * last world, or null (their last world was destroyed).
+   * homeworld, or null if it was destroyed.
    */
   | "player_defeated"
   /** Public: fighting between two OTHER players that the viewer can see (in sensor range). */
@@ -1516,6 +1520,8 @@ export interface Combatant extends Forces {
   orbital_warfare: number;
   /** Defaults to zero. A defender loses this bonus once its orbit falls. */
   planetary_warfare?: number;
+  /** Attacker's occupation specialization level, default zero. */
+  swarm_tactics?: number;
   /** Model tier of an active Battle Coordinator; null or absent for none. */
   coordinator_tier?: number | null;
   /** The order in the first defended stage; a later engagement starts steady. */
@@ -1624,6 +1630,7 @@ export interface GuideUnit extends GuideUnlockBase {
 export interface GuideResearch extends GuideUnlockBase {
   kind: "research";
   track: string;
+  specialization: boolean;
   name: string;
   level: number;
   ticks: number;

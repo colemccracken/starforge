@@ -545,7 +545,7 @@ function objective(f: Frame): ComponentChildren {
     );
   }
   if (isTable(f)) {
-    // at a table conquest is being the last sovereign holding any world
+    // at a table conquest is being the last sovereign holding their homeworld
     const left = standing(f).length;
     return (
       <>
@@ -558,12 +558,11 @@ function objective(f: Frame): ComponentChildren {
             First to <strong>{goal}</strong> wins
           </>
         )}
-        , or be the last sovereign standing{left > 0 ? <> ({left === 1 ? "one rival" : `${left} rivals`} left)</> : null}.
+        , or be the last to hold your homeworld{left > 0 ? <> ({left === 1 ? "one rival" : `${left} rivals`} left)</> : null}.
       </>
     );
   }
-  // a player is out the moment they hold no worlds: conquest is taking every world they hold
-  const take = <>take every world {f.rival?.name ?? "the rival"} holds</>;
+  const take = <>capture {f.rival?.name ?? "the rival"}’s homeworld</>;
   if (f.match.mode === "full") {
     return (
       <>

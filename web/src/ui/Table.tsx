@@ -5,10 +5,10 @@
  *    opponent closest to winning (`frame.rival`) gets the full strip (tier,
  *    worlds, its run), and every other opponent a compact seat: mark, tier
  *    sigil (with a public run's progress drawn in), struck through once
- *    defeated (out the moment they hold no worlds). Any seat opens the full
+ *    defeated (out the moment they lose their homeworld). Any seat opens the full
  *    table.
  *  - TablePanel, over the map: one row per player, you included: tier,
- *    worlds known, homeworld if found (a label only), and what they are
+ *    worlds known, homeworld if found (the conquest target), and what they are
  *    doing, all from `frame.players`.
  */
 import type { ComponentChild } from "preact";
@@ -80,7 +80,7 @@ function SeatChip({ game, f, p }: { game: Game; f: Frame; p: Player }) {
 
 /** One player's state in a sentence, for tooltips and the table's last column. */
 export function seatLine(f: Frame, p: Player): string {
-  if (p.defeated) return `${p.name} is out: they lost their last world${p.defeated_tick !== null ? ` at ${fmtClock(p.defeated_tick)}` : ""}.`;
+  if (p.defeated) return `${p.name} is out: they lost their homeworld${p.defeated_tick !== null ? ` at ${fmtClock(p.defeated_tick)}` : ""}.`;
   const counted = `${p.worlds} ${p.you ? "" : "known "}${p.worlds === 1 ? "world" : "worlds"}`;
   const run = p.training;
   if (run) {
@@ -107,7 +107,7 @@ export function TablePanel({ game }: { game: Game }) {
         <Glyph name="table" size={15} />
         <h2 class="table-panel__title">The table</h2>
         <span class="table-panel__rule">
-          {tierName(f.match.winning_tier)} first, or the last sovereign holding a world.
+          {tierName(f.match.winning_tier)} first, or the last sovereign holding their homeworld.
         </span>
         <button class="icon-btn table-panel__close" onClick={close} aria-label="Close the table" data-tip="Close (Esc)">
           <Glyph name="close" size={12} />
@@ -127,7 +127,7 @@ export function TablePanel({ game }: { game: Game }) {
       </div>
       <p class="table-panel__note muted">
         Worlds are what you know of: a world changes hands in your view only when your sensors or a survey see it. Tiers,
-        winning runs and defeats are public. A player is out the moment they hold no worlds.
+        winning runs and defeats are public. A player is out the moment they lose their homeworld.
       </p>
     </section>
   );

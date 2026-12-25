@@ -92,6 +92,8 @@ production, battles, raids, strikes, sensors, mining, recycling and bots.
 Materials use the same `common`, `volatiles`, and `rare` fields as a frame.
 
 Both calculators return `{ok:true,forecast:...}` or `{ok:false,code,message}`.
+The attacker can include `swarm_tactics` at level one or two with both warfare
+technologies at level one or higher to shorten the occupation.
 A battle forecast reports defended stages in order, with starting strengths,
 fixed defences, casualties, elapsed rounds and ticks, survivors, and the serial
 production bill. The selected stances apply at the first defended stage. A
@@ -166,7 +168,8 @@ Rounds are five ticks apart. The owner keeps the relay until orbit falls. Troops
 automatically after winning orbit. After a repelled landing, bring reinforcements and
 use `land --body ID` to send the next wave. `assault --target ID` selects a fleet.
 Use `preview --command '{"type":"assault","target":2}'` with the session and player flags
-to inspect the forecast. Capture follows an occupation. Losing the last world immediately eliminates its owner. The last player holding a world wins by conquest.
+to inspect the forecast. Capture follows an occupation. Losing the original homeworld by capture or destruction immediately eliminates its owner.
+Their other colonies become neutral. The last player holding their homeworld wins by conquest.
 Start a game with `skirmish --rival aggressor` or the ABI's `rival` field. For a complete
 seed-42 conquest replay, build the release CLI and run `bash crates/starforge-cli/conquest.sh`. Pass a fresh save path and `full` to replay it in full mode.
 Use `--p1 aggressor --p2 standard` to exercise military play. The
@@ -193,6 +196,10 @@ cli=target/release/starforge-cli
 
 After upkeep, training reserves compute first, followed by agents in deployment
 order and research projects in start order. Each track can have one project.
+Model Distillation, Embodied Intelligence and Swarm Tactics each need level one
+in both parent tracks. Only one specialization can run at a time. Cancelling its
+first project reopens the choice. Completing it locks in the path for the match.
+Supporting research stays available.
 A project that cannot get its throughput pauses and keeps its progress.
 Use `cancel-research --track TRACK` to abandon a project. The track is optional
 when only one project exists. Cancelled work loses its setup materials. In full
@@ -251,7 +258,7 @@ cli=target/release/starforge-cli
 
 The browser accepts `rivals: ["easy", "standard", "aggressor"]`. The harness
 stops at 3,600 ticks in skirmish and 4,800 in full. Use `make wasm-smoke` for
-the packaged playthroughs, including elimination on the loss of the last world.
+the packaged playthroughs, including elimination on the loss of a homeworld with colonies still standing.
 
 ## Hosting a browser match
 

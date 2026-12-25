@@ -15,6 +15,7 @@ import { TopBar } from "./TopBar";
 import { TablePanel } from "./Table";
 import { ExchangePanel } from "./Exchange";
 import { LinkBanner } from "./Hosted";
+import { Repairs } from "./Repairs";
 import { WorldPanel } from "./WorldPanel";
 import { freeRect, rectOf, sameRect } from "./layout";
 
@@ -66,6 +67,7 @@ export function Hud({ game }: { game: Game }) {
         </div>
       </div>
       <aside class="col col--right" aria-label="Selected world">
+        <Repairs game={game} />
         <WorldPanel game={game} />
       </aside>
     </div>

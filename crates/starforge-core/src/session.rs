@@ -1600,10 +1600,7 @@ impl GameSession {
             });
         }
 
-        let preview = self
-            .config
-            .balance
-            .training(target_tier, player.research.models_level);
+        let preview = player.training_quote(&self.config.balance, target_tier);
         if let Some(error) = self.training_datacenter_gate(player_id, target_tier) {
             return Err(error);
         }
@@ -3030,11 +3027,12 @@ impl GameSession {
     fn check_defeat(&mut self, player_id: PlayerId, captor: Option<PlayerId>) {
         if self.state.players.len() < 2
             || self.state.victory != crate::VictoryState::Ongoing
-            || self.player_has_owned_presence(player_id)
+            || self.holds_homeworld(player_id)
             || self.player_state(player_id).unwrap().defeated
         {
             return;
         }
+        self.neutralize_defeated_player_assets(player_id);
         let counts = self.held_world_counts();
         let player = self.player_state_mut(player_id).unwrap();
         player.defeated = true;
@@ -3043,14 +3041,13 @@ impl GameSession {
         player.research.projects.clear();
         player.agents.clear();
         player.throughput = Default::default();
-        self.neutralize_defeated_player_assets(player_id);
         self.event_log.push(EventRecord {
             tick_id: self.current_tick(),
             player_id: Some(player_id),
             kind: EventKind::PlayerDefeated {
                 player_id,
                 captor,
-                reason: "no_worlds".into(),
+                reason: "homeworld_lost".into(),
             },
         });
         if let Some(winner) = self.military_conquest_winner() {
@@ -3084,11 +3081,16 @@ impl GameSession {
             .collect()
     }
 
-    fn player_has_owned_presence(&self, player_id: PlayerId) -> bool {
-        self.state.locations.iter().any(|location| {
-            location.controller == Some(player_id)
-                && location.territory != TerritoryState::Destroyed
-        })
+    fn holds_homeworld(&self, id: PlayerId) -> bool {
+        let held = |l: &LocationState| {
+            l.controller == Some(id) && l.territory != TerritoryState::Destroyed
+        };
+        // Older headless scenarios can omit a starting homeworld.
+        self.state
+            .locations
+            .iter()
+            .find(|l| l.homeworld_of == Some(id))
+            .map_or_else(|| self.state.locations.iter().any(held), held)
     }
 
     fn neutralize_defeated_player_assets(&mut self, player_id: PlayerId) {
@@ -3103,6 +3105,10 @@ impl GameSession {
                 if intel.owner == Some(player_id) {
                     intel.owner = None;
                     intel.connected = false;
+                    intel.orbital_holder = None;
+                    intel.forces = Default::default();
+                    intel.cut_ticks = 0;
+                    intel.restore_at = None;
                 }
                 if intel
                     .orbital_holder
@@ -3114,7 +3120,39 @@ impl GameSession {
             }
         }
         let mut resume = Vec::new();
+        let mut withdrawals = Vec::new();
         for location in &mut self.state.locations {
+            if location.controller == Some(player_id) {
+                // The captured home has already changed hands. Other colonies
+                // keep their installations and can be surveyed and claimed.
+                let body = location.location_id;
+                let military = std::mem::take(&mut location.military);
+                if let Some(s) = military.siege {
+                    withdrawals.push((body, s.attacker, s.forces));
+                }
+                if let Some(b) = military.battle
+                    && b.stage == crate::war::Stage::Orbit
+                {
+                    withdrawals.push((body, b.attacker, b.fleet));
+                }
+                withdrawals.extend(
+                    military
+                        .waiting
+                        .into_iter()
+                        .map(|(seat, fleet)| (body, seat, fleet)),
+                );
+                location.controller = None;
+                location.territory = TerritoryState::Neutral;
+                location.contesting_players.clear();
+                location.takeover_attacker = None;
+                location.takeover_ticks_remaining = 0;
+                location.pacification_ticks_remaining = 0;
+                location.relay_status = RelayStatus::Disconnected;
+                location.relay_restore_at = None;
+                location.infrastructure_projects.clear();
+                location.friction = Default::default();
+                continue;
+            }
             if location
                 .military
                 .suspended_landing
@@ -3160,6 +3198,11 @@ impl GameSession {
                 } else {
                     TerritoryState::Neutral
                 };
+            }
+        }
+        for (body, seat, fleet) in withdrawals {
+            if seat != player_id && fleet.ships > 0 {
+                self.return_fleet(seat, body, None, fleet);
             }
         }
         for body in resume {
@@ -3291,7 +3334,7 @@ impl GameSession {
             .players
             .iter()
             .map(|p| p.player_id)
-            .filter(|id| self.player_has_owned_presence(*id));
+            .filter(|id| self.holds_homeworld(*id));
         let first = survivors.next()?;
         survivors.next().is_none().then_some(first)
     }

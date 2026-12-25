@@ -14,7 +14,7 @@ const notes = {
     'hs-paused': 'Grace sees the match Ada paused at tick 210.',
     'hs-disconnected': 'Ada hosts a running match. Grace stays disconnected.',
     'hs-lost': 'Ada loses the link 1.5 seconds after load. It returns eight seconds later.',
-    'hs-defeated': 'Ada captured Grace’s last world. Grace can reconnect and watch the surviving seats play.',
+    'hs-defeated': 'Ada captured Grace’s homeworld. Grace can reconnect and watch the surviving seats play.',
     'hs-result': 'Grace sees the result. Ada reached Strategic and won by model victory.',
 };
 const info = () => match('table_info');
@@ -119,7 +119,7 @@ export function hosted() {
         if (!lobby) {
             control(host.token, 'start');
             if (name === 'hs-defeated') play(host.token, defeatOrders, 816);
-            else if (name === 'hs-result') play(host.token, victoryOrders, 1326);
+            else if (name === 'hs-result') play(host.token, victoryOrders, 1053);
             else ticks(name === 'hs-paused' ? 210 : name === 'hs-full' ? 45 : 40);
             if (name === 'hs-paused') control(host.token, 'pause');
             if (name === 'hs-lost') call({ op: 'table_dev_outage', ms: 8000, after_ms: 1500 });

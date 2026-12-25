@@ -261,7 +261,7 @@ fn launch_is_public_stock_is_private_and_a_stale_survey_can_be_wrong() {
     assert!(g.state().locations[1].working_level(K::Datacenter) > 0);
 }
 #[test]
-fn arrival_matches_forecast_and_destruction_erases_the_siege_and_eliminates_the_last_world() {
+fn homeworld_destruction_ends_the_siege_and_eliminates_the_owner() {
     for (n, y, destroyed) in [
         (3, Yield::Cripple, false),
         (3, Yield::Destroy, false),
@@ -575,6 +575,12 @@ fn both_penetrating_yields_cancel_the_active_sequence_on_impact() {
         assert!(f(&game, RIVAL).training.is_some());
         game.advance_tick();
         assert!(f(&game, RIVAL).training.is_none());
+        if y == Yield::Destroy {
+            assert_eq!(game.victory_path(), Some("conquest"));
+            assert!(f(&game, RIVAL).players[1].defeated);
+            continue;
+        }
+        assert!(game.victory_path().is_none());
         assert!(
             f(&game, RIVAL)
                 .events

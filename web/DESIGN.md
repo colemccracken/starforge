@@ -255,8 +255,12 @@ guessed.
   the hold runs out. A tag names it
   (`BLOCKADE`, `HOLDING  0:33`, or for the rival at yours `BLOCKADED`,
   `OCCUPIED  1:10`). A world you just took and that is still settling wears
-  a dotted ring and `SETTLING · 1:23`. A homeworld keeps its second ring:
-  it is a quiet label, not a seat of power (stage 10: there is no capital).
+  a dotted ring and `SETTLING · 1:23`. A homeworld keeps the second ring
+  that marks the conquest target.
+- **Repairs needed** lists world, installation and damage above the selected
+  world. Offline comes first. Selecting a row opens the right tab and
+  highlights the order. Queuing the repair clears that row. Map labels show
+  damage when there is no more urgent warning.
 - **A battle** (stage 12) is not a cordon: two solid arcs meet round the
   world, the attacker's centred on the left and the defender's on the right,
   each as long as its share of the strength this round, so the line moves
@@ -392,8 +396,8 @@ between its two tabs. Plates and toasts move into the space beside it.
   what it would do at the next tier ("At Strategic: …") beside that tier's
   sigil. A suspended agent says why. Deploy and Retire preview the split.
   The latest act any agent took is quoted at the top, in its own words.
-- **Research** runs in parallel: any number of projects, one per track, and
-  free throughput is the only limit. Every project under way is listed first,
+- **Research** can run one project per track while resources allow.
+  The panel lists projects under way first,
   oldest first (the order the sim serves them), one compact row each: name
   and level, percent or "paused", its own progress bar, then time left and
   its reservation, or, paused, why ("Needs 55; 36 is free. Older projects are
@@ -401,13 +405,13 @@ between its two tabs. Plates and toasts move into the space beside it.
   that fit run meanwhile."), and its own hold-to-abandon. One line under the list
   says what abandoning does: "Abandoning frees its throughput; the progress
   is lost and materials are not refunded." The tab carries the count (running, +paused in
-  alert). Then the tracks, grouped (Compute; Industry and reach; Conflict) as
-  an accordion of single lines with level pips; a track with a project shows
-  its percent or "paused" where the reservation would be, and every other
-  track stays startable while throughput allows. Opening one shows Now and
-  the next level's effect, time, reservation and cost, and Start with the
-  sim's reason when disabled. The tracks never become a wall of rows. Never
-  say "one at a time" or that research is busy.
+  alert). Training, Construction and Conquest each connect two level-one
+  prerequisites to a specialization. Show each payoff and progress toward
+  unlocking it. A player can abandon their first specialization project
+  to change course. Completing its first level commits them for this match.
+  Supporting and independent research remain available. Selecting a track
+  shows the next level's effect, time, reservation and cost, along with
+  the engine's reason when Start is disabled.
 - **Training** stays in the model column: the next tier's sigil and name,
   the stakes, what the tier adds (`next_benefits`), its requirements, its
   material cost with shortfall and wait, and Begin training. A run under way
@@ -728,7 +732,7 @@ are drawn as unknowns, and anything hostile is held to send.
   `YOUR BLOCKADE`, `YOUR HOLD`, `BLOCKADED`, `OCCUPIED`.
 - **Incoming.** When a rival fleet comes into sight bound for one of your
   worlds, a plate drops in: "Sovereign 2 fleet inbound", "Helios in 0:37"
-  (", your last world" when it is), what it carries against what you have there, and
+  (", your homeworld" when it is), what it carries against what you have there, and
   Reinforce…, Show, Dismiss. When the fleet arrives and the battle begins
   the plate becomes the battle's: "Sovereign 2 attacks · orbit battle",
   "Helios round 1", units on each side against their start, the engine's
@@ -744,12 +748,12 @@ are drawn as unknowns, and anything hostile is held to send.
 - **After capture** a world is damaged (orbital defences offline, the rest
   degraded) and settling: a dotted ring on the map and `SETTLING · 1:23` in
   its header (what settling means on hover).
-- **Out at zero worlds.** There is no capital and no collapse. A player is
-  out the moment they hold no worlds; the last player with a world wins by
-  conquest. A homeworld is a quiet label ("Homeworld" chip, the second ring
-  on the map) and nothing hangs on it. The copy says "lost their last
-  world" everywhere: the defeat plate, the table, the log and the result
-  card ("You lost your last world." / "Sovereign 2 took Rime at 14:22.").
+- **Homeworld loss.** Capture or destruction of the original homeworld
+  immediately eliminates that player. Their other colonies become neutral.
+  The last player holding their homeworld wins by conquest. Threats to your
+  homeworld always receive the strongest warning, even with colonies left.
+  The defeat plate and result card say “You lost your homeworld” and name
+  the attacker and time when known.
 - **Raids and assaults.** A raid card shows Raid against Orbital defence on
   one track and what landing does ("Lands: the relay goes dark for 0:40").
   An assault card is the composer's shorthand: what it sends, a compact
@@ -950,12 +954,12 @@ A duel looks exactly as it did. Everything below appears only when
   the holder; on a relief only the besieger, and the surface only during a
   hold. Losses say whose ("Sovereign 4 loses").
 - **Defeat.** When a player is defeated a plate says so in its struck mark
-  and name: "Sovereign 3 lost their last world", who took it and when (or
-  that it was destroyed), that its worlds are remnants now, and who
+  and name: "Sovereign 3 lost their homeworld", who took it and when (or
+  that it was destroyed), that its other colonies are neutral now, and who
   remains. "The table" opens the panel. A third party's defeat plate leaves
   by itself after 12 s.
 - **Your own defeat.** The browser stops there. The result card says so
-  ("You lost your last world."), who took it and when, and who plays on:
+  ("You lost your homeworld."), who took it and when, and who plays on:
   "Sovereign 3 and Sovereign 4 play on; Sovereign 3 is closest to winning."
   The sim calls that player the winner; the card does not.
 - **Result cards** at a table have the winner's sigil and mark, the kicker,
@@ -1076,7 +1080,7 @@ frame and sends orders. Nothing here changes local play.
   says finished; locally, one sovereign left or a model at the winning
   tier) the card is the final
   result, with your fall as its story: "Sovereign 3 is the last sovereign
-  standing. Sovereign 3 took your last world, Helios, at 14:22. Grace was out
+  standing. Sovereign 3 took your homeworld, Helios, at 14:22. Grace was out
   too." The engine's own outcome for a defeated seat names the leader as
   its winner while the match runs; the card calls that one "closest".
 - **The end.** The result card has no "new match": "To play again, Ada
@@ -1148,7 +1152,7 @@ Terse, concrete, a little dry, like an engineer's log.
 | Keep a player's seat through a lost link, and say so | Drop a player to the lobby because the network blinked |
 | Say "the host restarts the server" for another match | Offer "new match" in a session the page does not own |
 | Point a material shortage at its fix: a mine to switch (one click), the exchange, a world that yields it | Leave a player opening every world to find rare |
-| Say "lost their last world" | Mention a capital, a collapse or a relocation anywhere |
+| Say "lost their homeworld" | Mention a capital, a collapse or a relocation anywhere |
 | Offer one game, "New game", and say rules in plain words only where they differ ("Short rules: no strikes", read from the engine's rules) | Name a mode ("skirmish", "full match", "opening") anywhere a player reads |
 | Keep locked agents, research and later families quiet until something in them can be done | Show a newcomer every locked feature with its reason in the first minute |
 | Let the table empty to You alone, and fold away what only answers another player | Call it "solo mode", or leave a rival's empty plate, standings or a "vs" in a game played alone |

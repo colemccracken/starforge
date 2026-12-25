@@ -202,12 +202,7 @@ impl GameState {
                 .find(|p| {
                     Some(p.player_id) == location.controller && location.economy.connected_to_empire
                 })
-                .map_or(0, |p| {
-                    p.agent_bonus(
-                        balance.mind.as_ref(),
-                        crate::mind::AgentKind::EconomicOptimizer,
-                    )
-                });
+                .map_or(0, |p| p.construction_bonus(balance.mind.as_ref()));
             for project in &mut location.infrastructure_projects {
                 if matches!(project.kind, InfrastructureProjectKind::Recycle { .. })
                     && (location.military.siege.is_some()

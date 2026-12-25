@@ -37,9 +37,9 @@ pub(super) fn generate(
         }
     };
     let (minimum, maximum) = if ruleset.balance.is_full_match() {
-        (18, 22)
+        (14, 22)
     } else {
-        (16, 20)
+        (12, 20)
     };
     if !ruleset.balance.spatial
         || world.body_count_min < minimum
@@ -255,9 +255,7 @@ fn districts(
         (Moon, "Spark", 48),
         (BarrenWorld, "Flint", 680),
         (GasGiant, "Cirrus", 525),
-        (AsteroidCluster, "Amber Belt", 420),
         (IceWorld, "Frost", 350),
-        (VolcanicWorld, "Cinder", 260),
         (HabitablePlanet, "Dawn", 200),
     ] {
         if kind == HabitablePlanet && !rules.balance.is_full_match() {
@@ -284,7 +282,6 @@ fn districts(
                 prototype.build_capacity = BuildCapacity::Standard;
             }
             GasGiant => prototype.energy_potential = EnergyPotential::High,
-            AsteroidCluster => prototype.resource_richness = ResourceRichness::Rich,
             _ => {}
         }
         let first = bodies.len();

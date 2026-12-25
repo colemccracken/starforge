@@ -8,10 +8,10 @@ import { agentOf } from "./log";
 
 /**
  * A real full game at the Analytical model, played on until the rival's fleet
- * blockades a colony of yours: it is cut off, the homeworld still in the network.
+ * blockades one world while the others stay connected.
  */
 const f: Frame = analytical().until((x) => x.bodies.some((b) => b.owner === "you" && b.disconnected), 600, "a colony cut off");
-const home = f.bodies.find((b) => b.owner === "you" && b.is_home)!;
+const connected = f.bodies.find((b) => b.owner === "you" && b.connected)!;
 const cut = f.bodies.find((b) => b.owner === "you" && b.disconnected)!;
 
 const none = { common: 0, volatiles: 0, rare: 0 };
@@ -73,7 +73,7 @@ describe("cut-off worlds", () => {
     const local = purseFor(f, cut.id);
     expect(local.local).toBe(true);
     expect(local.have).toEqual(cut.local_stock);
-    const pool = purseFor(f, home.id);
+    const pool = purseFor(f, connected.id);
     expect(pool.local).toBe(false);
     expect(pool.have).toEqual(f.stockpiles);
     expect(purseFor(f, null).local).toBe(false);

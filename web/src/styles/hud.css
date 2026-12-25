@@ -1047,6 +1047,8 @@ button.log__row:focus-visible .log__go {
 
 .infra-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
 }
 .infra {
   padding: 5px 0 6px;
@@ -1082,6 +1084,17 @@ button.log__row:focus-visible .log__go {
   white-space: nowrap;
   font-weight: 500;
   color: var(--ivory-1);
+}
+/* The warning below the title already names the condition. Leave room
+   for the installation name and the repair order on narrow world cards. */
+@container (max-width: 370px) {
+  .infra__head .chip {
+    display: none;
+  }
+  .infra__name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 .infra__name[data-tip] {
   cursor: help;
@@ -1792,4 +1805,58 @@ button.log__row:focus-visible .log__go {
 }
 .world__class[data-tip] {
   cursor: help;
+}
+
+/* Empire repairs stay visible above the selected world. */
+.repairs {
+  flex: none;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-small);
+}
+.repairs + .world {
+  min-height: 0;
+  margin-top: 0;
+}
+.repairs__head,
+.repairs__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.repairs__head {
+  margin-bottom: var(--sp-1);
+}
+.repairs__head .label {
+  flex: 1;
+  color: var(--ivory-2);
+}
+.repairs__list {
+  max-height: min(22vh, calc(6 * var(--sp-6)));
+  overflow-y: auto;
+}
+.repairs__row {
+  width: 100%;
+  min-height: var(--sp-5);
+  text-align: left;
+  padding: var(--sp-1) 0;
+  border: none;
+  border-top: var(--hair) solid var(--line-1);
+  font: inherit;
+  color: var(--ivory-2);
+  background: transparent;
+  cursor: pointer;
+}
+.repairs__row > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.repairs__row strong {
+  color: var(--ivory-1);
+  font-weight: 500;
+}
+.repairs__row:is(:hover, :focus-visible) {
+  background: var(--ink-3);
+  color: var(--ivory-1);
 }

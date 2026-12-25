@@ -27,6 +27,7 @@ export type GlyphName =
   | "minus"
   | "check"
   | "close"
+  | "repair"
   | "alert"
   | "hazard"
   | "remnant"
@@ -307,6 +308,7 @@ const P: Record<GlyphName, JSX.Element> = {
   minus: <path d="M3.5 8h9" />,
   check: <path d="m3.4 8.4 3 3 6.2-6.6" />,
   close: <path d="m4 4 8 8M12 4l-8 8" />,
+  repair: <path d="M14 4.8a4 4 0 0 1-5.1 4.8l-4.4 4.3a1.8 1.8 0 0 1-2.5-2.5L6.4 7A4 4 0 0 1 11.2 2L8.7 4.5l2.8 2.8z" />,
   alert: (
     <g>
       <path d="M8 2.2 14.2 13H1.8z" />

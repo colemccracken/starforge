@@ -232,20 +232,20 @@ entries:
     title: Conquest Victory
     kind: concept
     parent_id: victory
-    summary: The last player holding a world wins by conquest.
+    summary: The last player holding their original homeworld wins by conquest.
     status: draft
     reference_sections:
       - Conquest Victory
       - Defeat State
-  - id: victory.last_world
-    title: Last world lost
+  - id: victory.homeworld
+    title: Homeworld lost
     kind: concept
     parent_id: victory
-    summary: Losing the last world eliminates the player immediately.
+    summary: Capture or destruction of the original homeworld eliminates its owner.
     status: implemented
     reference_sections:
       - Defeat State
     implementation_keys:
       - core.session.check_defeat
     behavior_ids:
-      - behavior.victory.last_world_defeat
+      - behavior.victory.homeworld_defeat

@@ -153,8 +153,8 @@ main.failed { display: none; }
 <header>
   <div class="meta">STARFORGE · FIELD MANUAL · THE FULL GAME</div>
   <h1>Conquest</h1>
-  <p class="lede">A rival is out the moment they hold no worlds. The last player holding one wins.</p>
-  <p>There is no capital and no countdown. Every world is taken by the same two fights, orbit then surface, followed by a hold. Each fight runs in rounds, and both sides can act while it lasts. This page is the whole military side of the game: what unlocks when, what each thing costs, and two calculators that ask the game's own engine, so you can try an attack before you build it.</p>
+  <p class="lede">Take a rival’s homeworld to eliminate them. The last player holding their own homeworld wins.</p>
+  <p>Every world is taken by the same two fights, orbit then surface, followed by a hold. Each fight runs in rounds, and both sides can act while it lasts. This page is the whole military side of the game: what unlocks when, what each thing costs, and two calculators that ask the game's own engine, so you can try an attack before you build it.</p>
   <p class="meta" data-fill>One tick is {r.tick_seconds|of:second} at 1× speed. Costs are common · volatiles · rare.</p>
   <nav aria-label="Sections">
     <a href="#sequence">Taking a world</a><a href="#tree">Tech tree</a><a href="#battle">Battle calculator</a><a href="#strikes">Strike calculator</a><a href="#rules">Rules in full</a><a href="#bots">What the bots do</a>
@@ -171,13 +171,14 @@ main.failed { display: none; }
     <li><span class="k">2</span><div class="t">Muster</div><div class="d">Send at least one warship; troops ride with it. The flight cannot be recalled, and the defender sees it coming.<span class="w">{r.navigation.attack_warning|s} warning, minimum</span></div></li>
     <li><span class="k">3</span><div class="t">Orbit</div><div class="d">Your warships against theirs plus the defence lattice, a round every {r.battle.round_ticks|s}. The world stays connected until orbit falls.<span class="w">even fights last about {v.even|s}</span></div></li>
     <li><span class="k">4</span><div class="t">Landing</div><div class="d">Troops land by themselves once orbit is won and fight the same way. Win orbit only and you hold a blockade.<span class="w">ties go to the {r.battle.tie_winner}</span></div></li>
-    <li><span class="k">5</span><div class="t">Hold</div><div class="d">Keep ships in orbit and troops on the surface. A relief fleet can break the occupation or freeze its clock.<span class="w">{r.battle.hold_ticks|s}</span></div></li>
+    <li><span class="k">5</span><div class="t">Hold</div><div class="d">Keep ships in orbit and troops on the surface. A relief fleet can break the occupation or freeze its clock.<span class="w">Base time {r.battle.hold_ticks|s}</span></div></li>
     <li><span class="k">6</span><div class="t">Capture</div><div class="d">The world is yours with its buildings degraded and its defences offline. It runs at {r.battle.pacification_output_percent|frac} output while it settles.<span class="w">{r.battle.pacification_ticks|s} at {r.battle.pacification_strength_divisor|per} strength</span></div></li>
   </ol>
 </section>
 
 <section id="tree">
   <h2>Tech tree</h2>
+  <p>At Analytical you can specialize in faster training, construction or conquest. Each path needs two level-one technologies. You can switch paths by abandoning an unfinished project. Completing the first level of a specialization makes that choice permanent.</p>
   <p class="sub">Everything military, placed under the model tier that unlocks it. Select anything to see its cost, what it needs and what it leads to.</p>
   <div class="tree" id="treeEl"><svg id="links" aria-hidden="true"></svg></div>
   <div class="detail" id="detail" aria-live="polite"></div>
@@ -198,8 +199,9 @@ main.failed { display: none; }
       <h3>Your fleet</h3>
       <div class="f"><label for="aS">Warships</label><input id="aS" type="number" min="0" max="60" value="6"></div>
       <div class="f"><label for="aT">Ground forces</label><input id="aT" type="number" min="0" max="80" value="6"></div>
-      <div class="f"><label for="aOW">Orbital Warfare</label><select id="aOW"></select></div>
-      <div class="f"><label for="aPW">Planetary Warfare</label><select id="aPW"></select></div>
+      <div class="f"><label for="aOW">Self-Play Tactics</label><select id="aOW"></select></div>
+      <div class="f"><label for="aPW">Terrain Models</label><select id="aPW"></select></div>
+      <div class="f"><label for="aSW">Swarm Tactics</label><select id="aSW"></select></div>
       <div class="f"><label for="aBC">Battle Coordinator</label><select id="aBC"></select></div>
       <div class="f"><label for="aSt">Stance</label><select id="aSt"></select></div>
       <div class="after" id="bill"></div>
@@ -210,7 +212,7 @@ main.failed { display: none; }
       <div class="f"><label for="dT">Stationed ground forces</label><input id="dT" type="number" min="0" max="80" value="2"></div>
       <div class="f"><label for="dL">Defence lattice level</label><input id="dL" type="number" min="0" value="1"></div>
       <div class="f"><label for="dG">Ground defence site level</label><input id="dG" type="number" min="0" value="2"></div>
-      <div class="f"><label for="dOW">Their Orbital Warfare</label><select id="dOW"></select></div>
+      <div class="f"><label for="dOW">Their Self-Play Tactics</label><select id="dOW"></select></div>
       <div class="f"><label for="dBC">Their Battle Coordinator</label><select id="dBC"></select></div>
       <div class="f"><label for="dSt">Stance</label><select id="dSt"></select></div>
       <label class="chk" for="dCut"><input id="dCut" type="checkbox"><span>Cut off by a raid before you arrive. Its units and defences lose every research and agent bonus in orbit too.</span></label>
@@ -276,7 +278,7 @@ main.failed { display: none; }
       <li>A blockade can only withdraw to a world you own.</li>
     </ul></article>
     <article><h3>Occupation and relief</h3><ul>
-      <li>A won landing starts a <strong>{r.battle.hold_ticks|s}</strong> hold. The world changes hands when it ends, if you still have ships in orbit.</li>
+      <li>A won landing starts a <strong>{r.battle.hold_ticks|s}</strong> hold. Swarm Tactics shortens it by {r.unlocks.swarm_tactics_1.effect|pct} or {r.unlocks.swarm_tactics_2.effect|pct}. The world changes hands when it ends, if you still have ships in orbit.</li>
       <li>The owner's relief fleet fights your ships in rounds with no lattice to help it, then your troops with no ground site. If it clears both, the occupation is broken. The hold clock can keep running during that fight.</li>
       <li>If relief wins orbit but your troops survive, the clock freezes until you bring ships back.</li>
       <li>Reinforcing a hold keeps the original deadline. Withdrawing all your troops cancels it.</li>
@@ -305,15 +307,15 @@ main.failed { display: none; }
       <li>Crippling, destroying or capturing an ascension site ends the run outright.</li>
     </ul></article>
     <article><h3>Seeing and being seen</h3><ul>
-      <li>Each of your worlds sees {r.sensors.base} units around it. A sensor array adds {r.sensors.array_per_level} per level; Sensors and Intelligence adds {r.unlocks.sensors_and_intelligence_1.effect} or {r.unlocks.sensors_and_intelligence_2.effect}; the Scout Director adds {r.unlocks.scout_director.effect_by_tier|first} to {r.unlocks.scout_director.effect_by_tier|max}.</li>
+      <li>Each of your worlds sees {r.sensors.base} units around it. A sensor array adds {r.sensors.array_per_level} per level; Sensor Fusion adds {r.unlocks.sensors_and_intelligence_1.effect} or {r.unlocks.sensors_and_intelligence_2.effect}; the Scout Director adds {r.unlocks.scout_director.effect_by_tier|first} to {r.unlocks.scout_director.effect_by_tier|max}.</li>
       <li>Inside your sensor range you see a world's owner, forces, defences and arsenal live. Outside it you see your last survey, marked as old.</li>
       <li>Probes take {r.travel.probe_divisor|per} of a convoy's time. Every fleet arrival also records a survey.</li>
       <li>With no survey and no sensor cover, the forecast reads "Defences are unknown" and no attack can be sent.</li>
     </ul></article>
     <article><h3>Defeat and victory</h3><ul>
-      <li>A player is defeated the moment they own no world. Fleets in flight and sieges do not keep them alive.</li>
+      <li>Capture or destroy the original homeworld to defeat its owner. Their other colonies become neutral and can be claimed.</li>
       <li>Their flights, salvos and sieges vanish, and their training, research and agents end.</li>
-      <li>The match ends by conquest when one player is left holding a world. At three or four players it carries on until then.</li>
+      <li>The match ends by conquest when only one player still holds their homeworld. At three or four players it carries on until then.</li>
       <li>Completing the ascension still wins at once, for anyone. A long war gives the others time to finish theirs.</li>
     </ul></article>
     <article><h3>Stopping an ascension</h3><ul>
@@ -338,12 +340,11 @@ main.failed { display: none; }
     <thead><tr><th>Rival</th><th>Builds</th><th>Attacks</th><th>Defends</th></tr></thead>
     <tbody>
       <tr><td>Easy</td><td>A level {r.bots.easy_lattice_level} lattice at home; from about {r.bots.easy_muster_tick|min}, {r.bots.easy_force.0|of:warship} and {r.bots.easy_force.1|of:ground force}.</td><td>Never raids or invades.</td><td>Sends relief to its besieged worlds and reacts to incoming salvos.</td></tr>
-      <tr><td>Standard</td><td>Lattice and ground sites when threatened, Orbital Warfare, the Battle Coordinator.</td><td>Raids a rival's final run. Invades only when the forecast says the world will fall, with about the smallest fleet that does it. Builds warheads mainly to cripple an ascension site.</td><td>Protects its most developed worlds.</td></tr>
+      <tr><td>Standard</td><td>Lattice and ground sites when threatened, Self-Play Tactics, the Battle Coordinator.</td><td>Raids a rival's final run. Invades only when the forecast says the world will fall, with about the smallest fleet that does it. Builds warheads mainly to cripple an ascension site.</td><td>Protects its homeworld and reinforces threatened colonies.</td></tr>
       <tr><td>All three</td><td></td><td>In a battle, compare stances and retreat when that saves units. Standard and Aggressor reinforce fights they can turn.</td><td>Easy reacts more slowly.</td></tr>
-      <tr><td>Aggressor</td><td>{r.bots.aggressor_force.0|nof:warship} and {r.bots.aggressor_force.1|nof:ground force} early, up to {r.bots.aggressor_limit.0} and {r.bots.aggressor_limit.1} if that is not enough.</td><td>Assaults any world it forecasts it can take, starting with the most developed. Blockades a rival who is training. Uses destroying strikes on fortified compute worlds.</td><td>As Standard.</td></tr>
+      <tr><td>Aggressor</td><td>{r.bots.aggressor_force.0|nof:warship} and {r.bots.aggressor_force.1|nof:ground force} early, up to {r.bots.aggressor_limit.0} and {r.bots.aggressor_limit.1} if that is not enough.</td><td>Assaults any world it forecasts it can take, favoring known homeworlds. Blockades a rival who is training. Uses destroying strikes on fortified compute worlds.</td><td>As Standard.</td></tr>
     </tbody>
   </table></div>
-  <p style="margin-top:18px">How long it takes, as measured rather than ruled, on the engine of 3 December 2026 (commit b2e145a): a scripted player taking every world from an Easy rival finished at about <strong>60 minutes</strong> at 1× speed, and the 24 bot games played then, at two to four players, all ended by an ascension and none by conquest. Most of their fights were lopsided and over in one round; an even fight is where stance and retreat matter. Conquest is a campaign, and the ascension is usually faster.</p>
 </section>
 </main>
 
@@ -389,24 +390,24 @@ main.failed { display: none; }
     "per": "{u.effect.ground_force_support|nof:ground force} supported" },
   "warship": { "name": "Warship", "group": "Units", "tag": "strength {u.strength}",
     "does": "Fights in orbit, escorts troops, holds blockades.",
-    "fight": "Strength {u.strength}, raised by Orbital Warfare and the Battle Coordinator. Every fleet needs at least {r.battle.min_escort|of:warship}." },
+    "fight": "Strength {u.strength}, raised by Self-Play Tactics and the Battle Coordinator. Every fleet needs at least {r.battle.min_escort|of:warship}." },
   "ground_force": { "name": "Ground force", "group": "Units", "tag": "strength {u.strength}",
-    "does": "Lands once orbit is won, then holds the surface for the {r.battle.hold_ticks|s} occupation.",
-    "fight": "Strength {u.strength}, raised by Planetary Warfare and the Battle Coordinator. Dies with the fleet if orbit is lost." },
+    "does": "Lands once orbit is won, then holds the surface for the occupation. The base hold takes {r.battle.hold_ticks|s}.",
+    "fight": "Strength {u.strength}, raised by Terrain Models and the Battle Coordinator. Dies with the fleet if orbit is lost." },
   "send_fleet": { "name": "Send a fleet", "group": "Orders", "tag": "{u.cost|price} · no recall",
     "time": "{r.travel.base|s} plus distance; {r.navigation.attack_warning|s} at least for an attack",
     "does": "Moves warships, with or without troops, from one of your worlds to any surveyed world.",
-    "fight": "Orbit, then landing, each fought in {r.battle.round_ticks|s} rounds, then a {r.battle.hold_ticks|s} hold. While it fights you can press, reinforce or retreat. Try it in the battle calculator below." },
-  "orbital_warfare_1": { "name": "Orbital Warfare I", "group": "Research", "tag": "+{u.effect|pct} ships and lattice",
+    "fight": "Orbit, then landing, each fought in {r.battle.round_ticks|s} rounds, then a hold of {r.battle.hold_ticks|s} before Swarm Tactics. While it fights you can press, reinforce or retreat. Try it in the battle calculator below." },
+  "orbital_warfare_1": { "name": "Self-Play Tactics I", "group": "Research", "tag": "+{u.effect|pct} ships and lattice",
     "does": "Warships and the defence lattice are {u.effect|pct} stronger.",
     "fight": "Applies to attack and defence alike, and to how well your worlds resist raids." },
-  "planetary_warfare_1": { "name": "Planetary Warfare I", "group": "Research", "tag": "+{u.effect|pct} troops",
+  "planetary_warfare_1": { "name": "Terrain Models I", "group": "Research", "tag": "+{u.effect|pct} troops",
     "does": "Your ground forces are {u.effect|pct} stronger.",
     "fight": "It helps your troops on someone else's world: landing, and holding an occupation against relief. A defender's surface fights cut off once its orbit has fallen, so neither its troops nor its ground site have this bonus against an invasion." },
-  "propulsion_and_logistics_1": { "name": "Propulsion and Logistics I", "group": "Research", "tag": "−{u.effect|pct} flight time",
+  "propulsion_and_logistics_1": { "name": "Route Optimization I", "group": "Research", "tag": "−{u.effect|pct} flight time",
     "does": "Every flight takes {u.effect|pct} less time: fleets, raids, probes, convoys and salvos.",
     "fight": "Shorter trips, though an attack still gives {r.navigation.attack_warning|s} of warning." },
-  "sensors_and_intelligence_1": { "name": "Sensors and Intelligence I", "group": "Research", "tag": "+{u.effect} range",
+  "sensors_and_intelligence_1": { "name": "Sensor Fusion I", "group": "Research", "tag": "+{u.effect} range",
     "does": "Adds {u.effect} to the sensor range of every connected world.",
     "fight": "More of the map shown live." },
   "battle_coordinator": { "name": "Battle Coordinator", "group": "Agents", "tag": "holds {u.throughput} throughput",
@@ -414,19 +415,19 @@ main.failed { display: none; }
     "fight": "Stacks with the warfare tracks. Costs compute, not materials: {u.throughput} throughput that training cannot use." },
   "logistics_coordinator": { "name": "Logistics Coordinator", "group": "Agents", "tag": "holds {u.throughput} throughput",
     "does": "Shortens flights by {u.effect_by_tier.1|pct}, and shortens raid cuts on your worlds by the same. {u.effect_by_tier.2|pct} at {r.tiers.2.name}, {u.effect_by_tier.3|pct} at {r.tiers.3.name}.",
-    "fight": "Stacks with Propulsion and Logistics." },
+    "fight": "Stacks with Route Optimization." },
   "scout_director": { "name": "Scout Director", "group": "Agents", "tag": "holds {u.throughput} throughput",
     "does": "Adds {u.effect_by_tier.1} sensor range and sends a paid probe to the nearest unsurveyed world every {u.probe_ticks_by_tier.1|s}. {u.effect_by_tier.2} and {u.effect_by_tier.3} range at later tiers, with a probe every {u.probe_ticks_by_tier.2|s} and {u.probe_ticks_by_tier.3|s}.",
     "fight": "Keeps your surveys fresh without the clicks." },
-  "orbital_warfare_2": { "name": "Orbital Warfare II", "group": "Research", "tag": "+{u.effect|pct} ships and lattice",
+  "orbital_warfare_2": { "name": "Self-Play Tactics II", "group": "Research", "tag": "+{u.effect|pct} ships and lattice",
     "does": "Warships and the defence lattice are {u.effect|pct} stronger (replaces level 1).",
     "fight": "With a {v.topTier} Battle Coordinator a warship fights at strength {v.topShip}." },
-  "planetary_warfare_2": { "name": "Planetary Warfare II", "group": "Research", "tag": "+{u.effect|pct} troops",
+  "planetary_warfare_2": { "name": "Terrain Models II", "group": "Research", "tag": "+{u.effect|pct} troops",
     "does": "Your ground forces are {u.effect|pct} stronger (replaces level 1).",
     "fight": "Like level 1, it helps your landings and occupations, never a defender's surface." },
-  "propulsion_and_logistics_2": { "name": "Propulsion and Logistics II", "group": "Research", "tag": "−{u.effect|pct} flight time",
+  "propulsion_and_logistics_2": { "name": "Route Optimization II", "group": "Research", "tag": "−{u.effect|pct} flight time",
     "does": "Every flight takes {u.effect|pct} less time (replaces level 1).", "fight": "" },
-  "sensors_and_intelligence_2": { "name": "Sensors and Intelligence II", "group": "Research", "tag": "+{u.effect} range",
+  "sensors_and_intelligence_2": { "name": "Sensor Fusion II", "group": "Research", "tag": "+{u.effect} range",
     "does": "Adds {u.effect} to the sensor range of every connected world (replaces level 1).", "fight": "" },
   "strategic_ordnance_1": { "name": "Strategic Ordnance I", "group": "Strategic", "tag": "arsenals and crippling salvos",
     "does": "Lets you build strategic arsenals and launch salvos that cripple.",
@@ -447,7 +448,7 @@ main.failed { display: none; }
   "destroy": { "name": "Destroying strike", "group": "Strategic", "tag": "{u.landed|word} must land",
     "time": "{r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the trip",
     "does": "Removes the world from the game: no owner, no buildings, nothing to claim, ever.",
-    "fight": "If it was their last world, they are defeated with no captor. If only {r.strike.cripple_landed|of:warhead} lands, the world is crippled instead." },
+    "fight": "If it was their homeworld, they are defeated with no captor. If only {r.strike.cripple_landed|of:warhead} lands, the world is crippled instead." },
   "ascension_complex": { "name": "Ascension complex", "group": "The other win", "tag": "{u.levels.0.cost|dots}",
     "does": "The site of the final run. Needs a level {u.datacenter_level} datacenter on the same world.",
     "fight": "The run is announced to everyone and names this world. It is what every rival will raid, blockade or strike." },
@@ -469,14 +470,20 @@ main.failed { display: none; }
   "train_2": { "name": "Train to {r.tiers.1.name}", "does": "Raises your model to {r.tiers.1.name}. What it needs is under that tier in the tree." },
   "train_3": { "name": "Train to {r.tiers.2.name}", "does": "Raises your model to {r.tiers.2.name}. What it needs is under that tier in the tree." },
   "train_4": { "name": "Train to {r.tiers.3.name}", "does": "Raises your model to {r.tiers.3.name}. What it needs is under that tier in the tree." },
-  "power_systems_1": { "name": "Power Systems I", "does": "Energy production rises by {u.effect|pct}." },
-  "power_systems_2": { "name": "Power Systems II", "does": "Energy production rises by {u.effect|pct} (replaces level 1)." },
-  "datacenter_systems_1": { "name": "Datacenter Systems I", "does": "Datacenter capacity rises by {u.effect|pct}." },
-  "datacenter_systems_2": { "name": "Datacenter Systems II", "does": "Datacenter capacity rises by {u.effect|pct} (replaces level 1)." },
-  "reliability_systems_1": { "name": "Reliability Systems I", "does": "Wear and new relay outages fall by {u.effect|pct}, and raid cuts on your worlds are shorter by the same." },
-  "reliability_systems_2": { "name": "Reliability Systems II", "does": "Wear and new relay outages fall by {u.effect|pct}, and raid cuts on your worlds are shorter by the same (replaces level 1)." },
-  "extraction_and_industry_1": { "name": "Extraction and Industry I", "does": "Mine output rises by {u.effect|pct}." },
-  "extraction_and_industry_2": { "name": "Extraction and Industry II", "does": "Mine output rises by {u.effect|pct} (replaces level 1)." },
+  "model_distillation_1": { "name": "Model Distillation I", "does": "After Adaptive Power Routing and FlashAttention, new training runs and ascension take {u.effect|pct} less time." },
+  "model_distillation_2": { "name": "Model Distillation II", "does": "Cuts the duration of new training runs and ascension by {u.effect|pct} in total." },
+  "embodied_intelligence_1": { "name": "Embodied Intelligence I", "does": "After Neural Prospecting and Route Optimization, connected worlds gain {u.effect|pct} more construction work per tick." },
+  "embodied_intelligence_2": { "name": "Embodied Intelligence II", "does": "Connected worlds gain {u.effect|pct} more construction work per tick in total." },
+  "swarm_tactics_1": { "name": "Swarm Tactics I", "group": "Research", "tag": "−{u.effect|pct} hold time", "does": "Cuts new occupations by {u.effect|pct}. The other specializations close when this finishes." },
+  "swarm_tactics_2": { "name": "Swarm Tactics II", "group": "Research", "tag": "−{u.effect|pct} hold time", "does": "Cuts new occupations by {u.effect|pct} in total, leaving defenders less time for relief." },
+  "power_systems_1": { "name": "Adaptive Power Routing I", "does": "Energy production rises by {u.effect|pct}." },
+  "power_systems_2": { "name": "Adaptive Power Routing II", "does": "Energy production rises by {u.effect|pct} (replaces level 1)." },
+  "datacenter_systems_1": { "name": "FlashAttention I", "does": "Datacenter capacity rises by {u.effect|pct}." },
+  "datacenter_systems_2": { "name": "FlashAttention II", "does": "Datacenter capacity rises by {u.effect|pct} (replaces level 1)." },
+  "reliability_systems_1": { "name": "Fault Prediction I", "does": "Wear and new relay outages fall by {u.effect|pct}, and raid cuts on your worlds are shorter by the same." },
+  "reliability_systems_2": { "name": "Fault Prediction II", "does": "Wear and new relay outages fall by {u.effect|pct}, and raid cuts on your worlds are shorter by the same (replaces level 1)." },
+  "extraction_and_industry_1": { "name": "Neural Prospecting I", "does": "Mine output rises by {u.effect|pct}." },
+  "extraction_and_industry_2": { "name": "Neural Prospecting II", "does": "Mine output rises by {u.effect|pct} (replaces level 1)." },
   "maintenance_overseer": { "name": "Maintenance Overseer",
     "does": "Reduces wear by {u.effect_by_tier.1|pct} and orders repairs at the normal material cost. {u.effect_by_tier.2|pct} at {r.tiers.2.name}, {u.effect_by_tier.3|pct} at {r.tiers.3.name}." },
   "economic_optimizer": { "name": "Economic Optimizer",
@@ -673,7 +680,7 @@ function work() {
   V.run = R.tiers[R.tiers.length - 1].training;
   const even = forecastBattle({ ships: 6 }, { ships: 6 });
   if (even.ok && even.forecast.stages[0]) V.even = even.forecast.stages[0].ticks;
-  // the strongest a warship gets: top Orbital Warfare and a Battle Coordinator at the last tier before victory
+  // the strongest a warship gets: top Self-Play Tactics and a Battle Coordinator at the last tier before victory
   const top = R.tiers.length - 1, ow = Math.max(0, ...research("orbital_warfare").map((u) => u.level));
   V.topTier = tierName(top);
   const best = forecastBattle({ ships: 1, orbital_warfare: ow, coordinator_tier: top }, { lattice: 1 });
@@ -811,6 +818,7 @@ function calculators() {
   const coordinators = [["", "not deployed"], ...R.tiers.filter((t) => t.tier < R.tiers.length && bc && bc.effect_by_tier[t.tier - 1] > 0).map((t) => [t.tier, `${t.name} · +${bc.effect_by_tier[t.tier - 1]}%`])];
   const stances = R.battle.stances.map((s) => [s.id, s.fire_percent === 100 && s.exposure_percent === 100 ? s.id : `${s.id} · +${s.fire_percent - 100}% dealt, +${s.exposure_percent - 100}% taken`]);
   options("aOW", tracks("orbital_warfare"), 0); options("dOW", tracks("orbital_warfare"), 0); options("aPW", tracks("planetary_warfare"), 0);
+  options("aSW", [["0", "none"], ...research("swarm_tactics").map((u) => [u.level, `level ${u.level} · −${u.effect}% hold`])], 0);
   options("aBC", coordinators, ""); options("dBC", coordinators, "");
   options("aSt", stances, "steady"); options("dSt", stances, "steady");
   const lat = byId.defense_lattice.max_level, site = byId.ground_defense_site.max_level, arsenal = byId.strategic_arsenal;
@@ -825,7 +833,7 @@ const tierPick = (id) => ($(id).value === "" ? null : Number($(id).value));
 function battleRequest() {
   return {
     op: "forecast_battle", mode: R.mode,
-    attacker: { ships: val("aS"), troops: val("aT"), orbital_warfare: Number($("aOW").value), planetary_warfare: Number($("aPW").value), coordinator_tier: tierPick("aBC"), stance: $("aSt").value },
+    attacker: { ships: val("aS"), troops: val("aT"), orbital_warfare: Number($("aOW").value), planetary_warfare: Number($("aPW").value), swarm_tactics: Number($("aSW").value), coordinator_tier: tierPick("aBC"), stance: $("aSt").value },
     world: { ships: val("dS"), troops: val("dT"), lattice: val("dL"), ground_site: val("dG"), orbital_warfare: Number($("dOW").value), coordinator_tier: tierPick("dBC"), stance: $("dSt").value, cut_off: $("dCut").checked },
   };
 }
@@ -908,7 +916,7 @@ function strike() {
     after = `All ${w} intercepted. You need <b class="num">${f.needed_to_cripple}</b> to cripple and <b class="num">${f.needed_to_destroy}</b> to destroy.${f.needed_to_cripple > most ? ` One salvo holds at most ${most}.` : ""}`;
   } else if (f.result === "destroyed") {
     v = "World destroyed"; cls = "win";
-    after = "Gone for the rest of the game, with everything on it. If it was their last world, they are defeated.";
+    after = "Gone for the rest of the game, with everything on it. If it was their homeworld, they are defeated.";
   } else {
     v = "World crippled"; cls = y === "destroy" ? "part" : "win";
     after = (y === "destroy" ? `Only ${FMT.of(f.landed, "warhead")} landed, so the world is crippled instead of destroyed. ` : "")

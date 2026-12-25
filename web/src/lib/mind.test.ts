@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { Body, Compute, Frame, GameEvent } from "../sim/contract";
 import { analytical, newGame } from "../test/engine";
-import { fixtureFrame } from "../test/fixtures";
+import { fixtureFrame, fixtureGame } from "../test/fixtures";
 import { normalizeFrame, type RawFrame } from "../sim/normalize";
 import { fragilityLine, newestProject, reserve, shedFirst, shedOf, shedSentence, splitOf, worstExposure } from "./allocation";
 import { ascensionOf, ascensions, counters, interruptionReason, latestAscensionNote, raidStrength } from "./ascension";
@@ -23,16 +23,9 @@ function researching(): Frame {
   return game.step(1);
 }
 
-/**
- * Two projects started into nearly all the free throughput; then the rival's
- * fleet blockades a colony, its relay goes dark, throughput falls, and the
- * newer project pauses.
- */
-function twoProjects(): Frame {
-  const game = analytical();
-  game.order({ type: "start_research", track: "datacenter_systems" });
-  game.order({ type: "start_research", track: "sensors_and_intelligence" });
-  return game.until((f) => f.research!.projects.some((p) => p.paused), 400, "a paused project");
+/** A cut relay leaves only the most recently started research paused. */
+function parallelProjects(): Frame {
+  return fixtureFrame("mind-parallel"); // fixture: mind-parallel
 }
 
 /** Four agents deployed into nearly all the free throughput; the same blockade suspends the last ones deployed. */
@@ -46,7 +39,7 @@ function suspended(): Frame {
 let rivalAscendingFrame: Frame | null = null;
 function rivalAscending(): Frame {
   if (!rivalAscendingFrame) {
-    const game = newGame("full", { rivals: ["standard"] });
+    const game = newGame("full", { rivals: ["easy"] });
     game.surveyAll();
     rivalAscendingFrame = game.until((f) => ascensions(f).some((a) => a.side === "rival"), 4000, "the rival's ascension", 25);
   }
@@ -72,7 +65,7 @@ describe("allocation", () => {
 
   it("names what sheds first in the contract's order", () => {
     expect(shedFirst({ research: true, agents: 2, training: true })).toEqual({ kind: "research", name: null });
-    expect(shedFirst({ research: true, project: "Power Systems", agents: 2, training: true })).toEqual({ kind: "research", name: "Power Systems" });
+    expect(shedFirst({ research: true, project: "Adaptive Power Routing", agents: 2, training: true })).toEqual({ kind: "research", name: "Adaptive Power Routing" });
     expect(shedFirst({ research: false, agents: 2, newAgent: "Scout Director", training: true })).toEqual({ kind: "agent", name: "Scout Director" });
     expect(shedFirst({ research: false, agents: 1, training: true })).toEqual({ kind: "agent", name: null });
     expect(shedFirst({ research: false, agents: 0, training: true, ascension: true })).toEqual({ kind: "training", ascension: true });
@@ -83,16 +76,16 @@ describe("allocation", () => {
     const body = { name: "Rime" } as Body;
     expect(fragilityLine(100, { body, loss: 60 }, { kind: "research", name: null })).toBeNull();
     expect(fragilityLine(40, { body, loss: 60 }, { kind: "research", name: null })).toBe("A cut relay on Rime would pause research first.");
-    expect(fragilityLine(40, { body, loss: 60 }, { kind: "research", name: "Power Systems" })).toBe("A cut relay on Rime would pause Power Systems first.");
+    expect(fragilityLine(40, { body, loss: 60 }, { kind: "research", name: "Adaptive Power Routing" })).toBe("A cut relay on Rime would pause Adaptive Power Routing first.");
     expect(fragilityLine(40, { body, loss: 60 }, { kind: "training", ascension: true })).toBe("A cut relay on Rime would interrupt the ascension first.");
   });
 
   it("reads shed state from the frame, last first", () => {
-    const paused = twoProjects();
+    const paused = parallelProjects();
     const s = shedOf(paused);
     expect(s.researchPaused).toBe(true);
     expect(s.research).toBeGreaterThan(0);
-    expect(shedSentence(paused)).toMatch(/^Sensors and Intelligence paused\./);
+    expect(shedSentence(paused)).toMatch(/^Route Optimization paused\./);
 
     const asleep = suspended();
     const t = shedOf(asleep);
@@ -104,17 +97,17 @@ describe("allocation", () => {
   });
 
   it("counts each research project by itself (stage 11)", () => {
-    const f = twoProjects();
+    const f = parallelProjects();
     const s = shedOf(f);
-    const newer = f.research!.projects.find((p) => p.track === "sensors_and_intelligence")!;
-    expect(s.projects.map((p) => p.track)).toEqual(["sensors_and_intelligence"]);
+    const newer = f.research!.projects.find((p) => p.track === "propulsion_and_logistics")!;
+    expect(s.projects.map((p) => p.track)).toEqual(["propulsion_and_logistics"]);
     expect(s.research).toBe(newer.throughput);
     // the newest of those still running: the one the sim would pause next
-    expect(newestProject(f.research)?.track).toBe("datacenter_systems");
-    expect(shedSentence(f)).toMatch(/^Sensors and Intelligence paused\. \d+ more throughput runs it/);
-    const two = structuredClone(f);
-    for (const p of two.research!.projects) p.paused = true;
-    expect(shedSentence(two)).toMatch(/^2 research projects paused\. \d+ more throughput runs them all/);
+    expect(newestProject(f.research)?.track).toBe("extraction_and_industry");
+    expect(shedSentence(f)).toMatch(/^Route Optimization paused\. \d+ more throughput runs it/);
+    const allPaused = structuredClone(f);
+    for (const p of allPaused.research!.projects) p.paused = true;
+    expect(shedSentence(allPaused)).toMatch(/^4 research projects paused\. \d+ more throughput runs them all/);
   });
 
   it("finds the world whose cut relay would cost the most throughput", () => {
@@ -170,7 +163,7 @@ describe("mind previews", () => {
     expect(p.allocation!.after.research - p.allocation!.before.research).toBe(action.throughput);
     expect(p.verdict).toMatch(new RegExp(`^Free ${f.compute.free} → ${f.compute.free - action.throughput}\\.`));
     // the running track itself is refused, in the sim's words
-    expect(findMindAction(f, "research", "datacenter_systems")!.option.reason).toBe("Datacenter Systems already has a research project.");
+    expect(findMindAction(f, "research", "datacenter_systems")!.option.reason).toBe("FlashAttention already has a research project.");
   });
 
   it("resolves pins for mind actions and refuses unknown ones", () => {
@@ -336,11 +329,39 @@ describe("normalize: research in parallel (stage 11)", () => {
   });
 
   it("keeps a stage 11 module's list as sent, and fills `active` from it if missing", () => {
-    const f = twoProjects();
+    const f = parallelProjects();
     const raw = structuredClone(f) as unknown as { research: Record<string, unknown> };
     delete raw.research.active;
     const n = normalizeFrame(raw as unknown as RawFrame);
-    expect(n.research!.projects).toHaveLength(2);
+    expect(n.research!.projects).toHaveLength(4);
     expect(n.research!.active).toEqual(f.research!.projects[0]);
   });
+});
+
+it("receives specialization prerequisites and locked orders from the engine", () => {
+  const paths = ready.research!.tracks.filter((t) => t.parents?.length);
+  expect(Object.fromEntries(paths.map((t) => [t.kind, t.parents]))).toEqual({
+    model_distillation: ["power_systems", "datacenter_systems"],
+    embodied_intelligence: ["extraction_and_industry", "propulsion_and_logistics"],
+    swarm_tactics: ["orbital_warfare", "planetary_warfare"],
+  });
+  for (const path of paths) {
+    const action = findMindAction(ready, "research", path.kind)!;
+    expect(action.option.enabled).toBe(false);
+    expect(action.option.reason).toContain("Complete level 1");
+  }
+});
+
+it("lets the player switch paths until a specialization completes", () => {
+  const game = fixtureGame("mind-paths"); // fixture: mind-paths
+  const training = (f: Frame) => findMindAction(f, "research", "model_distillation")!.option;
+  expect(training(game.frame()).enabled).toBe(true);
+  const first = game.order({ type: "start_research", track: "swarm_tactics" });
+  expect(training(first).reason).toContain("Abandon Swarm Tactics");
+  const cancelled = game.order({ type: "cancel_research", track: "swarm_tactics" });
+  expect(training(cancelled).enabled).toBe(true);
+  const building = game.order({ type: "start_research", track: "embodied_intelligence" });
+  const complete = game.step(building.research!.projects[0]!.required_ticks);
+  expect(training(complete).reason).toContain("Already specialized in Embodied Intelligence");
+  expect(findMindAction(complete, "research", "reliability_systems")!.option.enabled).toBe(true);
 });

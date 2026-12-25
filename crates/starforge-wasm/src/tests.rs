@@ -48,7 +48,7 @@ fn nearest_three_are_viable_and_orbits_have_clearance_across_seeds() {
         scenario.seed = MatchSeed(seed);
         let compiled = compile_scenario_bundle(&rules, &scenario).unwrap();
         let bodies = compiled.scenario_config.starting_locations;
-        assert!((12..=16).contains(&bodies.len()));
+        assert!((10..=11).contains(&bodies.len()));
         assert!(compiled.scenario_config.connections.is_empty());
         let pos = |id, tick| {
             position(id, tick, bodies.len(), |i| {

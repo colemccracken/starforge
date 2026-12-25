@@ -189,7 +189,7 @@ export function fromSave(snapshot: string): Play {
  */
 export function analytical(): Play {
   if (!analyticalSave) {
-    // On this seed the first blockade cuts one colony just after Analytical.
+    // An early blockade on this seed can suspend agents after Analytical.
     const game = newGame("full", { seed: 8, rivals: ["standard"] });
     for (let i = 0; i < 80; i++) {
       const f = game.frame();

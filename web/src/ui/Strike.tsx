@@ -6,7 +6,7 @@
  * sim's; this file arranges them and says who will see what.
  */
 import type { Body, Command, Frame, SalvoResult, StrikeForecast, StrikeOption, StrikeYield } from "../sim/contract";
-import type { Composer as ComposerState, Game } from "../game/game";
+import { isHomeworld, type Composer as ComposerState, type Game } from "../game/game";
 import { KIND_NAME, MATERIALS, MATERIAL_WORD, fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
 import {
   YIELDS,
@@ -539,8 +539,7 @@ export function SalvoPlate({ game, f, transit, onDismiss }: { game: Game; f: Fra
   const body = s.target;
   const left = Math.max(0, s.transit.arrive_tick - game.clock.value);
   const odds = oddsAt(body, s.warheads);
-  // a player is out the moment they hold no worlds: a salvo at your last one is the gravest
-  const last = body.owner === "you" && f.bodies.filter((b) => b.owner === "you" && !b.destroyed).length === 1;
+  const home = isHomeworld(f, body.id);
   const effect = s.yield ? yieldEffect(f, s.yield) : null;
   const answers = salvoAnswers(f, body);
   const over = !!f.match.outcome;
@@ -557,7 +556,7 @@ export function SalvoPlate({ game, f, transit, onDismiss }: { game: Game; f: Fra
         </div>
         <div class="announce__title">
           {body.name}
-          {last ? <span class="announce__sub">, your last world</span> : null}
+          {home ? <span class="announce__sub">, your homeworld</span> : null}
           <span class="announce__eta">
             {" "}
             in <span class="num">{fmtEta(left)}</span>

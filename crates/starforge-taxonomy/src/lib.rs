@@ -292,7 +292,7 @@ pub fn behavior_coverage_ids() -> &'static [&'static str] {
         "behavior.agents.shed_and_resume",
         "behavior.research.technology_levels",
         "behavior.expansion.pacification_then_claim",
-        "behavior.victory.last_world_defeat",
+        "behavior.victory.homeworld_defeat",
     ]
 }
 

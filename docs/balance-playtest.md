@@ -1,10 +1,45 @@
 # Competitive balance playtest
 
+## Smaller systems, research paths and homeworld victory
+
+The release CLI finished all 48 games on seeds 0 through 11. Duels paired
+Standard with Aggressor. Four-player games used Standard, Easy, Standard
+and Aggressor in seat order.
+
+| Mode | Seats | Model wins | Conquest wins | Median end tick |
+| --- | ---: | ---: | ---: | ---: |
+| Skirmish | 2 | 8 | 4 | 1,640 |
+| Skirmish | 4 | 12 | 0 | 1,583 |
+| Full | 2 | 8 | 4 | 2,226.5 |
+| Full | 4 | 12 | 0 | 2,544.5 |
+
+In the four-player games, homeworld captures eliminated individual players
+while other seats continued to train. Check whether a human conqueror has
+time to reach the remaining homeworlds before another seat ascends. These
+results cover a small set of seeds and fixed bot lineups.
+
+Run the following for each of `skirmish` and `full` with the release CLI.
+
+```bash
+mode=full
+target/release/starforge-cli bot-match --mode "$mode" --seed 0 --seeds 12 --players standard,aggressor
+target/release/starforge-cli bot-match --mode "$mode" --seed 0 --seeds 12 --players standard,easy,standard,aggressor
+```
+
+In the development build, `?state=mind-paths` opens a full match with all
+three specializations available. Reload to try a different path from the
+same position. Use `?state=stalled` to check the repair list across two
+worlds and `?state=esc-crippled` to find offline installations.
+
+## Earlier economy playtest
+
+The results below predate the smaller systems and homeworld victory rules.
+
 The patch changes prices, output and timing in Skirmish and Full. The opening
 tutorial and bot decision rules stay the same. Material prices below are in
 common, volatiles and rare order.
 
-## What changes for players
+### What changes for players
 
 * **Mining.** A high-yield mine producing two units per tick used to round
   down to two again after a 300/54/18 upgrade. Raising growth per additional
@@ -27,7 +62,7 @@ common, volatiles and rare order.
   Occupation takes 80 ticks instead of 96. A distant relief fleet has less
   time to arrive, while a nearby reserve can still break the occupation.
 
-## Matched results
+### Matched results
 
 The release CLI completed 528 scenarios on baseline `3e7e225` and the same
 528 on the patch. Every match finished within the harness limit. These
@@ -57,7 +92,7 @@ The seed 42 scripted conquest against Easy finished at ticks 2,702 and
 expanding through incoming fleets. Defending threatened colonies first
 led to a model victory at tick 1,678.
 
-## Reproduce
+### Reproduce
 
 Run the following from each checkout. Separate target directories keep
 the CLI reading its own checkout's rules when worktrees share build output.

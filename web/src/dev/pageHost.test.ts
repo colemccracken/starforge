@@ -255,12 +255,12 @@ describe("hosted fixtures: a RemoteSim plays each through the in-page host", () 
     expect(h.frame().tick).toBe(819);
   });
 
-  it("hs-result: finished at tick 1,326; Ada won by her model; Grace sees it", async () => {
+  it("hs-result: finished at tick 1,053; Ada won by her model; Grace sees it", async () => {
     const h = await hosted("hs-result");
     const f = h.frame();
     expect(h.sim.info.value!.state).toBe("finished");
     expect(f.you).toBe(2);
-    expect(f.match.outcome).toMatchObject({ path: "model", tick: 1326, winner: "rival", winner_id: 1 });
+    expect(f.match.outcome).toMatchObject({ path: "model", tick: 1053, winner: "rival", winner_id: 1 });
     expect(f.players.find((p) => p.id === 1)!.name).toBe("Ada");
     expect(await h.sim.join("Lin")).toMatchObject({ ok: false, code: "finished" });
   });

@@ -120,7 +120,7 @@ The core loop is:
 
 ### Solar System Structure
 
-Each match takes place in one procedurally generated solar system containing approximately 18 to 24 planetary bodies. Every player begins on a separate homeworld with enough nearby expansion targets to create early branching decisions.
+Each match takes place in one procedurally generated solar system. The tutorial has 10–11 bodies. Solo and two-player maps have 12–14 in Skirmish or 14–16 in Full. With three or four players, Skirmish provides five bodies per seat plus three shared sites. Full provides six per seat plus the same three sites. Every player begins on a separate homeworld with enough nearby expansion targets to create early branching decisions.
 
 The map includes:
 
@@ -347,7 +347,16 @@ There is also a terminal fifth state:
 
 The fifth state is not a normal operational tier. Reaching it ends the match immediately.
 
-The old operational tier remains available after a higher one is unlocked, but there is little reason to revert except to reduce baseline compute demand in an emergency.
+Full matches use these base training requirements. A working level-three datacenter is required for Strategic. The ascension complex requires a working level-four datacenter.
+
+| Target | Throughput | Connected worlds | Base ticks |
+| --- | ---: | ---: | ---: |
+| Analytical | 90 | 3 | 240 |
+| Strategic | 280 | 4 | 245 |
+| Transcendent | 510 | 5 | 290 |
+| Superintelligent | 775 | 5 | 365 |
+
+Skirmish ends at Strategic. Its final run requires 340 throughput, four connected worlds and a level-four datacenter, and takes 260 ticks before bonuses.
 
 ### Training Runs
 
@@ -467,15 +476,15 @@ Research can be accelerated by research-focused agents and higher model tiers, b
 
 ### Core Technology Branches
 
-- `Power Systems`: Stronger generation, lower compute power cost, better resilience
-- `Datacenter Systems`: Higher capacity density, lower wear, improved throughput efficiency
-- `Reliability Systems`: Maintenance efficiency, fault prediction, relay hardening
-- `Extraction and Industry`: Better yield, improved build speed, stronger offworld production
-- `Propulsion and Logistics`: Faster transit, stronger transports, improved remote development
-- `Sensors and Intelligence`: Longer detection, better survey speed, stronger fog-of-war penetration
-- `Orbital Warfare`: Better fleets, shipyards, and orbital defenses
-- `Planetary Warfare`: Stronger invasion forces, surface defenses, and pacification tools
-- `Strategic Ordnance`: High-end siege and annihilation options
+At Analytical, research both supporting technologies in a row to level one to unlock its specialization. Completing the first level of a specialization closes the other two for this match. Abandoning it before completion reopens the choice. All supporting technologies stay available.
+
+| Plan | Supporting technologies | Specialization | Level one / two |
+| --- | --- | --- | --- |
+| Train quickly | Adaptive Power Routing and FlashAttention | Model Distillation | New training runs, including ascension, take 15% / 30% less time |
+| Build up colonies | Neural Prospecting and Route Optimization | Embodied Intelligence | Connected installations gain 40% / 80% more construction work per tick |
+| Capture worlds | Self-Play Tactics and Terrain Models | Swarm Tactics | New occupations last 60 / 40 ticks, down from 80 |
+
+Level two unlocks at Strategic in Full. Solo matches omit Swarm Tactics. Fault Prediction, Sensor Fusion and, in competitive Full matches, Strategic Ordnance remain independent.
 
 ### Progression Intent
 
@@ -677,11 +686,11 @@ This keeps the superintelligence path visible and interactive instead of solitar
 
 ### Conquest Victory
 
-The last player holding a world wins by conquest. Reaching the winning model tier still wins immediately. Solo games end by model victory.
+The last player holding their original homeworld wins by conquest. Reaching the winning model tier still wins immediately. Solo games end by model victory.
 
 ### Defeat State
 
-A player is defeated when their last world is captured or destroyed. The public defeat event names the defeated player and the captor. A destroyed last world has no captor. The defeated player's expeditions and besieging forces vanish. Other seats continue until a winner emerges.
+Capturing or destroying a player's original homeworld eliminates them even if they have other colonies. Those colonies become neutral and retain their installations. Their fleets and projects disappear. Other players’ fleets return from the abandoned colonies. The defeat event names the player and, for a capture, the captor. Other seats continue until a winner emerges.
 
 ### Edge Cases
 
@@ -818,15 +827,18 @@ Each infrastructure family on a world follows a single progression path rather t
 
 | Branch | Focus |
 | --- | --- |
-| Power Systems | Energy scale and efficiency |
-| Datacenter Systems | Compute density and output |
-| Reliability Systems | Wear control, repair speed, relay hardening |
-| Extraction and Industry | Resource yield and build speed |
-| Propulsion and Logistics | Travel speed and remote force projection |
-| Sensors and Intelligence | Detection, survey, and information quality |
-| Orbital Warfare | Fleet and orbital combat power |
-| Planetary Warfare | Invasion and defensive ground power |
-| Strategic Ordnance | High-end denial, destruction capability, and missile defense countermeasures |
+| Adaptive Power Routing | Energy production |
+| FlashAttention | Datacenter capacity |
+| Model Distillation | Training and ascension time |
+| Neural Prospecting | Mine output |
+| Route Optimization | Expedition time |
+| Embodied Intelligence | Connected construction speed |
+| Self-Play Tactics | Warship and lattice strength |
+| Terrain Models | Surface combat strength |
+| Swarm Tactics | Occupation time |
+| Fault Prediction | Wear and relay outage duration |
+| Sensor Fusion | Sensor range |
+| Strategic Ordnance | Crippling and destructive strikes |
 
 ## 13. Balancing Framework
 

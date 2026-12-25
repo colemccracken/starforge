@@ -150,7 +150,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         );
         let count = f["bodies"].as_array().unwrap().len();
         if mode == "full" {
-            assert!((18..=22).contains(&count));
+            assert!((14..=16).contains(&count));
         }
     }
     let mut s = fixture(2);
@@ -554,13 +554,122 @@ fn version_four_active_research_continues_through_the_abi() {
 }
 
 #[test]
+fn specialization_can_change_until_the_first_level_finishes() {
+    use Track::*;
+    let mut snap = fixture(3).snapshot();
+    let levels = &mut snap.state.players[0].research.levels;
+    for path in [ModelDistillation, EmbodiedIntelligence, SwarmTactics] {
+        for &parent in path.parents() {
+            levels.insert(parent, 1);
+        }
+    }
+    let start = |track| Command::StartResearch { track };
+    let mut missing = snap.clone();
+    missing.state.players[0]
+        .research
+        .levels
+        .remove(&PowerSystems);
+    let mut game = GameSession::from_snapshot(missing);
+    assert!(
+        !game
+            .preview(PLAYER, start(ModelDistillation))
+            .unwrap()
+            .enabled
+    );
+    assert_eq!(
+        game.issue_frame_command(PLAYER, start(ModelDistillation))
+            .unwrap_err()
+            .code,
+        "research_prerequisite"
+    );
+
+    let mut game = GameSession::from_snapshot(snap);
+    issue(&mut game, start(EmbodiedIntelligence));
+    assert_eq!(
+        game.issue_frame_command(PLAYER, start(ModelDistillation))
+            .unwrap_err()
+            .code,
+        "specialization_active"
+    );
+    issue(
+        &mut game,
+        Command::CancelResearch {
+            track: Some(EmbodiedIntelligence),
+        },
+    );
+    for (ticks, expected) in [(75, 85), (135, 70)] {
+        issue(&mut game, start(ModelDistillation));
+        game.advance_ticks(ticks);
+        game = GameSession::from_snapshot_json(&game.snapshot_json().unwrap()).unwrap();
+        for path in [SwarmTactics, EmbodiedIntelligence] {
+            assert_eq!(
+                game.issue_frame_command(PLAYER, start(path))
+                    .unwrap_err()
+                    .code,
+                "specialization_chosen"
+            );
+        }
+        assert_eq!(
+            frame(&game).training_option.unwrap().required_ticks,
+            expected
+        );
+        let mut training = game.clone();
+        issue(&mut training, Command::StartTraining);
+        assert_eq!(frame(&training).training.unwrap().required_ticks, expected);
+        training.advance_ticks(expected);
+        assert_eq!(frame(&training).model.tier, 4);
+    }
+    issue(&mut game, start(ReliabilitySystems));
+}
+
+#[test]
+fn embodied_intelligence_accelerates_connected_construction_at_the_quoted_rate() {
+    let mut snap = fixture(3).snapshot();
+    let track = Track::EmbodiedIntelligence;
+    for &parent in track.parents() {
+        snap.state.players[0].research.levels.insert(parent, 1);
+    }
+    let mine = |game: &GameSession| {
+        frame(game).bodies[0]
+            .infrastructure
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|i| i.kind == "mining_site")
+            .unwrap()
+            .clone()
+    };
+    let mut game = GameSession::from_snapshot(snap);
+    let mut previous = mine(&game).upgrade.unwrap().ticks;
+    for duration in [75, 135] {
+        issue(&mut game, Command::StartResearch { track });
+        game.advance_ticks(duration);
+        let ticks = mine(&game).upgrade.unwrap().ticks;
+        assert!(ticks < previous);
+        previous = ticks;
+        let mut building = game.clone();
+        issue(
+            &mut building,
+            Command::Upgrade {
+                body: 1,
+                infra: Kind::MiningSite,
+            },
+        );
+        building.advance_ticks(ticks - 1);
+        assert!(mine(&building).project.is_some());
+        building.advance_tick();
+        assert_eq!(mine(&building).level, 3);
+    }
+}
+
+#[test]
 fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
     let mut s = fixture(3);
     s.issue_frame_command(PLAYER, Command::Survey { target: 2 })
         .unwrap();
     s.advance_ticks(110);
     let tracks = frame(&s).research.unwrap().tracks;
-    for t in tracks {
+    for t in tracks.into_iter().filter(|t| t.parents.is_empty()) {
         for level in 1..=2 {
             let before = frame(&s);
             let wear = s.state().locations[0]
@@ -598,6 +707,9 @@ fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
             assert_eq!(row.level, level);
             assert_eq!(row.effect.as_deref(), Some(quote.effect.as_str()));
             match t.kind {
+                Track::ModelDistillation | Track::EmbodiedIntelligence | Track::SwarmTactics => {
+                    unreachable!()
+                }
                 Track::StrategicOrdnance => {
                     assert!(row.effect.as_ref().unwrap().contains(if level == 1 {
                         "arsenal"
@@ -1420,7 +1532,7 @@ fn standard_finishes_under_continuous_ascension_site_raids() {
             s.advance_tick();
         }
         let f = frame(&s);
-        assert!(seen_site.is_some());
+        assert!(seen_site.is_some(), "seed {seed}");
         assert_eq!(f.r#match.outcome.unwrap().path, "model");
         cuts += f
             .events
@@ -1440,9 +1552,9 @@ fn standard_finishes_under_continuous_ascension_site_raids() {
 }
 
 #[test]
-fn a_connected_colony_can_host_training_and_research_after_the_home_is_lost() {
+fn a_connected_colony_can_host_training_and_research_when_home_is_cut_off() {
     let mut snap = fixture(2).snapshot();
-    snap.state.locations[0].controller = Some(PlayerId(2));
+    snap.state.locations[0].relay_status = RelayStatus::Disconnected;
     snap.config
         .balance
         .skirmish

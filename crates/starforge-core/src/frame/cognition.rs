@@ -36,6 +36,8 @@ pub struct ResearchProject {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchTrack {
     pub kind: Track,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<Track>,
     pub name: String,
     pub level: u8,
     pub max_level: u8,
@@ -176,6 +178,7 @@ impl GameSession {
                     kind,
                     name: kind.name().into(),
                     level,
+                    parents: kind.parents().to_vec(),
                     max_level: values.len() as u8,
                     effect: (level > 0).then(|| kind.effect(p.tech(Some(rules), kind))),
                     next,

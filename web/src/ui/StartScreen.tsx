@@ -89,9 +89,9 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
           your <span class="t-capacity">datacenter capacity</span>. Survey, claim, balance the two, and train it tier by tier.
           {mode === "opening" ? null : rivals === 0 ? (
             <> {mode === "full" ? "Completing its ascension wins" : `Reaching ${lastTier(game.rules.value)} wins`}; the clock keeps the score.</>
-          ) : mode === "full" ? (
-            <> The first mind to complete its ascension wins; so does the last sovereign standing.</>
-          ) : null}
+          ) : (
+            <> {mode === "full" ? "Ascend first" : `Reach ${lastTier(game.rules.value)} first`} or be the last to hold your homeworld. Losing it ends your game.</>
+          )}
         </p>
 
         <Trailer />

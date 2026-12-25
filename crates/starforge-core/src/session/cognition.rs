@@ -220,6 +220,38 @@ impl GameSession {
                 format!("Reach model tier {} to research this level.", rule.tier),
             ));
         }
+        if !track.parents().is_empty() {
+            for &other in self.config.balance.mind.as_ref()?.tracks.keys() {
+                if other == track || other.parents().is_empty() {
+                    continue;
+                }
+                let branch = ResearchBranch::Technology(other);
+                if p.research.level_for(branch) > 0 {
+                    return Some(ValidationError::new(
+                        "specialization_chosen",
+                        format!("Already specialized in {}.", other.name()),
+                    ));
+                }
+                if p.research.has_project(branch) {
+                    return Some(ValidationError::new(
+                        "specialization_active",
+                        format!("Abandon {} to switch paths.", other.name()),
+                    ));
+                }
+            }
+            let missing: Vec<_> = track
+                .parents()
+                .iter()
+                .filter(|&&parent| p.research.level_for(ResearchBranch::Technology(parent)) == 0)
+                .map(|t| t.name())
+                .collect();
+            if !missing.is_empty() {
+                return Some(ValidationError::new(
+                    "research_prerequisite",
+                    format!("Complete level 1 of {}.", missing.join(" and ")),
+                ));
+            }
+        }
         if self.has_waiting_load(p) || p.free_compute() < rule.throughput {
             return Some(ValidationError::new(
                 "insufficient_throughput",

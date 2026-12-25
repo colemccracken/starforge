@@ -19,6 +19,8 @@ pub struct Combatant {
     orbital_warfare: u8,
     #[serde(default)]
     planetary_warfare: u8,
+    #[serde(default)]
+    swarm_tactics: u8,
     coordinator_tier: Option<u8>,
     stance: Stance,
 }
@@ -69,10 +71,16 @@ impl Combatant {
                 "Choose a Battle Coordinator tier available before victory in this mode.",
             ));
         }
+        if self.swarm_tactics > 0 && (self.planetary_warfare == 0 || self.orbital_warfare == 0) {
+            return Err(invalid(
+                "Swarm Tactics needs Self-Play Tactics and Terrain Models.",
+            ));
+        }
         p.model_tier = tier;
         for (track, level) in [
             (Track::OrbitalWarfare, self.orbital_warfare),
             (Track::PlanetaryWarfare, self.planetary_warfare),
+            (Track::SwarmTactics, self.swarm_tactics),
         ] {
             if level == 0 {
                 continue;
@@ -206,7 +214,7 @@ impl GameSession {
         Ok(json!({
             "stages": stages, "result": outcome,
             "attacker_left": left, "defender_left": garrison,
-            "hold_ticks": (result == ResultStage::Occupation).then_some(w.hold),
+            "hold_ticks": (result == ResultStage::Occupation).then(|| self.occupation_ticks(self.state.players[0].player_id)),
             "build": {
                 "cost": Resources::from(&cost),
                 "ticks": forces.ships * w.warship.ticks + forces.troops * w.ground_force.ticks,

@@ -79,7 +79,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   research: {
     term: "Research",
-    text: "Any number of projects at once, one per track. Each reserves its own throughput while it runs; free throughput is the only limit. A paused project keeps its progress.",
+    text: "Run one project per track in parallel. Completing a specialization locks the other paths. Paused projects keep their progress.",
   },
   shed: {
     term: "Shed load",
@@ -143,7 +143,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   assault: {
     term: "Assault",
-    text: "Takes a rival world in stages: a battle for orbit, then one for the surface, then a hold the defender can break. A player who loses their last world is out.",
+    text: "Takes a rival world in stages: a battle for orbit, then one for the surface, then a hold the defender can break. A player who loses their homeworld is out.",
   },
   battle: {
     term: "Battle",
@@ -761,11 +761,11 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
       return name ? `${name}: ${sentence(afterName(e.text, name))}` : fallback;
     // ---- the table ----
     case "player_defeated": {
-      // out the moment they hold no worlds; target_id is who took the last one (null: it was destroyed)
+      // out the moment they lose their homeworld; target_id is who took it (null: it was destroyed)
       const who = named(frame, e.actor_id);
       const to = target ? ` to ${target}` : "";
-      if (who === "you") return `You lost your last world${to}. You are out of the match.`;
-      return who ? `${who} lost their last world${to} and is out of the match.` : fallback;
+      if (who === "you") return `You lost your homeworld${to}. You are out of the match.`;
+      return who ? `${who} lost their homeworld${to} and is out of the match.` : fallback;
     }
     case "siege_withdrawn":
       if (!name) return fallback;
@@ -798,13 +798,13 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
         const winner = named(frame, o.winner_id) ?? (o.winner === "you" ? "you" : "a rival");
         if (o.winner === "you") return o.path === "model" ? "Match won: your model got there first." : "Match won: the last sovereign standing.";
         // your own defeat ends your match while the others may play on
-        if (frame?.players?.find((p) => p.you)?.defeated) return "Match lost: you lost your last world.";
+        if (frame?.players?.find((p) => p.you)?.defeated) return "Match lost: you lost your homeworld.";
         return o.path === "model" ? `Match lost: ${winner}'s model got there first.` : `Match lost: ${winner} is the last sovereign standing.`;
       }
       if (o.path === "model" && frame?.match.mode === "full")
         return o.winner === "you" ? "Match won: your ascension completed." : "Match lost: the rival's ascension completed.";
       if (o.path === "model") return o.winner === "you" ? "Match won: your model got there first." : "Match lost: the rival's model got there first.";
-      return o.winner === "you" ? "Match won: the rival lost their last world." : "Match lost: you lost your last world.";
+      return o.winner === "you" ? "Match won: the rival lost their homeworld." : "Match lost: you lost your homeworld.";
     }
     default:
       return fallback;

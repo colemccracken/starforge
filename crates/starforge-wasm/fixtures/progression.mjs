@@ -42,8 +42,8 @@ export function starts() {
 }
 const deploy = (agent) => command({ type: 'deploy_agent', agent });
 const research = (track) => command({ type: 'start_research', track });
-function researchBase() {
-    start('skirmish');
+function researchBase(mode = 'skirmish') {
+    start(mode);
     edit((s) => {
         established(s);
         const extra = s.state.locations.find(
@@ -114,7 +114,7 @@ export function mind() {
     record(
         'mind-research',
         null,
-        'Datacenter Systems has completed eight research ticks.',
+        'FlashAttention has completed eight research ticks.',
         (f) => f.research.active?.progress_ticks === 8 && !f.research.active.paused,
     );
     restore(base);
@@ -125,7 +125,7 @@ export function mind() {
     record(
         'mind-paused',
         extra,
-        'The cut relay pauses Extraction and Industry with its progress intact.',
+        'The cut relay pauses Neural Prospecting with its progress intact.',
         (f) => f.research.active?.paused && f.research.active.progress_ticks > 0,
     );
     restore(base);
@@ -141,7 +141,7 @@ export function mind() {
     record(
         'mind-parallel',
         null,
-        'Three projects run and the fourth, Propulsion and Logistics, is paused.',
+        'Three projects run and the fourth, Route Optimization, is paused.',
         (f) =>
             f.research.projects.length === 4 &&
             f.research.projects.filter((p) => !p.paused).length === 3 &&
@@ -177,6 +177,18 @@ export function mind() {
     );
     step(3);
     outcome('sk-won-model', 1, 'model');
+
+    // Ready to compare all three paths from the same position in a full game.
+    researchBase('full');
+    const prerequisites = new Set(frame().research.tracks.flatMap((t) => t.parents ?? []));
+    prerequisites.forEach(research);
+    until((f) => !f.research.projects.length, 100, 1);
+    record(
+        'mind-paths',
+        null,
+        'All three specializations are available. Completing the first level commits you to that path.',
+        (f) => f.research.tracks.filter((t) => t.parents?.length && t.next?.enabled).length === 3,
+    );
 }
 export function progression() {
     start('skirmish');
@@ -295,7 +307,7 @@ export function exploration() {
     );
     start('skirmish');
     // Sample ordinary quotes on surveyed inner orbits. The engine chooses the window.
-    for (const id of [8, 9, 10, 12, 13, 14, 15]) {
+    for (const {id} of frame().bodies.filter((b) => b.id >= 8)) {
         if (body(id).survey?.enabled) command({ type: 'survey', target: id });
     }
     const candidate = (f) => f.bodies.find((b) => b.claim?.enabled && b.claim.window?.wait_ticks > 0);

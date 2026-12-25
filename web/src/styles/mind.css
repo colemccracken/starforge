@@ -1233,3 +1233,68 @@
     animation: fade-in 400ms both;
   }
 }
+
+/* Two supporting technologies feed a single specialization. */
+.branch .tracks__head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  color: var(--empire);
+}
+.branch .tracks__head span {
+  color: var(--ivory-2);
+  letter-spacing: normal;
+  text-transform: none;
+  font: 400 var(--fs-small) var(--font-sans);
+}
+.tracks .branch__tree {
+  padding-left: var(--sp-5);
+}
+.branch__tree .track {
+  position: relative;
+}
+.branch__tree .track::before,
+.branch__tree .track::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+.branch__tree .track::before {
+  top: var(--sp-3);
+  left: calc(-1 * var(--sp-4));
+  width: var(--sp-2);
+  height: var(--sp-2);
+  border: var(--hair) solid var(--ivory-3);
+  border-radius: var(--radius-round);
+}
+.branch__tree .track:not(:last-child)::after {
+  left: calc(-1 * var(--sp-3));
+  top: calc(var(--sp-3) + var(--sp-2));
+  bottom: calc(-1 * var(--sp-3) - var(--hair));
+  border-left: var(--hair) solid var(--line-3);
+}
+.branch__tree .track.has-level::before {
+  background: var(--success);
+  border-color: var(--success);
+}
+.branch__tree .track.has-level::after {
+  border-color: var(--success);
+}
+.branch__tree .track:last-child::before {
+  border-radius: 0;
+  transform: rotate(45deg);
+  border-color: var(--throughput);
+}
+.branch__tree .track:last-child .track__name {
+  font-weight: 500;
+  color: var(--throughput);
+}
+.branch__tree .track.is-open::before {
+  box-shadow: 0 0 0 var(--sp-1) var(--alloc-research-bg);
+}
+.branch__effect {
+  margin: 0 0 var(--sp-4) var(--sp-5);
+  font-size: var(--fs-small);
+  line-height: 1.4;
+  color: var(--ivory-2);
+}

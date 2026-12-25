@@ -28,11 +28,11 @@ pub(super) fn generate(
     scenario: &ScenarioDocument,
 ) -> Result<Vec<StartingLocation>, ContentError> {
     if scenario.players.len() != 1
-        || world.body_count_min < 12
+        || world.body_count_min < 10
         || usize::from(world.body_count_max) > layout().len()
     {
         return Err(ContentError::Validation(
-            "Solar generation supports one homeworld and 12–14 bodies".into(),
+            "Solar generation supports one homeworld and 10–14 bodies".into(),
         ));
     }
     let player = &scenario.players[0];

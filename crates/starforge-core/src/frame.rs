@@ -1304,10 +1304,7 @@ impl GameSession {
         });
         let training_option = if run.is_none() && p.model_tier < self.config().balance.final_tier {
             let target = p.model_tier.saturating_add(1);
-            let req = self
-                .config()
-                .balance
-                .training(target, p.research.models_level);
+            let req = p.training_quote(&self.config().balance, target);
             let worlds = self.training_worlds(id);
             let mut blockers = Vec::new();
             if p.defeated {
@@ -1689,10 +1686,7 @@ impl GameSession {
             return None;
         }
         let bonus = if l.economy.connected_to_empire {
-            p.agent_bonus(
-                balance.mind.as_ref(),
-                crate::mind::AgentKind::EconomicOptimizer,
-            )
+            p.construction_bonus(balance.mind.as_ref())
         } else {
             0
         };
@@ -2305,7 +2299,7 @@ impl GameSession {
                     "match_lost"
                 },
                 "warn",
-                "Only one player holds worlds. The match ended by conquest.".into(),
+                "Only one sovereign still holds their homeworld.".into(),
             ),
             VictoryDeclared { winner, .. } if skirmish => {
                 actor = Some(Owner::from_seat(viewer, *winner));

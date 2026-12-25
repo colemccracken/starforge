@@ -210,6 +210,38 @@ fn arm(g: GameSession, world: usize, f: Forces) -> GameSession {
     GameSession::from_snapshot(s)
 }
 #[test]
+fn swarm_tactics_shortens_the_forecast_and_actual_occupation() {
+    use starforge_core::mind::Track;
+    for (level, ticks) in [(1, 60), (2, 40)] {
+        let mut snap = arm(arm(game(), 0, forces(3, 3)), 1, forces(0, 0)).snapshot();
+        let p = &mut snap.state.players[0];
+        p.model_tier = 3;
+        for &parent in Track::SwarmTactics.parents() {
+            p.research.levels.insert(parent, 1);
+        }
+        p.research.levels.insert(Track::SwarmTactics, level);
+        let mut g = GameSession::from_snapshot(snap);
+        let command = fleet(1, 2, 3, 3);
+        let plan = g
+            .preview(PLAYER, command.clone())
+            .unwrap()
+            .forecast
+            .unwrap()
+            .battle()
+            .unwrap();
+        assert_eq!(plan.hold_ticks, Some(ticks));
+        arrival(&mut g, PLAYER, command);
+        let frame = g.frame(ENEMY, 0).unwrap();
+        assert_eq!(
+            frame.bodies[1].contest.as_ref().unwrap().remaining_ticks,
+            Some(u64::from(ticks))
+        );
+        g.advance_ticks(ticks);
+        assert_eq!(g.state().locations[1].controller, Some(PLAYER));
+    }
+}
+
+#[test]
 fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() {
     let mut s = arm(arm(game(), 0, forces(5, 6)), 1, forces(2, 2)).snapshot();
     s.state.locations[1]
@@ -254,7 +286,7 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
     let f = g.frame(PLAYER, 0).unwrap();
     assert_eq!(f.bodies[1].forces, Some(forces(4, 6)));
     assert_eq!(f.bodies[1].pacifying_ticks, Some(90));
-    assert!(!f.players[1].defeated);
+    assert!(f.players[1].defeated);
     for i in f.bodies[1]
         .infrastructure
         .as_ref()
@@ -272,7 +304,7 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
         );
     }
     roundtrip(&g, 130);
-    assert!(g.frame(PLAYER, 0).unwrap().r#match.outcome.is_none());
+    assert_eq!(g.victory_path(), Some("conquest"));
 }
 #[test]
 fn orbit_ties_destroy_attackers_landing_failure_holds_relay_until_withdrawal() {
@@ -548,7 +580,7 @@ fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
 }
 
 #[test]
-fn loss_of_last_world_resolves_immediately_and_forecast_shapes_match_the_wire() {
+fn loss_of_homeworld_resolves_immediately_and_forecast_shapes_match_the_wire() {
     let mut s = arm(game(), 0, forces(3, 5)).snapshot();
     s.state.locations[4].controller = None;
     s.state.locations[4].territory = TerritoryState::Neutral;

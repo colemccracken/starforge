@@ -24,7 +24,7 @@ import {
 } from "./war";
 import { foldKey, foldedLine, logEntries } from "./log";
 import { fmtClock } from "./format";
-import { lastWorldOf, resultCopy } from "./outcome";
+import { homeworldLoss, resultCopy } from "./outcome";
 import { eventTone } from "./text";
 
 /** A state from the engine's saved games (web/fixtures). */
@@ -32,7 +32,7 @@ function preset(name: string): { f: Frame } {
   return { f: fixtureFrame(name) };
 }
 
-/** Real skirmishes you do not play: an Aggressor's attack in sight, and its conquest of your last world. */
+/** Real skirmishes you do not play: an Aggressor's attack in sight, and its conquest of your homeworld. */
 const attacked = () => idleUntil("skirmish", ["aggressor"], (f) => incoming(f).length > 0, "a rival attack in sight", 4000, 10);
 const conquered = () => idleUntil("skirmish", ["aggressor"], (f) => !!f.match.outcome, "the conquest", 4000, 10);
 
@@ -244,20 +244,20 @@ describe("the war in the log", () => {
     expect(eventTone(e("blockade_lifted", "you", 1), [{ id: 1, owner: "you" }])).toBe("good");
   });
 
-  it("tells the last-world story on the result card: out the moment the last one is taken", () => {
+  it("names the fallen homeworld on the result card", () => {
     const f = conquered();
     const events = f.events;
-    const last = lastWorldOf(events, f.you, f.bodies)!;
+    const last = homeworldLoss(events, f.you, f.bodies)!;
     expect(last.name).toBe(home(f).name);
     expect(last.by).toBe(f.rival!.id);
     expect(last.destroyed).toBe(false);
     const copy = resultCopy(f.match.outcome!, f, events);
     expect(copy.won).toBe(false);
-    expect(copy.title).toBe("You lost your last world.");
+    expect(copy.title).toBe("You lost your homeworld.");
     expect(copy.line).toBe(`${f.rival!.name} took ${home(f).name} at ${fmtClock(last.tick)}.`);
-    // a destroyed last world has no taker
+    // a destroyed homeworld has no taker
     const burnt = events.map((e) => (e.kind === "world_lost" ? { ...e, kind: "world_destroyed" as const } : e.kind === "player_defeated" ? { ...e, target_id: null } : e));
-    expect(lastWorldOf(burnt, f.you, f.bodies)).toMatchObject({ name: home(f).name, by: null, destroyed: true });
+    expect(homeworldLoss(burnt, f.you, f.bodies)).toMatchObject({ name: home(f).name, by: null, destroyed: true });
     expect(resultCopy(f.match.outcome!, f, burnt).line).toBe(`${home(f).name} was destroyed at ${fmtClock(last.tick)}.`);
   });
 
@@ -269,7 +269,7 @@ describe("the war in the log", () => {
     const them = won.f.players.find((p) => !p.you)!;
     const wcopy = resultCopy(won.f.match.outcome!, won.f, won.f.events);
     expect(wcopy.won).toBe(true);
-    expect(wcopy.title).toBe(`${them.name} lost their last world.`);
+    expect(wcopy.title).toBe(`${them.name} lost their homeworld.`);
     expect(wcopy.line).toMatch(/^You took \w+ at \d+:\d\d: you are the last sovereign standing\.$/);
     // without the log, the plain conquest card
     expect(resultCopy(won.f.match.outcome!, won.f).line).toBe("You are the last sovereign standing.");

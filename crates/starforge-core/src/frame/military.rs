@@ -8,7 +8,7 @@ impl GameSession {
             2
         })
             .map(|tier| {
-                let r = bal.training(tier, p.research.models_level);
+                let r = p.training_quote(bal, tier);
                 let mut requirements = vec![];
                 if tier == 5 {
                     requirements.push("A connected working ascension complex.".into());

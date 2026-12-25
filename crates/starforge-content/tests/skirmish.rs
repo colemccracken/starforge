@@ -40,7 +40,7 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
     for seed in 0..256 {
         let bundle = compiled(seed, &[]);
         let bodies = &bundle.scenario_config.starting_locations;
-        assert!((16..=20).contains(&bodies.len()));
+        assert!((12..=14).contains(&bodies.len()));
         let pos =
             |id| position(id, 0, bodies.len(), |id| bodies.get(id as usize - 1)?.orbit).unwrap();
         let homes: Vec<_> = bodies.iter().filter(|b| b.homeworld_of.is_some()).collect();
@@ -187,8 +187,11 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
         volatiles: 10000,
         rare_materials: 10000,
     });
-    // Compare like for like: same traits, same mine level, one operating relay.
+    // Compare ordinary worlds, even when the only volcano has a tidal furnace.
     for b in &mut bundle.scenario_config.starting_locations {
+        if b.kind == Kind::VolcanicWorld {
+            b.site = None;
+        }
         b.controller = Some(HUMAN);
         b.territory = TerritoryState::Owned;
         b.relay_status = RelayStatus::Connected;
@@ -1297,7 +1300,7 @@ fn a_cut_colony_and_its_buildings_transfer_on_arrival_and_flights_survive_load()
 }
 
 #[test]
-fn taking_the_last_world_uses_committed_force_and_freezes_both_seats() {
+fn taking_the_homeworld_uses_committed_force_and_freezes_both_seats() {
     let mut game = conflict_fixture(5, 0);
     scout_conflict(&mut game);
     // Additional connected industrial worlds. Preserve the stock and supply

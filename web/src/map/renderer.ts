@@ -5,6 +5,7 @@
  */
 import type { Body, Frame, Intel } from "../sim/contract";
 import { bezier, bezierTangent, clamp, easeOutCubic, transferControl, type Vec } from "../lib/orbit";
+import { needsRepair } from "../lib/repairs";
 import { mulberry32 } from "../lib/rng";
 import { KIND_NAME, fmtEta } from "../lib/format";
 import { Camera, type Rect } from "./camera";
@@ -983,11 +984,17 @@ export class MapRenderer {
     const destinations = new Set(input.frame.transits.map((t) => t.destination));
     const ascSites = new Set(ascensions(input.frame).flatMap((a) => (a.site ? [a.site.id] : [])));
 
+    const damage = new Map<number, string>();
+    for (const b of input.frame.bodies) {
+      if (b.intel !== "owned") continue;
+      const pending = b.infrastructure?.filter(needsRepair);
+      if (pending?.length) damage.set(b.id, pending.some((i) => i.condition === "offline") ? pal.alert : pal.energy);
+    }
     const prio = (p: Placed): number => {
       const b = p.body;
       if (b.id === input.hovered) return 0;
       if (b.id === input.selected) return 1;
-      if (b.is_home || ascSites.has(b.id)) return 2;
+      if (b.is_home || damage.has(b.id) || ascSites.has(b.id)) return 2;
       if (destinations.has(b.id)) return 3;
       if (ownerOf(b)) return 4;
       if (b.intel === "surveyed") return 5;
@@ -1007,7 +1014,10 @@ export class MapRenderer {
         if (b.kind === "asteroid_cluster" && zoom < 1.25 && b.intel === "obscured" && !destinations.has(b.id)) continue;
       }
       const name = b.name;
-      const sub = focus ? subline(b, input.frame) : null;
+      const repair = damage.get(b.id);
+      const showRepair = repair && !b.contest && !ascSites.has(b.id) && !relayCut(b) && !b.disconnected;
+      const sub = showRepair ? (repair === pal.alert ? "REPAIR · OFFLINE" : "REPAIR · DEGRADED")
+        : focus ? subline(b, input.frame) : null;
       const nameSize = b.kind === "moon" || b.kind === "asteroid_cluster" ? 14 : 16;
       ctx.font = `italic 500 ${nameSize}px ${pal.fontSerif}`;
       const nw = ctx.measureText(name).width;
@@ -1092,7 +1102,7 @@ export class MapRenderer {
         ctx.font = `500 9px ${pal.fontSans}`;
         setSpacing(ctx, "1.3px");
         ctx.strokeText(sub, tx, ty + 12);
-        ctx.fillStyle = this.holderColour(b) ?? pal.ivory3;
+        ctx.fillStyle = showRepair ? repair : this.holderColour(b) ?? pal.ivory3;
         ctx.fillText(sub, tx, ty + 12);
         setSpacing(ctx, "0px");
       }

@@ -27,7 +27,7 @@ import { freeRect, rectOf, sameRect } from "./layout";
  */
 function shortRules(r: GuideRules | null): string {
   const out = leftOut(r);
-  return `Short rules: ${out ? `${out}. ` : ""}First to ${lastTier(r)} wins, or the last one standing.`;
+  return `Short rules: ${out ? `${out}. ` : ""}First to ${lastTier(r)} wins, or the last to hold their homeworld.`;
 }
 
 /** The address as people say it: no scheme for plain http. */

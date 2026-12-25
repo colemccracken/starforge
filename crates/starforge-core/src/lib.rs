@@ -2500,11 +2500,11 @@ mod tests {
 
     #[test]
     fn contested_world_is_captured_and_recovers_after_pacification() {
-        let mut session = GameSession::new(
-            SessionId::new(1),
-            GameConfig::default(),
-            assault_with_defender_colony_scenario(),
-        );
+        // Target the colony so the match continues through pacification.
+        let mut scenario = assault_with_defender_colony_scenario();
+        scenario.starting_locations[1].homeworld_of = None;
+        scenario.starting_locations[2].homeworld_of = Some(PlayerId::new(2));
+        let mut session = GameSession::new(SessionId::new(1), GameConfig::default(), scenario);
 
         session
             .issue_command_now(

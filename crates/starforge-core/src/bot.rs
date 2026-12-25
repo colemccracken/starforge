@@ -786,12 +786,26 @@ fn campaign_target(f: &Frame, aggressive: bool) -> Option<Command> {
                     .as_ref()
                     .is_some_and(|q| q.result == crate::war::ResultStage::Occupation)
         })
-        .min_by_key(|(b, a)| (Reverse(development(b)), a.expedition.ticks, a.defence, b.id))
+        .min_by_key(|(b, a)| {
+            (
+                !known_enemy_home(f, b),
+                Reverse(development(b)),
+                a.expedition.ticks,
+                a.defence,
+                b.id,
+            )
+        })
         .map(|(b, _)| Command::Assault { target: b.id })
         .or_else(|| regroup_for_landing(f))
 }
 
-// Against a sovereign's last known world a successful orbit fight can strand all
+fn known_enemy_home(f: &Frame, b: &Body) -> bool {
+    f.players
+        .iter()
+        .any(|p| Some(p.id) == b.owner_id && !p.you && p.home == Some(b.id))
+}
+
+// Against a sovereign's homeworld a successful orbit fight can strand all
 // carriers away from their marines. Bring a reserve to the staging world first.
 fn regroup_for_landing(f: &Frame) -> Option<Command> {
     use crate::{frame::Owner, war::ResultStage};
@@ -810,12 +824,7 @@ fn regroup_for_landing(f: &Frame) -> Option<Command> {
                 .any(|t| t.owner == Owner::Rival && t.kind == "fleet" && t.destination == b.id)
     };
     for target in &f.bodies {
-        if target.contest.is_some()
-            || !f
-                .players
-                .iter()
-                .any(|p| Some(p.id) == target.owner_id && !p.you && p.worlds == 1)
-        {
+        if target.contest.is_some() || !known_enemy_home(f, target) {
             continue;
         }
         let Some(a) = target.assault.as_ref().filter(|a| a.expedition.enabled) else {
@@ -889,14 +898,39 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
     if f.model.tier == 4
         && f.training.is_none()
         && f.training_option.as_ref().is_some_and(|o| o.site.is_none())
-        && let Some(order) = upgrade(
+    {
+        let sites = || {
             f.bodies
                 .iter()
-                .flat_map(|b| b.infrastructure.iter().flatten().map(move |i| (b, i))),
-            InfrastructureKind::AscensionComplex,
-        )
-    {
-        return Some(order);
+                .filter(|b| b.connected == Some(true))
+                .flat_map(|b| b.infrastructure.iter().flatten().map(move |i| (b, i)))
+        };
+        if let Some(order) = upgrade(sites(), InfrastructureKind::AscensionComplex) {
+            return Some(order);
+        }
+        // Strategic no longer guarantees a datacenter large enough for the complex.
+        // Concentrate construction at one eligible site even with ample free compute.
+        if sites()
+            .filter(|(_, i)| i.kind == "ascension_complex")
+            .all(|(_, i)| {
+                i.level == 0
+                    && i.project.is_none()
+                    && i.upgrade
+                        .as_ref()
+                        .and_then(|o| o.reason.as_ref())
+                        .is_some_and(|r| r.starts_with("Reach Transcendent"))
+            })
+            && let Some((b, _)) = sites()
+                .filter(|(_, i)| {
+                    i.kind == "datacenter" && i.upgrade.as_ref().is_some_and(|o| o.enabled)
+                })
+                .max_by_key(|(b, i)| (i.max_level, i.level, b.is_home, Reverse(b.id)))
+        {
+            return Some(Command::Upgrade {
+                body: b.id,
+                infra: InfrastructureKind::Datacenter,
+            });
+        }
     }
     let standard = tuning.defend_contacts;
     let home = developed_base(f)?;
@@ -992,11 +1026,14 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
         return None;
     }
     if tuning.aggressive
-        && let Some(order) = start(OrbitalWarfare).or_else(|| {
-            (!margin || f.training.is_some())
-                .then(|| deploy(BattleCoordinator))
-                .flatten()
-        })
+        && let Some(order) = start(SwarmTactics)
+            .or_else(|| start(OrbitalWarfare))
+            .or_else(|| start(PlanetaryWarfare))
+            .or_else(|| {
+                (!margin || f.training.is_some())
+                    .then(|| deploy(BattleCoordinator))
+                    .flatten()
+            })
     {
         return Some(order);
     }
@@ -1037,6 +1074,9 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
         if f.income.common < 24
             && let Some(order) = start(ExtractionAndIndustry)
         {
+            return Some(order);
+        }
+        if let Some(order) = start(ModelDistillation).or_else(|| start(EmbodiedIntelligence)) {
             return Some(order);
         }
         let priority = if f.compute.energy < f.compute.capacity {
@@ -1434,7 +1474,7 @@ fn developed_base(f: &Frame) -> Option<&Body> {
     f.bodies
         .iter()
         .filter(|b| b.intel == "owned")
-        .max_by_key(|b| (development(b), Reverse(b.id)))
+        .max_by_key(|b| (b.is_home, development(b), Reverse(b.id)))
 }
 
 fn reserve_base<'a>(f: &'a Frame, home: &Body) -> Option<&'a Body> {

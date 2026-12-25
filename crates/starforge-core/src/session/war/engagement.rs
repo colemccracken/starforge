@@ -585,7 +585,7 @@ impl GameSession {
     }
     fn finish_stage(&mut self, body: u32, b: Battle, win: bool) {
         let now = self.current_tick().0;
-        let hold = self.rules().unwrap().hold;
+        let hold = self.occupation_ticks(b.attacker);
         let friction = self.config.balance.friction.is_some();
         let l = self.location_state_mut(body).unwrap();
         let owner = l.controller.unwrap();

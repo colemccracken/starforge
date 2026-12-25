@@ -52,7 +52,7 @@ export interface Announcement {
    * "incoming": a rival attack on one of your worlds came into sight.
    * "salvo": a rival strike was launched at one of your worlds. The heaviest plate.
    * "impact": a salvo arrived: a world destroyed, crippled, or the salvo stopped.
-   * "defeat": a player lost their last world and is out (public news at a table).
+   * "defeat": a player lost their homeworld and is out (public news at a table).
    */
   kind: "training" | "ascension" | "incoming" | "salvo" | "impact" | "defeat";
   targetTier: number;
@@ -1038,7 +1038,7 @@ export class Game {
     return !!run && run.target_tier === a.targetTier && run.kind === a.kind;
   }
 
-  /** A player lost their last world and is out of the match: public news, a plate that leaves by itself. */
+  /** A player lost their homeworld and is out of the match: public news, a plate that leaves by itself. */
   private announceDefeat(player: number, line: string | null): void {
     const a = this.announcement.peek();
     this.announcement.value = {
@@ -1188,7 +1188,7 @@ export class Game {
       kind: "incoming",
       targetTier: 0,
       targetName: "",
-      wins: isLastWorld(f, body),
+      wins: isHomeworld(f, body),
       home: f.rival?.home ?? null,
       site: null,
       line: null,
@@ -1207,8 +1207,8 @@ export class Game {
       kind: "incoming",
       targetTier: 0,
       targetName: "",
-      // an attack on the last world you hold is the whole game
-      wins: isLastWorld(f, fresh.body.id),
+      // an attack on the homeworld you hold is the whole game
+      wins: isHomeworld(f, fresh.body.id),
       home: f.rival?.home ?? null,
       site: null,
       line: null,
@@ -1491,10 +1491,9 @@ function opponentOf(f: Frame, id: number | undefined | null): Player | null {
   return f.players.find((p) => !p.you && p.id === id) ?? null;
 }
 
-/** Whether `body` is the last world you hold: losing it puts you out of the match. */
-export function isLastWorld(f: Pick<Frame, "bodies">, body: number): boolean {
-  const mine = f.bodies.filter((b) => b.owner === "you" && !b.destroyed);
-  return mine.length === 1 && mine[0]!.id === body;
+/** Whether `body` is the homeworld you hold: losing it puts you out of the match. */
+export function isHomeworld(f: Pick<Frame, "bodies">, body: number): boolean {
+  return f.bodies.some((b) => b.id === body && b.is_home && b.owner === "you" && !b.destroyed);
 }
 
 /**

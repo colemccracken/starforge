@@ -100,23 +100,49 @@ pub enum Track {
     OrbitalWarfare,
     StrategicOrdnance,
     PlanetaryWarfare,
+    ModelDistillation,
+    EmbodiedIntelligence,
+    SwarmTactics,
 }
 impl Track {
+    /// A pair of level-one prerequisites marks a mutually exclusive specialization.
+    pub fn parents(self) -> &'static [Track] {
+        use Track::*;
+        match self {
+            ModelDistillation => &[PowerSystems, DatacenterSystems],
+            EmbodiedIntelligence => &[ExtractionAndIndustry, PropulsionAndLogistics],
+            SwarmTactics => &[OrbitalWarfare, PlanetaryWarfare],
+            _ => &[],
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
-            Self::PowerSystems => "Power Systems",
-            Self::DatacenterSystems => "Datacenter Systems",
-            Self::ReliabilitySystems => "Reliability Systems",
-            Self::ExtractionAndIndustry => "Extraction and Industry",
-            Self::PropulsionAndLogistics => "Propulsion and Logistics",
-            Self::SensorsAndIntelligence => "Sensors and Intelligence",
-            Self::OrbitalWarfare => "Orbital Warfare",
+            Self::PowerSystems => "Adaptive Power Routing",
+            Self::DatacenterSystems => "FlashAttention",
+            Self::ReliabilitySystems => "Fault Prediction",
+            Self::ExtractionAndIndustry => "Neural Prospecting",
+            Self::PropulsionAndLogistics => "Route Optimization",
+            Self::SensorsAndIntelligence => "Sensor Fusion",
+            Self::OrbitalWarfare => "Self-Play Tactics",
             Self::StrategicOrdnance => "Strategic Ordnance",
-            Self::PlanetaryWarfare => "Planetary Warfare",
+            Self::PlanetaryWarfare => "Terrain Models",
+            Self::ModelDistillation => "Model Distillation",
+            Self::EmbodiedIntelligence => "Embodied Intelligence",
+            Self::SwarmTactics => "Swarm Tactics",
         }
     }
     pub fn effect(self, n: u32) -> String {
         match self {
+            Self::ModelDistillation => {
+                format!("New training runs, including ascension, take {n}% less time.")
+            }
+            Self::EmbodiedIntelligence => {
+                format!("Connected worlds gain {n}% more construction work per tick.")
+            }
+            Self::SwarmTactics => {
+                format!("Your new occupations take {n}% less time to capture a world.")
+            }
             Self::PowerSystems => format!("Energy production increases by {n}%."),
             Self::DatacenterSystems => format!("Datacenter capacity increases by {n}%."),
             Self::ReliabilitySystems => format!("Wear and new relay outages decrease by {n}%."),
@@ -172,7 +198,29 @@ impl MindRules {
     }
 }
 
+pub(crate) fn reduced_ticks(ticks: u32, percent: u32) -> u32 {
+    (u64::from(ticks) * u64::from(100 - percent.min(100)))
+        .div_ceil(100)
+        .max(1) as u32
+}
+
 impl PlayerState {
+    pub(crate) fn construction_bonus(&self, rules: Option<&MindRules>) -> u32 {
+        self.agent_bonus(rules, AgentKind::EconomicOptimizer)
+            + self.tech(rules, Track::EmbodiedIntelligence)
+    }
+
+    pub(crate) fn training_quote(
+        &self,
+        balance: &crate::BalanceConfig,
+        tier: u8,
+    ) -> crate::TrainingPreview {
+        let mut quote = balance.training(tier, self.research.models_level);
+        let bonus = self.tech(balance.mind.as_ref(), Track::ModelDistillation);
+        quote.required_ticks = reduced_ticks(quote.required_ticks, bonus);
+        quote
+    }
+
     pub(crate) fn agent_bonus(&self, rules: Option<&MindRules>, role: AgentKind) -> u32 {
         let Some(rules) = rules else {
             return 0;

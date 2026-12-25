@@ -3,8 +3,8 @@ version: 1
 players: { max_players: 4 }
 world:
   orbit_speed_multiplier: 3
-  body_count_min: 18
-  body_count_max: 22
+  body_count_min: 14
+  body_count_max: 16
   homeworld_orbital_slots: 3
   neutral_orbital_slots_min: 1
   neutral_orbital_slots_max: 4
@@ -37,6 +37,9 @@ balance:
       research_director: { throughput: 48, strength: [0, 50, 75, 100] }
       battle_coordinator: { throughput: 82, strength: [0, 20, 35, 50] }
     tracks:
+      model_distillation: [15, 30]
+      embodied_intelligence: [40, 80]
+      swarm_tactics: [25, 50]
       strategic_ordnance: [1, 2]
       power_systems: [28, 48]
       datacenter_systems: [28, 48]
@@ -51,8 +54,8 @@ balance:
       - { tier: 3, ticks: 135, throughput: 105, cost: { common_materials: 420, volatiles: 300, rare_materials: 340 } }
     training_costs:
       2: { common_materials: 220, volatiles: 75, rare_materials: 80 }
-      3: { common_materials: 950, volatiles: 900, rare_materials: 900 }
-      4: { common_materials: 1600, volatiles: 1250, rare_materials: 1450 }
+      3: { common_materials: 750, volatiles: 480, rare_materials: 560 }
+      4: { common_materials: 1400, volatiles: 1050, rare_materials: 1200 }
       5: { common_materials: 2200, volatiles: 1700, rare_materials: 1920 }
   skirmish:
     war:
@@ -77,7 +80,7 @@ balance:
     window_horizon: 60
     window_sample: 2
     pacify_cost: { common_materials: 100, volatiles: 20, rare_materials: 0 }
-    strategic_datacenter: 5
+    strategic_datacenter: 3
     foundation_datacenter_cap: 2
     conflict:
       raid_cost: { common_materials: 95, volatiles: 35, rare_materials: 5 }
@@ -97,8 +100,8 @@ balance:
   final_tier: 5
   training_tiers:
     2: { required_throughput: 90, required_ticks: 240, minimum_worlds: 3 }
-    3: { required_throughput: 620, required_ticks: 65, minimum_worlds: 5 }
-    4: { required_throughput: 690, required_ticks: 270, minimum_worlds: 5 }
+    3: { required_throughput: 280, required_ticks: 245, minimum_worlds: 4 }
+    4: { required_throughput: 510, required_ticks: 290, minimum_worlds: 5 }
     5: { required_throughput: 775, required_ticks: 365, minimum_worlds: 5 }
   recycle_refund_percent: 50
   recycle_ticks: 5

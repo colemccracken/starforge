@@ -46,7 +46,7 @@ describe("result copy", () => {
     expect(l.line).toBe(`Yours stands at ${lost.model.tier_name}.`);
 
     const out = decided("sk-lost-conquest");
-    expect(resultCopy(out.match.outcome!, out, out.events).title).toBe("You lost your last world.");
+    expect(resultCopy(out.match.outcome!, out, out.events).title).toBe("You lost your homeworld.");
   });
 
   it("names a defeated opponent from the players list once it is no longer the frame's rival", () => {
@@ -54,9 +54,9 @@ describe("result copy", () => {
     expect(f.rival).toBeNull();
     const them = f.players!.find((p) => !p.you)!;
     const c = resultCopy(f.match.outcome!, f, f.events);
-    expect(c.title).toBe(`${them.name} lost their last world.`);
+    expect(c.title).toBe(`${them.name} lost their homeworld.`);
     expect(c.line).toMatch(/last sovereign standing\.$/);
-    for (const text of [c.kicker, c.title, c.line]) expect(text).not.toMatch(/capital|collapse|homeworld/i);
+    for (const text of [c.kicker, c.title, c.line]) expect(text).not.toMatch(/capital|collapse/i);
   });
 });
 

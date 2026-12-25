@@ -153,10 +153,15 @@ impl GameSession {
                     };
                     let previous = research_id(track, index);
                     let mut requires = vec!["datacenter"];
+                    let parents: Vec<_> =
+                        track.parents().iter().map(|&t| research_id(t, 1)).collect();
                     if index > 0 {
                         requires.push(&previous);
+                    } else {
+                        requires.extend(parents.iter().map(String::as_str));
                     }
                     let detail = json!({
+                        "specialization": !parents.is_empty(),
                         "track": track, "name": track.name(), "level": index + 1, "ticks": level.ticks,
                         "throughput": level.throughput, "cost": Resources::from(&level.cost),
                         "effect": effect, "description": track.effect(*effect)
@@ -166,7 +171,7 @@ impl GameSession {
                         "research",
                         tier,
                         &requires,
-                        track != Track::StrategicOrdnance,
+                        !matches!(track, Track::StrategicOrdnance | Track::SwarmTactics),
                         detail,
                     ));
                 }

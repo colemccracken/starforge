@@ -555,6 +555,14 @@ impl GameSession {
             .transits
             .sort_by_key(|t| (t.eta_tick, t.transit_id));
     }
+    pub(super) fn occupation_ticks(&self, id: PlayerId) -> u32 {
+        let bonus = self
+            .player_state(id)
+            .unwrap()
+            .tech(self.config.balance.mind.as_ref(), Track::SwarmTactics);
+        crate::mind::reduced_ticks(self.rules().unwrap().hold, bonus)
+    }
+
     pub(crate) fn battle(
         &self,
         id: PlayerId,
@@ -597,8 +605,10 @@ impl GameSession {
             .as_ref()
             .filter(|s| s.attacker == id)
             .and_then(|s| s.capture_at);
-        let hold =
-            continuing_hold.map_or(w.hold, |t| t.0.saturating_sub(self.current_tick().0) as u32);
+        let hold = continuing_hold.map_or_else(
+            || self.occupation_ticks(id),
+            |t| t.0.saturating_sub(self.current_tick().0) as u32,
+        );
         let mut plan = forecast_with_round_ticks(
             f,
             self.strengths(id),
@@ -735,6 +745,19 @@ impl GameSession {
         }
         None
     }
+    pub(super) fn return_fleet(&mut self, id: PlayerId, body: u32, origin: Option<u32>, f: Forces) {
+        if let Some(home) = self
+            .state
+            .locations
+            .iter()
+            .filter(|l| l.controller == Some(id))
+            .min_by_key(|l| (Some(l.location_id) != origin, l.location_id))
+            .map(|l| l.location_id)
+            && let Some(ticks) = self.fleet_ticks(id, body, home)
+        {
+            self.launch_flight(id, body, home, f, ticks);
+        }
+    }
     pub(super) fn arrive_fleet(&mut self, t: &TransitState) {
         let id = t.player_id;
         let body = t.destination_id;
@@ -759,16 +782,7 @@ impl GameSession {
         if owner.is_none() {
             // A surveyed neutral world is a flyby, never a free colony.
             self.record_survey(id, body);
-            if let Some(home) = self
-                .state
-                .locations
-                .iter()
-                .filter(|l| l.controller == Some(id))
-                .min_by_key(|l| (l.location_id != t.origin_id, l.location_id))
-                .map(|l| l.location_id)
-            {
-                self.launch_flight(id, body, home, f, self.fleet_ticks(id, body, home).unwrap());
-            }
+            self.return_fleet(id, body, Some(t.origin_id), f);
             return;
         }
         self.arrive_at_contest(id, body, f);

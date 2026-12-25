@@ -33,7 +33,7 @@ export function table() {
         see(s, 1, target);
         siege(s, moon, 3, 3, 4, 85);
         home(s, 1).military.forces = forces(6, 8);
-        const colony = s.state.locations.find((l) => l.kind === 'VolcanicWorld' && !l.site);
+        const colony = s.state.locations.find((l) => l.kind === 'IceWorld' && !l.site);
         settle(s, colony, 1);
         transit(s, 'Fleet', home(s, 4), moon, 10, { forces: forces(3, 3) });
         see(s, 4, target);
@@ -119,7 +119,7 @@ export function table() {
         record(
             name,
             dest,
-            'Seat three captures seat two’s last world in sensor range. Seat two is defeated and the other seats survive.',
+            'Seat three captures seat two’s homeworld in sensor range. Seat two is defeated and the other seats survive.',
             (f, b) =>
                 b.in_sensor_range &&
                 b.owner_id === 3 &&
@@ -137,7 +137,7 @@ export function table() {
     record(
         'tb-you-defeated',
         h,
-        'Your last world falls while three other seats still own worlds.',
+        'Your homeworld falls while three other seats still own worlds.',
         (f) => f.players.find((p) => p.you).defeated && f.players.filter((p) => !p.defeated).length === 3,
     );
     start('skirmish', tableRivals);

@@ -10,7 +10,7 @@
  *
  *  - A rival fleet bound for one of your worlds came into sight: when it
  *    lands, what it carries against what you have there, and a way to
- *    reinforce. Bound for your last world, it is the gravest of these: lose
+ *    reinforce. Bound for your homeworld, it is the gravest of these: lose
  *    it and you are out. When the fleet arrives and a battle begins, the
  *    plate becomes the battle's: units against their start, the round, the
  *    engine's forecast, and "Show the battle", which opens the world's card
@@ -25,7 +25,7 @@
  *    the rest of the match), crippled, or the salvo stopped ("2 of 2").
  *
  *  - At a table, public news about the others: a player is out the moment
- *    they lose their last world (who took it, or that it was destroyed), and
+ *    they lose their homeworld (who took it, or that it was destroyed), and
  *    the table strikes them out.
  *
  * Every plate about an opponent names that player by id, with their mark,
@@ -36,13 +36,13 @@
  * repeat each other.
  */
 import { useEffect } from "preact/hooks";
-import { attackAt, isLastWorld, type Announcement as A, type Game } from "../game/game";
+import { attackAt, isHomeworld, type Announcement as A, type Game } from "../game/game";
 import type { Frame, Player } from "../sim/contract";
 import { fmtClock, fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { ascensions, latestAscensionNote, runInterruption, type Ascension } from "../lib/ascension";
 import { asSlot, isTable, playerOf } from "../lib/players";
 import { aboutTime, battleOutlook, hasForces, origins, unitWord } from "../lib/war";
-import { lastWorldOf } from "../lib/outcome";
+import { homeworldLoss } from "../lib/outcome";
 import { ForcesInline } from "./Forecast";
 import { SalvoPlate, SalvoTrack } from "./Strike";
 import { Glyph } from "./Glyph";
@@ -218,15 +218,14 @@ function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   const body = f.bodies.find((b) => b.id === a.body);
   if (!t || !body) return null;
   const eta = Math.max(0, t.arrive_tick - game.clock.value);
-  // a player is out the moment they hold no worlds: a fleet bound for your last one is the gravest
-  const last = body.owner === "you" && f.bodies.filter((b) => b.owner === "you" && !b.destroyed).length === 1;
+  const home = isHomeworld(f, body.id);
   const theirs = t.forces && hasForces(t.forces) ? t.forces : null;
   const yours = body.forces && hasForces(body.forces) ? body.forces : null;
   const from = origins(f).filter((o) => !o.besieging && o.body.id !== body.id && o.forces.ships > 0);
   const them = themOf(f, { player: a.player ?? t.owner_id });
   const table = isTable(f);
   return (
-    <div class={`announce announce--incoming${last ? " announce--wins" : ""}${plOf(them)}`} role="alert" key={a.id}>
+    <div class={`announce announce--incoming${home ? " announce--wins" : ""}${plOf(them)}`} role="alert" key={a.id}>
       <span class="announce__mark" aria-hidden="true">
         <Glyph name="fleet" size={22} />
       </span>
@@ -236,7 +235,7 @@ function IncomingPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
         </div>
         <div class="announce__title">
           {body.name}
-          {last ? <span class="announce__sub">, your last world</span> : null}
+          {home ? <span class="announce__sub">, your homeworld</span> : null}
           <span class="announce__eta">
             {" "}
             in <span class="num">{fmtEta(eta)}</span>
@@ -291,7 +290,7 @@ function BattlePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   const c = body?.contest;
   const e = c?.engagement;
   if (!body || !c || !e) return null;
-  const last = isLastWorld(f, body.id);
+  const home = isHomeworld(f, body.id);
   const them = themOf(f, { player: c.attacker_id });
   const table = isTable(f);
   const orbit = e.stage === "orbit";
@@ -300,7 +299,7 @@ function BattlePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   const from = origins(f).filter((o) => !o.besieging && o.body.id !== body.id && o.forces.ships > 0);
   const count = (s: typeof e.attacker) => `${fmtInt(s.units)} of ${fmtInt(s.units_at_start)}`;
   return (
-    <div class={`announce announce--incoming announce--battle${last ? " announce--wins" : ""}${plOf(them)}`} role="alert" key={a.id}>
+    <div class={`announce announce--incoming announce--battle${home ? " announce--wins" : ""}${plOf(them)}`} role="alert" key={a.id}>
       <span class="announce__mark" aria-hidden="true">
         <Glyph name="battle" size={22} />
       </span>
@@ -310,7 +309,7 @@ function BattlePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
         </div>
         <div class="announce__title">
           {body.name}
-          {last ? <span class="announce__sub">, your last world</span> : null}
+          {home ? <span class="announce__sub">, your homeworld</span> : null}
           <span class="announce__eta">
             {" "}
             round <span class="num">{fmtInt(e.rounds + 1)}</span>
@@ -362,7 +361,7 @@ function BattlePlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
 }
 
 /**
- * A player is out (public at a table): they lost their last world. Their
+ * A player is out (public at a table): they lost their homeworld. Their
  * mark is struck through and the table strikes their row. Who took it, or
  * that it was destroyed, comes from the defeat itself (`target_id`) and the
  * loss the log reported at the same moment; who remains, from the roster.
@@ -371,7 +370,7 @@ function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
   const them = a.player !== undefined ? playerOf(f, a.player) : null;
   if (!them || them.you) return null;
   const slot = asSlot(them.colour);
-  const last = lastWorldOf(game.log.value, them.id, f.bodies);
+  const last = homeworldLoss(game.log.value, them.id, f.bodies);
   const captor = last?.by ?? null;
   const left = f.players.filter((p) => !p.defeated);
   // the sim's sentence only when it says more than the title
@@ -386,7 +385,7 @@ function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
           Out of the match{them.defeated_tick !== null ? <> · <span class="num">{fmtClock(them.defeated_tick)}</span></> : null}
         </div>
         <div class="announce__title">
-          <span class="announce__who">{them.name}</span> lost their last world
+          <span class="announce__who">{them.name}</span> lost their homeworld
         </div>
         {said ? <p class="announce__line announce__line--sim">{said}</p> : null}
         {captor !== null || last?.destroyed ? (

@@ -28,9 +28,9 @@ const table = (): Frame => surveyedAll("full", ["easy", "standard", "aggressor"]
 const held = (f: Frame): Body => f.bodies.find((b) => b.owner === "rival" && b.owner_id === 2)!;
 /** A real duel: the full game against one rival. */
 const duel = (): Frame => firstFrame("full", { rivals: ["standard"] });
-/** Three aggressors at a table take an idle player's last world; the other three play on. */
+/** Three aggressors at a table take an idle player's homeworld; the other three play on. */
 const youDefeated = (): Frame => idleUntil("full", ["aggressor", "aggressor", "aggressor"], (f) => !!f.players.find((p) => p.you)?.defeated, "your defeat", 4000, 10);
-/** Who took your last world, and which it was, by the engine's own events. */
+/** Who took your homeworld, and which it was, by the engine's own events. */
 function yourFall(f: Frame): { taker: number; world: Body } {
   const out = [...f.events].reverse().find((x) => x.kind === "player_defeated" && x.actor === "you")!;
   const lost = [...f.events].reverse().find((x) => x.kind === "world_lost")!;
@@ -256,7 +256,7 @@ describe("the result at a table", () => {
     expect(r.standings).toHaveLength(4);
   });
 
-  it("won as the last sovereign: how many fell, the last of them, whose last worlds you took", () => {
+  it("won as the last sovereign: how many fell, the last of them, whose homeworlds you took", () => {
     const f = fixtureFrame("tb-won-sovereign"); // fixture: tb-won-sovereign
     const r = tableResultCopy(f.match.outcome!, f, f.events);
     expect(r.kicker).toBe("Match won · last sovereign standing");
@@ -264,25 +264,25 @@ describe("the result at a table", () => {
     // the last to fall, by the roster's own tick
     const last = f.players.filter((p) => !p.you).sort((x, y) => (y.defeated_tick ?? 0) - (x.defeated_tick ?? 0))[0]!;
     expect(r.line).toContain(`the last of them ${last.name} at ${fmtClock(last.defeated_tick!)}`);
-    // in this game you took every one of their last worlds
-    expect(r.line).toContain("You took the last worlds of Sovereign 2, Sovereign 3 and Sovereign 4.");
+    // in this game you took every one of their homeworlds
+    expect(r.line).toContain("You took the homeworlds of Sovereign 2, Sovereign 3 and Sovereign 4.");
   });
 
   it("lost to another's model: who, and where you stood", () => {
     const f = fixtureFrame("tb-lost-model"); // fixture: tb-lost-model
     const r = tableResultCopy(f.match.outcome!, f, f.events);
     expect(r.won).toBe(false);
-    expect(r.title).toBe("Sovereign 3 reached Strategic first.");
+    expect(r.title).toBe(`Sovereign ${f.match.outcome!.winner_id} reached Strategic first.`);
     expect(r.line).toContain("Yours stands at");
   });
 
-  it("your own defeat while others play on: who took your last world, who is closest to winning", () => {
+  it("your own defeat while others play on: who took your homeworld, who is closest to winning", () => {
     const f = youDefeated();
     const { taker, world } = yourFall(f);
     const r = tableResultCopy(f.match.outcome!, f, f.events);
     expect(r.out).toBe(true);
     expect(r.kicker).toBe("Defeated · out of the match");
-    expect(r.title).toBe("You lost your last world.");
+    expect(r.title).toBe("You lost your homeworld.");
     expect(r.line).toContain(`Sovereign ${taker} took ${world.name} at ${fmtClock(player(f, f.you).defeated_tick!)}.`);
     const closest = r.standings[0]!.player;
     expect(closest.you).toBe(false);
@@ -292,7 +292,7 @@ describe("the result at a table", () => {
   it("your defeat, then the table decided: the final result, with your fall as its story", () => {
     const f = youDefeated();
     const { taker, world } = yourFall(f);
-    // everyone but the one who took your last world has fallen since: it is the last sovereign standing
+    // everyone but the one who took your homeworld has fallen since: it is the last sovereign standing
     for (const p of f.players) if (!p.you && p.id !== taker) Object.assign(p, { defeated: true, defeated_tick: f.tick });
     const r = tableResultCopy({ ...f.match.outcome!, winner_id: taker, path: "conquest" }, f, f.events);
     expect(r.out).toBe(false);
@@ -325,15 +325,15 @@ describe("the log at a table", () => {
   });
 
   it("writes the table's own events", () => {
-    // out the moment the last world goes: to whoever took it, or to nobody when it was destroyed
+    // out the moment the homeworld goes: to whoever took it, or to nobody when it was destroyed
     expect(eventLine(event({ kind: "player_defeated", actor: "rival", actor_id: 2, target_id: 4, text: "Sovereign 2 was defeated." }), f.bodies, f)).toBe(
-      "Sovereign 2 lost their last world to Sovereign 4 and is out of the match.",
+      "Sovereign 2 lost their homeworld to Sovereign 4 and is out of the match.",
     );
     expect(eventLine(event({ kind: "player_defeated", actor: "rival", actor_id: 2, text: "Sovereign 2 was defeated." }), f.bodies, f)).toBe(
-      "Sovereign 2 lost their last world and is out of the match.",
+      "Sovereign 2 lost their homeworld and is out of the match.",
     );
     expect(eventLine(event({ kind: "player_defeated", actor: "you", actor_id: 1, target_id: 4, text: "Sovereign 1 was defeated." }), f.bodies, f)).toBe(
-      "You lost your last world to Sovereign 4. You are out of the match.",
+      "You lost your homeworld to Sovereign 4. You are out of the match.",
     );
     expect(eventLine(event({ kind: "siege_withdrawn", actor: "rival", actor_id: 4, body: ember }), f.bodies, f)).toBe(`Sovereign 4 withdrew from the siege of ${name}.`);
     expect(eventLine(event({ kind: "siege_withdrawn", actor: "you", actor_id: 1, body: ember }), f.bodies, f)).toBe(`Your fleet withdrew from the siege of ${name}.`);

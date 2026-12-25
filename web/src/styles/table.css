@@ -448,7 +448,7 @@
   cursor: not-allowed;
 }
 
-/* ---- Plates: a player defeated (they lost their last world) --------------- */
+/* ---- Plates: a player defeated (they lost their homeworld) --------------- */
 /* A defeat is news, not an alarm: ink and ivory, the fallen player's mark
    struck through in their own colour, so whose it was still reads. */
 .announce--defeat {
