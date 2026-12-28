@@ -1,22 +1,26 @@
 # Competitive balance playtest
 
-## Smaller systems, research paths and homeworld victory
+## Four playable ages
 
-Before the four-age progression changes, the release CLI finished all 48 games on seeds 0 through 11. Duels paired
-Standard with Aggressor. Four-player games used Standard, Easy, Standard
-and Aggressor in seat order.
+The release CLI finished all 48 games on seeds 0 through 11 with both the old
+and new rules. Duels paired Standard with Aggressor. Four-player games used
+Standard, Easy, Standard and Aggressor in seat order.
 
-| Mode | Seats | Model wins | Conquest wins | Median end tick |
-| --- | ---: | ---: | ---: | ---: |
-| Skirmish | 2 | 8 | 4 | 1,640 |
-| Skirmish | 4 | 12 | 0 | 1,583 |
-| Full | 2 | 8 | 4 | 2,226.5 |
-| Full | 4 | 12 | 0 | 2,544.5 |
+| Mode | Seats | Model wins | Conquest wins | Median end tick | Previous median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Skirmish | 2 | 12 | 0 | 1,458 | 1,640 |
+| Skirmish | 4 | 12 | 0 | 1,346 | 1,583 |
+| Full | 2 | 9 | 3 | 2,474.5 | 2,226.5 |
+| Full | 4 | 12 | 0 | 2,450.5 | 2,544.5 |
 
-In the four-player games, homeworld captures eliminated individual players
-while other seats continued to train. Check whether a human conqueror has
-time to reach the remaining homeworlds before another seat ascends. These
-results cover a small set of seeds and fixed bot lineups.
+The clearest shift was in Skirmish duels. Previously four ended by conquest.
+With ships first available at Analytical and victory at Strategic, every
+bot duel ended by training. The scripted attack against Easy on seed 42 still
+captured the homeworld at tick 989 in Skirmish and tick 1,288 in Full.
+
+Full duels had three conquests, down from four. In both versions, every
+four-player game ended by model victory. Individual homeworld losses still
+eliminated seats. These results cover a small set of seeds and fixed lineups.
 
 Run the following for each of `skirmish` and `full` with the release CLI.
 
