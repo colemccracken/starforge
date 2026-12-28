@@ -9,30 +9,27 @@ import { installationEffect, installationStats, levelChange, productionChanges, 
 const full = engine().rules("full");
 
 describe("Technology tree", () => {
-  it("places every playable research track on the diagram and preserves both levels", () => {
-    const { tracks, paths, independent } = technologyTree(full, false);
-    expect(tracks).toHaveLength(12);
-    expect(Object.fromEntries(paths.map(({ first, parents }) => [first.track, parents.map((u) => u.id)]))).toEqual({
-      model_distillation: ["power_systems_1", "datacenter_systems_1"],
-      embodied_intelligence: ["extraction_and_industry_1", "propulsion_and_logistics_1"],
-      swarm_tactics: ["orbital_warfare_1", "planetary_warfare_1"],
-    });
-    const diagram = [...paths.flatMap(({ first, parents }) => [...parents, first]), ...independent.map((t) => t.first)];
-    expect(new Set(diagram)).toEqual(new Set(tracks.map((t) => t.first)));
+  it("aligns research, prerequisites and specialization with playable ages", () => {
+    const { tracks } = technologyTree(full, false);
+    expect(tracks.map((t) => t.first.track)).toEqual(["economy", "training", "inference", "defense", "military"]);
     for (const { first, levels } of tracks) {
-      expect(levels.map((l) => l.level)).toEqual([1, 2]);
-      expect(levels[1]!.requires).toContain(first.id);
+      expect(levels.map((l) => l.level)).toEqual(first.track === "economy" ? [1, 2, 3, 4] : [2, 3, 4]);
+      levels.forEach((node, i) => {
+        expect(node.level).toBe(node.tier);
+        expect(node.specialization).toBe(node.level === 4);
+        expect(node.requires).toEqual(i ? ["datacenter", levels[i - 1]!.id] : ["datacenter"]);
+      });
     }
   });
 
   it("follows the arsenal's research and same-world prerequisites and quotes every upgrade", () => {
     const { buildings, tracks } = technologyTree(full, false);
-    expect(buildings).toHaveLength(12);
+    expect(buildings).toHaveLength(10);
     for (const u of buildings) {
-      expect(u.levels.map((l) => l.level)).toEqual(Array.from({ length: u.max_level }, (_, i) => i + 1));
+      expect(u.levels.map((l) => l.level)).toEqual(Array.from({ length: 5 - u.tier }, (_, i) => i + u.tier));
       expect(installationEffect(u)).not.toMatch(/^$|undefined|NaN/);
     }
-    const ordnance = tracks.find((t) => t.first.track === "strategic_ordnance")!.first;
+    const ordnance = tracks.find((t) => t.first.track === "military")!.levels[1]!;
     const arsenal = buildings.find((u) => u.id === "strategic_arsenal")!;
     expect(arsenal.requires).toEqual(expect.arrayContaining([ordnance.id, "datacenter"]));
     expect(arsenal.datacenter_level).toBe(3);
@@ -42,11 +39,11 @@ describe("Technology tree", () => {
   it("respects the selected table, opening and victory tier", () => {
     const solo = technologyTree(full, true);
     expect(solo.buildings.some((b) => b.id === "strategic_arsenal")).toBe(false);
-    expect(solo.tracks.some((t) => t.first.track === "strategic_ordnance")).toBe(false);
-    expect(solo.paths.map((p) => p.first.track)).toEqual(["model_distillation", "embodied_intelligence"]);
+    expect(solo.tracks.some((t) => t.first.track === "military")).toBe(false);
+    expect(solo.tracks).toHaveLength(4);
     const skirmish = technologyTree(engine().rules("skirmish"), false);
     expect(skirmish.tracks.length).toBeGreaterThan(0);
-    expect(skirmish.tracks.every((t) => t.levels.length === 1)).toBe(true);
+    expect(skirmish.tracks.every((t) => t.levels.at(-1)?.level === 2)).toBe(true);
     const opening = technologyTree(engine().rules("opening"), false);
     expect(opening.tracks).toHaveLength(0);
     expect(opening.buildings).toHaveLength(3);
@@ -55,14 +52,14 @@ describe("Technology tree", () => {
   it("distinguishes pending, abandoned and completed specializations in a running game", () => {
     const game = fixtureGame("mind-paths"); // fixture: mind-paths
     const tree = () => technologyTree(full, false, game.frame().research);
-    game.order({ type: "start_research", track: "swarm_tactics" });
-    expect(tree().pending?.first.track).toBe("swarm_tactics");
+    game.order({ type: "start_research", track: "military" });
+    expect(tree().pending?.first.track).toBe("military");
     expect(tree().chosen).toBeUndefined();
-    game.order({ type: "cancel_research", track: "swarm_tactics" });
+    game.order({ type: "cancel_research", track: "military" });
     expect(tree().pending).toBeUndefined();
-    const run = game.order({ type: "start_research", track: "model_distillation" });
+    const run = game.order({ type: "start_research", track: "training" });
     game.step(run.research!.projects[0]!.required_ticks);
-    expect(tree().chosen?.first.track).toBe("model_distillation");
+    expect(tree().chosen?.first.track).toBe("training");
     expect(tree().pending).toBeUndefined();
   });
 });
@@ -97,47 +94,38 @@ describe("Installation progression", () => {
       const name = INFRA_NAME[u.id as InfraKind];
       const documented = rows.filter(([family]) => family === name).map((row) => row.slice(2));
       const expected = installationStats(u, full.strike).map(({ totals, percent }) =>
-        Array.from({ length: 5 }, (_, index) => totals[index] === undefined ? "—" : String(totals[index]) + (percent ? "%" : "")),
+        Array.from({ length: 4 }, (_, index) => totals[index] === undefined ? "—" : String(totals[index]) + (percent ? "%" : "")),
       );
       expect(documented, name).toEqual(expected);
     }
   });
 
-  it("accounts for the gas giant cap, the volatile bonus and different skirmish rates", () => {
-    const harvest = building("harvest_platform");
-    expect(installationStats(harvest, full.strike).map((s) => s.totals)).toEqual([
-      [1, 2, 3, 4, 5], [1, 2, 3, 4, 5], [2, 4, 6],
-    ]);
-    const giant = installationStats(harvest, full.strike, "gas_giant");
-    expect(giant.map((s) => levelChange(s, 4))).toEqual([null, null]);
-    expect(giant.map((s) => levelChange(s, 2))).toEqual([
-      { name: "Common", before: 1, after: 2 }, { name: "Volatiles", before: 2, after: 4 },
-    ]);
-    const skirmish = technologyTree(engine().rules("skirmish"), false);
-    const platform = skirmish.buildings.find((u) => u.id === harvest.id)!;
-    expect(installationStats(platform, null, "gas_giant")[1]!.totals[1]).toBe(8);
+  it("quotes a direct orbital unlock and respects the gas giant cap", () => {
+    const [solar] = installationStats(building("solar_array"), full.strike, "gas_giant");
+    expect(levelChange(solar!, 1)).toBeNull();
+    expect(levelChange(solar!, 2)).toEqual({ name: "Energy", before: 0, after: 76 });
+    expect(levelChange(solar!, 3)).toEqual({ name: "Energy", before: 76, after: 114 });
+    expect(levelChange(solar!, 4)).toBeNull();
   });
 
   it("keeps mine scaling, stepped interception and single-level buildings distinct", () => {
     const stats = (id: string) => installationStats(building(id), full.strike).map((s) => s.totals);
-    expect(stats("mining_site")).toEqual([[100, 150, 200, 250, 300]]);
-    expect(stats("ground_defense_site")).toEqual([[12, 24, 36, 48, 60], [1, 1, 2, 2, 3]]);
-    expect(stats("defense_lattice")).toEqual([[22, 44, 66, 88, 110], [1, 2, 3, 4, 5]]);
-    expect(stats("strategic_arsenal")).toEqual([[4, 8]]);
-    expect(stats("ascension_complex")).toEqual([[1]]);
-    expect(installationStats(building("ground_defense_site"), null)).toHaveLength(1);
+    expect(stats("mining_site")).toEqual([[100, 150, 200, 250]]);
+    expect(stats("military_works")).toEqual([[12, 24, 36, 48], [6, 12, 18, 24], [1, 1, 2, 2]]);
+    expect(stats("defense_lattice")).toEqual([[undefined, 44, 66, 88], [undefined, 2, 3, 4]]);
+    expect(stats("strategic_arsenal")).toEqual([[undefined, undefined, 12, 16]]);
+    expect(stats("ascension_complex")).toEqual([[undefined, undefined, undefined, 1]]);
+    expect(installationStats(building("military_works"), null)).toHaveLength(2);
   });
 
-  it("compares both materials against the actual world income with a mine present", () => {
+  it("compares orbital energy against actual world output", () => {
     const frame = fixtureFrame("solo-midgame"); // fixture: solo-midgame
     for (const kind of ["habitable_planet", "gas_giant"] as const) {
       const world = frame.bodies.find((b) => b.intel === "owned" && b.kind === kind)!;
-      const platform = world.infrastructure!.find((i) => i.kind === "harvest_platform")!;
-      const { common, volatiles } = world.output!.income;
-      expect(productionChanges(world, platform)).toEqual([
-        { name: "Common", before: common, after: common + 1 },
-        { name: "Volatiles", before: volatiles, after: volatiles + (kind === "gas_giant" ? 2 : 1) },
-      ]);
+      const solar = world.infrastructure!.find((i) => i.kind === "solar_array")!;
+      const before = world.output!.energy;
+      const gain = kind === "gas_giant" ? 76 : 38; // First build at L2, or an existing L2 array to L3.
+      expect(productionChanges(world, solar)).toEqual([{ name: "Energy", before, after: before + gain }]);
     }
   });
 });

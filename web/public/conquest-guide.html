@@ -178,7 +178,7 @@ main.failed { display: none; }
 
 <section id="tree">
   <h2>Military tech tree</h2>
-  <p>At Analytical you can specialize in faster training, construction or conquest. Each path needs two level-one technologies. You can switch paths by abandoning an unfinished project. Completing the first level of a specialization makes that choice permanent.</p>
+  <p>Each level requires the matching age. Foundation opens Economy research and local ground defence. Analytical opens the remaining research tracks and orbital construction. Build a shipyard and warships to move troops. At Transcendent, choose one level 4 specialization. You can switch by cancelling it before it finishes.</p>
   <p class="sub">Everything military, placed under the model tier that unlocks it. Select anything to see its cost, what it needs and what it leads to.</p>
   <div class="tree" id="treeEl"><svg id="links" aria-hidden="true"></svg></div>
   <div class="detail" id="detail" aria-live="polite"></div>
@@ -199,9 +199,7 @@ main.failed { display: none; }
       <h3>Your fleet</h3>
       <div class="f"><label for="aS">Warships</label><input id="aS" type="number" min="0" max="60" value="6"></div>
       <div class="f"><label for="aT">Ground forces</label><input id="aT" type="number" min="0" max="80" value="6"></div>
-      <div class="f"><label for="aOW">Self-Play Tactics</label><select id="aOW"></select></div>
-      <div class="f"><label for="aPW">Terrain Models</label><select id="aPW"></select></div>
-      <div class="f"><label for="aSW">Swarm Tactics</label><select id="aSW"></select></div>
+      <div class="f"><label for="aMilitary">Military research</label><select id="aMilitary"></select></div>
       <div class="f"><label for="aBC">Battle Coordinator</label><select id="aBC"></select></div>
       <div class="f"><label for="aSt">Stance</label><select id="aSt"></select></div>
       <div class="after" id="bill"></div>
@@ -210,9 +208,9 @@ main.failed { display: none; }
       <h3>Their world</h3>
       <div class="f"><label for="dS">Stationed warships</label><input id="dS" type="number" min="0" max="60" value="2"></div>
       <div class="f"><label for="dT">Stationed ground forces</label><input id="dT" type="number" min="0" max="80" value="2"></div>
-      <div class="f"><label for="dL">Defence lattice level</label><input id="dL" type="number" min="0" value="1"></div>
-      <div class="f"><label for="dG">Ground defence site level</label><input id="dG" type="number" min="0" value="2"></div>
-      <div class="f"><label for="dOW">Their Self-Play Tactics</label><select id="dOW"></select></div>
+      <div class="f"><label for="dL">Defence lattice level</label><select id="dL"></select></div>
+      <div class="f"><label for="dG">Military works level</label><input id="dG" type="number" min="0" value="2"></div>
+      <div class="f"><label for="dMilitary">Military research</label><select id="dMilitary"></select></div>
       <div class="f"><label for="dBC">Their Battle Coordinator</label><select id="dBC"></select></div>
       <div class="f"><label for="dSt">Stance</label><select id="dSt"></select></div>
       <label class="chk" for="dCut"><input id="dCut" type="checkbox"><span>Cut off by a raid before you arrive. Its units and defences lose every research and agent bonus in orbit too.</span></label>
@@ -234,8 +232,8 @@ main.failed { display: none; }
     </div>
     <div class="side them">
       <h3>Their world</h3>
-      <div class="f"><label for="sL">Defence lattice level</label><input id="sL" type="number" min="0" value="1"></div>
-      <div class="f"><label for="sG">Ground defence site level</label><input id="sG" type="number" min="0" value="1"></div>
+      <div class="f"><label for="sL">Defence lattice level</label><select id="sL"></select></div>
+      <div class="f"><label for="sG">Military works level</label><input id="sG" type="number" min="0" value="1"></div>
       <div class="f"><label for="sS">Stationed warships</label><input id="sS" type="number" min="0" max="60" value="2"></div>
       <label class="chk" for="sB"><input id="sB" type="checkbox"><span>Blockaded. A blockaded world's lattice intercepts nothing.</span></label>
     </div>
@@ -248,9 +246,9 @@ main.failed { display: none; }
   <p class="sub">Read from the engine as it stands. Where a rule is a number, the number is here.</p>
   <div class="rules">
     <article><h3>Raising forces</h3><ul>
-      <li>Both factories and both units need <strong>{r.unlocks.shipyard_ring.tier|tier}</strong>. No research is required.</li>
-      <li>A <strong>Shipyard Ring</strong> takes an orbital berth and builds warships. <strong>Military Works</strong> sits on the surface and trains ground forces.</li>
-      <li>Factory level sets an army-wide cap, not speed: <strong>{r.unlocks.shipyard_ring.effect.warship_support|nof:warship}</strong> per shipyard level and <strong>{r.unlocks.military_works.effect.ground_force_support|nof:ground force}</strong> per works level, summed across your worlds. Units in flight, in sieges and in the queue all count. There is no upkeep.</li>
+      <li>Train local ground forces at <strong>{r.unlocks.military_works.tier|tier}</strong>. Each level of military works also gives {r.unlocks.military_works.effect.surface_strength} fixed defence against landings.</li>
+      <li>Warships require a <strong>shipyard ring</strong> in an orbital berth. The first ring is level {r.unlocks.shipyard_ring.tier}, available at {r.unlocks.shipyard_ring.tier|tier}. Its warships can escort troops between worlds.</li>
+      <li>Each factory level adds to your empire’s unit limit. You can support <strong>{r.unlocks.shipyard_ring.effect.warship_support|nof:warship}</strong> per shipyard level and <strong>{r.unlocks.military_works.effect.ground_force_support|nof:ground force}</strong> per works level, summed across your worlds. Units in flight, in sieges and in the queue all count. There is no upkeep.</li>
       <li>Each world builds one unit at a time. A warship takes {r.unlocks.warship.ticks|s}, a ground force {r.unlocks.ground_force.ticks|s}. A second factory on another world is how you build faster.</li>
       <li>Units are paid for up front and live on the world that built them until you send them.</li>
       <li>Garrisons never regenerate. Every loss is rebuilt from scratch.</li>
@@ -278,8 +276,8 @@ main.failed { display: none; }
       <li>A blockade can only withdraw to a world you own.</li>
     </ul></article>
     <article><h3>Occupation and relief</h3><ul>
-      <li>A won landing starts a <strong>{r.battle.hold_ticks|s}</strong> hold. Swarm Tactics shortens it by {r.unlocks.swarm_tactics_1.effect|pct} or {r.unlocks.swarm_tactics_2.effect|pct}. The world changes hands when it ends, if you still have ships in orbit.</li>
-      <li>The owner's relief fleet fights your ships in rounds with no lattice to help it, then your troops with no ground site. If it clears both, the occupation is broken. The hold clock can keep running during that fight.</li>
+      <li>A won landing starts a <strong>{r.battle.hold_ticks|s}</strong> hold. The Military specialization, {r.unlocks.military_4.name}, shortens it by {r.unlocks.military_4.bonuses.swarm_tactics|pct}. The world changes hands when it ends, if you still have ships in orbit.</li>
+      <li>The owner's relief fleet fights your ships in rounds with no lattice to help it, then your troops without support from military works. If it clears both, the occupation is broken. The hold clock can keep running during that fight.</li>
       <li>If relief wins orbit but your troops survive, the clock freezes until you bring ships back.</li>
       <li>Reinforcing a hold keeps the original deadline. Withdrawing all your troops cancels it.</li>
       <li>The defender can keep training units on a besieged world, but they do not fight on their own, and they are lost at capture unless flown out.</li>
@@ -287,27 +285,27 @@ main.failed { display: none; }
     </ul></article>
     <article><h3>Capture</h3><ul>
       <li>Your surviving ships and troops become the garrison. The loser's build queues and projects are cleared without refund.</li>
-      <li>The lattice and ground defence site come back <strong>offline</strong>; every other installation is <strong>degraded</strong>. Repair them.</li>
-      <li>For <strong>{r.battle.pacification_ticks|s}</strong> the world gives {r.battle.pacification_output_percent|frac} its energy, capacity and materials, its units fight at {r.battle.pacification_strength_divisor|per} strength and its ground site counts for {v.pacifiedSite}. A fresh capture is the easiest world on the map to take back.</li>
+      <li>The defence lattice and military works go <strong>offline</strong>. Other installations are <strong>degraded</strong>. Repair them.</li>
+      <li>For <strong>{r.battle.pacification_ticks|s}</strong> the world gives {r.battle.pacification_output_percent|frac} its energy, capacity and materials, its units fight at {r.battle.pacification_strength_divisor|per} strength and its military works contribute {v.pacifiedSite}. A fresh capture is the easiest world on the map to take back.</li>
       <li>A captured world counts toward your connected worlds at once.</li>
     </ul></article>
     <article><h3>Raids</h3><ul>
-      <li>A raid needs no units and no tier: {r.raid.cost|cost}, sent from your fastest world, with no muster warning.</li>
-      <li>It has strength <strong>{r.raid.strength}</strong> and succeeds only if that beats the world's orbital defence: {v.raidShips|of:stationed warship} ({r.unlocks.warship.strength} each) or {v.raidLattice|of:lattice level} ({r.unlocks.defense_lattice.effect.orbital_strength} each) stops it.</li>
+      <li>Raids unlock at {r.unlocks.raid.tier|tier} and cost {r.raid.cost|cost}. They launch from your fastest world without a muster warning and require no units.</li>
+      <li>A raid succeeds if its strength of <strong>{r.raid.strength}</strong> beats the world's orbital defence. Stop it with {v.raidShips|of:stationed warship} ({r.unlocks.warship.strength} each) or a level {v.raidLattice} lattice ({r.unlocks.defense_lattice.effect.orbital_strength} per level).</li>
       <li>Success cuts the world off for <strong>{r.raid.cut_ticks|s}</strong>. It kills nothing, but a cut world fights without bonuses, and a training run that needed it stalls.</li>
       <li>While a rival's ascension run is going, its site is exposed: raids on it hit at strength <strong>{r.raid.ascension_strength}</strong>, which takes {v.boostLattice|of:lattice level}, or {v.boostShips|of:warship}, to stop. The first of them to succeed uses up that bonus for the run, and boosted raids still in flight then land at {r.raid.strength}. A repelled raid does not use it up, and a new run starts exposed again.</li>
     </ul></article>
     <article><h3>Strategic strikes</h3><ul>
-      <li>Research <strong>Strategic Ordnance</strong> at {r.unlocks.strategic_ordnance_1.tier|tier}, then build an arsenal on a world with a working level {r.unlocks.strategic_arsenal.datacenter_level} datacenter.</li>
+      <li>Research <strong>{r.unlocks.military_3.name}</strong> at Military level {r.unlocks.military_3.level}, then build an arsenal on a world with a working level {r.unlocks.strategic_arsenal.datacenter_level} datacenter.</li>
       <li>An arsenal holds {r.unlocks.strategic_arsenal.effect.warhead_capacity} warheads per level, up to level {r.unlocks.strategic_arsenal.max_level}. Warheads are built one at a time: {r.strike.cost|cost}, {r.strike.ticks|s} each.</li>
       <li>A salvo flies for {r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the normal trip. Every player sees it.</li>
-      <li>Each lattice level stops {r.strike.lattice_per_level|of:warhead}; a blockaded lattice stops none. Ground site levels {r.strike.intercepting_ground_levels|list} each stop one. Every {r.strike.ships_per_intercept|word} stationed warships stop one.</li>
+      <li>Each working lattice level stops {r.strike.lattice_per_level|of:warhead}. A blockade disables the lattice. Military works gain one interception at each of levels {r.strike.intercepting_ground_levels|list}. Every {r.strike.ships_per_intercept|word} stationed warships stop one.</li>
       <li><strong>Cripple</strong> ({r.strike.cripple_landed|of:warhead} lands): every installation goes offline and needs repair at {r.strike.offline_repair_percent|frac} its build cost; the garrison is {r.strike.cripple_survivor_divisor|cut}.</li>
-      <li><strong>Destroy</strong> (Ordnance level {r.unlocks.strategic_ordnance_2.level}, {r.strike.destroy_landed|of:warhead} land): the world is gone for the rest of the game. Nobody can claim it.</li>
+      <li><strong>Destroy</strong> (Military specialization at level {r.unlocks.military_4.level}, {r.strike.destroy_landed|of:warhead} land): the world is gone for the rest of the game. Nobody can claim it.</li>
       <li>Crippling, destroying or capturing an ascension site ends the run outright.</li>
     </ul></article>
     <article><h3>Seeing and being seen</h3><ul>
-      <li>Each of your worlds sees {r.sensors.base} units around it. A sensor array adds {r.sensors.array_per_level} per level; Sensor Fusion adds {r.unlocks.sensors_and_intelligence_1.effect} or {r.unlocks.sensors_and_intelligence_2.effect}; the Scout Director adds {r.unlocks.scout_director.effect_by_tier|first} to {r.unlocks.scout_director.effect_by_tier|max}.</li>
+      <li>Each of your worlds sees {r.sensors.base} units around it. Defense research adds {r.unlocks.defense_2.bonuses.sensors_and_intelligence}, {r.unlocks.defense_3.bonuses.sensors_and_intelligence} or {r.unlocks.defense_4.bonuses.sensors_and_intelligence} units to connected worlds. Separately, the Scout Director adds {r.unlocks.scout_director.effect_by_tier|first} to {r.unlocks.scout_director.effect_by_tier|max}.</li>
       <li>Inside your sensor range you see a world's owner, forces, defences and arsenal live. Outside it you see your last survey, marked as old.</li>
       <li>Probes take {r.travel.probe_divisor|per} of a convoy's time. Every fleet arrival also records a survey.</li>
       <li>With no survey and no sensor cover, the forecast reads "Defences are unknown" and no attack can be sent.</li>
@@ -327,9 +325,10 @@ main.failed { display: none; }
   </div>
 
   <h3 style="margin-top:44px">What each level costs</h3>
+  <p class="sub">Each row shows the cost of that step and the total benefit at the new level, before local modifiers. Late installations start at their first listed level.</p>
   <div class="tablewrap"><table>
-    <thead><tr><th>Installation</th><th>Level 1</th><th>Later levels</th><th>Build time</th><th>Per working level</th></tr></thead>
-    <tbody id="costRows" data-ids="shipyard_ring military_works defense_lattice ground_defense_site sensor_array strategic_arsenal"></tbody>
+    <thead><tr><th>Installation</th><th>Level</th><th>Age</th><th>Cost</th><th>Build time</th><th>Total benefit</th></tr></thead>
+    <tbody id="costRows" data-ids="military_works shipyard_ring defense_lattice strategic_arsenal"></tbody>
   </table></div>
 </section>
 
@@ -340,7 +339,7 @@ main.failed { display: none; }
     <thead><tr><th>Rival</th><th>Builds</th><th>Attacks</th><th>Defends</th></tr></thead>
     <tbody>
       <tr><td>Easy</td><td>A level {r.bots.easy_lattice_level} lattice at home; from about {r.bots.easy_muster_tick|min}, {r.bots.easy_force.0|of:warship} and {r.bots.easy_force.1|of:ground force}.</td><td>Never raids or invades.</td><td>Sends relief to its besieged worlds and reacts to incoming salvos.</td></tr>
-      <tr><td>Standard</td><td>Lattice and ground sites when threatened, Self-Play Tactics, the Battle Coordinator.</td><td>Raids a rival's final run. Invades only when the forecast says the world will fall, with about the smallest fleet that does it. Builds warheads mainly to cripple an ascension site.</td><td>Protects its homeworld and reinforces threatened colonies.</td></tr>
+      <tr><td>Standard</td><td>Defence lattice and military works when threatened, {r.unlocks.military_2.name} and the Battle Coordinator.</td><td>Raids a rival's final run. Invades only when the forecast says the world will fall, with about the smallest fleet that does it. Builds warheads mainly to cripple an ascension site.</td><td>Protects its homeworld and reinforces threatened colonies.</td></tr>
       <tr><td>All three</td><td></td><td>In a battle, compare stances and retreat when that saves units. Standard and Aggressor reinforce fights they can turn.</td><td>Easy reacts more slowly.</td></tr>
       <tr><td>Aggressor</td><td>{r.bots.aggressor_force.0|nof:warship} and {r.bots.aggressor_force.1|nof:ground force} early, up to {r.bots.aggressor_limit.0} and {r.bots.aggressor_limit.1} if that is not enough.</td><td>Assaults any world it forecasts it can take, favoring known homeworlds. Blockades a rival who is training. Uses destroying strikes on fortified compute worlds.</td><td>As Standard.</td></tr>
     </tbody>
@@ -362,18 +361,9 @@ main.failed { display: none; }
     "time": "{r.travel.probe_divisor|per} of a convoy's trip, {r.travel.probe_min|s} at least",
     "does": "Reveals a world's traits, owner, forces and defences as they are on arrival.",
     "fight": "Nothing can be sent at a world you have not surveyed or do not have in sensor range. Rival worlds can be surveyed again for fresh numbers." },
-  "sensor_array": { "name": "Sensor array", "group": "Intel", "tag": "{u.placement} · +{u.effect.range} range",
-    "does": "Adds {u.effect.range} to this world's sensor range per working level, on top of the base {r.sensors.base}.",
-    "fight": "Worlds inside your range show their defences live, so your forecasts are never out of date. Stops working under blockade.",
-    "per": "+{u.effect.range} sensor range" },
   "defense_lattice": { "name": "Defence lattice", "group": "Defence", "tag": "{u.placement} · {u.effect.orbital_strength} per level",
     "does": "Adds {u.effect.orbital_strength} fixed orbital defence per working level, and each level stops {u.effect.interception|of:warhead} per salvo.",
-    "fight": "Counts in the orbit fight and against raids: {v.raidLattice|of:level} stops an ordinary raid. Never damaged by battle; offline after a capture; counts for nothing under blockade.",
-    "per": "{u.effect.orbital_strength} orbital defence, {u.effect.interception|nof:warhead} stopped" },
-  "ground_defense_site": { "name": "Ground defence site", "group": "Defence", "tag": "{u.placement} · {u.effect.surface_strength} per level",
-    "does": "Adds {u.effect.surface_strength} fixed landing defence per working level. Levels {r.strike.intercepting_ground_levels|list} each stop one warhead per salvo.",
-    "fight": "Counts in the landing fight. The quickest thing to build when a fleet is {r.navigation.attack_warning|s} out.",
-    "per": "{u.effect.surface_strength} landing defence; levels {r.strike.intercepting_ground_levels|list} stop a warhead" },
+    "fight": "A level {v.raidLattice} lattice stops an ordinary raid. It survives battles but goes offline after capture and stops working under blockade." },
   "raid": { "name": "Raid", "group": "Orders", "tag": "{u.cost|dots}", "time": "one trip, no muster",
     "does": "Cuts a rival world off from its owner's pool for {r.raid.cut_ticks|s} if strength {r.raid.strength} beats its orbital defence.",
     "fight": "Uses no units. A cut world fights without research or agent bonuses and stops counting for training. While a rival's ascension run is going, raids on its site hit at {r.raid.ascension_strength} until one succeeds; that success uses up the bonus for the run." },
@@ -382,60 +372,48 @@ main.failed { display: none; }
     "fight": "No fight: the remnant is removed on arrival. You still send the colony package afterwards." },
   "shipyard_ring": { "name": "Shipyard ring", "group": "Production", "tag": "{u.placement} · {u.effect.warship_support} ships per level",
     "does": "Builds warships, one at a time. Each working level lets you field {u.effect.warship_support} more warships across your empire.",
-    "fight": "Takes an orbital berth. Under blockade it keeps supporting and building warships, paid from the world's own materials. Every {r.strike.ships_per_intercept|word} warships stationed at a world also stop one warhead.",
-    "per": "{u.effect.warship_support|nof:warship} supported" },
-  "military_works": { "name": "Military works", "group": "Production", "tag": "{u.placement} · {u.effect.ground_force_support} troops per level",
-    "does": "Trains ground forces, one at a time. Each working level lets you field {u.effect.ground_force_support} more.",
-    "fight": "No berth needed. Keeps training even while the world is cut off.",
-    "per": "{u.effect.ground_force_support|nof:ground force} supported" },
+    "fight": "Takes an orbital berth. Under blockade it keeps supporting and building warships, paid from the world's own materials. Every {r.strike.ships_per_intercept|word} warships stationed at a world also stop one warhead." },
+  "military_works": { "name": "Military works", "group": "Production", "tag": "{u.placement} · troops and defence",
+    "does": "Trains ground forces locally. Each working level supports {u.effect.ground_force_support} troops and adds {u.effect.surface_strength} fixed landing defence.",
+    "fight": "Levels {r.strike.intercepting_ground_levels|list} each add one interception per salvo. The works can train troops from local stores while cut off." },
   "warship": { "name": "Warship", "group": "Units", "tag": "strength {u.strength}",
     "does": "Fights in orbit, escorts troops, holds blockades.",
-    "fight": "Strength {u.strength}, raised by Self-Play Tactics and the Battle Coordinator. Every fleet needs at least {r.battle.min_escort|of:warship}." },
+    "fight": "Strength {u.strength}, raised by Military research and the Battle Coordinator. Every fleet needs at least {r.battle.min_escort|of:warship}." },
   "ground_force": { "name": "Ground force", "group": "Units", "tag": "strength {u.strength}",
     "does": "Lands once orbit is won, then holds the surface for the occupation. The base hold takes {r.battle.hold_ticks|s}.",
-    "fight": "Strength {u.strength}, raised by Terrain Models and the Battle Coordinator. Dies with the fleet if orbit is lost." },
+    "fight": "Strength {u.strength}, raised by Military research and the Battle Coordinator. Dies with the fleet if orbit is lost." },
   "send_fleet": { "name": "Send a fleet", "group": "Orders", "tag": "{u.cost|price} · no recall",
     "time": "{r.travel.base|s} plus distance; {r.navigation.attack_warning|s} at least for an attack",
     "does": "Moves warships, with or without troops, from one of your worlds to any surveyed world.",
-    "fight": "Orbit, then landing, each fought in {r.battle.round_ticks|s} rounds, then a hold of {r.battle.hold_ticks|s} before Swarm Tactics. While it fights you can press, reinforce or retreat. Try it in the battle calculator below." },
-  "orbital_warfare_1": { "name": "Self-Play Tactics I", "group": "Research", "tag": "+{u.effect|pct} ships and lattice",
-    "does": "Warships and the defence lattice are {u.effect|pct} stronger.",
-    "fight": "Applies to attack and defence alike, and to how well your worlds resist raids." },
-  "planetary_warfare_1": { "name": "Terrain Models I", "group": "Research", "tag": "+{u.effect|pct} troops",
-    "does": "Your ground forces are {u.effect|pct} stronger.",
-    "fight": "It helps your troops on someone else's world: landing, and holding an occupation against relief. A defender's surface fights cut off once its orbit has fallen, so neither its troops nor its ground site have this bonus against an invasion." },
-  "propulsion_and_logistics_1": { "name": "Route Optimization I", "group": "Research", "tag": "−{u.effect|pct} flight time",
-    "does": "Every flight takes {u.effect|pct} less time: fleets, raids, probes, convoys and salvos.",
-    "fight": "Shorter trips, though an attack still gives {r.navigation.attack_warning|s} of warning." },
-  "sensors_and_intelligence_1": { "name": "Sensor Fusion I", "group": "Research", "tag": "+{u.effect} range",
-    "does": "Adds {u.effect} to the sensor range of every connected world.",
-    "fight": "More of the map shown live." },
+    "fight": "Orbit, then landing, each fought in {r.battle.round_ticks|s} rounds, then a hold of {r.battle.hold_ticks|s} before {r.unlocks.military_4.name}. While it fights you can press, reinforce or retreat. Try it in the battle calculator below." },
+  "economy_1": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Economy · level {u.level}"},
+  "economy_2": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Economy · level {u.level}"},
+  "economy_3": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Economy · level {u.level}"},
+  "economy_4": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Economy specialization", "fight": "Completing this specialization closes the other level 4 choices."},
+  "training_2": {"name": "{u.name}", "does": "{u.description}"},
+  "training_3": {"name": "{u.name}", "does": "{u.description}"},
+  "training_4": {"name": "{u.name}", "does": "{u.description}", "fight": "Completing this specialization closes the other level 4 choices."},
+  "inference_2": {"name": "{u.name}", "does": "{u.description}"},
+  "inference_3": {"name": "{u.name}", "does": "{u.description}"},
+  "inference_4": {"name": "{u.name}", "does": "{u.description}", "fight": "Completing this specialization closes the other level 4 choices."},
+  "defense_2": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Defense · level {u.level}"},
+  "defense_3": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Defense · level {u.level}"},
+  "defense_4": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Defense specialization", "fight": "Completing this specialization closes the other level 4 choices."},
+  "military_2": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Military · level {u.level}"},
+  "military_3": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Military · level {u.level}"},
+  "military_4": {"name": "{u.name}", "does": "{u.description}", "group": "Research", "tag": "Military specialization", "fight": "Completing this specialization closes the other level 4 choices. With a {v.topTier} Battle Coordinator a warship fights at strength {v.topShip}."},
   "battle_coordinator": { "name": "Battle Coordinator", "group": "Agents", "tag": "holds {u.throughput} throughput",
     "does": "Adds {u.effect_by_tier.1|pct} to unit strength and to fixed defences on connected worlds. {u.effect_by_tier.2|pct} at {r.tiers.2.name}, {u.effect_by_tier.3|pct} at {r.tiers.3.name}.",
-    "fight": "Stacks with the warfare tracks. Costs compute, not materials: {u.throughput} throughput that training cannot use." },
+    "fight": "Stacks with Military research. Uses {u.throughput} throughput while active." },
   "logistics_coordinator": { "name": "Logistics Coordinator", "group": "Agents", "tag": "holds {u.throughput} throughput",
     "does": "Shortens flights by {u.effect_by_tier.1|pct}, and shortens raid cuts on your worlds by the same. {u.effect_by_tier.2|pct} at {r.tiers.2.name}, {u.effect_by_tier.3|pct} at {r.tiers.3.name}.",
-    "fight": "Stacks with Route Optimization." },
+    "fight": "Stacks with {r.unlocks.economy_2.name} from the Economy track." },
   "scout_director": { "name": "Scout Director", "group": "Agents", "tag": "holds {u.throughput} throughput",
     "does": "Adds {u.effect_by_tier.1} sensor range and sends a paid probe to the nearest unsurveyed world every {u.probe_ticks_by_tier.1|s}. {u.effect_by_tier.2} and {u.effect_by_tier.3} range at later tiers, with a probe every {u.probe_ticks_by_tier.2|s} and {u.probe_ticks_by_tier.3|s}.",
     "fight": "Keeps your surveys fresh without the clicks." },
-  "orbital_warfare_2": { "name": "Self-Play Tactics II", "group": "Research", "tag": "+{u.effect|pct} ships and lattice",
-    "does": "Warships and the defence lattice are {u.effect|pct} stronger (replaces level 1).",
-    "fight": "With a {v.topTier} Battle Coordinator a warship fights at strength {v.topShip}." },
-  "planetary_warfare_2": { "name": "Terrain Models II", "group": "Research", "tag": "+{u.effect|pct} troops",
-    "does": "Your ground forces are {u.effect|pct} stronger (replaces level 1).",
-    "fight": "Like level 1, it helps your landings and occupations, never a defender's surface." },
-  "propulsion_and_logistics_2": { "name": "Route Optimization II", "group": "Research", "tag": "−{u.effect|pct} flight time",
-    "does": "Every flight takes {u.effect|pct} less time (replaces level 1).", "fight": "" },
-  "sensors_and_intelligence_2": { "name": "Sensor Fusion II", "group": "Research", "tag": "+{u.effect} range",
-    "does": "Adds {u.effect} to the sensor range of every connected world (replaces level 1).", "fight": "" },
-  "strategic_ordnance_1": { "name": "Strategic Ordnance I", "group": "Strategic", "tag": "arsenals and crippling salvos",
-    "does": "Lets you build strategic arsenals and launch salvos that cripple.",
-    "fight": "Not available in a solo game." },
   "strategic_arsenal": { "name": "Strategic arsenal", "group": "Strategic", "tag": "{u.placement} · {u.effect.warhead_capacity} warheads per level",
     "does": "Stores {u.effect.warhead_capacity} warheads per level, up to level {u.max_level}, and builds them one at a time.",
-    "fight": "Needs a working level {u.datacenter_level} datacenter on the same world. Recycling it scraps the warheads inside.",
-    "per": "{u.effect.warhead_capacity|nof:warhead} stored ({u.max_level|nof:level})" },
+    "fight": "Needs a working level {u.datacenter_level} datacenter on the same world. Recycling it scraps the warheads inside." },
   "build_warhead": { "name": "Warhead", "group": "Strategic", "tag": "{u.cost|dots}", "time": "{u.ticks|s} each",
     "does": "One shot. Spent at launch.",
     "fight": "Each one must get past the target's interception. Try it in the strike calculator." },
@@ -443,8 +421,6 @@ main.failed { display: none; }
     "time": "{r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the trip",
     "does": "Every installation on the target goes offline and its garrison is {r.strike.cripple_survivor_divisor|cut}.",
     "fight": "Repairs cost {r.strike.offline_repair_percent|frac} the build price. Ends an ascension run at that site." },
-  "strategic_ordnance_2": { "name": "Strategic Ordnance II", "group": "Strategic", "tag": "destroying salvos",
-    "does": "Lets a salvo be set to destroy.", "fight": "" },
   "destroy": { "name": "Destroying strike", "group": "Strategic", "tag": "{u.landed|word} must land",
     "time": "{r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the trip",
     "does": "Removes the world from the game: no owner, no buildings, nothing to claim, ever.",
@@ -459,31 +435,17 @@ main.failed { display: none; }
   "claim": { "name": "Claim", "time": "one trip",
     "does": "Sends a colony package to a surveyed world nobody holds. The world is yours when it lands." },
   "datacenter": { "name": "Datacenter",
-    "does": "Adds {u.effect.capacity} compute capacity per working level, and goes no higher than level {u.foundation_cap} before {r.tiers.1.name}. Training, research, the strategic arsenal and the ascension complex all need one." },
+    "does": "Adds {u.effect.capacity} compute capacity per working level. The model tier caps each upgrade. Training, research, the strategic arsenal and the ascension complex all need one." },
   "energy_producer": { "name": "Energy producer", "does": "Adds {u.effect.energy} energy per working level." },
   "mining_site": { "name": "Mining site",
     "does": "Mines the world's chosen material. Each level after the first adds {u.effect.marginal_percent|pct} of level one's output." },
   "compute_platform": { "name": "Compute platform",
     "does": "Adds {u.effect.capacity} compute capacity per working level from an orbital berth. Stops working under blockade." },
-  "harvest_platform": { "name": "Harvest platform",
-    "does": "Gathers {u.effect.common} common and {u.effect.volatiles} volatiles per working level, {u.effect.gas_giant_volatile_multiplier|times} the volatiles at a gas giant. Stops working under blockade." },
+  "solar_array": { "name": "Solar array",
+    "does": "Captures {u.effect.energy} energy per working level in orbit, independent of surface energy potential. A blockade cuts its output." },
   "train_2": { "name": "Train to {r.tiers.1.name}", "does": "Raises your model to {r.tiers.1.name}. What it needs is under that tier in the tree." },
   "train_3": { "name": "Train to {r.tiers.2.name}", "does": "Raises your model to {r.tiers.2.name}. What it needs is under that tier in the tree." },
   "train_4": { "name": "Train to {r.tiers.3.name}", "does": "Raises your model to {r.tiers.3.name}. What it needs is under that tier in the tree." },
-  "model_distillation_1": { "name": "Model Distillation I", "does": "After Adaptive Power Routing and FlashAttention, new training runs and ascension take {u.effect|pct} less time." },
-  "model_distillation_2": { "name": "Model Distillation II", "does": "Cuts the duration of new training runs and ascension by {u.effect|pct} in total." },
-  "embodied_intelligence_1": { "name": "Embodied Intelligence I", "does": "After Neural Prospecting and Route Optimization, connected worlds gain {u.effect|pct} more construction work per tick." },
-  "embodied_intelligence_2": { "name": "Embodied Intelligence II", "does": "Connected worlds gain {u.effect|pct} more construction work per tick in total." },
-  "swarm_tactics_1": { "name": "Swarm Tactics I", "group": "Research", "tag": "−{u.effect|pct} hold time", "does": "Cuts new occupations by {u.effect|pct}. The other specializations close when this finishes." },
-  "swarm_tactics_2": { "name": "Swarm Tactics II", "group": "Research", "tag": "−{u.effect|pct} hold time", "does": "Cuts new occupations by {u.effect|pct} in total, leaving defenders less time for relief." },
-  "power_systems_1": { "name": "Adaptive Power Routing I", "does": "Energy production rises by {u.effect|pct}." },
-  "power_systems_2": { "name": "Adaptive Power Routing II", "does": "Energy production rises by {u.effect|pct} (replaces level 1)." },
-  "datacenter_systems_1": { "name": "FlashAttention I", "does": "Datacenter capacity rises by {u.effect|pct}." },
-  "datacenter_systems_2": { "name": "FlashAttention II", "does": "Datacenter capacity rises by {u.effect|pct} (replaces level 1)." },
-  "reliability_systems_1": { "name": "Fault Prediction I", "does": "Wear and new relay outages fall by {u.effect|pct}, and raid cuts on your worlds are shorter by the same." },
-  "reliability_systems_2": { "name": "Fault Prediction II", "does": "Wear and new relay outages fall by {u.effect|pct}, and raid cuts on your worlds are shorter by the same (replaces level 1)." },
-  "extraction_and_industry_1": { "name": "Neural Prospecting I", "does": "Mine output rises by {u.effect|pct}." },
-  "extraction_and_industry_2": { "name": "Neural Prospecting II", "does": "Mine output rises by {u.effect|pct} (replaces level 1)." },
   "maintenance_overseer": { "name": "Maintenance Overseer",
     "does": "Reduces wear by {u.effect_by_tier.1|pct} and orders repairs at the normal material cost. {u.effect_by_tier.2|pct} at {r.tiers.2.name}, {u.effect_by_tier.3|pct} at {r.tiers.3.name}." },
   "economic_optimizer": { "name": "Economic Optimizer",
@@ -658,8 +620,8 @@ const tierName = (t) => FMT.tier(t) ?? `Tier ${t}`;
 function forecastBattle(attacker, world) {
   return call({
     op: "forecast_battle", mode: R.mode,
-    attacker: { ships: 0, troops: 0, orbital_warfare: 0, planetary_warfare: 0, coordinator_tier: null, stance: "steady", ...attacker },
-    world: { ships: 0, troops: 0, lattice: 0, ground_site: 0, orbital_warfare: 0, coordinator_tier: null, stance: "steady", cut_off: false, ...world },
+    attacker: { ships: 0, troops: 0, military: 0, coordinator_tier: null, stance: "steady", ...attacker },
+    world: { ships: 0, troops: 0, lattice: 0, ground_site: 0, military: 0, coordinator_tier: null, stance: "steady", cut_off: false, ...world },
   });
 }
 
@@ -670,20 +632,20 @@ function work() {
   const ship = byId.warship.strength, lattice = byId.defense_lattice.effect.orbital_strength;
   // a raid is stopped when the world's orbital defence is at least the raid's strength
   V.raidShips = Math.ceil(R.raid.strength / ship);
-  V.raidLattice = Math.ceil(R.raid.strength / lattice);
+  V.raidLattice = Math.max(byId.defense_lattice.tier, Math.ceil(R.raid.strength / lattice));
   if (R.raid.ascension_strength) {
     V.boostShips = Math.ceil(R.raid.ascension_strength / ship);
-    V.boostLattice = Math.ceil(R.raid.ascension_strength / lattice);
+    V.boostLattice = Math.max(byId.defense_lattice.tier, Math.ceil(R.raid.ascension_strength / lattice));
   }
   V.blockadeStops = and(R.unlocks.filter((u) => u.kind === "installation" && u.placement === "orbital" && u.id !== "shipyard_ring").map((u) => nameOf(u.id).toLowerCase()));
   V.pacifiedSite = R.battle.pacification_ground_defence ? `only ${R.battle.pacification_ground_defence}` : "nothing";
   V.run = R.tiers[R.tiers.length - 1].training;
   const even = forecastBattle({ ships: 6 }, { ships: 6 });
   if (even.ok && even.forecast.stages[0]) V.even = even.forecast.stages[0].ticks;
-  // the strongest a warship gets: top Self-Play Tactics and a Battle Coordinator at the last tier before victory
-  const top = R.tiers.length - 1, ow = Math.max(0, ...research("orbital_warfare").map((u) => u.level));
+  // the strongest a warship gets: Military specialization and a Battle Coordinator at the last tier before victory
+  const top = R.tiers.length - 1, military = Math.max(0, ...research("military").map((u) => u.level));
   V.topTier = tierName(top);
-  const best = forecastBattle({ ships: 1, orbital_warfare: ow, coordinator_tier: top }, { lattice: 1 });
+  const best = forecastBattle({ ships: 1, military, coordinator_tier: top }, { lattice: byId.defense_lattice.tier });
   if (best.ok && best.forecast.stages[0]) V.topShip = best.forecast.stages[0].attacker.strength;
 }
 const research = (track) => R.unlocks.filter((u) => u.kind === "research" && u.track === track).sort((a, b) => a.level - b.level);
@@ -705,16 +667,11 @@ function costOf(u, none = "no materials") {
   if (!m) return none;
   return m.common || m.volatiles || m.rare ? cost(m) : "no materials";
 }
-function buildTime(u) {
-  const t = u.levels.map((l) => l.ticks);
-  if (t.length > 1 && t.every((x, i) => x === t[0] * (i + 1))) return `${secs(t[0])} × level`;
-  return t.map(secs).join(", ");
-}
 function timeOf(u) {
   const p = prose(u.id);
   if (p.time) return fill(p.time, u);
   switch (u.kind) {
-    case "installation": return buildTime(u);
+    case "installation": return `${secs(u.levels[0].ticks)} to build at level ${u.tier}`;
     case "unit": return secs(u.ticks);
     case "research": return `${secs(u.ticks)}, holding ${u.throughput} throughput`;
     case "agent": return `active while its ${u.throughput} throughput is free`;
@@ -788,10 +745,20 @@ function draw() {
 
 function costTable() {
   const rows = $("costRows").dataset.ids.split(/\s+/).map((id) => byId[id]).filter((u) => u && u.kind === "installation");
-  $("costRows").innerHTML = rows.map((u) => {
-    const later = u.levels.slice(1).map((l) => `×${l.cost_multiplier}`).join(", ") || "—";
-    return `<tr><td>${esc(nameOf(u.id))}</td><td>${cost(u.levels[0].cost)}</td><td class="n">${later}</td><td class="n">${buildTime(u)}</td><td>${fill(prose(u.id).per || "", u)}</td></tr>`;
-  }).join("");
+  function total(u, level) {
+    const e = u.effect;
+    const stopped = R.strike.intercepting_ground_levels.filter((n) => n <= level).length;
+    switch (u.id) {
+      case "shipyard_ring": return FMT.nof(level * e.warship_support, "warship") + " supported";
+      case "military_works": return FMT.nof(level * e.ground_force_support, "ground force") + " supported, "
+        + level * e.surface_strength + " landing defence, " + FMT.nof(stopped, "interception");
+      case "defense_lattice": return level * e.orbital_strength + " orbital defence, " + FMT.nof(level * e.interception, "interception");
+      case "strategic_arsenal": return FMT.nof(level * e.warhead_capacity, "warhead") + " stored";
+    }
+  }
+  $("costRows").innerHTML = rows.flatMap((u) => u.levels.map((q) =>
+    `<tr><td>${esc(nameOf(u.id))}</td><td class="n">${q.level}</td><td>${esc(tierName(q.level))}</td><td>${cost(q.cost)}</td><td class="n">${secs(q.ticks)}</td><td>${esc(total(u, q.level))}</td></tr>`
+  )).join("");
 }
 function restTable() {
   const order = Object.keys(PROSE);
@@ -813,16 +780,18 @@ const lost = (n, of, unit) => (n === of && of > 1 ? `<b>all ${of} ${unit}s</b>` 
 const STAGE = { orbit: "Orbit", surface: "Landing" };
 
 function calculators() {
-  const tracks = (t) => [["0", "none"], ...research(t).map((u) => [u.level, `level ${u.level} · +${u.effect}%`])];
+  const military = [[0, "none"], ...research("military").map((u) => [u.level, `L${u.level} · ${u.name}`])];
   const bc = byId.battle_coordinator;
   const coordinators = [["", "not deployed"], ...R.tiers.filter((t) => t.tier < R.tiers.length && bc && bc.effect_by_tier[t.tier - 1] > 0).map((t) => [t.tier, `${t.name} · +${bc.effect_by_tier[t.tier - 1]}%`])];
   const stances = R.battle.stances.map((s) => [s.id, s.fire_percent === 100 && s.exposure_percent === 100 ? s.id : `${s.id} · +${s.fire_percent - 100}% dealt, +${s.exposure_percent - 100}% taken`]);
-  options("aOW", tracks("orbital_warfare"), 0); options("dOW", tracks("orbital_warfare"), 0); options("aPW", tracks("planetary_warfare"), 0);
-  options("aSW", [["0", "none"], ...research("swarm_tactics").map((u) => [u.level, `level ${u.level} · −${u.effect}% hold`])], 0);
+  for (const id of ["aMilitary", "dMilitary"]) options(id, military, 0);
   options("aBC", coordinators, ""); options("dBC", coordinators, "");
   options("aSt", stances, "steady"); options("dSt", stances, "steady");
-  const lat = byId.defense_lattice.max_level, site = byId.ground_defense_site.max_level, arsenal = byId.strategic_arsenal;
-  $("dL").max = $("sL").max = lat; $("dG").max = $("sG").max = site;
+  const lattice = byId.defense_lattice, arsenal = byId.strategic_arsenal;
+  for (const id of ["dL", "sL"]) {
+    options(id, [[0, "none"], ...lattice.levels.map(({level}) => [level, `L${level} · ${tierName(level)}`])], lattice.tier);
+  }
+  $("dG").max = $("sG").max = byId.military_works.max_level;
   $("sW").max = arsenal.max_level * arsenal.effect.warhead_capacity;
   document.querySelectorAll("#battle input, #battle select").forEach((el) => el.addEventListener("input", battle));
   document.querySelectorAll("#strikes input, #strikes select").forEach((el) => el.addEventListener("input", strike));
@@ -833,8 +802,8 @@ const tierPick = (id) => ($(id).value === "" ? null : Number($(id).value));
 function battleRequest() {
   return {
     op: "forecast_battle", mode: R.mode,
-    attacker: { ships: val("aS"), troops: val("aT"), orbital_warfare: Number($("aOW").value), planetary_warfare: Number($("aPW").value), swarm_tactics: Number($("aSW").value), coordinator_tier: tierPick("aBC"), stance: $("aSt").value },
-    world: { ships: val("dS"), troops: val("dT"), lattice: val("dL"), ground_site: val("dG"), orbital_warfare: Number($("dOW").value), coordinator_tier: tierPick("dBC"), stance: $("dSt").value, cut_off: $("dCut").checked },
+    attacker: { ships: val("aS"), troops: val("aT"), military: Number($("aMilitary").value), coordinator_tier: tierPick("aBC"), stance: $("aSt").value },
+    world: { ships: val("dS"), troops: val("dT"), lattice: Number($("dL").value), ground_site: val("dG"), military: Number($("dMilitary").value), coordinator_tier: tierPick("dBC"), stance: $("dSt").value, cut_off: $("dCut").checked },
   };
 }
 /** The fewest of `key` on the attacker's side, above what is set, for which the engine forecasts `ok`. */
@@ -896,7 +865,7 @@ function battle() {
 }
 
 function strike() {
-  const w = val("sW"), y = $("sY").value, world = { lattice: val("sL"), ground_site: val("sG"), ships: val("sS"), blockaded: $("sB").checked };
+  const w = val("sW"), y = $("sY").value, world = { lattice: Number($("sL").value), ground_site: val("sG"), ships: val("sS"), blockaded: $("sB").checked };
   const res = call({ op: "forecast_strike", mode: R.mode, warheads: w, yield: y, world });
   if (!res.ok) {
     $("sBill").innerHTML = "";
@@ -923,9 +892,9 @@ function strike() {
       + `Every installation offline, garrison ${FMT.cut(S.cripple_survivor_divisor)}, any ascension run there ended. Repairs cost ${FMT.frac(S.offline_repair_percent)} the build price.`;
   }
   const needs = (byId[y]?.requires ?? []).filter((id) => byId[id]?.kind === "research").map(nameOf);
-  $("sBill").innerHTML = `<div class="stat"><span>To build</span></div><div style="margin-top:6px">${cost(b.cost)}</div><div class="stat" style="margin-top:8px"><span>arsenal levels <b>${b.arsenal_levels}</b></span><span>building time <b>${secs(b.ticks)}</b></span></div>${y === "destroy" && needs.length ? `<div class="stat" style="margin-top:4px"><span>needs ${esc(needs.join(", "))}</span></div>` : ""}`;
+  $("sBill").innerHTML = `<div class="stat"><span>To build</span></div><div style="margin-top:6px">${cost(b.cost)}</div><div class="stat" style="margin-top:8px"><span>arsenal level <b>${b.arsenal_levels}</b></span><span>building time <b>${secs(b.ticks)}</b></span></div>${needs.length ? `<div class="stat" style="margin-top:4px"><span>requires ${esc(needs.join(", "))}</span></div>` : ""}`;
   const max = Math.max(w, inter, 1) * 1.15;
-  $("strikeOut").innerHTML = `<h3>Result</h3><div class="verdict ${cls}">${v}</div><div class="stage"><div class="h"><span>Interception</span><span class="num">${f.landed} landed</span></div><div class="bar"><span style="width:${(w / max) * 100}%"></span><em style="left:${(inter / max) * 100}%"></em></div><div class="stat"><span>launched <b>${w}</b></span><span>intercepted <b>${f.intercepted}</b></span></div><div class="stat" style="margin-top:4px"><span>lattice <b>${stops({ lattice: world.lattice })}</b></span><span>ground site <b>${stops({ ground_site: world.ground_site })}</b></span><span>warships <b>${stops({ ships: world.ships })}</b></span></div></div><div class="after">${after}</div>`;
+  $("strikeOut").innerHTML = `<h3>Result</h3><div class="verdict ${cls}">${v}</div><div class="stage"><div class="h"><span>Interception</span><span class="num">${f.landed} landed</span></div><div class="bar"><span style="width:${(w / max) * 100}%"></span><em style="left:${(inter / max) * 100}%"></em></div><div class="stat"><span>launched <b>${w}</b></span><span>intercepted <b>${f.intercepted}</b></span></div><div class="stat" style="margin-top:4px"><span>lattice <b>${stops({ lattice: world.lattice })}</b></span><span>military works <b>${stops({ ground_site: world.ground_site })}</b></span><span>warships <b>${stops({ ships: world.ships })}</b></span></div></div><div class="after">${after}</div>`;
 }
 
 // For checking from the console: conquestGuide.load("missing.wasm") shows the notice a reader gets when the engine is not there.

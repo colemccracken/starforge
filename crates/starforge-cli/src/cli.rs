@@ -599,14 +599,12 @@ fn parse_infrastructure_kind(value: &str) -> Result<InfrastructureKind, String> 
         "miningsite" => Ok(InfrastructureKind::MiningSite),
         "energyproducer" => Ok(InfrastructureKind::EnergyProducer),
         "datacenter" => Ok(InfrastructureKind::Datacenter),
-        "sensorarray" => Ok(InfrastructureKind::SensorArray),
         "defenselattice" => Ok(InfrastructureKind::DefenseLattice),
-        "harvestplatform" => Ok(InfrastructureKind::HarvestPlatform),
+        "solararray" => Ok(InfrastructureKind::SolarArray),
         "computeplatform" => Ok(InfrastructureKind::ComputePlatform),
         "shipyardring" => Ok(InfrastructureKind::ShipyardRing),
         "militaryworks" => Ok(InfrastructureKind::MilitaryWorks),
         "ascensioncomplex" => Ok(InfrastructureKind::AscensionComplex),
-        "grounddefensesite" => Ok(InfrastructureKind::GroundDefenseSite),
         _ => Err(format!("unknown infrastructure kind '{value}'")),
     }
 }
@@ -879,8 +877,8 @@ mod tests {
     #[test]
     fn infrastructure_relay_and_research_parsers_accept_aliases() {
         assert_eq!(
-            parse_infrastructure_kind("ground defense site").expect("kind should parse"),
-            InfrastructureKind::GroundDefenseSite
+            parse_infrastructure_kind("military works").expect("kind should parse"),
+            InfrastructureKind::MilitaryWorks
         );
         assert_eq!(
             parse_relay_status("disconnected").expect("status should parse"),

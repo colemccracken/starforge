@@ -18,11 +18,11 @@ export interface RoleCopy {
 
 export const ROLE: Record<BodyKind, RoleCopy> = {
   habitable_planet: { name: "Core world", line: "Balanced. The only kind that builds every family to the top." },
-  gas_giant: { name: "Volatiles", line: "Harvest platforms produce extra volatiles here. No surface, so no datacenter." },
+  gas_giant: { name: "Volatiles", line: "Rich in volatiles. Use an orbital compute platform for capacity." },
   asteroid_cluster: { name: "Rare materials", line: "Rich in rare materials, especially at a deep vein. Little room for upgrades." },
   volcanic_world: { name: "Energy", line: "The highest energy ceiling. Always hazardous, so the wear never stops." },
   ice_world: { name: "Compute", line: "Free cooling lifts datacenter capacity. Poor for energy." },
-  barren_world: { name: "Bulk materials", line: "Common materials, cheap and plentiful. The filler." },
+  barren_world: { name: "Bulk materials", line: "Common materials, cheap and plentiful. Datacenter expansion is limited." },
   moon: {
     name: "Outpost",
     get line() {
@@ -34,7 +34,7 @@ export const ROLE: Record<BodyKind, RoleCopy> = {
   },
 };
 
-/** The three families a player builds; the rest are fixed. */
+/** The three surface producers used for the world role summary. */
 export const BUILT: readonly InfraKind[] = ["mining_site", "energy_producer", "datacenter"];
 
 export interface FamilyCap {
@@ -58,7 +58,7 @@ export function familyCaps(body: Pick<Body, "infrastructure">): FamilyCap[] | nu
   });
 }
 
-/** "Every family to level 5" or the exceptions, in one short line, from the caps. */
+/** "Every family to level 4" or the exceptions, in one short line, from the caps. */
 export function capsLine(caps: readonly FamilyCap[], names: Record<InfraKind, string>): string {
   const built = caps.filter((c) => c.max > 0);
   const banned = caps.filter((c) => c.max === 0);
@@ -79,8 +79,7 @@ export function capsLine(caps: readonly FamilyCap[], names: Record<InfraKind, st
  * number of their own. Words only: the numbers stay with the sim.
  */
 export const INFRA_PURPOSE: Partial<Record<InfraKind, string>> = {
-  military_works: "Builds assault strength, pooled from every connected world.",
-  ground_defense_site: "The garrison. Holds the world against raids and assaults.",
-  shipyard_ring: "Builds and launches craft.",
+  military_works: "Defends this world and trains ground forces.",
+  shipyard_ring: "Builds warships to escort troops between worlds.",
   ascension_complex: "Channels the ascension. The sequence holds only while this world stays connected and yours.",
 };

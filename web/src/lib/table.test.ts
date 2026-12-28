@@ -1,17 +1,15 @@
 /**
  * The table in the UI's pure logic: who is who (lib/players), the exchange
  * (lib/exchange), three-party forecasts and dated defences (lib/war), the
- * result at a table (lib/outcome), the log's lines (lib/text), the advisor's
- * per-opponent and exchange observations, and the game's per-opponent news.
+ * result at a table (lib/outcome), log lines and per-opponent news.
  */
 import { describe, expect, it } from "vitest";
 import type { Body, Frame, GameEvent, Player } from "../sim/contract";
 import { analytical, firstFrame, idleUntil, surveyedAll } from "../test/engine";
 import { fixtureFrame } from "../test/fixtures";
 import { parseRivals, tableNews } from "../game/game";
-import { observations } from "./advisor";
 import { ascensions } from "./ascension";
-import { clampAmount, offerFor, priceOf, stuckFor } from "./exchange";
+import { clampAmount, offerFor, priceOf } from "./exchange";
 import { tableResultCopy } from "./outcome";
 import { NameOf, actorOf, asSlot, isTable, markOf, nameOf, ownerName, pressingOrder, slotOf, standing, standings } from "./players";
 import { eventLine, eventTone } from "./text";
@@ -36,16 +34,6 @@ function yourFall(f: Frame): { taker: number; world: Body } {
   const lost = [...f.events].reverse().find((x) => x.kind === "world_lost")!;
   expect(lost.actor_id).toBe(out.target_id);
   return { taker: out.target_id!, world: body(f, lost.body!) };
-}
-/**
- * The real Analytical model, its exchange open, an energy upgrade refused for
- * want of volatiles; edited so you make none of them (the engine's home mine
- * always trickles a little of each). Then the player is stuck.
- */
-function noVolatiles(): Frame {
-  const f = analytical().frame();
-  f.income.volatiles = 0;
-  return f;
 }
 
 function event(over: Partial<GameEvent>): GameEvent {
@@ -159,32 +147,6 @@ describe("exchange", () => {
     expect(o.rate).toBeGreaterThan(1);
     expect(priceOf(o, 4)).toBe(4 * o.rate);
     expect(offerFor(f, "rare", "rare")).toBeNull();
-  });
-
-  it("is stuck only for a refusal of a material you make none of, and names the trade that covers it", () => {
-    // the engine's home mine trickles every material: while it does, nobody is stuck
-    expect(stuckFor(analytical().frame())).toBeNull();
-    const f = noVolatiles();
-    const s = stuckFor(f)!;
-    expect(s.material).toBe("volatiles");
-    expect(s.short).toBeGreaterThan(0);
-    expect(s.offer?.get).toBe("volatiles");
-    expect(s.offer!.max).toBeGreaterThanOrEqual(s.short);
-    // the smallest shortfall wins
-    const mine = f.bodies.find((b) => b.owner === "you" && b.infrastructure?.some((i) => i.upgrade))!;
-    const infra = mine.infrastructure!.find((i) => i.upgrade)!;
-    infra.upgrade = { ...infra.upgrade!, enabled: false, reason: "Not enough volatiles (have 6, need 10)" };
-    expect(stuckFor(f)!.short).toBe(4);
-    // with any income of it, nobody is stuck: it will come
-    f.income.volatiles = 1;
-    expect(stuckFor(f)).toBeNull();
-  });
-
-  it("still finds the shortfall where the exchange does not exist, with no trade to offer", () => {
-    const f = noVolatiles();
-    f.exchange = null;
-    expect(stuckFor(f)?.material).toBe("volatiles");
-    expect(stuckFor(f)?.offer).toBeNull();
   });
 });
 
@@ -357,44 +319,6 @@ describe("the log at a table", () => {
     expect(eventTone(event({ kind: "world_captured", actor: "rival", actor_id: 4, target_id: 2, tone: "info" }))).toBe("info");
     // an older event with only a side: the side decides
     expect(eventTone(event({ kind: "world_captured", actor: "rival", tone: "info" }))).toBe("bad");
-  });
-});
-
-describe("advisor at a table", () => {
-  it("keys and names each opponent's run", () => {
-    const f = table();
-    const run = { kind: "training" as const, target_tier: 3, target_name: "Strategic", progress_ticks: null, required_ticks: null, stalled: false, site: null, interruption: null };
-    player(f, 2).training = { ...run };
-    player(f, 3).training = { ...run };
-    const runs = observations(f).filter((o) => o.kind === "rival_run");
-    expect(runs.map((o) => (o.kind === "rival_run" ? o.player : null)).sort()).toEqual([2, 3]);
-    expect(new Set(runs.map((o) => o.key)).size).toBe(2);
-  });
-
-  it("stuck for a material you make none of: a mine that could work it first, the exchange only when none can", () => {
-    const f = noVolatiles();
-    // every mine works common here: one of them could work volatiles instead
-    const mine = observations(f).find((x) => x.kind === "mine");
-    expect(mine?.kind).toBe("mine");
-    if (mine?.kind === "mine") {
-      expect(mine.material).toBe("volatiles");
-      expect(mine.sw.body.owner).toBe("you");
-      expect(mine.sw.gain).toBeGreaterThan(0);
-    }
-    expect(observations(f).some((x) => x.kind === "exchange")).toBe(false);
-    // no mine of yours can switch: then the exchange
-    const fixed = clone(f);
-    for (const b of fixed.bodies) b.mining = null;
-    const o = observations(fixed).find((x) => x.kind === "exchange");
-    expect(o?.kind).toBe("exchange");
-    if (o?.kind === "exchange") expect(o.stuck.offer.get).toBe("volatiles");
-    // making some of it: nothing to point at
-    fixed.income.volatiles = 1;
-    expect(observations(fixed).some((x) => x.kind === "exchange" || x.kind === "mine")).toBe(false);
-    // no exchange and no mine to switch: silent
-    fixed.income.volatiles = 0;
-    fixed.exchange = null;
-    expect(observations(fixed).some((x) => x.kind === "exchange" || x.kind === "mine")).toBe(false);
   });
 });
 

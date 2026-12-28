@@ -524,7 +524,7 @@ mod tests {
         );
         enemy_world
             .starting_infrastructure
-            .retain(|seed| seed.kind != InfrastructureKind::GroundDefenseSite);
+            .retain(|seed| seed.kind != InfrastructureKind::MilitaryWorks);
 
         ScenarioConfig {
             starting_locations: vec![
@@ -556,7 +556,7 @@ mod tests {
         );
         enemy_world
             .starting_infrastructure
-            .push(infrastructure_seed(InfrastructureKind::GroundDefenseSite));
+            .push(infrastructure_seed(InfrastructureKind::MilitaryWorks));
 
         ScenarioConfig {
             starting_locations: vec![
@@ -1570,11 +1570,14 @@ mod tests {
 
     #[test]
     fn construction_projects_spend_stockpiles_and_expand_throughput() {
-        let mut session = GameSession::new(
+        let mut snap = GameSession::new(
             SessionId::new(1),
             GameConfig::default(),
             economy_fixture_scenario(),
-        );
+        )
+        .snapshot();
+        snap.state.players[0].model_tier = 2;
+        let mut session = GameSession::from_snapshot(snap);
 
         session
             .accept_command(CommandEnvelope {
@@ -2432,11 +2435,14 @@ mod tests {
 
     #[test]
     fn major_structure_completion_is_visible_during_contest_but_minor_completion_is_hidden() {
-        let mut session = GameSession::new(
+        let mut snap = GameSession::new(
             SessionId::new(1),
             GameConfig::default(),
             contested_major_visibility_fixture_scenario(),
-        );
+        )
+        .snapshot();
+        snap.state.players[1].model_tier = 2;
+        let mut session = GameSession::from_snapshot(snap);
 
         session
             .issue_command_now(
@@ -2540,7 +2546,7 @@ mod tests {
         assert!(captured_location.contesting_players.is_empty());
         assert_eq!(captured_location.takeover_attacker, None);
         assert_eq!(captured_location.takeover_ticks_remaining, 0);
-        assert_eq!(captured_location.pacification_ticks_remaining, 11);
+        assert_eq!(captured_location.pacification_ticks_remaining, 12);
         assert!(
             captured_location
                 .infrastructure
@@ -2570,7 +2576,7 @@ mod tests {
 
         assert_eq!(attacker_location.visibility, LocationVisibility::Owned);
         assert_eq!(attacker_location.controller, Some(PlayerId::new(1)));
-        assert_eq!(attacker_location.pacification_ticks_remaining, Some(11));
+        assert_eq!(attacker_location.pacification_ticks_remaining, Some(12));
         assert_eq!(defender_location.visibility, LocationVisibility::Surveyed);
         assert_eq!(defender_location.territory, TerritoryState::Obscured);
         assert_eq!(session.state().victory, VictoryState::Ongoing);

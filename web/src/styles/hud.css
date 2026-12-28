@@ -1,4 +1,4 @@
-/* The in-game HUD: layout, panels, top bar, gauge, model, world, log, guide. */
+/* The in-game HUD: layout, panels, top bar, gauge, model, world, log, alerts. */
 
 .app {
   position: fixed;
@@ -1617,9 +1617,9 @@ button.infra__name:hover, button.infra-later__name:hover {
   opacity: 0.25;
 }
 
-/* ---- guidance thread --------------------------------------------------------------- */
+/* ---- current match event ------------------------------------------------------- */
 
-.guide {
+.match-alert {
   position: relative;
   display: flex;
   align-items: center;
@@ -1636,47 +1636,22 @@ button.infra__name:hover, button.infra-later__name:hover {
   font-size: var(--fs-small);
   line-height: 1.45;
   color: var(--ivory-2);
-  animation: guide-in var(--dur-3) var(--ease-out);
+  animation: notice-in var(--dur-3) var(--ease-out);
 }
-@keyframes guide-in {
+@keyframes notice-in {
   from {
     opacity: 0;
     transform: translateY(-4px);
   }
 }
-.guide--ready {
-  border-color: var(--throughput);
-}
-.guide--alert {
+.match-alert--urgent {
   border-color: var(--alert);
   background: linear-gradient(var(--alert-soft), var(--alert-soft)), var(--veil);
 }
-.guide__steps {
-  display: flex;
-  gap: 4px;
-  flex: none;
-}
-.guide__steps li {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-round);
-  border: var(--hair) solid var(--ivory-4);
-}
-.guide__steps li.done {
-  background: var(--ivory-2);
-  border-color: var(--ivory-2);
-}
-.guide__steps li.now {
-  border-color: var(--throughput);
-  box-shadow: 0 0 0 2px var(--throughput-soft);
-}
-.guide__text {
+.match-alert p {
   min-width: 0;
 }
-.guide__text .num {
-  color: var(--ivory-1);
-}
-.guide__go {
+.match-alert .btn {
   flex: none;
   gap: 6px;
 }
@@ -1694,7 +1669,7 @@ button.infra__name:hover, button.infra-later__name:hover {
   background: var(--veil-deep);
   font-size: var(--fs-small);
   color: var(--ivory-1);
-  animation: guide-in var(--dur-2) var(--ease-out);
+  animation: notice-in var(--dur-2) var(--ease-out);
 }
 .toast .glyph {
   color: var(--energy);
@@ -1762,12 +1737,12 @@ button.infra__name:hover, button.infra-later__name:hover {
   .col--right .world--directory {
     display: none;
   }
-  /* the guide spans the open map; the world panel drops below it */
-  .guide {
+  /* Make room above the world panel only when there is an alert. */
+  .match-alert {
     width: auto;
     max-width: none;
   }
-  .col--right {
+  .centre:has(.match-alert) + .col--right {
     top: calc(var(--bar-h) + 84px);
   }
   .map-controls {

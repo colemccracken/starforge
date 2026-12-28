@@ -52,26 +52,19 @@ impl GameSession {
                 w.warship.support
             ),
             MilitaryWorks => format!(
-                "Trains ground forces. Each working level supports {} ground forces.",
-                w.ground_force.support
-            ),
-            GroundDefenseSite => format!(
-                "Adds {} fixed landing defence per working level.",
+                "Trains ground forces. Each working level supports {} troops and adds {} fixed landing defence. Move troops with a warship escort from Analytical.",
+                w.ground_force.support,
                 self.config().balance.conflict()?.garrison_per_level
             ),
             DefenseLattice => format!(
                 "Adds {} fixed orbital defence per working level.",
                 w.lattice
             ),
-            SensorArray => format!("Extends sensor range by {} per working level.", w.sensor),
             ComputePlatform => format!(
                 "Adds {} datacenter capacity per level in orbit.",
                 w.capacity
             ),
-            HarvestPlatform => format!(
-                "Adds {} common and {} volatiles per level. Gas giants yield twice the volatiles.",
-                w.harvest, w.harvest
-            ),
+            SolarArray => format!("Captures {} energy per level in orbit.", w.solar),
             StrategicArsenal => format!(
                 "Requires Strategic Ordnance and a working level-three datacenter. Each arsenal level stores {} warheads. Recycling scraps any stored warheads.",
                 ordnance?.capacity_per_level
@@ -80,9 +73,8 @@ impl GameSession {
         };
         if ordnance.is_some() {
             match k {
-                GroundDefenseSite => description.push_str(
-                    " Working levels one, three and five each add one interception per salvo.",
-                ),
+                MilitaryWorks => description
+                    .push_str(" Working levels one and three each add one interception per salvo."),
                 DefenseLattice => {
                     description.push_str(" Each working level intercepts one warhead per salvo.")
                 }

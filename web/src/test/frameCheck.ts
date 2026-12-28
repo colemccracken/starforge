@@ -18,7 +18,7 @@ export const BUILD_A_RELAY = /\b(build|raise|upgrade|repair)\b[^.]*\brelay\b/i;
 /** Fields stage 10 removed, wherever they were. */
 const REMOVED_BODY_KEYS = ["is_capital", "relocate", "overdrive"] as const;
 const REMOVED_FRAME_KEYS = ["collapse", "relocation"] as const;
-const REMOVED_FAMILIES = ["command_nexus", "relay_uplink"] as const;
+const REMOVED_FAMILIES = ["command_nexus", "relay_uplink", "sensor_array", "harvest_platform", "ground_defense_site"] as const;
 /** Keys whose strings are names or ids, not sentences. */
 const NOT_SENTENCES = new Set(["name", "kind", "target_name", "tier_name", "material", "give", "get", "stat", "status", "intel", "owner", "attacker", "actor", "tone", "stage", "result", "limiter", "yield", "id", "default_response", "agent", "track", "unit", "mode", "path", "winner", "personality"]);
 
@@ -52,6 +52,14 @@ export function checkStage10(f: Frame, label: string): void {
     const infra = b.infrastructure ?? [];
     for (const i of infra) {
       expect(REMOVED_FAMILIES as readonly string[], `${where}: no ${i.kind}`).not.toContain(i.kind);
+      const min = i.orbital ? 2 : i.kind === "strategic_arsenal" ? 3 : i.kind === "ascension_complex" ? 4 : 1;
+      expect(i.min_level, `${where}: ${i.kind} first level`).toBe(min);
+      expect(i.max_level, `${where}: ${i.kind} cap`).toBeLessThanOrEqual(4);
+      if (i.level > 0) expect(i.level).toBeGreaterThanOrEqual(min);
+      if (i.upgrade?.enabled) {
+        const next = Math.max(min, i.level + 1);
+        expect(next, `${where}: ${i.kind} upgrade`).toBeLessThanOrEqual(Math.min(f.model.tier, i.max_level));
+      }
       checkRecycle(i, b, where, f.opening !== null);
     }
     // mining exactly on owned worlds with a built mine
@@ -84,8 +92,8 @@ export function checkStage10(f: Frame, label: string): void {
 }
 
 /** Infra.recycle: on every built installation of the player's, never on level 0; a teardown under way carries its data. */
-/** Families the opening never builds (its homeworld's ground defence): built, but never recyclable there. */
-const OPENING_FIXED: ReadonlySet<string> = new Set(["ground_defense_site"]);
+/** Families the opening never builds (the homeworld’s military works): built, but never recyclable there. */
+const OPENING_FIXED: ReadonlySet<string> = new Set(["military_works"]);
 
 function checkRecycle(i: Infra, b: Body, where: string, opening: boolean): void {
   const r = i.recycle;
@@ -598,7 +606,7 @@ function checkSolo(f: Frame, label: string): void {
     expect([b.raid, b.assault], `${label} · ${where}: nothing to raid or assault`).toEqual([null, null]);
   }
   for (const t of f.transits) expect(t.owner, `${label}: only your craft`).toBe("you");
-  expect(f.research?.tracks.some((t) => t.kind === "strategic_ordnance") ?? false, `${label}: no ordnance to research`).toBe(false);
+  expect(f.research?.tracks.some((t) => t.kind === "military") ?? false, `${label}: no ordnance to research`).toBe(false);
   for (const s of f.training_option?.blockers ?? []) say("training blocker", s);
   for (const o of f.exchange ?? []) say("exchange", o.reason);
   for (const e of f.events) {

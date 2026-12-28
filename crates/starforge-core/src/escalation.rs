@@ -206,7 +206,7 @@ impl LocationState {
     pub fn interception(&self) -> u32 {
         interception(
             self.operating_level(InfrastructureKind::DefenseLattice),
-            self.working_level(InfrastructureKind::GroundDefenseSite),
+            self.working_level(InfrastructureKind::MilitaryWorks),
             self.military.forces.ships,
             self.blockaded(),
         )

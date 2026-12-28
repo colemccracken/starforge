@@ -27,7 +27,7 @@ describe("rules from the engine", () => {
   });
 
   it("says what a ruleset leaves out of the full game, and its last tier, from its unlocks", () => {
-    // the skirmish opens agents and research at Analytical; only strikes are the full game's
+    // Skirmish includes agents and research. Only full games have strategic strikes.
     expect(leftOut(full)).toBeNull();
     expect(leftOut(sim.rules("skirmish"))).toBe("no strikes");
     expect(leftOut({ ...full, strike: null, unlocks: full.unlocks.filter((u) => u.kind !== "agent" && u.kind !== "research") })).toBe("no agents, research or strikes");
@@ -74,7 +74,7 @@ describe("rules from the engine", () => {
 
 describe("the calculators", () => {
   it("forecasts a battle and a strike by the engine's own kernel", () => {
-    const side = { ships: 6, troops: 0, orbital_warfare: 0, stance: "steady" as const };
+    const side = { ships: 6, troops: 0, military: 0, stance: "steady" as const };
     const b = sim.forecastBattle({ mode: "full", attacker: side, world: { ...side, lattice: 0, ground_site: 0, cut_off: false } });
     expect(b.ok).toBe(true);
     if (b.ok) {
@@ -82,7 +82,7 @@ describe("the calculators", () => {
       expect(b.forecast.result).toBe("repelled_in_orbit");
       expect(b.forecast.stages[0]!.ticks).toBe(b.forecast.stages[0]!.rounds * full.battle!.round_ticks);
     }
-    const s = sim.forecastStrike({ mode: "full", warheads: 4, yield: "destroy", world: { lattice: 1, ground_site: 1, ships: 0, blockaded: false } });
+    const s = sim.forecastStrike({ mode: "full", warheads: 4, yield: "destroy", world: { lattice: 2, ground_site: 1, ships: 0, blockaded: false } });
     expect(s.ok).toBe(true);
     if (s.ok) expect(s.forecast.landed + s.forecast.intercepted).toBe(4);
   });

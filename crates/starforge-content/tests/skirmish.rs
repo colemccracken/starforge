@@ -175,7 +175,7 @@ fn safe_district_even_fully_built_cannot_train_tier_three() {
     assert!(goal.minimum_worlds > 3);
     let needed = goal.required_throughput;
     let f = frame(&session(bundle));
-    assert_eq!(f.compute.capacity, 300);
+    assert_eq!(f.compute.capacity, 260);
     assert!(f.compute.free < needed);
 }
 
@@ -217,12 +217,14 @@ fn roles_and_material_costs_agree_in_projection_and_execution() {
         })
         .collect();
     }
-    let mut game = session(bundle);
+    let mut snapshot = session(bundle).snapshot();
+    snapshot.state.players[0].model_tier = 2;
+    let mut game = GameSession::from_snapshot(snapshot);
     let f = frame(&game);
     let body = |kind: &str| f.bodies.iter().find(|b| b.kind == kind).unwrap();
     let home = body("habitable_planet");
     for kind in ["energy_producer", "datacenter", "mining_site"] {
-        assert_eq!(family(home, kind).unwrap().max_level, 5);
+        assert_eq!(family(home, kind).unwrap().max_level, 4);
     }
     assert_eq!(
         family(body("moon"), "energy_producer").unwrap().max_level,
@@ -963,6 +965,7 @@ fn standard_uses_forecasts_reserves_and_array_value_from_its_frame() {
         .as_mut()
         .unwrap();
     dc.enabled = false;
+    dc.reason = Some("Not enough rare materials".into());
     f.stockpiles = dc.cost.clone();
     f.stockpiles.rare -= 1;
     f.income.rare = 1;
@@ -979,6 +982,8 @@ fn standard_uses_forecasts_reserves_and_array_value_from_its_frame() {
     mine.enabled = true;
     mine.reason = None;
     // Isolate the decision to reserve the next datacenter purchase.
+    f.model.tier = 2;
+    f.research = None;
     f.bodies[0].mining = None;
     assert_eq!(bot::decide_with(&f, standard), None);
     assert!(matches!(
@@ -1091,7 +1096,7 @@ fn conflict_fixture(home_force_level: u8, guard: u8) -> GameSession {
     if guard > 0 {
         colony
             .starting_infrastructure
-            .push(seed(Family::GroundDefenseSite, guard));
+            .push(seed(Family::MilitaryWorks, guard));
     }
     session(b)
 }
@@ -1203,7 +1208,7 @@ fn a_detected_attack_leaves_time_to_build_and_repel_both_expeditions() {
         game.advance_tick();
         let f = game.frame(DEFENDER, 0).unwrap();
         if !built && f.transits.iter().any(|t| t.kind == "raid") {
-            let build = family(&f.bodies[4], "ground_defense_site")
+            let build = family(&f.bodies[4], "military_works")
                 .unwrap()
                 .upgrade
                 .unwrap();
@@ -1220,7 +1225,7 @@ fn a_detected_attack_leaves_time_to_build_and_repel_both_expeditions() {
                 DEFENDER,
                 Command::Upgrade {
                     body: 5,
-                    infra: Family::GroundDefenseSite,
+                    infra: Family::MilitaryWorks,
                 },
             )
             .unwrap();
@@ -1379,7 +1384,7 @@ fn a_far_assault_can_be_stopped_after_the_first_sensor_warning() {
     };
     let ticks = family(
         &game.frame(DEFENDER, 0).unwrap().bodies[4],
-        "ground_defense_site",
+        "military_works",
     )
     .unwrap()
     .upgrade
@@ -1390,7 +1395,7 @@ fn a_far_assault_can_be_stopped_after_the_first_sensor_warning() {
         DEFENDER,
         Command::Upgrade {
             body: 5,
-            infra: Family::GroundDefenseSite,
+            infra: Family::MilitaryWorks,
         },
     )
     .unwrap();
@@ -1492,7 +1497,7 @@ fn training_intel_and_the_bot_rank_only_surveyed_exposed_relays() {
     snap.state.locations[0]
         .infrastructure
         .push(starforge_core::InfrastructureState {
-            kind: Family::GroundDefenseSite,
+            kind: Family::MilitaryWorks,
             tier: 1,
             condition: starforge_core::InfrastructureCondition::Operational,
             wear: 0,

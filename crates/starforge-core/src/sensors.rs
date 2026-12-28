@@ -36,13 +36,11 @@ impl GameSession {
         } else {
             0
         };
-        base + self.config().balance.war().map_or(0, |w| {
-            w.sensor * location.working_level(crate::InfrastructureKind::SensorArray)
-        }) + scout
+        base + scout
             + if self.config().balance.friction.is_some() && !location.economy.connected_to_empire {
                 0
             } else {
-                p.tech(rules, crate::mind::Track::SensorsAndIntelligence)
+                p.tech(rules, crate::mind::Bonus::SensorsAndIntelligence)
             }
     }
 

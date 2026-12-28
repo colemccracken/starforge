@@ -26,9 +26,8 @@ pub struct WarRules {
     pub warship: UnitRule,
     pub ground_force: UnitRule,
     pub lattice: u32,
-    pub sensor: u32,
     pub capacity: u32,
-    pub harvest: u32,
+    pub solar: u32,
     pub hold: u32,
     pub pacification: u32,
     pub window_percent: u32,
@@ -365,7 +364,7 @@ impl InfrastructureKind {
         use InfrastructureKind::*;
         matches!(
             self,
-            ShipyardRing | DefenseLattice | SensorArray | ComputePlatform | HarvestPlatform
+            ShipyardRing | DefenseLattice | ComputePlatform | SolarArray
         )
     }
 }
@@ -418,7 +417,7 @@ impl crate::LocationState {
             .is_some_and(|s| s.forces.ships > 0)
     }
     pub fn working_level(&self, k: InfrastructureKind) -> u32 {
-        if k.orbital() && self.blockaded() {
+        if self.friction.outage(&k) || (k.orbital() && self.blockaded()) {
             return 0;
         }
         self.operating_level(k)

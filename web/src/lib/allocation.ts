@@ -10,6 +10,13 @@
 import type { Agent, Body, Compute, Frame, Research, ResearchProject } from "../sim/contract";
 import { fmtInt } from "./format";
 
+/** The drawer is available as soon as any track is unlocked, even when materials are short. */
+export function mindAwake(f: Pick<Frame, "agents" | "research" | "model">): boolean {
+  if (!f.agents.length && !f.research) return false;
+  if (f.model.tier >= 2) return true;
+  return f.agents.some((a) => a.active || a.deploy.enabled) || !!f.research?.projects.length || !!f.research?.tracks.some((t) => t.min_level <= f.model.tier || t.next?.enabled);
+}
+
 export interface Split {
   upkeep: number;
   training: number;

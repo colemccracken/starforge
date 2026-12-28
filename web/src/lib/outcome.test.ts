@@ -8,12 +8,12 @@ import { GLOSSARY, glossaryText, SOLO_GLOSSARY } from "./text";
 
 /**
  * A decided skirmish. The two losses are real: a skirmish you do not play,
- * until the rival's run wins (a Standard rival) or its conquest does (an
+ * until the rival's run wins (an Easy rival) or its conquest does (an
  * Aggressor). The wins need the fixtures of those names.
  */
 function decided(result: "sk-won-model" | "sk-lost-model" | "sk-won-conquest" | "sk-lost-conquest" | "solo-won" | "tb-won-sovereign"): Frame {
   if (result === "sk-lost-model" || result === "sk-lost-conquest") {
-    return idleUntil("skirmish", [result === "sk-lost-model" ? "standard" : "aggressor"], (f) => !!f.match.outcome, result, 4000, 10);
+    return idleUntil("skirmish", [result === "sk-lost-model" ? "easy" : "aggressor"], (f) => !!f.match.outcome, result, 4000, 10);
   }
   return fixtureFrame(result);
 }

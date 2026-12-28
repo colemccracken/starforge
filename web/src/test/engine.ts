@@ -130,16 +130,6 @@ export class Play {
     return this.frame();
   }
 
-  /** Claim the next world nobody holds: a surveyed one if there is one, else survey on until there is. */
-  claimNext(): Body {
-    for (let tries = 0; tries < 8; tries++) {
-      const open = this.frame().bodies.find((b) => b.intel === "surveyed" && !b.owner && b.claim?.enabled);
-      if (open) return this.claim(open.id);
-      this.survey();
-    }
-    throw new Error("no world could be claimed after eight surveys");
-  }
-
   /**
    * Raise throughput one step: the first datacenter or energy producer of
    * yours the engine will upgrade now, the limiting side first. False when
@@ -180,7 +170,7 @@ export function fromSave(snapshot: string): Play {
 }
 
 /**
- * A full game against one standard rival, played for real to the Analytical
+ * A full game against one Easy rival, played for real to the Analytical
  * model: colonies until training has the worlds it needs, the datacenter and
  * the energy that feeds it raised until it has the throughput, then the
  * training run to its end. Agents and research are open; none deployed or
@@ -189,15 +179,15 @@ export function fromSave(snapshot: string): Play {
  */
 export function analytical(): Play {
   if (!analyticalSave) {
-    // An early blockade on this seed can suspend agents after Analytical.
-    const game = newGame("full", { seed: 8, rivals: ["standard"] });
-    for (let i = 0; i < 80; i++) {
-      const f = game.frame();
-      const t = f.training_option;
-      if (!t || t.enabled) break;
-      if (t.owned_worlds < t.required_worlds) game.claimNext();
-      else if (!game.raiseThroughput(f)) game.step(20);
+    const game = newGame("full", { seed: 42, rivals: ["easy"] });
+    for (const target of [3, 13]) {
+      game.survey(target);
+      game.claim(target);
     }
+    // Both colonies add capacity. The moon alone supplies the extra energy.
+    game.upgrade(3, "datacenter");
+    game.upgrade(3, "energy_producer");
+    game.upgrade(13, "datacenter");
     game.order({ type: "start_training" });
     game.until((f) => f.model.tier >= 2, 2000, "the Analytical model");
     analyticalSave = game.save();

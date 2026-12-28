@@ -1213,9 +1213,8 @@ impl GameSession {
             && matches!(
                 infrastructure_kind,
                 InfrastructureKind::DefenseLattice
-                    | InfrastructureKind::SensorArray
                     | InfrastructureKind::ComputePlatform
-                    | InfrastructureKind::HarvestPlatform
+                    | InfrastructureKind::SolarArray
             )
         {
             return Err(ValidationError::new(
@@ -1235,20 +1234,6 @@ impl GameSession {
                         "a repair or development project is already queued for this infrastructure family"
                             .to_owned(),
                 });
-            }
-            if let Some(e) = self.war_gate(
-                self.player_state(player_id)?.model_tier,
-                location,
-                &infrastructure_kind,
-            ) {
-                return Err(e);
-            }
-            if let Some(e) = self.complex_gate(
-                self.player_state(player_id)?.model_tier,
-                location,
-                &infrastructure_kind,
-            ) {
-                return Err(e);
             }
             let current_level =
                 infrastructure_family_level(&location.infrastructure, infrastructure_kind.clone());
@@ -1275,22 +1260,24 @@ impl GameSession {
                 });
             }
 
+            let target_level = infrastructure_kind.next_level(current_level);
+            if let Some(error) = self.upgrade_gate(
+                self.player_state(player_id)?.model_tier,
+                location,
+                &infrastructure_kind,
+                target_level,
+            ) {
+                return Err(error);
+            }
             (
                 location.economy.connected_to_empire,
                 location.build_capacity.clone(),
                 location.has_environmental_hazard,
-                current_level.saturating_add(1),
+                target_level,
             )
         };
         let industry_level = self.player_state(player_id)?.research.industry_level;
 
-        if let Some(error) = self.datacenter_gate(
-            self.player_state(player_id)?.model_tier,
-            &infrastructure_kind,
-            target_level,
-        ) {
-            return Err(error);
-        }
         let preview = self.config.balance.construction(
             &infrastructure_kind,
             build_capacity,
@@ -1515,28 +1502,27 @@ impl GameSession {
         Ok(vec![EventKind::LocationSurveyed { location_id }])
     }
 
-    pub(crate) fn datacenter_gate(
+    /// Resolve age and site requirements in the same order for commands and their quotes.
+    pub(crate) fn upgrade_gate(
         &self,
         tier: u8,
+        location: &LocationState,
         kind: &InfrastructureKind,
         target_level: u8,
     ) -> Option<ValidationError> {
-        if tier == 1
-            && *kind == InfrastructureKind::Datacenter
-            && self
-                .config
-                .balance
-                .skirmish
-                .as_ref()
-                .and_then(|s| s.foundation_datacenter_cap)
-                .is_some_and(|cap| target_level > cap)
-        {
+        if target_level > tier {
             return Some(ValidationError::new(
-                "needs_analytical",
-                format!("Reach Analytical to build a level {target_level} datacenter"),
+                "tier_required",
+                format!(
+                    "Reach {} to build level {} {}.",
+                    crate::frame::tier_name(target_level),
+                    target_level,
+                    <&str>::from(kind).replace('_', " ")
+                ),
             ));
         }
-        None
+        self.complex_gate(tier, location, kind)
+            .or_else(|| self.war_gate(location, kind))
     }
 
     pub(crate) fn training_datacenter_gate(
@@ -1556,7 +1542,6 @@ impl GameSession {
                 l.controller == Some(player)
                     && l.territory == TerritoryState::Owned
                     && l.economy.connected_to_empire
-                    && !l.friction.outage(&InfrastructureKind::Datacenter)
             })
             .map(|l| l.working_level(InfrastructureKind::Datacenter))
             .max()
@@ -1715,16 +1700,23 @@ impl GameSession {
         branch: ResearchBranch,
         target_level: u8,
     ) -> Result<Vec<EventKind>, ValidationError> {
-        if !(1..=3).contains(&target_level) {
+        let limit = if branch.track().is_some() { 4 } else { 3 };
+        if !(1..=limit).contains(&target_level) {
             return Err(ValidationError {
                 code: "invalid_target_level".to_owned(),
-                message: "research targets must be between levels 1 and 3".to_owned(),
+                message: format!("research targets must be between levels 1 and {limit}"),
             });
         }
 
         let player = self.player_state(player_id)?;
         let current_level = player.research.level_for(branch);
-        if target_level != current_level.saturating_add(1) {
+        if target_level
+            != branch
+                .track()
+                .map_or(current_level.saturating_add(1), |track| {
+                    track.next_level(current_level)
+                })
+        {
             return Err(ValidationError {
                 code: "invalid_research_progression".to_owned(),
                 message: "research projects must target the next unlocked level".to_owned(),
@@ -1991,6 +1983,15 @@ impl GameSession {
     ) -> Result<(), ValidationError> {
         let conflict_order = self.config.balance.conflict().is_some()
             && matches!(kind, TransitKind::Raid | TransitKind::Assault);
+        if conflict_order
+            && self.config.balance.war().is_some()
+            && self.player_state(player_id)?.model_tier < crate::balance::ANALYTICAL
+        {
+            return Err(ValidationError::new(
+                "tier_required",
+                "Reach Analytical to raid or attack.",
+            ));
+        }
         if conflict_order && self.is_solo_match() {
             return Err(ValidationError::new(
                 "conflict_unavailable",
@@ -3373,11 +3374,9 @@ impl GameSession {
             .map(|player| player.research.resilience_level)
             .unwrap_or(0);
 
-        operational_infrastructure_count(location, InfrastructureKind::MilitaryWorks)
-            .saturating_add(
-                operational_infrastructure_count(location, InfrastructureKind::GroundDefenseSite)
-                    .saturating_mul(4),
-            )
+        location
+            .working_level(InfrastructureKind::MilitaryWorks)
+            .saturating_mul(3)
             .saturating_add(u32::from(resilience_level).saturating_mul(2))
     }
 
@@ -3406,8 +3405,9 @@ impl GameSession {
             .map(|player| player.research.resilience_level)
             .unwrap_or(0);
 
-        operational_infrastructure_count(location, InfrastructureKind::GroundDefenseSite)
-            .saturating_mul(4)
+        location
+            .working_level(InfrastructureKind::MilitaryWorks)
+            .saturating_mul(3)
             .saturating_add(u32::from(resilience_level).saturating_mul(2))
     }
 
@@ -3762,7 +3762,7 @@ impl GameSession {
             return ticks;
         };
         let m = self.config.balance.mind.as_ref();
-        let reduction = p.tech(m, crate::mind::Track::PropulsionAndLogistics)
+        let reduction = p.tech(m, crate::mind::Bonus::PropulsionAndLogistics)
             + p.agent_bonus(m, crate::mind::AgentKind::LogisticsCoordinator);
         crate::balance::percent(ticks, 100u32.saturating_sub(reduction)).max(1)
     }
@@ -4116,11 +4116,12 @@ fn project_infrastructure_projects(location: &LocationState) -> Vec<Infrastructu
                         InfrastructureProjectKind::Repair { .. } => {
                             infrastructure_family_level(&location.infrastructure, kind.clone())
                         }
-                        InfrastructureProjectKind::Development { .. } => {
-                            infrastructure_family_level(&location.infrastructure, kind.clone())
-                                .saturating_add(1)
-                                .min(MAX_INFRASTRUCTURE_LEVEL)
-                        }
+                        InfrastructureProjectKind::Development { .. } => kind
+                            .next_level(infrastructure_family_level(
+                                &location.infrastructure,
+                                kind.clone(),
+                            ))
+                            .min(MAX_INFRASTRUCTURE_LEVEL),
                     },
                 })
         })
@@ -4173,7 +4174,6 @@ const fn is_major_visibility_infrastructure(kind: &InfrastructureKind) -> bool {
             | InfrastructureKind::Datacenter
             | InfrastructureKind::ShipyardRing
             | InfrastructureKind::MilitaryWorks
-            | InfrastructureKind::GroundDefenseSite
     )
 }
 

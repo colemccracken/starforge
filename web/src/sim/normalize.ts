@@ -509,7 +509,7 @@ function match(m: RawFrame["match"], seats: Seats, rival: boolean, f: RawFrame):
 
 /** A build that predates `match.strikes`: whether its frame shows any strike machinery. */
 function showsStrikes(f: RawFrame): boolean {
-  if (f.research?.tracks.some((t) => t.kind === "strategic_ordnance")) return true;
+  if (f.match?.mode === "full" && f.research?.tracks.some((t) => t.kind === "military")) return true;
   if (f.transits.some((t) => t.kind === "strike")) return true;
   return f.bodies.some((b) => !!b.arsenal || !!b.strike || !!b.infrastructure?.some((i) => i.kind === "strategic_arsenal"));
 }

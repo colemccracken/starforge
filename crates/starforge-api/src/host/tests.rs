@@ -243,7 +243,7 @@ async fn hosted_guest_can_run_and_cancel_parallel_research() {
                 starforge_core::InfrastructureKind::EnergyProducer
                     | starforge_core::InfrastructureKind::Datacenter
             ) {
-                infra.tier = 5;
+                infra.tier = 4;
             }
         }
         table.game = GameSession::from_snapshot(snap);
@@ -252,7 +252,7 @@ async fn hosted_guest_can_run_and_cancel_parallel_research() {
     let host = join(&r, "Host").await;
     let guest = join(&r, "Guest").await;
     control(&r, &host, "start").await;
-    for track in ["reliability_systems", "power_systems"] {
+    for track in ["defense", "inference"] {
         let start = json!({"op":"command","command":{"type":"start_research","track":track}});
         assert_eq!(call(&r, &guest, start).await["ok"], true);
     }
@@ -272,7 +272,7 @@ async fn hosted_guest_can_run_and_cancel_parallel_research() {
         call(&r, &guest, cancel.clone()).await["code"],
         "research_track_required"
     );
-    cancel["command"]["track"] = "reliability_systems".into();
+    cancel["command"]["track"] = "defense".into();
     assert_eq!(call(&r, &guest, cancel).await["ok"], true);
     assert_eq!(
         frame(&r, &guest).await["frame"]["research"]["active"],

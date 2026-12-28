@@ -46,11 +46,13 @@ fn game() -> GameSession {
             rare_materials: 9000,
         };
     }
+    s.state.locations[0]
+        .infrastructure
+        .push(facility(Kind::MilitaryWorks, 2));
     for i in [0, 1] {
-        s.state.locations[i].infrastructure.extend([
-            facility(Kind::MilitaryWorks, 2),
-            facility(Kind::ShipyardRing, 2),
-        ]);
+        s.state.locations[i]
+            .infrastructure
+            .push(facility(Kind::ShipyardRing, 2));
     }
     for p in &mut s.state.players {
         for id in [1, 2, 3, 5] {
@@ -105,15 +107,40 @@ fn roundtrip(g: &GameSession, ticks: u32) {
     }
 }
 #[test]
-fn orbital_slots_reserve_queued_families_and_the_model_unlocks_both_factories() {
+fn orbital_slots_and_local_troops_follow_the_age_gates() {
     let mut s = game().snapshot();
-    s.state.locations[0].orbital_slots = 2;
+    s.state.locations[0].orbital_slots = 1;
+    s.state.locations[0]
+        .infrastructure
+        .retain(|i| !i.kind.orbital() && i.kind != Kind::MilitaryWorks);
     s.state.players[0].model_tier = 1;
     let mut g = GameSession::from_snapshot(s);
     let upgrade = |k| Command::Upgrade { body: 1, infra: k };
-    for k in [Kind::MilitaryWorks, Kind::ShipyardRing] {
+    for k in [
+        Kind::ShipyardRing,
+        Kind::ComputePlatform,
+        Kind::DefenseLattice,
+        Kind::SolarArray,
+    ] {
         assert!(!g.preview(PLAYER, upgrade(k)).unwrap().enabled);
     }
+    issue(&mut g, PLAYER, upgrade(Kind::MilitaryWorks));
+    g.advance_ticks(6);
+    issue(
+        &mut g,
+        PLAYER,
+        Command::BuildUnit {
+            body: 1,
+            unit: starforge_core::war::UnitKind::GroundForce,
+            count: 1,
+        },
+    );
+    g.advance_ticks(19);
+    assert_eq!(g.state().locations[0].military.forces.troops, 1);
+    assert!(!g.preview(PLAYER, fleet(1, 3, 1, 1)).unwrap().enabled);
+    let mut s = g.snapshot();
+    s.state.players[0].model_tier = 2;
+    let mut g = GameSession::from_snapshot(s);
     issue(&mut g, PLAYER, upgrade(Kind::DefenseLattice));
     assert_eq!(
         g.frame(PLAYER, 0).unwrap().bodies[0]
@@ -121,15 +148,23 @@ fn orbital_slots_reserve_queued_families_and_the_model_unlocks_both_factories() 
             .as_ref()
             .unwrap()
             .used,
-        2
+        1
     );
     assert!(
-        !g.preview(PLAYER, upgrade(Kind::SensorArray))
+        !g.preview(PLAYER, upgrade(Kind::SolarArray))
             .unwrap()
             .enabled
     );
     g.advance_ticks(30);
-    issue(&mut g, PLAYER, upgrade(Kind::DefenseLattice));
+    assert_eq!(
+        g.state().locations[0].working_level(Kind::DefenseLattice),
+        2
+    );
+    assert!(
+        !g.preview(PLAYER, upgrade(Kind::DefenseLattice))
+            .unwrap()
+            .enabled
+    );
     for b in &g.frame(PLAYER, 0).unwrap().bodies {
         if let Some(rows) = &b.infrastructure {
             for i in rows {
@@ -212,14 +247,17 @@ fn arm(g: GameSession, world: usize, f: Forces) -> GameSession {
 #[test]
 fn swarm_tactics_shortens_the_forecast_and_actual_occupation() {
     use starforge_core::mind::Track;
-    for (level, ticks) in [(1, 60), (2, 40)] {
+    for (level, ticks) in [(3, 80), (4, 40)] {
         let mut snap = arm(arm(game(), 0, forces(3, 3)), 1, forces(0, 0)).snapshot();
         let p = &mut snap.state.players[0];
-        p.model_tier = 3;
-        for &parent in Track::SwarmTactics.parents() {
-            p.research.levels.insert(parent, 1);
-        }
-        p.research.levels.insert(Track::SwarmTactics, level);
+        p.model_tier = 4;
+        p.research.levels.insert(Track::Military, level);
+        snap.config.balance.mind = new_game(42, MatchMode::Full)
+            .unwrap()
+            .snapshot()
+            .config
+            .balance
+            .mind;
         let mut g = GameSession::from_snapshot(snap);
         let command = fleet(1, 2, 3, 3);
         let plan = g
@@ -243,12 +281,12 @@ fn swarm_tactics_shortens_the_forecast_and_actual_occupation() {
 
 #[test]
 fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() {
-    let mut s = arm(arm(game(), 0, forces(5, 6)), 1, forces(2, 2)).snapshot();
+    let mut s = arm(arm(game(), 0, forces(8, 6)), 1, forces(2, 2)).snapshot();
     s.state.locations[1]
         .infrastructure
-        .push(facility(Kind::DefenseLattice, 1));
+        .push(facility(Kind::DefenseLattice, 2));
     let mut g = GameSession::from_snapshot(s);
-    let c = fleet(1, 2, 5, 6);
+    let c = fleet(1, 2, 8, 6);
     let before = g.state_hash();
     let preview = g.preview(PLAYER, c.clone()).unwrap();
     assert_eq!(before, g.state_hash());
@@ -262,7 +300,7 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
             orbit.attacker_losses,
             orbit.defender_losses
         ),
-        (50, 42, forces(1, 0), forces(2, 0))
+        (80, 64, forces(2, 0), forces(2, 0))
     );
     assert_eq!(
         (
@@ -280,11 +318,11 @@ fn combat_forecast_matches_orbit_landing_losses_hold_damage_and_both_outcomes() 
     let contest = b.contest.as_ref().unwrap();
     let hold = g.config().balance.war().unwrap().hold;
     assert_eq!(contest.remaining_ticks, Some(u64::from(hold)));
-    assert_eq!(contest.forces, Some(forces(4, 6)));
+    assert_eq!(contest.forces, Some(forces(6, 6)));
     roundtrip(&g, 75);
     g.advance_ticks(hold);
     let f = g.frame(PLAYER, 0).unwrap();
-    assert_eq!(f.bodies[1].forces, Some(forces(4, 6)));
+    assert_eq!(f.bodies[1].forces, Some(forces(6, 6)));
     assert_eq!(f.bodies[1].pacifying_ticks, Some(90));
     assert!(f.players[1].defeated);
     for i in f.bodies[1]
@@ -519,45 +557,37 @@ fn dispatch_golden_keys_include_preview_units_and_public_winning_run() {
 }
 
 #[test]
-fn harvest_upgrade_quotes_both_materials_alongside_the_mine() {
-    use starforge_core::LocationKind::{GasGiant, HabitablePlanet};
-
-    for (kind, volatiles) in [(HabitablePlanet, 1), (GasGiant, 2)] {
-        let mut s = new_game(42, MatchMode::Full).unwrap().snapshot();
-        let l = &mut s.state.locations[0];
-        l.kind = kind;
-        l.infrastructure.push(facility(Kind::HarvestPlatform, 1));
-        let g = GameSession::from_snapshot(s);
-        let frame = g.frame(PLAYER, 0).unwrap();
-        let home = &frame.bodies[0];
-        let now = &home.output.as_ref().unwrap().income;
-        let platform = home
+fn solar_array_quotes_match_completion_and_leave_mining_alone() {
+    let mut snap = game().snapshot();
+    snap.state.players[0].model_tier = 4;
+    let mut g = GameSession::from_snapshot(snap);
+    for level in 2..=4 {
+        let before = g.frame(PLAYER, 0).unwrap();
+        let solar = before.bodies[0]
             .infrastructure
             .as_ref()
             .unwrap()
             .iter()
-            .find(|i| i.kind == "harvest_platform")
+            .find(|i| i.kind == "solar_array")
             .unwrap();
-        let quote = platform
-            .effect
-            .as_ref()
-            .unwrap()
-            .next_income
-            .as_ref()
-            .unwrap();
-        assert_eq!(quote.common, now.common + 1);
-        assert_eq!(quote.volatiles, now.volatiles + volatiles);
-        assert_eq!(quote.rare, now.rare);
-
-        let mut s = g.snapshot();
-        s.state.locations[0]
-            .infrastructure
-            .iter_mut()
-            .find(|i| i.kind == Kind::HarvestPlatform)
-            .unwrap()
-            .tier = 2;
-        let upgraded = GameSession::from_snapshot(s).frame(PLAYER, 0).unwrap();
-        assert_eq!(quote, &upgraded.bodies[0].output.as_ref().unwrap().income);
+        let quote = solar.effect.as_ref().unwrap();
+        assert_eq!(quote.next - quote.current, if level == 2 { 76 } else { 38 });
+        issue(
+            &mut g,
+            PLAYER,
+            Command::Upgrade {
+                body: 1,
+                infra: Kind::SolarArray,
+            },
+        );
+        g.advance_ticks(solar.upgrade.as_ref().unwrap().ticks);
+        assert_eq!(
+            g.state().locations[0].working_level(Kind::SolarArray),
+            level
+        );
+        let after = g.frame(PLAYER, 0).unwrap();
+        assert_eq!(after.bodies[0].output.as_ref().unwrap().energy, quote.next);
+        assert_eq!(before.income, after.income);
     }
 }
 
@@ -568,8 +598,7 @@ fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
     let mut s = g.snapshot();
     let l = &mut s.state.locations[0];
     l.infrastructure.extend([
-        facility(Kind::SensorArray, 2),
-        facility(Kind::HarvestPlatform, 1),
+        facility(Kind::SolarArray, 2),
         facility(Kind::ComputePlatform, 2),
     ]);
     let mut armed = GameSession::from_snapshot(s);
@@ -577,11 +606,11 @@ fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
     let home = &online.bodies[0];
     assert_eq!(
         home.sensor_radius.unwrap() - base.bodies[0].sensor_radius.unwrap(),
-        190
+        0
     );
     assert_eq!(online.compute.capacity - base.compute.capacity, 76);
-    assert_eq!(online.income.common - base.income.common, 2);
-    assert_eq!(online.income.volatiles - base.income.volatiles, 2);
+    assert_eq!(online.compute.energy - base.compute.energy, 76);
+    assert_eq!(online.income, base.income);
     issue(
         &mut armed,
         PLAYER,
@@ -602,6 +631,10 @@ fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
     let mut g = GameSession::from_snapshot(s);
     let b = &g.frame(PLAYER, 0).unwrap().bodies[0];
     assert_eq!(b.sensor_radius, base.bodies[0].sensor_radius);
+    assert_eq!(
+        b.output.as_ref().unwrap().energy,
+        base.bodies[0].output.as_ref().unwrap().energy
+    );
     assert_eq!(b.connected, Some(false));
     let before = &b.units.as_ref().unwrap()[0];
     assert_eq!(before.supported.total, 8);
@@ -624,14 +657,14 @@ fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
 
 #[test]
 fn loss_of_homeworld_resolves_immediately_and_forecast_shapes_match_the_wire() {
-    let mut s = arm(game(), 0, forces(3, 5)).snapshot();
+    let mut s = arm(game(), 0, forces(5, 5)).snapshot();
     s.state.locations[4].controller = None;
     s.state.locations[4].territory = TerritoryState::Neutral;
     s.state.locations[1]
         .infrastructure
-        .push(facility(Kind::DefenseLattice, 1));
+        .push(facility(Kind::DefenseLattice, 2));
     let mut g = GameSession::from_snapshot(s);
-    let c = fleet(1, 2, 3, 5);
+    let c = fleet(1, 2, 5, 5);
     let q = serde_json::to_value(g.preview(PLAYER, c.clone()).unwrap()).unwrap();
     let keys = super::tests::keys;
     keys(
@@ -662,7 +695,7 @@ fn loss_of_homeworld_resolves_immediately_and_forecast_shapes_match_the_wire() {
 }
 
 #[test]
-fn warning_from_base_sensors_and_one_array_across_close_and_distant_launches() {
+fn warning_from_base_sensors_and_defense_research_across_close_and_distant_launches() {
     // Each row shares geometry and orders. The old profile uses probe range with no mustering.
     for starting_world in [true, false] {
         let mut samples = [Vec::new(), Vec::new(), Vec::new()];
@@ -697,6 +730,7 @@ fn warning_from_base_sensors_and_one_array_across_close_and_distant_launches() {
             base.state.locations[origin as usize - 1].controller = Some(ENEMY);
             base.state.locations[origin as usize - 1].territory = TerritoryState::Owned;
             base.state.locations[origin as usize - 1].military.forces = forces(2, 2);
+            base.state.players[1].model_tier = 2;
             base.state.players[1].visibility.mark_surveyed(target);
             for (profile, results) in samples.iter_mut().enumerate() {
                 let mut s = base.clone();
@@ -713,9 +747,11 @@ fn warning_from_base_sensors_and_one_array_across_close_and_distant_launches() {
                     w.fleet_signature = 1;
                     w.attack_warning = 0;
                 } else if profile == 2 {
-                    s.state.locations[target as usize - 1]
-                        .infrastructure
-                        .push(facility(Kind::SensorArray, 1));
+                    s.state.players[0].model_tier = 2;
+                    s.state.players[0]
+                        .research
+                        .levels
+                        .insert(starforge_core::mind::Track::Defense, 2);
                 }
                 let mut g = GameSession::from_snapshot(s);
                 issue(&mut g, ENEMY, fleet(origin, target, 2, 2));
@@ -736,7 +772,7 @@ fn warning_from_base_sensors_and_one_array_across_close_and_distant_launches() {
         }
         let summary = samples.map(|v| (v[0], (v[15] + v[16]) as f32 / 2., v[31]));
         println!(
-            "Starting world {starting_world}, min/median/max for old, current, array: {summary:?}"
+            "Starting world {starting_world}, min/median/max for old, current, defense: {summary:?}"
         );
         assert!(summary[1].1 >= 60. && summary[2].1 > summary[1].1);
         if starting_world {
@@ -1053,7 +1089,7 @@ fn site_completion_changes_the_next_landing_round_and_the_site_survives() {
         ENEMY,
         Command::Upgrade {
             body: 2,
-            infra: Kind::GroundDefenseSite,
+            infra: Kind::MilitaryWorks,
         },
     );
     g.advance_ticks(6);
@@ -1063,7 +1099,7 @@ fn site_completion_changes_the_next_landing_round_and_the_site_survives() {
     let before = g.state().locations[1]
         .infrastructure
         .iter()
-        .find(|i| i.kind == Kind::GroundDefenseSite)
+        .find(|i| i.kind == Kind::MilitaryWorks)
         .unwrap()
         .clone();
     g.advance_ticks(e.forecast.ticks);
@@ -1071,7 +1107,7 @@ fn site_completion_changes_the_next_landing_round_and_the_site_survives() {
         g.state().locations[1]
             .infrastructure
             .iter()
-            .find(|i| i.kind == Kind::GroundDefenseSite)
+            .find(|i| i.kind == Kind::MilitaryWorks)
             .unwrap()
             .tier,
         before.tier

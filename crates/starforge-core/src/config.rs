@@ -250,7 +250,6 @@ pub struct SkirmishConfig {
     pub hosted: bool,
     pub war: Option<crate::war::WarRules>,
     pub strategic_datacenter: u8,
-    pub foundation_datacenter_cap: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict: Option<ConflictConfig>,
     pub sensor_radius: u32,
@@ -329,7 +328,6 @@ impl Default for SkirmishConfig {
             player_names: BTreeMap::new(),
             war: None,
             strategic_datacenter: 0,
-            foundation_datacenter_cap: None,
             conflict: None,
             sensor_radius: 260,
             window_horizon: 180,

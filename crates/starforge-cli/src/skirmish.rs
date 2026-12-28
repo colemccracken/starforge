@@ -511,7 +511,7 @@ pub(super) fn bot_matches(
                 }
                 EventKind::InfrastructureDevelopmentQueued {
                     location_id,
-                    kind: starforge_core::InfrastructureKind::GroundDefenseSite,
+                    kind: starforge_core::InfrastructureKind::MilitaryWorks,
                     ..
                 } => {
                     if let Some(built) = warnings.get_mut(&location_id) {

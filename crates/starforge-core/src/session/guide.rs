@@ -16,11 +16,8 @@ use serde_json::{Value, json};
 pub struct Combatant {
     ships: u32,
     troops: u32,
-    orbital_warfare: u8,
     #[serde(default)]
-    planetary_warfare: u8,
-    #[serde(default)]
-    swarm_tactics: u8,
+    military: u8,
     coordinator_tier: Option<u8>,
     stance: Stance,
 }
@@ -45,6 +42,11 @@ fn invalid(message: &str) -> ValidationError {
     ValidationError::new("invalid_forecast", message)
 }
 fn defenses(lattice: u8, ground: u8) -> Result<(), ValidationError> {
+    if lattice > 0 && lattice < InfrastructureKind::DefenseLattice.min_level() {
+        return Err(invalid(
+            "Choose no lattice or a lattice of at least level 2.",
+        ));
+    }
     if lattice.max(ground) > MAX_INFRASTRUCTURE_LEVEL {
         return Err(invalid(
             "Choose defence levels within the installation level cap.",
@@ -71,31 +73,21 @@ impl Combatant {
                 "Choose a Battle Coordinator tier available before victory in this mode.",
             ));
         }
-        if self.swarm_tactics > 0 && (self.planetary_warfare == 0 || self.orbital_warfare == 0) {
-            return Err(invalid(
-                "Swarm Tactics needs Self-Play Tactics and Terrain Models.",
-            ));
-        }
         p.model_tier = tier;
-        for (track, level) in [
-            (Track::OrbitalWarfare, self.orbital_warfare),
-            (Track::PlanetaryWarfare, self.planetary_warfare),
-            (Track::SwarmTactics, self.swarm_tactics),
-        ] {
-            if level == 0 {
-                continue;
-            }
-            if m.levels
-                .get(usize::from(level - 1))
-                .is_none_or(|r| r.tier > tier)
-                || !m.tracks.contains_key(&track)
+        let level = self.military;
+        if level > 0 {
+            if level > tier
+                || !m
+                    .tracks
+                    .get(&Track::Military)
+                    .is_some_and(|nodes| nodes.contains_key(&level))
             {
                 return Err(invalid(
-                    "Choose warfare research available at this model tier.",
+                    "Choose Military research available at this model tier.",
                 ));
             }
             p.research
-                .set_level(ResearchBranch::Technology(track), level);
+                .set_level(ResearchBranch::Technology(Track::Military), level);
         }
         if self.coordinator_tier.is_some() {
             p.agents.push(AgentAssignment {
@@ -164,7 +156,7 @@ impl GameSession {
         l.economy.connected_to_empire = !world.cut_off;
         l.infrastructure = [
             (InfrastructureKind::DefenseLattice, world.lattice),
-            (InfrastructureKind::GroundDefenseSite, world.ground_site),
+            (InfrastructureKind::MilitaryWorks, world.ground_site),
         ]
         .into_iter()
         .filter(|(_, level)| *level > 0)
@@ -218,7 +210,7 @@ impl GameSession {
             "build": {
                 "cost": Resources::from(&cost),
                 "ticks": forces.ships * w.warship.ticks + forces.troops * w.ground_force.ticks,
-                "shipyard_levels": forces.ships.div_ceil(w.warship.support),
+                "shipyard_levels": forces.ships.div_ceil(w.warship.support).max(u32::from(InfrastructureKind::ShipyardRing.min_level())),
                 "works_levels": forces.troops.div_ceil(w.ground_force.support)
             }
         }))
@@ -265,7 +257,7 @@ impl GameSession {
             "needed_to_destroy": capacity + StrikeYield::Destroy.threshold(),
             "build": {
                 "cost": Resources::from(&cost), "ticks": salvo.warheads * r.build_ticks.get(),
-                "arsenal_levels": salvo.warheads.div_ceil(r.capacity_per_level)
+                "arsenal_levels": salvo.warheads.div_ceil(r.capacity_per_level).max(u32::from(InfrastructureKind::StrategicArsenal.min_level()))
             }
         }))
     }

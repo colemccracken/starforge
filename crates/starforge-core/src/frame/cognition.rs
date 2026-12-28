@@ -36,8 +36,7 @@ pub struct ResearchProject {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchTrack {
     pub kind: Track,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub parents: Vec<Track>,
+    pub min_level: u8,
     pub name: String,
     pub level: u8,
     pub max_level: u8,
@@ -46,6 +45,8 @@ pub struct ResearchTrack {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchOption {
+    pub name: String,
+    pub level: u8,
     pub cost: Resources,
     pub ticks: u32,
     pub throughput: u32,
@@ -62,22 +63,15 @@ impl GameSession {
                 return vec![];
             };
             match tier {
-                1 => vec!["Survey, settle, build and train.".into()],
+                1 => vec!["Level 1 industry, local defenses and Economy research.".into()],
                 2 => vec![
-                    "Deploy agents and research level 1 technologies.".into(),
-                    "Build shipyards and military works to raise fleets.".into(),
-                    format!(
-                        "Build datacenters above level {}.",
-                        balance
-                            .skirmish
-                            .as_ref()
-                            .and_then(|s| s.foundation_datacenter_cap)
-                            .unwrap_or(2)
-                    ),
+                    "All research tracks and agents unlock.".into(),
+                    "Level 2 upgrades and orbital installations unlock, including shipyards."
+                        .into(),
                 ],
                 3 => vec![
                     format!("Power and capacity increase by {}%.", m.efficiency(tier)),
-                    "Stronger agents and level 2 research.".into(),
+                    "Stronger agents, level 3 upgrades and research.".into(),
                 ],
                 4 => vec![
                     format!(
@@ -85,7 +79,7 @@ impl GameSession {
                         m.efficiency(tier)
                     ),
                     format!(
-                        "Build an ascension complex at a level {} datacenter and begin ascension.",
+                        "One level 4 specialization. The ascension complex requires a level {} datacenter.",
                         m.complex_datacenter
                     ),
                 ],
@@ -163,13 +157,16 @@ impl GameSession {
             .iter()
             .map(|(&kind, values)| {
                 let level = p.research.level_for(ResearchBranch::Technology(kind));
-                let next = self.research_rule(kind, level + 1).ok().map(|(rule, n)| {
-                    let reason = self.research_blocker(p, kind, level + 1).map(|e| e.message);
+                let target = kind.next_level(level);
+                let next = self.research_rule(kind, target).ok().map(|(rule, n)| {
+                    let reason = self.research_blocker(p, kind, target).map(|e| e.message);
                     ResearchOption {
                         cost: (&rule.cost).into(),
                         ticks: rule.ticks,
                         throughput: rule.throughput,
-                        effect: kind.effect(n),
+                        name: n.name.clone(),
+                        level: target,
+                        effect: n.description(),
                         enabled: reason.is_none(),
                         reason,
                     }
@@ -178,9 +175,9 @@ impl GameSession {
                     kind,
                     name: kind.name().into(),
                     level,
-                    parents: kind.parents().to_vec(),
-                    max_level: values.len() as u8,
-                    effect: (level > 0).then(|| kind.effect(p.tech(Some(rules), kind))),
+                    min_level: kind.min_level(),
+                    max_level: values.keys().copied().max().unwrap_or(0),
+                    effect: values.get(&level).map(|tech| tech.description()),
                     next,
                 }
             })

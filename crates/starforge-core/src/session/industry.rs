@@ -15,7 +15,9 @@ impl LocationState {
         self.installed_cost.get(family).cloned().unwrap_or_else(|| {
             let mut total = ResourceStockpiles::default();
             // Pre-built levels (including a colony package) have their ordinary build value.
-            for level in 1..=infrastructure_family_level(&self.infrastructure, family.clone()) {
+            for level in family.min_level()
+                ..=infrastructure_family_level(&self.infrastructure, family.clone())
+            {
                 total.add_assign(
                     &balance
                         .construction(

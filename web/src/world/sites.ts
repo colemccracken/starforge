@@ -42,7 +42,6 @@ export const GROUND_KINDS: readonly InfraKind[] = [
   "datacenter",
   "mining_site",
   "military_works",
-  "ground_defense_site",
 ];
 
 /**
@@ -50,7 +49,7 @@ export const GROUND_KINDS: readonly InfraKind[] = [
  * drawn from the seed in this order, so appending keeps every existing
  * world's platforms where they were.
  */
-export const ORBITAL_KINDS: readonly InfraKind[] = ["shipyard_ring", "defense_lattice", "sensor_array", "compute_platform", "harvest_platform"];
+export const ORBITAL_KINDS: readonly InfraKind[] = ["shipyard_ring", "defense_lattice", "compute_platform", "solar_array"];
 
 /** Orbital kinds added with the war stage, drawn after the ground families on worlds without ground. */
 const LATER_ORBITAL: readonly InfraKind[] = ORBITAL_KINDS.slice(1);
@@ -68,15 +67,13 @@ export const KIND_INDEX: Readonly<Record<InfraKind, number>> = {
   datacenter: 2,
   mining_site: 3,
   military_works: 4,
-  ground_defense_site: 5,
   shipyard_ring: 7,
   /** Not drawn by the shader: the landmark is drawn on the overlay (WorldView). */
   ascension_complex: 8,
   // orbital only: never reach the shader
   defense_lattice: 9,
-  sensor_array: 10,
   compute_platform: 11,
-  harvest_platform: 12,
+  solar_array: 12,
   /** Not drawn: the arsenal is read in the world panel, not on the globe. */
   strategic_arsenal: 13,
 };
@@ -167,7 +164,7 @@ function norm(a: Vec3): Vec3 {
 
 /**
  * Orbits for families that fly: the orbital installations always
- * (shipyard, lattice, sensors, compute and harvest platforms), and every
+ * (shipyard, lattice, compute and solar arrays), and every
  * family on worlds without ground (gas giants, asteroid clusters).
  */
 export function orbitSlots(p: Pick<WorldParams, "seed" | "cls">): OrbitSlot[] {

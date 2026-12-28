@@ -90,12 +90,10 @@ const FAMILY_COLOUR: Record<InfraKind, "energy" | "capacity" | "owner" | "ivory2
   mining_site: "ivory2",
   shipyard_ring: "owner",
   military_works: "ivory2",
-  ground_defense_site: "ivory2",
   ascension_complex: "owner",
   defense_lattice: "owner",
-  sensor_array: "owner",
   compute_platform: "capacity",
-  harvest_platform: "ivory2",
+  solar_array: "ivory2",
   strategic_arsenal: "ivory2",
 };
 
@@ -925,8 +923,7 @@ function norm(a: Vec3): Vec3 {
 
 /**
  * Each orbital installation has its own silhouette, so a world's orbit reads
- * at a glance: lattice a triangle, sensors a dish, compute a slab, harvest a
- * scoop; everything else (relay body, shipyard, industry over a giant) the
+ * at a glance: lattice a triangle, compute a slab, solar arrays paired panels; everything else (relay body, shipyard, industry over a giant) the
  * small diamond it always was. Fill and stroke are set by the caller.
  */
 function platformShape(ctx: Ctx, kind: InfraKind, s: number): void {
@@ -936,17 +933,13 @@ function platformShape(ctx: Ctx, kind: InfraKind, s: number): void {
     ctx.lineTo(s * 0.85, s * 0.55);
     ctx.lineTo(-s * 0.85, s * 0.55);
     ctx.closePath();
-  } else if (kind === "sensor_array") {
-    ctx.arc(0, 0, s * 0.8, Math.PI * 0.15, Math.PI * 1.15);
-    ctx.closePath();
   } else if (kind === "compute_platform") {
     ctx.rect(-s * 0.9, -s * 0.4, s * 1.8, s * 0.8);
-  } else if (kind === "harvest_platform") {
-    ctx.moveTo(-s * 0.85, -s * 0.5);
-    ctx.lineTo(s * 0.85, -s * 0.5);
-    ctx.lineTo(s * 0.4, s * 0.55);
-    ctx.lineTo(-s * 0.4, s * 0.55);
-    ctx.closePath();
+  } else if (kind === "solar_array") {
+    ctx.rect(-s, -s * 0.55, s * 0.76, s * 1.1);
+    ctx.rect(s * 0.24, -s * 0.55, s * 0.76, s * 1.1);
+    ctx.moveTo(-s * 0.24, 0);
+    ctx.lineTo(s * 0.24, 0);
   } else {
     ctx.rotate(Math.PI / 4);
     ctx.rect(-s * 0.6, -s * 0.6, s * 1.2, s * 1.2);

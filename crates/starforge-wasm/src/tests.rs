@@ -33,7 +33,7 @@ fn ready() -> GameSession {
     let mut s = new_game(42, MatchMode::Opening).unwrap();
     colony(&mut s);
     s.advance_ticks(13);
-    issue(&mut s, upgrade(1, Kind::Datacenter));
+    issue(&mut s, upgrade(4, Kind::Datacenter));
     s.advance_ticks(20);
     issue(&mut s, upgrade(4, Kind::EnergyProducer));
     s.advance_ticks(20);
@@ -171,7 +171,7 @@ fn pooled_compute_automatic_priority_stalls_and_resumes_once() {
     let c = frame(&s).compute;
     assert_eq!(
         (c.energy, c.capacity, c.throughput, c.free),
-        (100, 80, 80, 70)
+        (100, 70, 70, 60)
     );
     issue(&mut s, Command::StartTraining);
     assert_eq!(frame(&s).compute.training, 60);
@@ -207,7 +207,7 @@ fn pooled_compute_automatic_priority_stalls_and_resumes_once() {
         .unwrap();
     let f = frame(&s);
     assert!(!f.training.unwrap().stalled);
-    assert_eq!(f.compute.free, 10);
+    assert_eq!(f.compute.free, 0);
     assert_eq!(
         f.opening.unwrap().current.as_deref(),
         Some("complete_training")
@@ -218,7 +218,7 @@ fn pooled_compute_automatic_priority_stalls_and_resumes_once() {
     assert!(f.training_option.is_none());
     assert_eq!(
         (f.compute.upkeep, f.compute.training, f.compute.free),
-        (15, 0, 65)
+        (15, 0, 55)
     );
     assert_eq!(
         f.events
@@ -260,15 +260,14 @@ fn economy_options_fog_and_failed_launch_agree_with_commands() {
     let opt = dc.upgrade.as_ref().unwrap();
     assert_eq!((opt.cost.common, opt.ticks), (480, 32));
     assert_eq!(dc.effect.as_ref().unwrap().next, 80);
-    // Every first upgrade is affordable at the start; buying one makes the
-    // next unaffordable, and the option's reason matches the command error.
-    assert!(
-        infra
-            .iter()
-            .filter_map(|i| i.upgrade.as_ref())
-            .all(|o| o.enabled)
+    // A built Foundation installation cannot be upgraded ahead of the model.
+    assert!(!opt.enabled);
+    assert_eq!(
+        s.issue_frame_command(PLAYER, upgrade(1, Kind::Datacenter))
+            .unwrap_err()
+            .code,
+        "tier_required"
     );
-    issue(&mut s, upgrade(1, Kind::Datacenter));
     let f = frame(&s);
     let energy = f.bodies[0]
         .infrastructure
@@ -424,6 +423,36 @@ fn solo_matches_use_the_duel_layout_and_resume_in_flight() {
 }
 
 #[test]
+fn version_six_openings_resume_but_retired_competitive_rules_are_refused() {
+    let mut sim = Simulator::default();
+    let game = ready();
+    let mut opening = json!(game.snapshot());
+    opening["version"] = 6.into();
+    ok(
+        &mut sim,
+        json!({"op":"load", "snapshot":opening.to_string()}),
+    );
+    assert_eq!(sim.session.as_ref().unwrap().snapshot(), game.snapshot());
+
+    for mode in [MatchMode::Skirmish, MatchMode::Full] {
+        let mut old = json!(new_game(42, mode).unwrap().snapshot());
+        old["version"] = 6.into();
+        let war = old["config"]["balance"]["skirmish"]["war"]
+            .as_object_mut()
+            .unwrap();
+        war.remove("solar").unwrap();
+        war.insert("harvest".into(), 2.into());
+        let error = request(&mut sim, json!({"op":"load", "snapshot":old.to_string()}));
+        assert_eq!(error["code"], "invalid_snapshot");
+        assert_eq!(
+            error["message"],
+            "This save is from an earlier version of the game."
+        );
+        assert_eq!(sim.session.as_ref().unwrap().snapshot(), game.snapshot());
+    }
+}
+
+#[test]
 fn all_ops_errors_and_save_load_continue_are_deterministic() {
     let mut a = Simulator::default();
     assert_eq!(request(&mut a, json!({"op":"save"}))["code"], "no_game");
@@ -469,7 +498,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
         ok(sim, json!({"op":"step","ticks":33}));
         ok(
             sim,
-            json!({"op":"command","command":{"type":"upgrade","body":1,"infra":"datacenter"}}),
+            json!({"op":"command","command":{"type":"upgrade","body":4,"infra":"datacenter"}}),
         );
         ok(sim, json!({"op":"step","ticks":20}));
         ok(
@@ -549,7 +578,7 @@ fn contract_round_trip_and_golden_keys() {
     let i = &b["infrastructure"][1];
     keys(
         i,
-        "orbital kind level max_level condition effect upgrade repair recycle project",
+        "orbital kind level min_level max_level condition effect upgrade repair recycle project",
     );
     keys(&i["effect"], "stat current next");
     keys(&i["upgrade"], "cost ticks enabled reason");
@@ -693,6 +722,7 @@ fn adding_a_family_preserves_an_active_repair_through_a_save() {
         .find(|i| i.kind == Kind::EnergyProducer)
         .unwrap();
     generator.wear = 2000;
+    colony.infrastructure.retain(|i| i.kind != Kind::Datacenter);
     // Isolated construction is paid from local stores.
     colony.stockpiles = starforge_core::ResourceStockpiles {
         common_materials: 500,
@@ -772,8 +802,10 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
                 error["code"],
                 if mode == "opening" {
                     "conflict_unavailable"
-                } else {
+                } else if kind == "assault" {
                     "location_not_surveyed"
+                } else {
+                    "tier_required"
                 }
             );
         }
@@ -1088,9 +1120,14 @@ fn guide_catalog_has_resolvable_dependencies_and_mode_specific_live_quotes() {
                 .iter()
                 .find(|k| row["id"] == <&str>::from(*k))
                 .unwrap();
-            for (idx, q) in row["levels"].as_array().unwrap().iter().enumerate() {
-                let live =
-                    bal.construction(kind, BuildCapacity::Standard, false, 0, (idx + 1) as u8);
+            for q in row["levels"].as_array().unwrap() {
+                let live = bal.construction(
+                    kind,
+                    BuildCapacity::Standard,
+                    false,
+                    0,
+                    q["level"].as_u64().unwrap() as u8,
+                );
                 assert_eq!(
                     q["cost"],
                     json!(starforge_core::frame::Resources::from(&live.cost))
@@ -1109,7 +1146,7 @@ fn guide_queries_preserve_the_current_save_and_reject_impossible_inputs() {
     };
     let before = ok(&mut sim, json!({"op":"save"}));
     let strike = json!({"op":"forecast_strike","mode":"full","warheads":1,"yield":"cripple","world":{"ships":0,"lattice":0,"ground_site":0,"blockaded":false}});
-    let battle = json!({"op":"forecast_battle","mode":"full","attacker":{"ships":1,"troops":1,"orbital_warfare":0,"stance":"steady"},"world":{"ships":1,"troops":1,"orbital_warfare":0,"stance":"press","lattice":0,"ground_site":0,"cut_off":false}});
+    let battle = json!({"op":"forecast_battle","mode":"full","attacker":{"ships":1,"troops":1,"military":0,"stance":"steady"},"world":{"ships":1,"troops":1,"military":0,"stance":"press","lattice":0,"ground_site":0,"cut_off":false}});
     for q in [
         strike.clone(),
         battle.clone(),
@@ -1120,17 +1157,19 @@ fn guide_queries_preserve_the_current_save_and_reject_impossible_inputs() {
     }
     for (q, path, val) in [
         (&strike, "/warheads", json!(0)),
-        (&strike, "/warheads", json!(9)),
+        (&strike, "/warheads", json!(17)),
         (&strike, "/world/ships", json!(u32::MAX)),
-        (&strike, "/world/lattice", json!(6)),
+        (&strike, "/world/lattice", json!(1)),
+        (&strike, "/world/lattice", json!(5)),
         (&strike, "/mode", json!("skirmish")),
         (&battle, "/mode", json!("opening")),
         (&battle, "/attacker/ships", json!(0)),
         (&battle, "/attacker/troops", json!(-5)),
         (&battle, "/world/ships", json!(3.2)),
-        (&battle, "/world/ground_site", json!(6)),
+        (&battle, "/world/lattice", json!(1)),
+        (&battle, "/world/ground_site", json!(5)),
         (&battle, "/world/stance", json!("unknown")),
-        (&battle, "/attacker/orbital_warfare", json!(3)),
+        (&battle, "/attacker/military", json!(1)),
     ] {
         let mut q = q.clone();
         *q.pointer_mut(path).unwrap() = val;

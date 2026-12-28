@@ -161,13 +161,13 @@ impl GameSession {
         &self,
         track: Track,
         level: u8,
-    ) -> Result<(&ResearchLevel, u32), ValidationError> {
+    ) -> Result<(&ResearchLevel, &crate::mind::Technology), ValidationError> {
         let rules = self.require_mind()?;
         let index = usize::from(level.saturating_sub(1));
         rules
             .tracks
             .get(&track)
-            .and_then(|values| Some((rules.levels.get(index)?, *values.get(index)?)))
+            .and_then(|values| Some((rules.levels.get(index)?, values.get(&level)?)))
             .ok_or_else(|| {
                 ValidationError::new(
                     "research_unavailable",
@@ -208,47 +208,38 @@ impl GameSession {
                 format!("{} already has a research project.", track.name()),
             ));
         }
-        if track == Track::StrategicOrdnance && p.model_tier < crate::balance::STRATEGIC {
-            return Some(ValidationError::new(
-                "tier_required",
-                "Reach Strategic to research strategic ordnance.",
-            ));
-        }
         if p.model_tier < rule.tier {
             return Some(ValidationError::new(
                 "tier_required",
-                format!("Reach model tier {} to research this level.", rule.tier),
+                format!(
+                    "Reach {} to research level {}.",
+                    crate::frame::tier_name(rule.tier),
+                    target
+                ),
             ));
         }
-        if !track.parents().is_empty() {
-            for &other in self.config.balance.mind.as_ref()?.tracks.keys() {
-                if other == track || other.parents().is_empty() {
-                    continue;
-                }
-                let branch = ResearchBranch::Technology(other);
-                if p.research.level_for(branch) > 0 {
-                    return Some(ValidationError::new(
-                        "specialization_chosen",
-                        format!("Already specialized in {}.", other.name()),
-                    ));
-                }
-                if p.research.has_project(branch) {
-                    return Some(ValidationError::new(
-                        "specialization_active",
-                        format!("Abandon {} to switch paths.", other.name()),
-                    ));
-                }
-            }
-            let missing: Vec<_> = track
-                .parents()
+        if target == crate::balance::TRANSCENDENT {
+            if let Some((&other, _)) = p
+                .research
+                .levels
                 .iter()
-                .filter(|&&parent| p.research.level_for(ResearchBranch::Technology(parent)) == 0)
-                .map(|t| t.name())
-                .collect();
-            if !missing.is_empty() {
+                .find(|&(_, &level)| level == target)
+            {
                 return Some(ValidationError::new(
-                    "research_prerequisite",
-                    format!("Complete level 1 of {}.", missing.join(" and ")),
+                    "specialization_chosen",
+                    format!("Already specialized in {}.", other.name()),
+                ));
+            }
+            if let Some(other) = p
+                .research
+                .projects
+                .iter()
+                .find(|project| project.target_level == target)
+                .and_then(|r| r.branch.track())
+            {
+                return Some(ValidationError::new(
+                    "specialization_active",
+                    format!("Cancel {} to switch specializations.", other.name()),
                 ));
             }
         }
@@ -346,11 +337,11 @@ impl GameSession {
         }
         let need = self.config.balance.mind.as_ref()?.complex_datacenter;
         if tier < crate::balance::TRANSCENDENT
-            || infrastructure_family_level(&l.infrastructure, InfrastructureKind::Datacenter) < need
+            || l.working_level(InfrastructureKind::Datacenter) < u32::from(need)
         {
             return Some(ValidationError::new(
                 "complex_requirements",
-                format!("Reach Transcendent and build a level {need} datacenter here."),
+                format!("Reach Transcendent and keep a level {need} datacenter working here."),
             ));
         }
         None

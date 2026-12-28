@@ -28,14 +28,16 @@ function armed() {
     warBase('full');
     edit((s) => {
         for (const p of s.state.players) {
-            p.model_tier = 3;
-            p.research.levels = { strategic_ordnance: 2 };
+            p.model_tier = 4;
+            p.research.levels = { military: 4 };
             const h = home(s, p.player_id);
-            level(h, 'StrategicArsenal', 2);
+            level(h, 'Datacenter', 4);
+            level(h, 'EnergyProducer', 4);
+            level(h, 'StrategicArsenal', 3);
             h.friction.warheads = 6;
         }
-        loc(s, 3).military.forces = forces(2, 2);
-        level(loc(s, 3), 'DefenseLattice', 1);
+        loc(s, 3).military.forces = forces(0, 2);
+        level(loc(s, 3), 'DefenseLattice', 2);
         level(loc(s, 3), 'MiningSite', 1);
     });
 }
@@ -93,8 +95,8 @@ export function escalation() {
     );
     edit((s) => {
         home(s, 1).friction.warheads = 3;
-        level(loc(s, 3), 'DefenseLattice', 2);
-        level(loc(s, 3), 'GroundDefenseSite', 1);
+        loc(s, 3).military.forces = forces(2, 2);
+        level(loc(s, 3), 'MilitaryWorks', 1);
     });
     record(
         'esc-compose-stopped',
@@ -126,7 +128,7 @@ export function escalation() {
         f.transits.some((t) => t.kind === 'strike' && t.owner === 'you' && t.strike.warheads === 3),
     );
     restore(base);
-    command(shot(3, 6, 'destroy'));
+    command(shot(3, 5, 'destroy'));
     step(frame().transits.find((t) => t.kind === 'strike').arrive_tick - frame().tick);
     record(
         'esc-destroyed',
@@ -147,7 +149,8 @@ export function escalation() {
     );
     restore(base);
     edit((s) => {
-        level(home(s, 1), 'DefenseLattice', 1);
+        level(home(s, 1), 'DefenseLattice', 2);
+        level(home(s, 1), 'MilitaryWorks', 0);
         home(s, 1).military.forces = forces(0, 2);
     });
     incoming(3, 80);
@@ -162,7 +165,7 @@ export function escalation() {
             return (
                 t &&
                 t.strike.warheads === 3 &&
-                b.interception === 1 &&
+                b.interception === 2 &&
                 lattice.enabled &&
                 unit.enabled &&
                 Math.max(lattice.ticks, unit.ticks) < t.arrive_tick - f.tick
@@ -223,19 +226,23 @@ export function escalation() {
         level(l, 'MiningSite', 1);
         cut(s, l);
     });
-    command({ type: 'upgrade', body: 10, infra: 'ground_defense_site' });
+    command({ type: 'upgrade', body: 10, infra: 'military_works' });
     step(2);
     record(
         'fr-cutoff',
         10,
-        'The cut colony pays locally for a ground defence site with four build ticks remaining.',
+        'The cut colony pays locally for military works with four build ticks remaining.',
         (_, b) =>
             b.disconnected &&
             b.local_stock.common > 0 &&
-            row(b, 'ground_defense_site').project?.remaining_ticks === 4,
+            row(b, 'military_works').project?.remaining_ticks === 4,
     );
     restore(base);
-    edit((s) => incident(s, home(s, 1), true));
+    edit((s) => {
+        level(loc(s, 10), 'Datacenter', 2);
+        level(loc(s, 10), 'EnergyProducer', 2);
+        incident(s, home(s, 1), true);
+    });
     record('fr-incident', 1, 'A cooling failure offers two responses before the 24-tick deadline.', (f, b) =>
         f.incidents.some(
             (i) =>
@@ -283,7 +290,7 @@ export function escalation() {
     restore(base);
     edit((s) => {
         level(home(s, 1), 'DefenseLattice', 2);
-        level(home(s, 1), 'ComputePlatform', 1);
+        level(home(s, 1), 'ComputePlatform', 2);
         home(s, 1).military.forces = forces(2, 4);
     });
     command({ type: 'build_unit', unit: 'warship', body: 1, count: 2 });

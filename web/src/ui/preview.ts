@@ -10,7 +10,7 @@ const focused = signal<PreviewAction | null>(null);
 /**
  * `?preview=<body>:<action>` pins a world's action (`12:datacenter`,
  * `7:claim`); `?preview=<kind>:<name>` pins a mind action
- * (`deploy:scout_director`, `research:power_systems`, `train:next`).
+ * (`deploy:scout_director`, `research:inference`, `train:next`).
  */
 const pinned = typeof location === "undefined" ? null
   : /^([a-z_0-9]+):([a-z_]+)$/.exec(new URLSearchParams(location.search).get("preview") ?? "");

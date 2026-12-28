@@ -6,13 +6,13 @@ import type { Body, GuideRules, Infra } from "../sim/contract";
 export function UpgradeImpact({ body, infra, rules, strikes }: {
   body: Body; infra: Infra; rules: GuideRules | null; strikes: boolean;
 }) {
-  const income = infra.kind === "harvest_platform" || infra.kind === "mining_site";
+  const income = infra.kind === "mining_site";
   const changes = productionChanges(body, infra);
   if (!infra.effect && rules) {
     const u = rules.unlocks.find((u) => u.kind === "installation" && u.id === infra.kind);
     if (u?.kind === "installation") {
       for (const stat of installationStats(u, strikes ? rules.strike : null, body.kind)) {
-        const change = levelChange(stat, infra.level + 1);
+        const change = levelChange(stat, Math.max(infra.level + 1, u.tier));
         if (change) changes.push(change);
       }
     }

@@ -2,35 +2,21 @@ import { MATERIALS, STAT_NAME } from "./format";
 import type { Body, BodyKind, Infra, Frame, GuideInstallation, GuideResearch, GuideRules, InfraKind, TrackKind } from "../sim/contract";
 import type { GlyphName } from "../ui/Glyph";
 
-export const researchPaths: Partial<Record<TrackKind, string>> = {
-  model_distillation: "Training",
-  embodied_intelligence: "Construction",
-  swarm_tactics: "Conquest",
-};
-
 export const researchMarks: Record<TrackKind, GlyphName> = {
-  power_systems: "energy",
-  datacenter_systems: "capacity",
-  reliability_systems: "repair",
-  extraction_and_industry: "mining_site",
-  propulsion_and_logistics: "probe",
-  sensors_and_intelligence: "sensor",
-  orbital_warfare: "warship",
-  planetary_warfare: "ground_force",
-  strategic_ordnance: "warhead",
-  model_distillation: "throughput",
-  embodied_intelligence: "agent",
-  swarm_tactics: "fleet",
+  economy: "mining_site",
+  training: "throughput",
+  inference: "capacity",
+  defense: "sensor",
+  military: "fleet",
 };
 
 export interface Technology {
   first: GuideResearch;
   levels: GuideResearch[];
-  parents: GuideResearch[];
 }
 
 // The catalog contains the final tier too. Reaching it ends the match, so
-// research at that tier is never playable (notably level two in Skirmish).
+// research at that tier is never playable.
 export function technologyTree(rules: GuideRules, solo: boolean, live?: Frame["research"]) {
   const last = rules.tiers.at(-1)!.tier;
   const available = rules.unlocks.filter((u) => u.tier < last && (!solo || u.solo));
@@ -38,17 +24,13 @@ export function technologyTree(rules: GuideRules, solo: boolean, live?: Frame["r
   const research = available.filter((u): u is GuideResearch =>
     u.kind === "research" && (!live || live.tracks.some((t) => t.kind === u.track)),
   );
-  const tracks = research.filter((u) => u.level === 1).map((first): Technology => ({
-    first,
-    levels: research.filter((u) => u.track === first.track).sort((a, b) => a.level - b.level),
-    parents: research.filter((u) => first.requires.includes(u.id)),
-  }));
-  const paths = tracks.filter((t) => t.first.specialization);
-  const parents = new Set(paths.flatMap((t) => t.parents));
-  const independent = tracks.filter((t) => !t.first.specialization && !parents.has(t.first));
-  const chosen = paths.find(({ first }) => live?.tracks.some((t) => t.kind === first.track && t.level > 0));
-  const pending = paths.find(({ first }) => live?.projects.some((p) => p.track === first.track));
-  return { buildings, tracks, paths, independent, chosen, pending, strike: solo ? null : rules.strike };
+  const tracks = [...new Set(research.map((u) => u.track))].map((kind): Technology => {
+    const levels = research.filter((u) => u.track === kind).sort((a, b) => a.level - b.level);
+    return { first: levels[0]!, levels };
+  });
+  const chosen = tracks.find(({ first }) => live?.tracks.some((t) => t.kind === first.track && t.level === 4));
+  const pending = tracks.find(({ first }) => live?.projects.some((p) => p.track === first.track && p.target_level === 4));
+  return { buildings, tracks, chosen, pending, strike: solo ? null : rules.strike };
 }
 export type TechnologyTree = ReturnType<typeof technologyTree>;
 
@@ -56,39 +38,32 @@ export type TechnologyTree = ReturnType<typeof technologyTree>;
  * value means the level is impossible, e.g. a fourth level on a gas giant. */
 export interface LevelStat {
   name: string;
-  totals: number[];
+  totals: (number | undefined)[];
   percent?: boolean;
 }
 
 export function installationStats(u: GuideInstallation, strike: GuideRules["strike"], world?: BodyKind): LevelStat[] {
   const e = u.effect;
   const cap = world ? u.world_caps[world] ?? u.max_level : u.max_level;
-  const levels = u.levels.filter((l) => l.level <= cap);
+  const totals = (value: (level: number) => number) =>
+    Array.from({ length: cap }, (_, i) => i + 1 < u.tier ? undefined : value(i + 1));
   const linear = (name: string, rate: number): LevelStat => ({
-    name, totals: levels.map((l) => l.level * rate),
+    name, totals: totals(level => level * rate),
   });
   switch (u.id as InfraKind) {
+    case "solar_array":
     case "energy_producer": return [linear("Energy", e.energy!)];
     case "datacenter":
     case "compute_platform": return [linear("Capacity", e.capacity!)];
     case "mining_site": return [{
       name: "Base yield", percent: true,
-      totals: levels.map(({ level }) => 100 + (level - 1) * e.marginal_percent!),
+      totals: totals(level => 100 + (level - 1) * e.marginal_percent!),
     }];
-    case "harvest_platform": {
-      const gas = e.volatiles! * e.gas_giant_volatile_multiplier!;
-      const rows = [linear("Common", e.common!), linear("Volatiles", world === "gas_giant" ? gas : e.volatiles!)];
-      if (!world) rows.push({
-        name: "Gas giant volatiles",
-        totals: levels.slice(0, u.world_caps.gas_giant ?? u.max_level).map((l) => l.level * gas),
-      });
-      return rows;
-    }
-    case "ground_defense_site": {
-      const rows = [linear("Surface defence", e.surface_strength!)];
+    case "military_works": {
+      const rows = [linear("Surface defence", e.surface_strength!), linear("Troop support", e.ground_force_support!)];
       if (strike) rows.push({
         name: "Intercepts per salvo",
-        totals: levels.map(({ level }) => strike.intercepting_ground_levels.filter((n) => n <= level).length),
+        totals: totals(level => strike.intercepting_ground_levels.filter((n) => n <= level).length),
       });
       return rows;
     }
@@ -97,11 +72,9 @@ export function installationStats(u: GuideInstallation, strike: GuideRules["stri
       if (strike) rows.push(linear("Intercepts per salvo", e.interception!));
       return rows;
     }
-    case "sensor_array": return [linear("Extra range", e.range!)];
     case "shipyard_ring": return [linear("Warship support", e.warship_support!)];
-    case "military_works": return [linear("Troop support", e.ground_force_support!)];
     case "strategic_arsenal": return [linear("Warhead storage", e.warhead_capacity!)];
-    case "ascension_complex": return [linear("Ascension sites", e.ascension_sites!)];
+    case "ascension_complex": return [{ name: "Ascension sites", totals: totals(() => e.ascension_sites!) }];
   }
 }
 
@@ -111,12 +84,10 @@ export function installationEffect(u: GuideInstallation): string {
     case "datacenter": return "Compute capacity depends on local build capacity. Each unit needs matching energy to supply throughput.";
     case "compute_platform": return "Adds compute capacity in orbit. A blockade cuts its output.";
     case "mining_site": return "The multiplier applies to the deposit before rounding down. A level can leave income unchanged.";
-    case "harvest_platform": return `Produces alongside the mine. Gas giants yield ${u.effect.gas_giant_volatile_multiplier}× the volatiles. A blockade stops production.`;
-    case "ground_defense_site": return "Helps stationed troops repel landings.";
+    case "solar_array": return "Captures energy in orbit regardless of surface energy potential. A blockade cuts its output.";
     case "defense_lattice": return "Defends orbit until a blockade shuts it down.";
-    case "sensor_array": return "Extends the world’s detection radius in orbital units.";
     case "shipyard_ring": return "Builds warships. Upgrades raise the empire’s fleet limit. Build time per ship stays the same.";
-    case "military_works": return "Trains ground forces. Upgrades raise the empire’s troop limit. Training time per unit stays the same.";
+    case "military_works": return "Defends the surface and trains troops locally. From Analytical, build a shipyard and escort troops with warships.";
     case "strategic_arsenal": return "Stores warheads for a single launch site. Each salvo must fit here.";
     case "ascension_complex": return "Channels the final training run. Keep the complex operational and connected until ascension completes.";
   }

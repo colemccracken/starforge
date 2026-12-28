@@ -79,7 +79,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   research: {
     term: "Research",
-    text: "Run one project per track in parallel. Completing a specialization locks the other paths. Paused projects keep their progress.",
+    text: "Run one project per track. At Transcendent, only one track can reach level 4. Paused projects keep their progress.",
   },
   shed: {
     term: "Shed load",

@@ -127,7 +127,6 @@ const P: Record<GlyphName, JSX.Element> = {
     </g>
   ),
   military_works: <path d="M3.5 9.6 8 5.4l4.5 4.2M3.5 13.4 8 9.2l4.5 4.2M8 1.8v2" />,
-  ground_defense_site: <path d="M8 1.9 13 3.9v4.2c0 3-2.4 5.1-5 6-2.6-.9-5-3-5-6V3.9z" />,
   /** A spire on its foundation ring, with a halo: the ascension complex. */
   ascension_complex: (
     <g>
@@ -144,14 +143,6 @@ const P: Record<GlyphName, JSX.Element> = {
       <path d="M5.2 7.8h5.6M5.2 7.8l2.8 4.8 2.8-4.8" />
     </g>
   ),
-  /** A sensor array: a dish on a short mast. */
-  sensor_array: (
-    <g>
-      <path d="M3.2 4.2a6 6 0 0 0 8.6 8.6z" />
-      <path d="m7.5 8.5 3.6-3.6M11.1 4.9h.01" />
-      <path d="M5.4 13.8h4" />
-    </g>
-  ),
   /** A compute platform: racks on an orbital plate. */
   compute_platform: (
     <g>
@@ -160,12 +151,10 @@ const P: Record<GlyphName, JSX.Element> = {
       <rect x="5" y="6.6" width="6" height="2.6" rx="0.5" />
     </g>
   ),
-  /** A harvest platform: a scoop over the curve of the world. */
-  harvest_platform: (
+  solar_array: (
     <g>
-      <path d="M2 13.4c2.2-2 9.8-2 12 0" />
-      <path d="M4.6 3.2h6.8L9.4 8.2H6.6z" />
-      <path d="M8 8.2v2.6" stroke-dasharray="0.8 1.2" />
+      <circle cx="8" cy="4" r="2" />
+      <path d="M2 9h12l1 5H1zM5.5 9 5 14m5.5-5 .5 5M2 11.5h12M3 4h1m8 0h1" />
     </g>
   ),
   /** A strategic arsenal: a hardened silo, its hatch drawn shut. */

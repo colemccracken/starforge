@@ -1,7 +1,7 @@
 //! Surface deposits, mining assignments and their whole-unit output per tick.
 use crate::{
     BalanceConfig, EnergyPotential, InfrastructureKind, LocationKind, LocationState, PlayerState,
-    ResourceRichness, ResourceStockpiles, TerritoryState, config::SingularSite, mind::Track,
+    ResourceRichness, ResourceStockpiles, TerritoryState, config::SingularSite, mind::Bonus,
     session::exchange::Material,
 };
 use serde::{Deserialize, Serialize};
@@ -138,7 +138,7 @@ impl LocationState {
                 * u64::from(mind.map_or(100, |m| m.mine_marginal_percent));
         let tech = owner
             .filter(|_| connected || balance.friction.is_none())
-            .map_or(0, |p| p.tech(mind, Track::ExtractionAndIndustry));
+            .map_or(0, |p| p.tech(mind, Bonus::ExtractionAndIndustry));
         let deposits = self.deposits();
         let output = |material, base: u8| {
             let share: u32 = if focus != material {

@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     escalation::*,
     frame::ProjectOption,
-    mind::{AgentKind, Track},
+    mind::{AgentKind, Bonus},
     war::WarEvent,
 };
 use InfrastructureKind as K;
@@ -50,8 +50,7 @@ impl GameSession {
     }
     pub(crate) fn ordnance_level(&self, id: PlayerId) -> u8 {
         self.player_state(id).map_or(0, |p| {
-            p.research
-                .level_for(ResearchBranch::Technology(Track::StrategicOrdnance))
+            p.tech(self.config.balance.mind.as_ref(), Bonus::StrategicOrdnance) as u8
         })
     }
     pub(crate) fn arsenal(&self, id: PlayerId, l: &LocationState) -> Option<Arsenal> {
@@ -68,7 +67,7 @@ impl GameSession {
         } else if l.working_level(K::StrategicArsenal) == 0 {
             Some("Repair this arsenal.".into())
         } else if self.ordnance_level(id) == 0 {
-            Some("Research Strategic Ordnance.".into())
+            Some("Research Strategic Ordnance at Military level 3.".into())
         } else if l.friction.warhead_work.is_some() {
             Some("A warhead is already under construction.".into())
         } else if l.friction.warheads >= capacity {
@@ -135,7 +134,12 @@ impl GameSession {
         if self.skirmish_finished() {
             Some("The match has ended.")
         } else if self.ordnance_level(id) < s.r#yield.threshold() as u8 {
-            Some("Complete the required Strategic Ordnance research.")
+            Some(match s.r#yield {
+                StrikeYield::Cripple => "Research Strategic Ordnance at Military level 3.",
+                StrikeYield::Destroy => {
+                    "Specialize in Swarm Tactics at Military level 4 to destroy worlds."
+                }
+            })
         } else if l.working_level(K::StrategicArsenal) == 0 {
             Some("A working strategic arsenal is required.")
         } else if s.warheads == 0 || s.warheads > l.friction.warheads {

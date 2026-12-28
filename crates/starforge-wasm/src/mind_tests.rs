@@ -39,14 +39,13 @@ fn fixture(tier: u8) -> GameSession {
         b.relay_status = RelayStatus::Connected;
         b.kind = starforge_core::LocationKind::HabitablePlanet;
         b.has_environmental_hazard = false;
-        b.build_capacity = starforge_core::BuildCapacity::Standard;
-        b.energy_potential = starforge_core::EnergyPotential::Moderate;
+        b.build_capacity = starforge_core::BuildCapacity::Expansive;
+        b.energy_potential = starforge_core::EnergyPotential::High;
         b.infrastructure = vec![
-            build(Kind::MiningSite, 2),
-            build(Kind::Datacenter, 5),
-            build(Kind::EnergyProducer, 5),
+            build(Kind::MiningSite, 1),
+            build(Kind::Datacenter, 4),
+            build(Kind::EnergyProducer, 4),
             build(Kind::MilitaryWorks, 3),
-            build(Kind::GroundDefenseSite, 2),
         ];
         b.stockpiles = Stock {
             common_materials: 20000,
@@ -135,18 +134,18 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         keys(&f["research"], "projects active tracks");
         keys(
             &f["research"]["tracks"][0],
-            "kind name level max_level effect next",
+            "kind name level min_level max_level effect next",
         );
         keys(
             &f["research"]["tracks"][0]["next"],
-            "cost ticks throughput effect enabled reason",
+            "name level cost ticks throughput effect enabled reason",
         );
         assert!(
             f["research"]["tracks"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|t| t["next"]["reason"].is_string())
+                .all(|t| t["next"]["enabled"] == (t["kind"] == "economy"))
         );
         let count = f["bodies"].as_array().unwrap().len();
         if mode == "full" {
@@ -171,7 +170,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
     let mut sim = Simulator { session: Some(s) };
     for command in [
         json!({"type":"deploy_agent","agent":"research_director"}),
-        json!({"type":"start_research","track":"power_systems"}),
+        json!({"type":"start_research","track":"training"}),
     ] {
         wire(&mut sim, json!({"op":"command","command":command}));
     }
@@ -217,7 +216,7 @@ fn shed_and_resume_in_priority_order_without_losing_work() {
     issue(
         &mut s,
         Command::StartResearch {
-            track: Track::ReliabilitySystems,
+            track: Track::Defense,
         },
     );
     s.advance_ticks(2);
@@ -277,9 +276,9 @@ fn shed_and_resume_in_priority_order_without_losing_work() {
 
 #[test]
 fn projects_share_compute_and_cancel_independently() {
-    use Track::{DatacenterSystems, PowerSystems, ReliabilitySystems};
+    use Track::{Defense, Inference, Training};
     let mut game = fixture(2);
-    let tracks = [ReliabilitySystems, PowerSystems, DatacenterSystems];
+    let tracks = [Defense, Training, Inference];
     for (i, &track) in tracks.iter().enumerate() {
         let start = Command::StartResearch { track };
         assert!(game.preview(PLAYER, start.clone()).unwrap().enabled);
@@ -318,7 +317,7 @@ fn projects_share_compute_and_cancel_independently() {
     assert!(research.projects.iter().all(|p| p.progress_ticks == 4));
     let mut game = GameSession::from_snapshot_json(&game.snapshot_json().unwrap()).unwrap();
     assert_eq!(frame(&game).research.as_ref(), Some(&research));
-    for track in [None, Some(Track::OrbitalWarfare)] {
+    for track in [None, Some(Track::Military)] {
         let cancel = Command::CancelResearch { track };
         let preview = game.preview(PLAYER, cancel.clone()).unwrap();
         assert!(!preview.enabled);
@@ -332,7 +331,7 @@ fn projects_share_compute_and_cancel_independently() {
     issue(
         &mut game,
         Command::CancelResearch {
-            track: Some(PowerSystems),
+            track: Some(Training),
         },
     );
     let current = frame(&game);
@@ -350,7 +349,7 @@ fn projects_share_compute_and_cancel_independently() {
     assert!(
         r.tracks
             .iter()
-            .find(|t| t.kind == PowerSystems)
+            .find(|t| t.kind == Training)
             .unwrap()
             .next
             .as_ref()
@@ -360,7 +359,7 @@ fn projects_share_compute_and_cancel_independently() {
     issue(
         &mut game,
         Command::CancelResearch {
-            track: Some(ReliabilitySystems),
+            track: Some(Defense),
         },
     );
     assert_eq!(
@@ -379,7 +378,7 @@ fn projects_share_compute_and_cancel_independently() {
             .filter(|e| e.kind == "research_cancelled")
             .map(|e| e.track.unwrap())
             .collect::<Vec<_>>(),
-        [PowerSystems, ReliabilitySystems, DatacenterSystems]
+        [Training, Defense, Inference]
     );
 }
 
@@ -392,11 +391,7 @@ fn director_accelerates_each_served_project_and_newest_resumes_with_its_progress
             agent: Agent::ResearchDirector,
         },
     );
-    let tracks = [
-        Track::DatacenterSystems,
-        Track::PowerSystems,
-        Track::ReliabilitySystems,
-    ];
+    let tracks = [Track::Inference, Track::Training, Track::Defense];
     for track in tracks {
         issue(&mut game, Command::StartResearch { track });
     }
@@ -425,7 +420,7 @@ fn director_accelerates_each_served_project_and_newest_resumes_with_its_progress
         projects[0].throughput + projects[1].throughput
     );
     let start = Command::StartResearch {
-        track: Track::SensorsAndIntelligence,
+        track: Track::Military,
     };
     assert_eq!(
         game.issue_frame_command(PLAYER, start).unwrap_err().code,
@@ -473,9 +468,9 @@ fn director_accelerates_each_served_project_and_newest_resumes_with_its_progress
 #[test]
 fn a_paused_larger_project_leaves_usable_compute_for_a_younger_track() {
     let mut snap = fixture(3).snapshot();
-    let older = Track::ReliabilitySystems;
-    let younger = Track::SensorsAndIntelligence;
-    snap.state.players[0].research.levels.insert(older, 1);
+    let older = Track::Defense;
+    let younger = Track::Economy;
+    snap.state.players[0].research.levels.insert(older, 2);
     let mut game = GameSession::from_snapshot(snap);
     issue(&mut game, Command::StartTraining);
     issue(&mut game, Command::StartResearch { track: older });
@@ -498,7 +493,7 @@ fn a_paused_larger_project_leaves_usable_compute_for_a_younger_track() {
 #[test]
 fn version_four_active_research_continues_through_the_abi() {
     let mut game = fixture(2);
-    let track = Track::PowerSystems;
+    let track = Track::Training;
     issue(&mut game, Command::StartResearch { track });
     game.advance_ticks(7);
     let mut old = serde_json::to_value(game.snapshot()).unwrap();
@@ -537,12 +532,12 @@ fn version_four_active_research_continues_through_the_abi() {
     );
     wire(
         &mut sim,
-        json!({"op":"command","command":{"type":"start_research","track":"datacenter_systems"}}),
+        json!({"op":"command","command":{"type":"start_research","track":"inference"}}),
     );
     wire(&mut sim, json!({"op":"step", "ticks":1}));
     let saved = wire(&mut sim, json!({"op":"save"}));
     let next: Value = serde_json::from_str(saved["snapshot"].as_str().unwrap()).unwrap();
-    assert_eq!(next["version"], 6);
+    assert_eq!(next["version"], starforge_core::SNAPSHOT_VERSION);
     let projects = &next["state"]["players"][0]["research"]["projects"];
     assert_eq!(
         (
@@ -554,81 +549,39 @@ fn version_four_active_research_continues_through_the_abi() {
 }
 
 #[test]
-fn specialization_can_change_until_the_first_level_finishes() {
+fn specialization_can_change_until_level_four_finishes() {
     use Track::*;
-    let mut snap = fixture(3).snapshot();
-    let levels = &mut snap.state.players[0].research.levels;
-    for path in [ModelDistillation, EmbodiedIntelligence, SwarmTactics] {
-        for &parent in path.parents() {
-            levels.insert(parent, 1);
-        }
-    }
-    let start = |track| Command::StartResearch { track };
-    let mut missing = snap.clone();
-    missing.state.players[0]
+    let mut snap = fixture(4).snapshot();
+    snap.state.players[0]
         .research
         .levels
-        .remove(&PowerSystems);
-    let mut game = GameSession::from_snapshot(missing);
-    assert!(
-        !game
-            .preview(PLAYER, start(ModelDistillation))
-            .unwrap()
-            .enabled
-    );
-    assert_eq!(
-        game.issue_frame_command(PLAYER, start(ModelDistillation))
-            .unwrap_err()
-            .code,
-        "research_prerequisite"
-    );
-
+        .extend([(Training, 3), (Military, 3), (Economy, 3)]);
     let mut game = GameSession::from_snapshot(snap);
-    issue(&mut game, start(EmbodiedIntelligence));
-    assert_eq!(
-        game.issue_frame_command(PLAYER, start(ModelDistillation))
-            .unwrap_err()
-            .code,
-        "specialization_active"
-    );
+    let start = |track| Command::StartResearch { track };
+    issue(&mut game, start(Training));
+    assert!(!game.preview(PLAYER, start(Military)).unwrap().enabled);
     issue(
         &mut game,
         Command::CancelResearch {
-            track: Some(EmbodiedIntelligence),
+            track: Some(Training),
         },
     );
-    for (ticks, expected) in [(75, 85), (135, 70)] {
-        issue(&mut game, start(ModelDistillation));
-        game.advance_ticks(ticks);
-        game = GameSession::from_snapshot_json(&game.snapshot_json().unwrap()).unwrap();
-        for path in [SwarmTactics, EmbodiedIntelligence] {
-            assert_eq!(
-                game.issue_frame_command(PLAYER, start(path))
-                    .unwrap_err()
-                    .code,
-                "specialization_chosen"
-            );
-        }
-        assert_eq!(
-            frame(&game).training_option.unwrap().required_ticks,
-            expected
-        );
-        let mut training = game.clone();
-        issue(&mut training, Command::StartTraining);
-        assert_eq!(frame(&training).training.unwrap().required_ticks, expected);
-        training.advance_ticks(expected);
-        assert_eq!(frame(&training).model.tier, 4);
+    issue(&mut game, start(Economy));
+    game.advance_ticks(195);
+    let mut game = GameSession::from_snapshot(game.snapshot());
+    assert_eq!(game.state().players[0].research.levels[&Economy], 4);
+    for track in [Military, Training] {
+        let error = game.issue_frame_command(PLAYER, start(track)).unwrap_err();
+        assert_eq!(error.code, "specialization_chosen");
     }
-    issue(&mut game, start(ReliabilitySystems));
+    issue(&mut game, start(Defense));
 }
 
 #[test]
 fn embodied_intelligence_accelerates_connected_construction_at_the_quoted_rate() {
-    let mut snap = fixture(3).snapshot();
-    let track = Track::EmbodiedIntelligence;
-    for &parent in track.parents() {
-        snap.state.players[0].research.levels.insert(parent, 1);
-    }
+    let mut snap = fixture(4).snapshot();
+    let track = Track::Economy;
+    snap.state.players[0].research.levels.insert(track, 2);
     let mine = |game: &GameSession| {
         frame(game).bodies[0]
             .infrastructure
@@ -641,7 +594,7 @@ fn embodied_intelligence_accelerates_connected_construction_at_the_quoted_rate()
     };
     let mut game = GameSession::from_snapshot(snap);
     let mut previous = mine(&game).upgrade.unwrap().ticks;
-    for duration in [75, 135] {
+    for duration in [135, 195] {
         issue(&mut game, Command::StartResearch { track });
         game.advance_ticks(duration);
         let ticks = mine(&game).upgrade.unwrap().ticks;
@@ -658,7 +611,7 @@ fn embodied_intelligence_accelerates_connected_construction_at_the_quoted_rate()
         building.advance_ticks(ticks - 1);
         assert!(mine(&building).project.is_some());
         building.advance_tick();
-        assert_eq!(mine(&building).level, 3);
+        assert_eq!(mine(&building).level, 2);
     }
 }
 
@@ -669,8 +622,8 @@ fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
         .unwrap();
     s.advance_ticks(110);
     let tracks = frame(&s).research.unwrap().tracks;
-    for t in tracks.into_iter().filter(|t| t.parents.is_empty()) {
-        for level in 1..=2 {
+    for t in tracks {
+        for level in t.min_level..=3 {
             let before = frame(&s);
             let wear = s.state().locations[0]
                 .infrastructure
@@ -707,38 +660,35 @@ fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
             assert_eq!(row.level, level);
             assert_eq!(row.effect.as_deref(), Some(quote.effect.as_str()));
             match t.kind {
-                Track::ModelDistillation | Track::EmbodiedIntelligence | Track::SwarmTactics => {
-                    unreachable!()
-                }
-                Track::StrategicOrdnance => {
-                    assert!(row.effect.as_ref().unwrap().contains(if level == 1 {
-                        "arsenal"
-                    } else {
-                        "Destroy"
-                    }))
-                }
-                Track::PowerSystems => assert!(f.compute.energy > before.compute.energy),
-                Track::DatacenterSystems => assert!(f.compute.capacity > before.compute.capacity),
-                Track::ExtractionAndIndustry => assert!(f.income.common > before.income.common),
-                Track::SensorsAndIntelligence => {
-                    assert!(f.bodies[0].sensor_radius > before.bodies[0].sensor_radius)
-                }
-                Track::OrbitalWarfare => assert!(
-                    f.bodies[1].assault.as_ref().unwrap().strength
-                        > before.bodies[1].assault.as_ref().unwrap().strength
+                Track::Training => assert!(
+                    f.training_option.unwrap().required_ticks
+                        < before.training_option.unwrap().required_ticks
                 ),
-                Track::PlanetaryWarfare => {
-                    assert!(f.bodies[0].garrison > before.bodies[0].garrison)
+                Track::Inference => {
+                    assert!(f.compute.energy > before.compute.energy);
+                    assert!(f.compute.capacity > before.compute.capacity);
                 }
-                Track::PropulsionAndLogistics => {
-                    assert!(f.bodies.iter().zip(&before.bodies).any(|(now, old)| {
-                        now.survey
-                            .as_ref()
-                            .zip(old.survey.as_ref())
-                            .is_some_and(|(a, b)| a.ticks < b.ticks)
-                    }))
+                Track::Economy => {
+                    assert!(f.income.common >= before.income.common);
+                    if level > 1 {
+                        assert!(f.bodies.iter().zip(&before.bodies).any(|(now, old)| {
+                            now.survey
+                                .as_ref()
+                                .zip(old.survey.as_ref())
+                                .is_some_and(|(a, b)| a.ticks < b.ticks)
+                        }));
+                    }
                 }
-                Track::ReliabilitySystems => {
+                Track::Military => {
+                    assert!(
+                        f.bodies[1].assault.as_ref().unwrap().strength
+                            > before.bodies[1].assault.as_ref().unwrap().strength
+                    );
+                    assert!(f.bodies[0].garrison > before.bodies[0].garrison);
+                    assert_eq!(row.effect.as_ref().unwrap().contains("arsenal"), level == 3);
+                }
+                Track::Defense => {
+                    assert!(f.bodies[0].sensor_radius > before.bodies[0].sensor_radius);
                     s.advance_ticks(100);
                     let current = s.state().locations[0]
                         .infrastructure
@@ -746,7 +696,7 @@ fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
                         .find(|i| i.kind == Kind::Datacenter)
                         .unwrap()
                         .wear;
-                    assert!(current - wear <= u32::from(100 - 15 * level) * 2 + 2);
+                    assert!(current - wear <= u32::from(100 - 10 * (level - 1)) * 2 + 2);
                 }
             }
         }
@@ -814,7 +764,7 @@ fn connected_agents_apply_tier_strength_and_act_at_ordinary_prices() {
                             .find(|i| i.kind == "mining_site")
                             .unwrap()
                             .level,
-                        3
+                        2
                     );
                 }
                 Agent::ScoutDirector => {
@@ -837,7 +787,7 @@ fn connected_agents_apply_tier_strength_and_act_at_ordinary_prices() {
                         issue(
                             game,
                             Command::StartResearch {
-                                track: Track::PowerSystems,
+                                track: Track::Training,
                             },
                         );
                         game.advance_ticks(20);
@@ -928,10 +878,10 @@ fn ascension_ready() -> GameSession {
     // A hostile assault can take this site if its owner leaves it unguarded.
     snap.state.locations[3]
         .infrastructure
-        .retain(|i| i.kind != Kind::GroundDefenseSite);
+        .retain(|i| i.kind != Kind::MilitaryWorks);
     snap.state.locations[1]
         .infrastructure
-        .push(build(Kind::MilitaryWorks, 5));
+        .push(build(Kind::MilitaryWorks, 4));
     snap.state.players[1].treasury = snap.state.players[0].treasury.clone();
     snap.state.locations[1].stockpiles = snap.state.locations[0].stockpiles.clone();
     snap.config
@@ -957,7 +907,7 @@ fn public_ascension_persists_across_load_and_survives_both_interruptions() {
     issue(
         &mut s,
         Command::StartResearch {
-            track: Track::PowerSystems,
+            track: Track::Training,
         },
     );
     let option = frame(&s).training_option.unwrap();
@@ -1210,13 +1160,14 @@ fn reliability_and_logistics_shorten_cuts_at_the_strength_held_on_impact() {
     for level in 0..=2 {
         for logistics in [false, true] {
             let mut snap = fixture(3).snapshot();
+            snap.state.players[1].model_tier = 2;
             snap.state.players[0]
                 .research
                 .levels
-                .insert(Track::ReliabilitySystems, level);
+                .insert(Track::Defense, if level == 0 { 0 } else { level + 1 });
             snap.state.locations[3]
                 .infrastructure
-                .retain(|i| i.kind != Kind::GroundDefenseSite);
+                .retain(|i| i.kind != Kind::MilitaryWorks);
             let mut s = GameSession::from_snapshot(snap);
             if logistics {
                 issue(
@@ -1240,7 +1191,7 @@ fn reliability_and_logistics_shorten_cuts_at_the_strength_held_on_impact() {
                 .unwrap();
             assert_eq!(
                 duration,
-                54 * (100 - 15 * u32::from(level) - 25 * u32::from(logistics)) / 100
+                54 * (100 - 10 * u32::from(level) - 25 * u32::from(logistics)) / 100
             );
         }
     }
@@ -1256,8 +1207,8 @@ fn complex_gate_and_tier_efficiency_match_the_displayed_options() {
         assert_eq!(
             (energy, cap),
             (
-                400 * (100 + efficiency) / 100,
-                400 * (100 + efficiency) / 100
+                2 * (240 * (100 + efficiency) / 100),
+                2 * (200 * (100 + efficiency) / 100)
             )
         );
         let option = |f: &Frame| {
@@ -1560,7 +1511,7 @@ fn a_connected_colony_can_host_training_and_research_when_home_is_cut_off() {
         .skirmish
         .as_mut()
         .unwrap()
-        .strategic_datacenter = 5;
+        .strategic_datacenter = 4;
     let mut session = GameSession::from_snapshot(snap);
     assert!(frame(&session).training_option.unwrap().enabled);
     issue(
@@ -1572,7 +1523,7 @@ fn a_connected_colony_can_host_training_and_research_when_home_is_cut_off() {
     issue(
         &mut session,
         Command::StartResearch {
-            track: Track::DatacenterSystems,
+            track: Track::Inference,
         },
     );
     issue(&mut session, Command::StartTraining);
@@ -1594,7 +1545,7 @@ fn a_connected_colony_can_host_training_and_research_when_home_is_cut_off() {
         option
             .blockers
             .iter()
-            .any(|reason| reason.contains("level 5 connected datacenter"))
+            .any(|reason| reason.contains("level 4 connected datacenter"))
     );
     issue(&mut session, Command::CancelResearch { track: None });
     assert!(
@@ -1602,7 +1553,7 @@ fn a_connected_colony_can_host_training_and_research_when_home_is_cut_off() {
             .issue_frame_command(
                 PLAYER,
                 Command::StartResearch {
-                    track: Track::DatacenterSystems
+                    track: Track::Inference
                 }
             )
             .is_err()

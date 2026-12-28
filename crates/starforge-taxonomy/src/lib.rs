@@ -970,11 +970,14 @@ mod tests {
     fn construction_behavior_is_covered_and_increases_infrastructure_level() {
         assert_behavior_id("behavior.infrastructure.development_project_completion");
 
-        let mut session = GameSession::new(
+        let mut snap = GameSession::new(
             SessionId::new(8),
             starforge_core::GameConfig::default(),
             construction_scenario(),
-        );
+        )
+        .snapshot();
+        snap.state.players[0].model_tier = 2;
+        let mut session = GameSession::from_snapshot(snap);
         session
             .issue_command_now(
                 PlayerId::new(1),

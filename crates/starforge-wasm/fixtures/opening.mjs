@@ -40,12 +40,12 @@ export function opening() {
         (f) => f.bodies.filter((b) => b.owner === 'you' && b.connected).length === 2,
     );
     step(38 - frame().tick);
-    command({ type: 'upgrade', body: 1, infra: 'datacenter' });
+    command({ type: 'upgrade', body: 4, infra: 'datacenter' });
     step(8);
     record(
         'upgrading',
-        1,
-        `The datacenter upgrade has ${row(body(1), 'datacenter').project.remaining_ticks} ticks remaining.`,
+        4,
+        `The datacenter upgrade has ${row(body(4), 'datacenter').project.remaining_ticks} ticks remaining.`,
         (_, b) => row(b, 'datacenter').project.remaining_ticks > 0,
     );
     step(12);
@@ -54,15 +54,15 @@ export function opening() {
     record(
         'bottleneck',
         1,
-        'Energy limits the new 80 capacity to 40 throughput.',
-        (f) => f.compute.capacity === 80 && f.compute.throughput === 40 && f.compute.limiter === 'energy',
+        'Energy limits the new 70 capacity to 40 throughput.',
+        (f) => f.compute.capacity === 70 && f.compute.throughput === 40 && f.compute.limiter === 'energy',
     );
     step(6);
     record(
         'ready',
         1,
-        'The 80 throughput network can start training.',
-        (f) => f.training_option.enabled && f.compute.throughput === 80,
+        'The 70 throughput network can start training.',
+        (f) => f.training_option.enabled && f.compute.throughput === 70,
     );
     const ready = snapshot();
     command({ type: 'start_training' });
@@ -91,11 +91,12 @@ export function opening() {
     // Wait for natural wear, repair the datacenter late enough for the generators
     // to degrade during the next training run.
     step(950 - frame().tick);
-    record('damaged', 1, 'The degraded level-two datacenter offers a repair.', (_, b) => {
+    record('damaged', 1, 'The degraded level-one datacenter offers a repair.', (_, b) => {
         const dc = row(b, 'datacenter');
-        return dc.level === 2 && dc.condition === 'degraded' && dc.repair?.enabled;
+        return dc.level === 1 && dc.condition === 'degraded' && dc.repair?.enabled;
     });
     command({ type: 'repair', body: 1, infra: 'datacenter' });
+    command({ type: 'repair', body: 4, infra: 'datacenter' });
     step(24);
     command({ type: 'start_training' });
     until((f) => f.training?.stalled, 120, 4);

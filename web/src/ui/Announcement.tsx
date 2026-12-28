@@ -31,9 +31,7 @@
  * Every plate about an opponent names that player by id, with their mark,
  * and wears their colour (a .pl-N class rebinds the rival tokens).
  *
- * None pauses the game. The plate says what happened and what it means;
- * the advisor line beneath says what can be done about it, so the two never
- * repeat each other.
+ * None pauses the game. MatchAlert covers ongoing events without a plate.
  */
 import { useEffect } from "preact/hooks";
 import { attackAt, isHomeworld, type Announcement as A, type Game } from "../game/game";
@@ -100,6 +98,7 @@ export function Announcement({ game }: { game: Game }) {
     <>
       {plate}
       {track}
+      {a.kind !== "ascension" && <AscensionTrack game={game} f={f} />}
     </>
   );
 }

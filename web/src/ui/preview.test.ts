@@ -39,17 +39,18 @@ describe("shared action preview", () => {
 
   it("pins a valid URL action ahead of hover and lets go when work starts", async () => {
     const game = newGame("opening");
+    game.survey(4);
+    const home = game.claim(4);
     const f = game.frame();
-    const home = f.bodies.find(b => b.is_home)!;
     vi.stubGlobal("location", { search: `?preview=${home.id}:datacenter` });
     vi.resetModules();
     try {
       const preview = await import("./preview");
       const energy = findAction(f, home.id, "energy_producer")!;
       preview.enterPreview(energy, "pointer");
-      expect(preview.currentPreview(f)?.change.capacity).toBe(40);
+      expect(preview.currentPreview(f)?.change.capacity).toBe(30);
       expect(game.sim.command({ type: "upgrade", body: home.id, infra: "datacenter" }).ok).toBe(true);
-      expect(preview.currentPreview(game.frame())?.change.energy).toBe(40);
+      expect(preview.currentPreview(game.frame())?.change.energy).toBe(60);
       preview.leavePreview(energy, "pointer");
       expect(preview.currentPreview(game.frame())).toBeNull();
     } finally {

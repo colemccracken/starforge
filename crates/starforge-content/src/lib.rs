@@ -206,8 +206,7 @@ pub fn compile_scenario_bundle(
         }
         if let Some(mind) = &mut game_config.balance.mind {
             use starforge_core::mind::Track;
-            mind.tracks.remove(&Track::StrategicOrdnance);
-            mind.tracks.remove(&Track::SwarmTactics);
+            mind.tracks.remove(&Track::Military);
         }
     }
     Ok(CompiledScenario {
@@ -438,7 +437,6 @@ fn homeworld_infrastructure_package() -> Vec<InfrastructureSeed> {
         infrastructure_seed(InfrastructureKind::Datacenter),
         infrastructure_seed(InfrastructureKind::ShipyardRing),
         infrastructure_seed(InfrastructureKind::MilitaryWorks),
-        infrastructure_seed(InfrastructureKind::GroundDefenseSite),
     ]
 }
 
@@ -650,7 +648,6 @@ fn has_required_homeworld_infrastructure(location: &StartingLocation) -> bool {
         InfrastructureKind::Datacenter,
         InfrastructureKind::ShipyardRing,
         InfrastructureKind::MilitaryWorks,
-        InfrastructureKind::GroundDefenseSite,
     ];
 
     required.iter().all(|kind| {

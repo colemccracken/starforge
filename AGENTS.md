@@ -79,21 +79,27 @@ They leave the current save and event cursor intact.
 
 ```json
 {"op":"rules","mode":"full"}
-{"op":"forecast_battle","mode":"full","attacker":{"ships":7,"troops":5,"orbital_warfare":1,"planetary_warfare":0,"coordinator_tier":2,"stance":"press"},"world":{"ships":5,"troops":4,"lattice":1,"ground_site":1,"orbital_warfare":0,"coordinator_tier":null,"stance":"steady","cut_off":false}}
-{"op":"forecast_strike","mode":"full","warheads":4,"yield":"destroy","world":{"lattice":1,"ground_site":1,"ships":0,"blockaded":false}}
+{"op":"forecast_battle","mode":"full","attacker":{"ships":7,"troops":5,"military":2,"coordinator_tier":2,"stance":"press"},"world":{"ships":5,"troops":4,"lattice":2,"ground_site":1,"military":0,"coordinator_tier":null,"stance":"steady","cut_off":false}}
+{"op":"forecast_strike","mode":"full","warheads":4,"yield":"destroy","world":{"lattice":2,"ground_site":1,"ships":0,"blockaded":false}}
 ```
 
 Read `rules.tiers` for training gates and `rules.unlocks` for the tech tree.
 Each catalog entry has a stable `id`, `kind`, minimum model `tier`,
 prerequisite IDs in `requires`, and `solo` availability. Installation prices
-and ticks are per upgrade at standard build capacity. Research IDs end in
-`_1` or `_2`, and `train_N` reaches tier N. Other sections describe travel,
+and ticks are per upgrade at standard build capacity. Read each entry in
+`levels` by `level`. First builds start at the minimum tier. The four levels
+match Foundation, Analytical, Strategic and Transcendent. World caps still apply.
+Research IDs combine the track and level, such as `economy_1` or `military_3`.
+Research `bonuses` and `description` are totals for that level.
+`train_N` reaches tier N. Other sections describe travel,
 production, battles, raids, strikes, sensors, mining, recycling and bots.
 Materials use the same `common`, `volatiles`, and `rare` fields as a frame.
 
 Both calculators return `{ok:true,forecast:...}` or `{ok:false,code,message}`.
-The attacker can include `swarm_tactics` at level one or two with both warfare
-technologies at level one or higher to shorten the occupation.
+Set each side’s `military` to the completed Military level, or 0 for none.
+In Full the available levels are 2, 3 and 4. Level 4 includes Swarm Tactics
+for shorter occupations. `ground_site` is the military works level.
+A lattice is absent at 0 and starts at 2.
 A battle forecast reports defended stages in order, with starting strengths,
 fixed defences, casualties, elapsed rounds and ticks, survivors, and the serial
 production bill. The selected stances apply at the first defended stage. A
@@ -124,7 +130,7 @@ session=opening.json
 "$cli" step -s "$session" --ticks 5
 "$cli" claim -s "$session" -p 1 --target 4
 "$cli" step -s "$session" --ticks 33
-"$cli" upgrade -s "$session" -p 1 --body 1 --infra datacenter
+"$cli" upgrade -s "$session" -p 1 --body 4 --infra datacenter
 "$cli" step -s "$session" --ticks 20
 "$cli" upgrade -s "$session" -p 1 --body 4 --infra energy_producer
 "$cli" step -s "$session" --ticks 20
@@ -155,11 +161,13 @@ cli=target/debug/starforge-cli
 
 Player 1 uses the opening commands. Every step also advances the bot. A surveyed
 remnant can be cleared with `pacify -s skirmish.json -p 1 --origin 1 --destination ID`.
-Claim after arrival. Survey a rival colony and use `raid -s skirmish.json -p 1 --target ID`
+Claim after arrival. From Analytical, survey a rival colony and use `raid -s skirmish.json -p 1 --target ID`
 to cut its uplink. The built-in uplink returns automatically when the cut expires. A raid must beat the orbital defence. A blockade
 lasts until the attacker withdraws or a relief fleet wins orbit.
-At Analytical, build a shipyard ring and military works, then use `build-unit` for
-warships and ground forces. `send-fleet --origin ID --target ID --ships N --troops N`
+Military works provide fixed surface defence from Foundation. Train local
+ground forces there with `build-unit`. At Analytical, build a shipyard ring
+and warships to escort troops. Solar arrays, compute platforms and defence
+lattices also start at Analytical. `send-fleet --origin ID --target ID --ships N --troops N`
 reinforces a friendly world or attacks a surveyed rival. Use the besieged world's ID
 as the origin to withdraw some blockading forces. During a defended invasion,
 `set-stance --body ID --stance press` changes the next volley and
@@ -178,15 +186,16 @@ harness reports games still in progress at tick 3,600 in skirmish or 4,800 in fu
 ## Compute, agents and ascension
 
 Start a longer match with `skirmish --mode full -s full.json --seed 42`.
-Both competitive modes unlock agents and research at Analytical. The JSON
+Both competitive modes offer Economy research in Foundation. Agents and
+the other research tracks open at Analytical. The JSON
 frame lists roles, tracks, costs, sites and blockers. Commands use the same
 rules in the CLI and browser. For example:
 
 ```bash
 cli=target/release/starforge-cli
 "$cli" deploy-agent -s full.json -p 1 --agent economic_optimizer
-"$cli" start-research -s full.json -p 1 --track datacenter_systems
-"$cli" cancel-research -s full.json -p 1 --track datacenter_systems
+"$cli" start-research -s full.json -p 1 --track inference
+"$cli" cancel-research -s full.json -p 1 --track inference
 "$cli" retire-agent -s full.json -p 1 --agent economic_optimizer
 "$cli" upgrade -s full.json -p 1 --body 1 --infra ascension_complex
 "$cli" start-training -s full.json -p 1
@@ -196,10 +205,12 @@ cli=target/release/starforge-cli
 
 After upkeep, training reserves compute first, followed by agents in deployment
 order and research projects in start order. Each track can have one project.
-Model Distillation, Embodied Intelligence and Swarm Tactics each need level one
-in both parent tracks. Only one specialization can run at a time. Cancelling its
-first project reopens the choice. Completing it locks in the path for the match.
-Supporting research stays available.
+The tracks are `economy`, `training`, `inference`, `defense` and `military`.
+Solo games omit Military. Economy starts at level 1 and the others start at
+level 2. A project requires the corresponding age and any preceding level in
+its track. Only one level 4 specialization can run. Cancelling it reopens
+the choice. Completing it commits the player while leaving the lower levels
+of other tracks available. Defense research improves sensor range.
 A project that cannot get its throughput pauses and keeps its progress.
 Use `cancel-research --track TRACK` to abandon a project. The track is optional
 when only one project exists. Cancelled work loses its setup materials. In full
@@ -213,7 +224,6 @@ Every mine starts on its best material, with common winning a tie. Use `set-mini
 with the session and player flags to switch. The mine loses ten ticks of output while
 retooling. Another switch restarts the timer. A newly built mine produces immediately. The JSON frame includes
 each surveyed world's yields and all three income quotes for each owned mine.
-A harvest platform adds its own output alongside the mine.
 
 Use `recycle --body ID --infra FAMILY` to dismantle an installation. The
 frame quotes its refund and teardown time. Once the five seconds are up, the
@@ -225,8 +235,10 @@ the pool if the world is connected. A siege suspends a teardown in progress.
 Both competitive modes have incidents from wear and combat damage. A disconnected colony
 banks extraction and pays for construction and units locally.
 Use `frame --json` to read its local balance and each incident's response IDs.
-In full mode, reach Strategic, research `strategic_ordnance` and build a
-`strategic_arsenal` on a world with a working level-three datacenter.
+In competitive full mode, research `military` at Analytical and again at
+Strategic to unlock Strategic Ordnance. Build a `strategic_arsenal` on a
+world with a working level-three datacenter. The arsenal starts at level 3.
+A destructive salvo also requires Military specialization at level 4.
 
 ```bash
 "$cli" build-warhead -s full.json -p 1 --body 1

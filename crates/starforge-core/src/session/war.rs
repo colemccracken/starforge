@@ -1,7 +1,7 @@
 mod engagement;
 use super::*;
 use crate::{
-    mind::{AgentKind, Track},
+    mind::{AgentKind, Bonus},
     war::*,
 };
 
@@ -27,7 +27,6 @@ impl GameSession {
     }
     pub(crate) fn war_gate(
         &self,
-        tier: u8,
         l: &LocationState,
         k: &InfrastructureKind,
     ) -> Option<ValidationError> {
@@ -48,14 +47,6 @@ impl GameSession {
             ));
         }
         self.config.balance.war()?;
-        if tier < crate::balance::ANALYTICAL
-            && matches!(
-                k,
-                InfrastructureKind::ShipyardRing | InfrastructureKind::MilitaryWorks
-            )
-        {
-            return Some(invalid("Reach Analytical to build military production."));
-        }
         if k.orbital()
             && !l.infrastructure.iter().any(|i| &i.kind == k)
             && l.slots_used() >= l.orbital_slots.into()
@@ -77,8 +68,8 @@ impl GameSession {
             )
         };
         Forces {
-            ships: power(w.warship.strength, Track::OrbitalWarfare),
-            troops: power(w.ground_force.strength, Track::PlanetaryWarfare),
+            ships: power(w.warship.strength, Bonus::OrbitalWarfare),
+            troops: power(w.ground_force.strength, Bonus::PlanetaryWarfare),
         }
     }
     pub(crate) fn military_intel(&self, l: &LocationState) -> Intel {
@@ -96,7 +87,7 @@ impl GameSession {
             c.cut_ticks,
             100u32.saturating_sub(self.combat_bonus(
                 l,
-                Track::ReliabilitySystems,
+                Bonus::ReliabilitySystems,
                 AgentKind::LogisticsCoordinator,
             )),
         )
@@ -156,12 +147,12 @@ impl GameSession {
             fixed: Forces {
                 ships: scale(
                     l.working_level(InfrastructureKind::DefenseLattice) * w.lattice,
-                    Track::OrbitalWarfare,
+                    Bonus::OrbitalWarfare,
                 ),
                 troops: if l.pacification_ticks_remaining > 0 {
                     crate::state::PACIFICATION_GROUND_DEFENCE
                 } else {
-                    scale(c.garrison(l), Track::PlanetaryWarfare)
+                    scale(c.garrison(l), Bonus::PlanetaryWarfare)
                 },
             },
             used_slots: l.slots_used(),
@@ -253,8 +244,8 @@ impl GameSession {
         let supported = self.support(id, unit);
         let reason = if self.skirmish_finished() {
             Some("The match has ended".into())
-        } else if self.player_state(id).unwrap().model_tier < crate::balance::ANALYTICAL {
-            Some("Reach Analytical to build forces.".into())
+        } else if self.player_state(id).unwrap().model_tier < unit.factory().min_level() {
+            Some("Reach Analytical to build warships.".into())
         } else if l.recycling(&unit.factory()) {
             Some("This factory is being recycled.".into())
         } else if l.factory_level(unit) == 0 {
@@ -428,6 +419,9 @@ impl GameSession {
         f: Forces,
     ) -> Result<(), ValidationError> {
         self.rules()?;
+        if self.player_state(id)?.model_tier < crate::balance::ANALYTICAL {
+            return Err(invalid("Reach Analytical to move forces."));
+        }
         let from = self.location_state(origin)?;
         let to = self.location_state(target)?;
         let stationed = self
@@ -559,7 +553,7 @@ impl GameSession {
         let bonus = self
             .player_state(id)
             .unwrap()
-            .tech(self.config.balance.mind.as_ref(), Track::SwarmTactics);
+            .tech(self.config.balance.mind.as_ref(), Bonus::SwarmTactics);
         crate::mind::reduced_ticks(self.rules().unwrap().hold, bonus)
     }
 
@@ -856,7 +850,7 @@ impl GameSession {
                 }
                 if matches!(
                     i.kind,
-                    InfrastructureKind::GroundDefenseSite | InfrastructureKind::DefenseLattice
+                    InfrastructureKind::MilitaryWorks | InfrastructureKind::DefenseLattice
                 ) {
                     i.condition = InfrastructureCondition::Offline;
                     i.wear = self.config.balance.wear.offline;

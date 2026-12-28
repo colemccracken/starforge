@@ -153,7 +153,7 @@ export function table() {
     edit((s) => {
         const l = home(s, 1);
         s.state.players[0].model_tier = 2;
-        level(l, 'ShipyardRing', 1);
+        level(l, 'ShipyardRing', 2);
         level(l, 'MilitaryWorks', 1);
         l.military.forces = forces(4, 6);
     });

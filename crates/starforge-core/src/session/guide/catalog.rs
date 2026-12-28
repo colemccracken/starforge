@@ -37,9 +37,8 @@ impl GameSession {
         let mut requires = vec![];
         let mut datacenter = None;
         let tier = match k {
-            K::ShipyardRing | K::MilitaryWorks => ANALYTICAL,
             K::StrategicArsenal => {
-                requires.extend(["strategic_ordnance_1", "datacenter"]);
+                requires.extend(["military_3", "datacenter"]);
                 datacenter = Some(ARSENAL_DATACENTER);
                 STRATEGIC
             }
@@ -48,7 +47,7 @@ impl GameSession {
                 datacenter = b.mind.as_ref().map(|m| m.complex_datacenter);
                 TRANSCENDENT
             }
-            _ => 1,
+            _ => k.min_level(),
         };
         let effect = match k {
             K::MiningSite => {
@@ -56,23 +55,19 @@ impl GameSession {
             }
             K::EnergyProducer => json!({"energy":state::ENERGY_PER_LEVEL}),
             K::Datacenter => json!({"capacity":state::CAPACITY_PER_LEVEL}),
-            K::GroundDefenseSite => {
-                json!({"surface_strength":b.conflict().unwrap().garrison_per_level,"interception_level_interval":GROUND_LEVELS_PER_INTERCEPT})
+            K::MilitaryWorks => {
+                json!({"ground_force_support":w.unwrap().ground_force.support,"surface_strength":b.conflict().unwrap().garrison_per_level,"interception_level_interval":GROUND_LEVELS_PER_INTERCEPT})
             }
             K::DefenseLattice => {
                 json!({"orbital_strength":w.unwrap().lattice,"interception":LATTICE_INTERCEPTION})
             }
-            K::SensorArray => json!({"range":w.unwrap().sensor}),
             K::ComputePlatform => json!({"capacity":w.unwrap().capacity}),
-            K::HarvestPlatform => {
-                json!({"common":w.unwrap().harvest,"volatiles":w.unwrap().harvest,"gas_giant_volatile_multiplier":state::GAS_HARVEST_MULTIPLIER})
-            }
+            K::SolarArray => json!({"energy":w.unwrap().solar}),
             K::ShipyardRing => json!({"warship_support":w.unwrap().warship.support}),
-            K::MilitaryWorks => json!({"ground_force_support":w.unwrap().ground_force.support}),
             K::StrategicArsenal => json!({"warhead_capacity":ord.unwrap().capacity_per_level}),
             K::AscensionComplex => json!({"ascension_sites":1}),
         };
-        let levels: Vec<_> = (1..=cap)
+        let levels: Vec<_> = (tier..=cap)
             .map(|level| {
                 let q = quote(level);
                 json!({
@@ -81,9 +76,6 @@ impl GameSession {
                 })
             })
             .collect();
-        let foundation_cap = (*k == K::Datacenter)
-            .then(|| b.skirmish.as_ref()?.foundation_datacenter_cap)
-            .flatten();
         node(
             <&str>::from(k),
             "installation",
@@ -93,7 +85,7 @@ impl GameSession {
             json!({
                 "placement": if k.orbital() {"orbital"} else {"surface"},
                 "max_level": cap, "world_caps": caps, "levels": levels,
-                "datacenter_level": datacenter, "effect": effect, "foundation_cap": foundation_cap
+                "datacenter_level": datacenter, "effect": effect
             }),
         )
     }
@@ -140,38 +132,37 @@ impl GameSession {
                     "name": unit.name(), "factory": factory, "cost": Resources::from(&r.cost),
                     "ticks": r.ticks, "strength": r.strength, "support": r.support
                 });
-                unlocks.push(node(id, "unit", ANALYTICAL, &[factory], true, detail));
+                unlocks.push(node(
+                    id,
+                    "unit",
+                    unit.factory().min_level(),
+                    &[factory],
+                    true,
+                    detail,
+                ));
             }
         }
         if let Some(m) = &b.mind {
-            for (&track, effects) in &m.tracks {
-                for (index, (level, effect)) in m.levels.iter().zip(effects).enumerate() {
-                    let tier = if track == Track::StrategicOrdnance {
-                        level.tier.max(STRATEGIC)
-                    } else {
-                        level.tier
-                    };
-                    let previous = research_id(track, index);
+            for (&track, nodes) in &m.tracks {
+                for (&tier, tech) in nodes {
+                    let level = &m.levels[usize::from(tier - 1)];
+                    let previous = research_id(track, usize::from(tier - 1));
                     let mut requires = vec!["datacenter"];
-                    let parents: Vec<_> =
-                        track.parents().iter().map(|&t| research_id(t, 1)).collect();
-                    if index > 0 {
+                    if tier > track.min_level() {
                         requires.push(&previous);
-                    } else {
-                        requires.extend(parents.iter().map(String::as_str));
                     }
                     let detail = json!({
-                        "specialization": !parents.is_empty(),
-                        "track": track, "name": track.name(), "level": index + 1, "ticks": level.ticks,
+                        "specialization": tier == TRANSCENDENT,
+                        "track": track, "name": tech.name, "level": tier, "ticks": level.ticks,
                         "throughput": level.throughput, "cost": Resources::from(&level.cost),
-                        "effect": effect, "description": track.effect(*effect)
+                        "bonuses": tech.bonuses, "description": tech.description()
                     });
                     unlocks.push(node(
-                        &research_id(track, index + 1),
+                        &research_id(track, tier.into()),
                         "research",
                         tier,
                         &requires,
-                        !matches!(track, Track::StrategicOrdnance | Track::SwarmTactics),
+                        track != Track::Military,
                         detail,
                     ));
                 }
@@ -215,7 +206,7 @@ impl GameSession {
             }
             order(
                 id,
-                1,
+                if id == "raid" { ANALYTICAL } else { 1 },
                 requires,
                 id != "raid",
                 json!({"cost":Resources::from(&b.expedition_cost(&kind))}),
@@ -227,9 +218,8 @@ impl GameSession {
         order("set_mining", 1, &["mining_site"], true, json!({}));
         if b.mind.is_some() {
             order("cancel_training", 1, &[], true, json!({}));
-            for id in ["retire_agent", "cancel_research"] {
-                order(id, ANALYTICAL, &[], true, json!({}));
-            }
+            order("cancel_research", 1, &[], true, json!({}));
+            order("retire_agent", ANALYTICAL, &[], true, json!({}));
         }
         if b.friction.is_some() {
             order("respond_incident", 1, &[], true, json!({}));
@@ -249,7 +239,7 @@ impl GameSession {
                 true,
                 json!({"cost":Resources::from(&b.expedition_cost(&TransitKind::Fleet))}),
             );
-            order("cancel_units", ANALYTICAL, &[], true, json!({}));
+            order("cancel_units", 1, &[], true, json!({}));
             order(
                 "land",
                 ANALYTICAL,
@@ -279,11 +269,11 @@ impl GameSession {
             for y in [StrikeYield::Cripple, StrikeYield::Destroy] {
                 order(
                     <&str>::from(y),
-                    STRATEGIC,
+                    2 + y.threshold() as u8,
                     &[
                         "build_warhead",
                         "survey",
-                        &research_id(Track::StrategicOrdnance, y.threshold() as usize),
+                        &research_id(Track::Military, 2 + y.threshold() as usize),
                     ],
                     false,
                     json!({"command":"launch_strike","landed":y.threshold(),"description":y.effect()}),
@@ -348,9 +338,9 @@ impl GameSession {
                 "cost": Resources::from(&c.raid_cost), "strength": c.raid_strength, "cut_ticks": c.cut_ticks,
                 "ascension_strength": b.mind.as_ref().map(|m|m.ascension_raid_strength)
             })),
-            "sensors": sk.zip(w).map(|(s,w)| json!({
-                "base": s.sensor_radius, "array_per_level": w.sensor,
-                "track": Track::SensorsAndIntelligence, "agent": AgentKind::ScoutDirector
+            "sensors": sk.as_ref().map(|s| json!({
+                "base": s.sensor_radius,
+                "track": Track::Defense, "agent": AgentKind::ScoutDirector
             })),
             "mining": {
                 "base_half_units": {"low":mining::LOW, "medium":mining::MEDIUM, "high":mining::HIGH, "home":mining::HOME},

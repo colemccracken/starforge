@@ -91,6 +91,69 @@ pub(crate) fn scout_interval(strength: u32) -> u64 {
 #[strum(serialize_all = "snake_case")]
 pub enum Track {
     #[default]
+    Economy,
+    Training,
+    Inference,
+    Defense,
+    Military,
+}
+
+impl Track {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Economy => "Economy",
+            Self::Training => "Training",
+            Self::Inference => "Inference",
+            Self::Defense => "Defense",
+            Self::Military => "Military",
+        }
+    }
+
+    pub fn min_level(self) -> u8 {
+        if self == Self::Economy { 1 } else { 2 }
+    }
+
+    pub fn next_level(self, current: u8) -> u8 {
+        self.min_level().max(current.saturating_add(1))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Technology {
+    pub name: String,
+    /// Total bonuses at this level, replacing the previous level.
+    pub bonuses: BTreeMap<Bonus, u32>,
+}
+
+impl Technology {
+    pub fn description(&self) -> String {
+        self.bonuses
+            .iter()
+            .map(|(&bonus, &n)| bonus.effect(n))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+#[derive(
+    Clone,
+    Copy,
+    Default,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum Bonus {
+    #[default]
     PowerSystems,
     DatacenterSystems,
     ReliabilitySystems,
@@ -104,34 +167,7 @@ pub enum Track {
     EmbodiedIntelligence,
     SwarmTactics,
 }
-impl Track {
-    /// A pair of level-one prerequisites marks a mutually exclusive specialization.
-    pub fn parents(self) -> &'static [Track] {
-        use Track::*;
-        match self {
-            ModelDistillation => &[PowerSystems, DatacenterSystems],
-            EmbodiedIntelligence => &[ExtractionAndIndustry, PropulsionAndLogistics],
-            SwarmTactics => &[OrbitalWarfare, PlanetaryWarfare],
-            _ => &[],
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::PowerSystems => "Adaptive Power Routing",
-            Self::DatacenterSystems => "FlashAttention",
-            Self::ReliabilitySystems => "Fault Prediction",
-            Self::ExtractionAndIndustry => "Neural Prospecting",
-            Self::PropulsionAndLogistics => "Route Optimization",
-            Self::SensorsAndIntelligence => "Sensor Fusion",
-            Self::OrbitalWarfare => "Self-Play Tactics",
-            Self::StrategicOrdnance => "Strategic Ordnance",
-            Self::PlanetaryWarfare => "Terrain Models",
-            Self::ModelDistillation => "Model Distillation",
-            Self::EmbodiedIntelligence => "Embodied Intelligence",
-            Self::SwarmTactics => "Swarm Tactics",
-        }
-    }
+impl Bonus {
     pub fn effect(self, n: u32) -> String {
         match self {
             Self::ModelDistillation => {
@@ -153,7 +189,7 @@ impl Track {
             Self::StrategicOrdnance => if n == 1 {
                 "Build strategic arsenals and launch crippling salvos."
             } else {
-                "Destroy a world with two penetrating warheads."
+                "Build arsenals and launch crippling or destructive salvos."
             }
             .into(),
             Self::PlanetaryWarfare => {
@@ -166,8 +202,8 @@ impl Track {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MindRules {
     pub agents: BTreeMap<AgentKind, AgentRule>,
-    pub tracks: BTreeMap<Track, [u32; 2]>,
-    pub levels: [ResearchLevel; 2],
+    pub tracks: BTreeMap<Track, BTreeMap<u8, Technology>>,
+    pub levels: [ResearchLevel; 4],
     pub mine_marginal_percent: u32,
     pub ascension_raid_strength: u32,
     pub efficiency: [u32; 4],
@@ -207,7 +243,7 @@ pub(crate) fn reduced_ticks(ticks: u32, percent: u32) -> u32 {
 impl PlayerState {
     pub(crate) fn construction_bonus(&self, rules: Option<&MindRules>) -> u32 {
         self.agent_bonus(rules, AgentKind::EconomicOptimizer)
-            + self.tech(rules, Track::EmbodiedIntelligence)
+            + self.tech(rules, Bonus::EmbodiedIntelligence)
     }
 
     pub(crate) fn training_quote(
@@ -216,7 +252,7 @@ impl PlayerState {
         tier: u8,
     ) -> crate::TrainingPreview {
         let mut quote = balance.training(tier, self.research.models_level);
-        let bonus = self.tech(balance.mind.as_ref(), Track::ModelDistillation);
+        let bonus = self.tech(balance.mind.as_ref(), Bonus::ModelDistillation);
         quote.required_ticks = reduced_ticks(quote.required_ticks, bonus);
         quote
     }
@@ -235,17 +271,20 @@ impl PlayerState {
             0
         }
     }
-    pub(crate) fn tech(&self, rules: Option<&MindRules>, track: Track) -> u32 {
+    pub(crate) fn tech(&self, rules: Option<&MindRules>, bonus: Bonus) -> u32 {
+        let Some(rules) = rules else { return 0 };
         self.research
             .levels
-            .get(&track)
-            .and_then(|level| {
-                rules?
+            .iter()
+            .find_map(|(track, level)| {
+                rules
                     .tracks
-                    .get(&track)?
-                    .get(usize::from(level.checked_sub(1)?))
+                    .get(track)?
+                    .get(level)?
+                    .bonuses
+                    .get(&bonus)
+                    .copied()
             })
-            .copied()
             .unwrap_or(0)
     }
     pub(crate) fn free_compute(&self) -> u32 {

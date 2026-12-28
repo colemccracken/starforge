@@ -305,8 +305,8 @@ describe("normalizeFrame, more players", () => {
   });
 
   it("keeps an outcome's winner as an id", () => {
-    // a skirmish a standard rival wins by its model while nobody plays your side
-    const lost = idleUntil("skirmish", ["standard"], (f) => !!f.match.outcome, "the rival's win", 4000, 10);
+    // a skirmish an easy rival wins by its model while nobody plays your side
+    const lost = idleUntil("skirmish", ["easy"], (f) => !!f.match.outcome, "the rival's win", 4000, 10);
     expect(lost.match.outcome!.path).toBe("model");
     const n = normalizeFrame(twoSeat(lost));
     expect(n.match.outcome!.winner).toBe("rival");

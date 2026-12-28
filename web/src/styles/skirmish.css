@@ -1,5 +1,5 @@
 /*
- * The skirmish: the rival on the instrument, the race, world roles, hostile
+ * The skirmish: the rival on the instrument, world roles, hostile
  * orders and the result. Same tokens, lines and motion as everything else;
  * the rival is drawn in --rival and nothing else is. See web/DESIGN.md.
  */
@@ -173,22 +173,6 @@
 }
 .over--lost .label {
   color: var(--rival-hi);
-}
-
-/* ---- the advisor line ------------------------------------------------------------ */
-
-.race {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  padding-right: 2px;
-}
-.advisor .guide__text {
-  animation: guide-in var(--dur-3) var(--ease-out);
-}
-.guide--rival {
-  border-color: var(--rival-line);
 }
 
 /* ---- the rival's announcement ----------------------------------------------------- */

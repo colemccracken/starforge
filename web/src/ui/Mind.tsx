@@ -10,11 +10,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Game, MindTab } from "../game/game";
 import type { Agent, Frame, Research, ResearchProject, ResearchTrack, TrackKind } from "../sim/contract";
-import { shedOf } from "../lib/allocation";
-import { mindAwake } from "../lib/firstSteps";
+import { mindAwake, shedOf } from "../lib/allocation";
 import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { findMindAction } from "../lib/previewMath";
-import { researchPaths } from "../lib/technology";
 import { tierName } from "../lib/text";
 import { Glyph } from "./Glyph";
 import { ActionReason, HoldConfirm, PreviewButton } from "./PreviewButton";
@@ -98,6 +96,7 @@ export function MindDrawer({ game }: { game: Game }) {
 // ------------------------------------------------------------------ agents
 
 function Agents({ game, f }: { game: Game; f: Frame }) {
+  if (f.model.tier < 2) return <p class="mind__intro">Agents unlock at {tierName(2)}.</p>;
   const acts = game.log.value.filter((e) => e.kind === "agent_acted");
   const last = acts.at(-1) ?? null;
   return (
@@ -175,7 +174,7 @@ function AgentRow({ game, f, a }: { game: Game; f: Frame; a: Agent }) {
 function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Research | null }) {
   const projects = research?.projects ?? [];
   const tracks = research?.tracks ?? [];
-  const [open, setOpen] = useState<TrackKind | null>(null);
+  const [open, setOpen] = useState<TrackKind | null>(f.model.tier === 1 ? "economy" : null);
   const reveal = game.revealTrack.value;
   useEffect(() => {
     if (!reveal) return;
@@ -189,13 +188,9 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
     return () => cancelAnimationFrame(raf);
   }, [reveal, game]);
   if (!research) return <p class="mind__intro">There is no research in this match.</p>;
-  const byKind = new Map(tracks.map((t) => [t.kind, t]));
   const byTrack = new Map(projects.map((p) => [p.track, p]));
-  const paths = tracks.filter((t) => t.parents?.length);
-  const chosen = paths.find((t) => t.level > 0);
-  const pending = paths.find((t) => byTrack.has(t.kind));
-  const foundations = new Set(paths.flatMap((t) => t.parents ?? []));
-  const independent = tracks.filter((t) => !t.parents?.length && !foundations.has(t.kind));
+  const chosen = tracks.find((t) => t.level === 4);
+  const pending = tracks.find((t) => byTrack.get(t.kind)?.target_level === 4);
   const row = (t: ResearchTrack) => (
     <TrackRow key={t.kind} game={game} f={f} t={t} open={open === t.kind} project={byTrack.get(t.kind) ?? null}
       onToggle={() => setOpen(open === t.kind ? null : t.kind)} />
@@ -208,40 +203,13 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
         </button>
       )}
       {projects.length > 0 && <Projects game={game} f={f} research={research} />}
-      {paths.length > 0 && (
-        <p class="mind__intro">
-          {chosen ? (
-            <>Specialized in <strong>{chosen.name}</strong>. You can still research every supporting technology.</>
-          ) : pending ? (
-            <>Completing <strong>{pending.name}</strong> locks in this path. Abandon it before completion to switch.</>
-          ) : (
-            <>Reach level 1 in both supporting technologies to unlock a path. <strong>Completing its first level</strong> locks in your choice for the match.</>
-          )}
-        </p>
-      )}
-      {paths.map((path) => {
-        const parents = path.parents!.map((kind) => byKind.get(kind)!).filter(Boolean);
-        const complete = parents.filter((p) => p.level > 0).length;
-        const excluded = (chosen ?? pending) && (chosen ?? pending) !== path;
-        const status = chosen === path ? "Chosen" : pending === path ? "In progress" : excluded ? "Locked"
-          : complete === parents.length ? "Unlocked" : `${complete} / ${parents.length} prerequisites`;
-        return (
-          <section class="tracks branch" key={path.kind} aria-label={researchPaths[path.kind]}>
-            <h3 class="tracks__head label">{researchPaths[path.kind]}<span>{status}</span></h3>
-            <ul class="branch__tree">
-              {parents.map(row)}
-              {row(path)}
-            </ul>
-            {open !== path.kind && <p class="branch__effect">{path.effect ?? path.next?.effect}</p>}
-          </section>
-        );
-      })}
-      {independent.length > 0 && (
-        <section class="tracks" aria-label="Independent research">
-          <h3 class="tracks__head label">Independent research</h3>
-          <ul>{independent.map(row)}</ul>
-        </section>
-      )}
+      <p class="mind__intro">
+        {chosen ? <>Specialized in <strong>{chosen.name}</strong>. Other tracks remain open through level 3.</>
+          : pending ? <>Complete <strong>{pending.name}</strong> to specialize. Cancel to switch.</>
+          : f.model.tier === 1 ? "Economy is available now. The other tracks open at Analytical."
+          : tracks.some((t) => t.max_level === 4) ? "Choose one specialization at level 4." : "Each track advances one level per age."}
+      </p>
+      <section class="tracks" aria-label="Research tracks"><ul>{tracks.map(row)}</ul></section>
       <p class="mind__intro">Run projects in parallel, one per track. Training and agents take priority. Paused projects keep their progress.</p>
     </>
   );
@@ -340,7 +308,10 @@ function TrackRow({ game, f, t, open, project, onToggle }: { game: Game; f: Fram
   const active = !!project;
   // the same eased figure as the list above, so the two never disagree by a point
   const pct = project ? Math.floor(progressOf(project, f, game.clock.value).value * 100) : 0;
-  const status = project ? (project.paused ? "paused" : `${pct}%`) : done ? "complete" : t.next?.enabled ? `+${fmtInt(t.next.throughput)}` : "";
+  const status = project ? (project.paused ? "paused" : `${pct}%`)
+    : !t.next ? "complete"
+    : t.next.level > f.model.tier ? `Lv ${t.next.level}`
+    : t.next.enabled ? `+${fmtInt(t.next.throughput)}` : "";
   const id = `track-${t.kind}`;
   return (
     <li class={`track${t.level > 0 ? " has-level" : ""}${open ? " is-open" : ""}${active ? " is-active" : ""}${project?.paused ? " is-paused" : ""}${done ? " is-done" : ""}`}>
@@ -360,7 +331,7 @@ function TrackRow({ game, f, t, open, project, onToggle }: { game: Game; f: Fram
           {t.next ? (
             <>
               <p class="track__next">
-                <span class="label">Level {t.level + 1}</span> {t.next.effect}
+                <span class="label">Level {t.next.level} · {t.next.name}</span> {t.next.effect}
               </p>
               <p class="track__meta">
                 <span>
@@ -380,7 +351,7 @@ function TrackRow({ game, f, t, open, project, onToggle }: { game: Game; f: Fram
               ) : action ? (
                 <div class="track__go">
                   <PreviewButton frame={f} action={action} class="btn btn--small btn--mind" onGo={() => game.command({ type: "start_research", track: t.kind })}>
-                    {t.parents?.length && !t.level ? "Start specialization" : `Start level ${t.level + 1}`}
+                    {t.next.level === 4 ? "Start specialization" : `Start level ${t.next.level}`}
                   </PreviewButton>
                   <ActionReason game={game} frame={f} action={action} />
                 </div>

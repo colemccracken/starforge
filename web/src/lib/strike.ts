@@ -149,7 +149,7 @@ export function interceptionNote(description: string | null | undefined): string
 
 const DEFENCES: ReadonlyArray<{ kind: InfraKind; name: string }> = [
   { kind: "defense_lattice", name: "defence lattice" },
-  { kind: "ground_defense_site", name: "ground defences" },
+  { kind: "military_works", name: "military works" },
 ];
 
 /**

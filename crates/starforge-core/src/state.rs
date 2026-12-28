@@ -301,7 +301,7 @@ impl GameState {
                             } else {
                                 location.infrastructure.push(InfrastructureState {
                                     kind: infrastructure_kind.clone(),
-                                    tier: 1,
+                                    tier: infrastructure_kind.min_level(),
                                     condition: InfrastructureCondition::Operational,
                                     wear: 0,
                                 });
@@ -371,7 +371,7 @@ impl GameState {
                     if balance.friction.is_some() && !location.economy.connected_to_empire {
                         0
                     } else {
-                        maintenance + p.tech(m, crate::mind::Track::ReliabilitySystems)
+                        maintenance + p.tech(m, crate::mind::Bonus::ReliabilitySystems)
                     }
                 });
             let has_environmental_hazard = location.has_environmental_hazard;
@@ -1061,19 +1061,17 @@ pub(crate) struct InfrastructureProjectCompletion {
     pub project_kind: InfrastructureProjectKind,
 }
 
-pub const MAX_INFRASTRUCTURE_LEVEL: u8 = 5;
+pub const MAX_INFRASTRUCTURE_LEVEL: u8 = 4;
 
-const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 12] = [
+const INFRASTRUCTURE_FAMILY_KINDS: [InfrastructureKind; 10] = [
     InfrastructureKind::DefenseLattice,
-    InfrastructureKind::SensorArray,
     InfrastructureKind::ComputePlatform,
-    InfrastructureKind::HarvestPlatform,
+    InfrastructureKind::SolarArray,
     InfrastructureKind::MiningSite,
     InfrastructureKind::EnergyProducer,
     InfrastructureKind::Datacenter,
     InfrastructureKind::ShipyardRing,
     InfrastructureKind::MilitaryWorks,
-    InfrastructureKind::GroundDefenseSite,
     InfrastructureKind::StrategicArsenal,
     InfrastructureKind::AscensionComplex,
 ];
@@ -1319,9 +1317,8 @@ pub enum LocationKind {
 #[strum(serialize_all = "snake_case")]
 pub enum InfrastructureKind {
     DefenseLattice,
-    SensorArray,
     ComputePlatform,
-    HarvestPlatform,
+    SolarArray,
 
     StrategicArsenal,
     AscensionComplex,
@@ -1330,7 +1327,26 @@ pub enum InfrastructureKind {
     Datacenter,
     ShipyardRing,
     MilitaryWorks,
-    GroundDefenseSite,
+}
+
+impl InfrastructureKind {
+    pub fn min_level(&self) -> u8 {
+        match self {
+            Self::StrategicArsenal => 3,
+            Self::AscensionComplex => 4,
+            _ if self.orbital() => 2,
+            _ => 1,
+        }
+    }
+
+    pub fn next_level(&self, current: u8) -> u8 {
+        self.min_level().max(current.saturating_add(1))
+    }
+
+    // Prices and work start at the base quote even for late unlocks.
+    pub(crate) fn build_step(&self, level: u8) -> u8 {
+        level.saturating_sub(self.min_level()) + 1
+    }
 }
 
 #[derive(
@@ -1502,7 +1518,7 @@ pub(crate) fn compute_location_economy(
         extraction_output = Default::default();
     }
     if let (Some(m), Some(p)) = (&balance.mind, owner) {
-        use crate::{balance::percent, mind::Track};
+        use crate::{balance::percent, mind::Bonus};
         let network = connected_to_empire || balance.friction.is_none();
         let tech = |track| if network { p.tech(Some(m), track) } else { 0 };
         let efficiency = if network {
@@ -1512,11 +1528,11 @@ pub(crate) fn compute_location_economy(
         };
         generated_energy = percent(
             generated_energy,
-            100 + efficiency + tech(Track::PowerSystems),
+            100 + efficiency + tech(Bonus::PowerSystems),
         );
         datacenter_capacity = percent(
             datacenter_capacity,
-            100 + efficiency + tech(Track::DatacenterSystems),
+            100 + efficiency + tech(Bonus::DatacenterSystems),
         );
     }
     if balance.friction.is_some() {
@@ -1543,16 +1559,9 @@ pub(crate) fn compute_location_economy(
             * factor(InfrastructureKind::ComputePlatform)
             * pacification_modifier_percent
             / 10000;
-        let harvest = w.harvest * factor(InfrastructureKind::HarvestPlatform) / 100
-            * pacification_modifier_percent
-            / 100;
-        extraction_output.volatiles += harvest
-            * if location.kind == LocationKind::GasGiant {
-                GAS_HARVEST_MULTIPLIER
-            } else {
-                1
-            };
-        extraction_output.common_materials += harvest;
+        generated_energy +=
+            w.solar * factor(InfrastructureKind::SolarArray) * pacification_modifier_percent
+                / 10000;
     }
     let local_usable_throughput = generated_energy.min(datacenter_capacity);
     let empire_usable_throughput = if connected_to_empire {
@@ -1575,7 +1584,6 @@ pub(crate) const ENERGY_PER_LEVEL: u32 = 40;
 pub(crate) const CAPACITY_PER_LEVEL: u32 = 40;
 pub(crate) const PACIFICATION_GROUND_DEFENCE: u32 = 0;
 pub(crate) const PACIFICATION_DIVISOR: u32 = 2;
-pub(crate) const GAS_HARVEST_MULTIPLIER: u32 = 2;
 fn energy_output(potential: EnergyPotential, infrastructure: &InfrastructureState) -> u32 {
     let base_output = ENERGY_PER_LEVEL.saturating_mul(u32::from(infrastructure.tier));
     scaled_output(
@@ -1679,9 +1687,7 @@ fn infrastructure_wear_rate(
         InfrastructureKind::DefenseLattice
         | InfrastructureKind::ComputePlatform
         | InfrastructureKind::StrategicArsenal
-        | InfrastructureKind::HarvestPlatform
-        | InfrastructureKind::SensorArray
-        | InfrastructureKind::GroundDefenseSite => config.light_rate,
+        | InfrastructureKind::SolarArray => config.light_rate,
     };
 
     if has_environmental_hazard {

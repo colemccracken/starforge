@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Game, TreePage } from "../game/game";
 import { fmtDuration, fmtInt, fmtRate, INFRA_NAME, KIND_NAME, MATERIAL_NAME, MATERIALS } from "../lib/format";
-import { mindAwake } from "../lib/firstSteps";
+import { mindAwake } from "../lib/allocation";
+import { tierName } from "../lib/text";
 import { isSolo } from "../lib/players";
-import { installationEffect, installationStats, levelChange, researchMarks, researchPaths, technologyTree, type Technology, type TechnologyTree } from "../lib/technology";
+import { installationEffect, installationStats, levelChange, researchMarks, technologyTree, type Technology, type TechnologyTree } from "../lib/technology";
 import type { Body, BodyKind, Frame, GuideInstallation, GuideResearch, GuideRules, GuideTier, InfraKind, Resources, TrackKind } from "../sim/contract";
 import { Glyph, type GlyphName } from "./Glyph";
 import { Sigil } from "./Sigil";
@@ -37,7 +38,7 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   const world = worlds.find((b) => b.id === worldId) ?? worlds.find((b) => b.is_home) ?? worlds[0];
   const solo = frame ? isSolo(frame) : !game.hosted && game.rivals.value.length === 0;
   const tree = technologyTree(rules, solo, frame?.research);
-  const firstPath = tree.chosen ?? tree.pending ?? tree.paths[0] ?? tree.tracks[0];
+  const firstPath = tree.chosen ?? tree.pending ?? tree.tracks[0];
   const firstBuilding = tree.buildings.find((b) => b.id === "datacenter") ?? tree.buildings[0]!;
   const [page, setPage] = useState<TreePage>(initial === "research" ? "research" : "upgrades");
   const tab = firstPath ? page : "upgrades";
@@ -104,7 +105,10 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   }
 
   const installed = world?.infrastructure?.find((i) => i.kind === building?.id);
-  const level = pick?.level ?? Math.min((installed?.level ?? 0) + 1, installed?.max_level || building?.max_level || 1);
+  const live = frame?.research?.tracks.find((t) => t.kind === tech?.first.track);
+  const level = pick?.level ?? (tech
+    ? live?.next?.level ?? (live?.level || tech.first.level)
+    : Math.max(building?.tier ?? 1, Math.min((installed?.level ?? 0) + 1, installed?.max_level || building?.max_level || 1)));
   const view: View = { rules, tree, frame, world, selection, level, inspect, goTo };
   return (
     <dialog ref={dialog} class={`tech${expanded ? " tech--detail" : ""}`} aria-labelledby="tech-title"
@@ -172,46 +176,39 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
 
 function ResearchChart({ v }: { v: View }) {
   const { tree, frame } = v;
-  function node(u: GuideResearch) {
-    const live = frame?.research?.tracks.find((t) => t.kind === u.track);
-    const project = frame?.research?.projects.find((p) => p.track === u.track);
-    const path = tree.chosen ?? tree.pending;
-    const locked = u.specialization && path && path.first !== u;
-    const state = project ? (project.paused ? "Paused" : "Running") : locked ? "Locked"
-      : live?.level ? `Lv ${live.level}` : live?.next?.enabled ? "Ready" : null;
-    return (
-      <button key={u.id} class={`tech-node${u.specialization ? " tech-node--path" : ""}${live?.level ? " is-done" : ""}`}
-        aria-pressed={u.id === v.selection} onClick={() => v.inspect(u.id)}>
-        <Glyph name={mark(u)} size={17} />
-        <span>{u.name}{state && <small>{state}</small>}
-          {u.specialization && <span class="tech-node__effect">{u.description}</span>}
-        </span>
-      </button>
-    );
-  }
+  const path = tree.chosen ?? tree.pending;
+  const ages = v.rules.tiers.slice(0, -1);
   return (
     <>
-      {tree.paths.length > 0 && (
-        <p class="tech__intro">
-          {tree.chosen ? <>Specialized in <strong>{tree.chosen.first.name}</strong>. Supporting research remains open.</>
-            : tree.pending ? <>Finish <strong>{tree.pending.first.name}</strong> to commit, or abandon it to switch paths.</>
-            : <>Complete both linked technologies at level 1. The first specialization you finish <strong>locks out the others</strong> for this match.</>}
-        </p>
-      )}
-      {tree.paths.map(({ first, parents }) => (
-        <section class={`tech-path${[first, ...parents].some((t) => t.id === v.selection) ? " is-active" : ""}`} key={first.id}>
-          <h3 class="label">{researchPaths[first.track as TrackKind]}</h3>
-          <div class="tech-path__parents">{parents.map(node)}</div>
-          <svg viewBox="0 0 72 100" preserveAspectRatio="none" aria-hidden="true">
-            <path d="M0 25H14C32 25 20 50 38 50H72M0 75H14C32 75 20 50 38 50M65 44L72 50L65 56" />
-          </svg>
-          {node(first)}
-        </section>
-      ))}
-      {tree.independent.length > 0 && <>
-        <h3 class="label tech__independent">Independent research</h3>
-        <div class="tech__others">{tree.independent.map((t) => node(t.first))}</div>
-      </>}
+      <p class="tech__intro">
+        {tree.chosen ? <>Specialized in <strong>{tree.chosen.first.track}</strong>. Other tracks remain open through level 3.</>
+          : tree.pending ? <>Finish <strong>{tree.pending.first.track}</strong> to specialize, or cancel to switch.</>
+          : <>Each track advances one level per age. {ages.length === 4 && <>At Transcendent, choose <strong>one level 4 specialization</strong>.</>}</>}
+      </p>
+      <div class="tech-grid" style={{ "--ages": ages.length }}>
+        <div class="tech-grid__head label">
+          {ages.map((age) => <span key={age.tier}>{age.tier} · {age.name}</span>)}
+        </div>
+        {tree.tracks.map(({ first, levels }) => {
+          const live = frame?.research?.tracks.find((t) => t.kind === first.track);
+          const project = frame?.research?.projects.find((p) => p.track === first.track);
+          return <section class="tech-lane" key={first.id}>
+            <h3 class="label"><Glyph name={mark(first)} size={14} />{first.track}</h3>
+            {levels.map((u) => {
+              const done = (live?.level ?? 0) >= u.level;
+              const locked = u.specialization && path && path.first !== first;
+              const state = project?.target_level === u.level ? (project.paused ? "Paused" : "Running")
+                : locked ? "Locked" : done ? "Complete" : live?.next?.level === u.level && live.next.enabled ? "Ready" : null;
+              return <button key={u.id} style={{ gridColumn: u.level }}
+                class={`tech-node${u.specialization ? " tech-node--path" : ""}${done ? " is-done" : ""}`}
+                aria-pressed={first.id === v.selection && v.level === u.level}
+                onClick={() => v.inspect(first.id, u.level)}>
+                <span>{u.name}<small>Lv {u.level}{state && ` · ${state}`}</small></span>
+              </button>;
+            })}
+          </section>;
+        })}
+      </div>
     </>
   );
 }
@@ -236,7 +233,7 @@ function UpgradeChart({ v }: { v: View }) {
                   <span>{v.rules.tiers.find((t) => t.tier === u.tier)?.name}</span>
                   <div class="tech-build__chain">
                     {u.levels.map(({ level }) => (
-                      <button key={level} class={level > cap ? "is-capped" : level <= (local?.level ?? 0) ? "is-done" : ""}
+                      <button key={level} style={{ gridColumn: level }} class={level > cap ? "is-capped" : level <= (local?.level ?? 0) ? "is-done" : ""}
                         aria-pressed={v.selection === u.id && v.level === level} onClick={() => v.inspect(u.id, level)}
                         aria-label={`${buildingName(u)} level ${level}${level > cap ? " unavailable here" : level <= (local?.level ?? 0) ? " built" : ""}`}>
                         {level}
@@ -275,8 +272,10 @@ function Quote({ cost, ticks, throughput, rules }: { cost: Resources; ticks: num
   );
 }
 
-function TierLink({ v, tier }: { v: View; tier: number }) {
-  return <button class="tech-jump" onClick={() => v.inspect(tierId(tier))}>{v.rules.tiers.find((t) => t.tier === tier)?.name}</button>;
+function TierLink({ v, tier, upgrade }: { v: View; tier: number; upgrade?: boolean }) {
+  const age = v.rules.tiers.find((t) => t.tier === tier);
+  if (!age || (upgrade && age === v.rules.tiers.at(-1))) return <span>{tierName(tier)} · Full game</span>;
+  return <button class="tech-jump" onClick={() => v.inspect(tierId(tier))}>{age.name}</button>;
 }
 
 function Links({ v, ids, dc }: { v: View; ids: string[]; dc?: number | null }) {
@@ -284,9 +283,9 @@ function Links({ v, ids, dc }: { v: View; ids: string[]; dc?: number | null }) {
     const building = v.tree.buildings.find((b) => b.id === id);
     const research = v.tree.tracks.find((t) => t.levels.some((l) => l.id === id));
     if (!building && !research) return null;
-    const level = id === "datacenter" && dc ? dc : research?.levels.find((l) => l.id === id)?.level ?? 1;
+    const level = id === "datacenter" && dc ? dc : research?.levels.find((l) => l.id === id)?.level ?? building?.tier ?? 1;
     return <button key={id} class="tech-jump" onClick={() => v.inspect(research?.first.id ?? id, level)}>
-      {building ? buildingName(building) : research!.first.name} · Lv {level}
+      {building ? buildingName(building) : research!.levels.find((l) => l.id === id)!.name} · Lv {level}
     </button>;
   })}</>;
 }
@@ -296,31 +295,31 @@ function ResearchDetail({ v, t }: { v: View; t: Technology }) {
   const { rules, frame, tree } = v;
   const live = frame?.research?.tracks.find((x) => x.kind === first.track);
   const project = frame?.research?.projects.find((p) => p.track === first.track);
-  const leads = [...tree.paths.map((p) => p.first), ...tree.buildings].filter((u) => u.requires.includes(first.id));
+  const node = t.levels.find((l) => l.level === v.level) ?? first;
+  const leads = [...tree.tracks.flatMap((p) => p.levels), ...tree.buildings].filter((u) => u.requires.includes(node.id));
+  const path = tree.chosen ?? tree.pending;
+  const locked = node.specialization && path && path !== t;
   return (
     <>
-      <Title icon={mark(first)} name={first.name} label={first.specialization ? "Specialization" : "Research"} />
+      <Title icon={mark(first)} name={node.name} label={`${first.track} · Level ${node.level}${node.specialization ? " specialization" : ""}`} />
+      <section class="tech-rank">
+        <h4>Total effects at level {node.level}</h4>
+        <p>{node.description}</p>
+        <Quote rules={rules} cost={node.cost} ticks={node.ticks} throughput={node.throughput} />
+      </section>
+      <h4 class="label">Requires</h4>
+      <div class="tech-links"><TierLink v={v} tier={node.tier} /><Links v={v} ids={node.requires} /></div>
+      {node.specialization && <p class="tech__note">{locked ? `Locked by ${path.first.track}.` : "Completing this project locks the other level 4 specializations."}</p>}
       {live && frame && !frame.match.outcome && <section class="tech-local">
-        <p>{project ? `${project.paused ? "Paused" : "In progress"} · ${project.progress_ticks} / ${project.required_ticks} ticks`
-          : live.next?.reason ?? (live.next ? "Ready to research." : "Fully researched.")}</p>
+        <p>{live.level >= node.level ? "Complete" : project?.target_level === node.level
+          ? `${project.paused ? "Paused" : "In progress"} · ${project.progress_ticks} / ${project.required_ticks} ticks`
+          : live.next?.level === node.level ? live.next.reason ?? "Ready to research." : `Complete level ${node.level - 1} first.`}</p>
         {mindAwake(frame) && <button class="tech-jump" onClick={() => v.goTo(live.kind)}>View in Research <span aria-hidden="true">→</span></button>}
       </section>}
-      <h4 class="label">Requires</h4>
-      <div class="tech-links"><TierLink v={v} tier={first.tier} /><Links v={v} ids={first.requires} /></div>
-      {t.levels.map((l) => (
-        <section class="tech-rank" key={l.id}>
-          <h4>Level {l.level} {l.level > 1 && <TierLink v={v} tier={l.tier} />}
-            {(live?.level ?? 0) >= l.level && <span class="t-success">Complete</span>}
-          </h4>
-          <p>{l.level > 1 && "Replaces level 1. "}{l.description}</p>
-          <Quote rules={rules} cost={l.cost} ticks={l.ticks} throughput={l.throughput} />
-        </section>
-      ))}
       {leads.length > 0 && <>
         <h4 class="label">Leads to</h4>
         <div class="tech-links"><Links v={v} ids={leads.map((u) => u.id)} /></div>
       </>}
-      {first.specialization && !tree.chosen && <p class="tech__note">Completing level 1 commits you to this specialization.</p>}
     </>
   );
 }
@@ -328,12 +327,10 @@ function ResearchDetail({ v, t }: { v: View; t: Technology }) {
 function LevelBenefits({ v, u }: { v: View; u: GuideInstallation }) {
   const { level, world } = v;
   const stats = installationStats(u, v.tree.strike, world?.kind);
-  const harvest = u.id === "harvest_platform";
   return (
     <table class="tech-benefits">
       <caption class="label">
-        {harvest ? "Base output per tick" : "Base effect by level"}
-        {harvest && world?.kind === "gas_giant" && " · Gas giant"}
+        Base effect by level
       </caption>
       <thead>
         <tr>
@@ -375,8 +372,7 @@ function BuildingDetail({ v, u }: { v: View; u: GuideInstallation }) {
   const { rules, tree, world, level } = v;
   const local = world?.infrastructure?.find((i) => i.kind === u.id);
   const limit = world ? u.world_caps[world.kind] ?? u.max_level : undefined;
-  const minTier = u.foundation_cap && level > u.foundation_cap ? 2 : u.tier;
-  const next = local && local.level + 1 === level && !v.frame?.match.outcome ? local.upgrade : null;
+  const next = local && Math.max(u.tier, local.level + 1) === level && !v.frame?.match.outcome ? local.upgrade : null;
   const leads = tree.buildings.filter((b) => b.requires.includes(u.id));
   const trains = rules.tiers.filter((t) => t.training && (t.training.complex ? u.id === "ascension_complex" : u.id === "datacenter"));
   return (
@@ -386,11 +382,10 @@ function BuildingDetail({ v, u }: { v: View; u: GuideInstallation }) {
       <LevelBenefits v={v} u={u} />
       <h4 class="label">Level {level} requires</h4>
       <div class="tech-links">
-        <TierLink v={v} tier={minTier} />
-        {level > 1 && <button class="tech-jump" onClick={() => v.inspect(u.id, level - 1)}>Level {level - 1}</button>}
+        <TierLink v={v} tier={level} upgrade />
+        {level > u.tier && <button class="tech-jump" onClick={() => v.inspect(u.id, level - 1)}>Level {level - 1}</button>}
         <Links v={v} ids={u.requires} dc={u.datacenter_level} />
       </div>
-      {u.foundation_cap && <p class="tech__note">Foundation allows upgrades up to level {u.foundation_cap}.</p>}
       {u.datacenter_level && <p class="tech__note">The working datacenter must be on the same world.</p>}
       {world && <section class="tech-local">
         <strong>{world.name} · {limit ? `Level ${local?.level ?? 0} of ${limit}` : "Unavailable here"}</strong>

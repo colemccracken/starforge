@@ -7,11 +7,12 @@ describe("repair alerts", () => {
   it("points at the damaged installation until its repair starts", () => {
     const game = fixtureGame("damaged"); // fixture: damaged
     const items = repairs(game.frame());
-    expect(items).toHaveLength(1);
+    expect(items).toHaveLength(2);
     const { body, infra } = items[0]!;
     expect([body.id, infra.kind, infra.condition]).toEqual([1, "datacenter", "degraded"]);
     const repairing = game.order({ type: "repair", body: body.id, infra: infra.kind });
-    expect(repairs(repairing)).toEqual([]);
+    expect(repairs(repairing).map(i => i.body.id)).toEqual([4]);
+    expect(repairs(game.order({ type: "repair", body: 4, infra: "datacenter" }))).toEqual([]);
   });
 
   it("lists offline buildings first and ignores damage outside your empire", () => {

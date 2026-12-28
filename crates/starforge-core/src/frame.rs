@@ -279,6 +279,7 @@ pub struct Infra {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub kind: String,
+    pub min_level: u8,
     pub level: u8,
     pub max_level: u8,
     pub condition: Option<String>,
@@ -293,7 +294,7 @@ pub struct InfraEffect {
     pub stat: String,
     pub current: u32,
     pub next: u32,
-    /// Total world income after a mine or harvest upgrade, including secondary yields.
+    /// Total world income after upgrading the mine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_income: Option<Resources>,
 }
@@ -738,11 +739,8 @@ impl GameSession {
                 let branch = ResearchBranch::Technology(track);
                 CommandKind::StartResearchProject {
                     branch,
-                    target_level: self
-                        .player_state(player)?
-                        .research
-                        .level_for(branch)
-                        .saturating_add(1),
+                    target_level: track
+                        .next_level(self.player_state(player)?.research.level_for(branch)),
                 }
             }
             Command::StartTraining => CommandKind::StartTrainingRun {
@@ -1741,14 +1739,12 @@ impl GameSession {
                 l.build_capacity.clone(),
                 l.has_environmental_hazard,
                 p.research.industry_level,
-                level + 1,
+                kind.next_level(level),
             ));
             upgrade.ticks = estimate(upgrade.ticks);
             if !self.skirmish_finished()
-                && let Some(error) = self
-                    .datacenter_gate(p.model_tier, kind, level + 1)
-                    .or_else(|| self.complex_gate(p.model_tier, l, kind))
-                    .or_else(|| self.war_gate(p.model_tier, l, kind))
+                && let Some(error) =
+                    self.upgrade_gate(p.model_tier, l, kind, kind.next_level(level))
             {
                 upgrade.enabled = false;
                 upgrade.reason = Some(error.message);
@@ -1782,6 +1778,7 @@ impl GameSession {
                 self.installation_description(kind)
             },
             kind: <&str>::from(kind).into(),
+            min_level: kind.min_level(),
             level,
             max_level,
             condition: if l.friction.outage(kind) {
@@ -2668,11 +2665,12 @@ fn effect(
     owner: &PlayerState,
 ) -> Option<InfraEffect> {
     let (stat, measure): (&str, fn(&LocationEconomyState) -> u32) = match kind {
-        InfrastructureKind::EnergyProducer => ("energy", |e| e.generated_energy),
+        InfrastructureKind::SolarArray | InfrastructureKind::EnergyProducer => {
+            ("energy", |e| e.generated_energy)
+        }
         InfrastructureKind::ComputePlatform | InfrastructureKind::Datacenter => {
             ("capacity", |e| e.datacenter_capacity)
         }
-        InfrastructureKind::HarvestPlatform => ("volatiles", |e| e.extraction_output.volatiles),
         InfrastructureKind::MiningSite => match l.mining_material() {
             crate::session::exchange::Material::Common => {
                 ("common", |e| e.extraction_output.common_materials)
@@ -2700,16 +2698,13 @@ fn effect(
             }
             upgraded.infrastructure.push(InfrastructureState {
                 kind: kind.clone(),
-                tier: 1,
+                tier: kind.min_level(),
                 condition: InfrastructureCondition::Operational,
                 wear: 0,
             });
         }
         let projected = state::compute_location_economy(&upgraded, balance, tick, Some(owner));
-        if matches!(
-            kind,
-            InfrastructureKind::MiningSite | InfrastructureKind::HarvestPlatform
-        ) {
+        if matches!(kind, InfrastructureKind::MiningSite) {
             next_income = Some((&projected.extraction_output).into());
         }
         measure(&projected)

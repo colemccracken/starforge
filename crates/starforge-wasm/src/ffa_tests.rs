@@ -348,7 +348,7 @@ fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
         g.advance_ticks(700);
         g.state_hash()
     });
-    assert_eq!(hashes, [0xa680d96cede92e56, 0xe5ff5e513ceedb87]);
+    assert_eq!(hashes, [9357580402668502703, 4856404937904512054]);
 }
 
 #[test]

@@ -7,7 +7,7 @@ use crate::{
     CommandEnvelope, EventRecord, GameConfig, GameState, ReplayLog, ScenarioConfig, SessionId,
 };
 
-pub const SNAPSHOT_VERSION: u32 = 6;
+pub const SNAPSHOT_VERSION: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -101,13 +101,21 @@ impl Snapshot {
         };
         if version == 4 {
             migrate_v4(&mut value);
-        } else if version == 5 {
+        } else if version == 5 || version == 6 {
             value["version"] = SNAPSHOT_VERSION.into();
         } else if version != u64::from(SNAPSHOT_VERSION) {
             return Err(SnapshotError::UnsupportedVersion(version as u32));
         }
 
-        serde_json::from_value(value).map_err(SnapshotError::from)
+        // Older openings can still resume. Competitive saves embed the full ruleset,
+        // including retired installations and research that cannot be translated.
+        serde_json::from_value(value).map_err(|error| {
+            if version < u64::from(SNAPSHOT_VERSION) {
+                SnapshotError::UnsupportedVersion(version as u32)
+            } else {
+                SnapshotError::Json(error)
+            }
+        })
     }
 }
 

@@ -49,7 +49,7 @@ function engage(owner, ships, troops, defShips, defTroops, defence, relief = fal
         s.state.tick_id += cadence - (s.state.tick_id % cadence);
         level(l, 'MiningSite', 1);
         l.military.forces = forces(defShips, defTroops);
-        for (const k of defence) level(l, k, 1);
+        for (const k of defence) level(l, k, k === 'DefenseLattice' ? 2 : 1);
         const attacker = relief ? 1 : 3 - owner;
         if (relief) siege(s, l, 2, 4, 3, 70);
         home(s, attacker).military.forces = forces(0, 0);
@@ -112,7 +112,7 @@ export function war() {
     );
     edit((s) => {
         loc(s, 3).military.forces = forces(5, 5);
-        level(loc(s, 3), 'DefenseLattice', 1);
+        level(loc(s, 3), 'DefenseLattice', 2);
     });
     record(
         'war-compose-lose',
@@ -207,11 +207,11 @@ export function war() {
                 (t) => t.owner === 'you' && t.destination === b.id && t.arrive_tick - f.tick === 3,
             ),
     );
-    engage(2, 7, 4, 5, 3, ['DefenseLattice']);
+    engage(2, 9, 4, 5, 3, ['DefenseLattice']);
     battle('war-battle-orbit', 'orbit_battle', 'you', 2);
-    engage(2, 5, 5, 1, 4, ['GroundDefenseSite']);
+    engage(2, 5, 5, 1, 4, ['MilitaryWorks']);
     battle('war-battle-surface', 'surface_battle', 'you', 1);
-    engage(1, 6, 3, 4, 2, ['DefenseLattice']);
+    engage(1, 8, 3, 4, 2, ['DefenseLattice']);
     battle('war-battle-defend', 'orbit_battle', 'rival', 2);
     engage(1, 5, 3, 0, 0, [], true);
     battle('war-battle-relief', 'orbit_battle', 'you', 1);
@@ -232,7 +232,7 @@ export function war() {
     ]) {
         warBase(mode);
         edit((s) => {
-            for (const k of ['DefenseLattice', 'SensorArray']) level(home(s, 1), k, 1);
+            for (const k of ['DefenseLattice', 'SolarArray']) level(home(s, 1), k, 2);
         });
         record(
             name,

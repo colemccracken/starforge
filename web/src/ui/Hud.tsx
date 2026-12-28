@@ -1,13 +1,12 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { Game } from "../game/game";
 import { mapControls } from "../map/MapView";
-import { Advisor } from "./Advisor";
+import { MatchAlert } from "./MatchAlert";
 import { Announcement } from "./Announcement";
 import { Composer } from "./Composer";
 import { EventLog } from "./EventLog";
 import { IncidentCard } from "./Friction";
 import { Glyph } from "./Glyph";
-import { Guidance } from "./Guidance";
 import { MindDrawer } from "./Mind";
 import { isMatch } from "../lib/mode";
 import { ModelPanel } from "./ModelPanel";
@@ -43,7 +42,7 @@ export function Hud({ game }: { game: Game }) {
         <EventLog game={game} />
       </aside>
       <div class="centre" ref={centre}>
-        {skirmish ? <Advisor game={game} /> : <Guidance game={game} />}
+        {skirmish && <MatchAlert game={game} />}
         {game.hosted ? <LinkBanner game={game} /> : null}
         <div class={`centre__stage${game.mind.value ? " centre__stage--drawer" : ""}${game.composer.value ? " centre__stage--composer" : ""}`}>
           <MindDrawer game={game} />

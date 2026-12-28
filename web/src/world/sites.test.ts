@@ -20,8 +20,8 @@ import { worldSeed } from "./params";
 const infra = (i: Partial<Infra>): Infra => ({
   orbital: false,
   kind: "energy_producer",
-  level: 1,
-  max_level: 5,
+  level: 1, min_level: 1,
+  max_level: 4,
   condition: "operational",
   effect: null,
   upgrade: null,
@@ -61,14 +61,13 @@ describe("orbit slots", () => {
     expect(orbitSlots({ seed: 9, cls: "ice" }).map((s) => s.kind)).toEqual([
       "shipyard_ring",
       "defense_lattice",
-      "sensor_array",
       "compute_platform",
-      "harvest_platform",
+      "solar_array",
     ]);
-    expect(orbitSlots({ seed: 9, cls: "rocks" }).length).toBe(10);
+    expect(orbitSlots({ seed: 9, cls: "rocks" }).length).toBe(8);
     // a gas giant has no surface, so no datacenter
     const giant = orbitSlots({ seed: 9, cls: "giant" }).map((s) => s.kind);
-    expect(giant.length).toBe(9);
+    expect(giant.length).toBe(7);
     expect(giant).not.toContain("datacenter");
     expect(familyOnWorld("giant", "datacenter")).toBe(false);
     expect(familyOnWorld("ice", "datacenter")).toBe(true);
@@ -91,7 +90,7 @@ describe("orbit slots", () => {
     expect(ice[0]!.kind).toBe("shipyard_ring");
     expect(ice[0]!.phase).toBe(rocks[0]!.phase);
     expect(ice[0]!.e1).toEqual(rocks[0]!.e1);
-    expect(rocks.slice(1, 6).map((s) => s.kind)).toEqual(["energy_producer", "datacenter", "mining_site", "military_works", "ground_defense_site"]);
+    expect(rocks.slice(1, 5).map((s) => s.kind)).toEqual(["energy_producer", "datacenter", "mining_site", "military_works"]);
   });
 
   it("keep the other families' orbits when the datacenter is dropped", () => {

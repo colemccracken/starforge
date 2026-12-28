@@ -16,9 +16,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { Frame } from "../sim/contract";
 import type { ActionPreview } from "../lib/previewMath";
-import { shedOf, shedSentence, type SplitKey } from "../lib/allocation";
+import { mindAwake, shedOf, shedSentence, type SplitKey } from "../lib/allocation";
 import { fmtInt } from "../lib/format";
-import { mindAwake } from "../lib/firstSteps";
 import { Glyph } from "./Glyph";
 import { Term } from "./bits";
 

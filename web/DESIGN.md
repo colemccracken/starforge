@@ -22,8 +22,8 @@ and a line here.
    aligned baselines and tabular numbers. Leave room around things rather
    than boxing them in.
 5. **Explain in place.** Every disabled action says why, in the sim's words.
-   Every mechanic term carries a one-line definition on hover or focus. The
-   guidance line names the next step; there is no tutorial.
+   Every mechanic term carries a one-line definition on hover or focus.
+   Leave the map clear of tutorial prompts and suggested next steps.
 6. **The sim owns the rules.** The UI shows the frame and sends commands. It
    may compare numbers the frame gives it, but it never invents a cost, a
    duration or a reason.
@@ -175,7 +175,7 @@ front: distinct from the blockade's cordon and the hold's filling ring.
 ### The tier sigil (`src/ui/Sigil.tsx`)
 
 A mind's tier is one mark, used for you (brass) and the rival (teal)
-everywhere a tier is shown: the top bar, the rival strip, the advisor's race,
+everywhere a tier is shown: the top bar, the rival strip,
 the model header, the path to win, the training card, the tier beat, the
 plates and the result card. It is cumulative, so a higher tier contains the
 lower ones: Foundation a ring and a centre; Analytical an inner ring;
@@ -284,7 +284,7 @@ guessed.
 ## The camera and the planet portrait
 
 **The camera stays where the player put it.** Selecting a world (on the map,
-in the system list, from a log line, a "Show" link or the advisor) opens its
+in the system list, from a log line or a "Show" link) opens its
 card and marks it on the map; it never moves or zooms the map. Pan, zoom and
 C (recentre) are the only moves, plus one on request: the card head's
 **show on map** control (the recentre glyph) centres that world at the
@@ -380,12 +380,12 @@ project named is the newest running one, or the one being started, since the
 sim serves projects in the order they began. An agent is named there when it
 is the one being deployed, or the running agent with the highest
 `deploy_order`. Pins: `?preview=deploy:scout_director`,
-`research:power_systems`, `train:next`.
+`research:inference`, `train:next`.
 
 ## The mind (`src/ui/Mind.tsx`)
 
 The mind is a drawer, not a page. It docks inside the map column against the
-model column, below the advisor, so the gauge it spends from stays in view
+model column, so the gauge it spends from stays in view
 while you choose. It opens from the ledger's Agents and Research cells, or
 with A and R (the same key closes it; Esc closes it first); arrow keys move
 between its two tabs. Plates and toasts move into the space beside it.
@@ -405,11 +405,11 @@ between its two tabs. Plates and toasts move into the space beside it.
   that fit run meanwhile."), and its own hold-to-abandon. One line under the list
   says what abandoning does: "Abandoning frees its throughput; the progress
   is lost and materials are not refunded." The tab carries the count (running, +paused in
-  alert). Training, Construction and Conquest each connect two level-one
-  prerequisites to a specialization. Show each payoff and progress toward
-  unlocking it. A player can abandon their first specialization project
-  to change course. Completing its first level commits them for this match.
-  Supporting and independent research remain available. Selecting a track
+  alert). Economy begins in Foundation. Training, Inference, Defense and
+  Military begin in Analytical, with Military omitted in solo play. A single
+  level 4 specialization can run at Transcendent. Cancelling it before
+  completion frees the choice. The other tracks remain available through
+  level 3. Selecting a track
   shows the next level's effect, time, reservation and cost, along with
   the engine's reason when Start is disabled.
 - **Training** stays in the model column: the next tier's sigil and name,
@@ -429,11 +429,14 @@ the whole tree. The addresses `?tree=research` and `?tree=upgrades` open the
 same views before play.
 
 The dialog uses `--tech-width` and `--tech-height`. Model sigils run across
-the top. In Research, two supporting technologies converge on each
-specialization. In Upgrades, each numbered step shows the price for that
-step alone. The benefit table shows totals by level and highlights the gain
-over the previous level. A zero gain is distinct from a level that cannot be
-built. Gas giants have a separate volatile row in the pregame chart. Links connect the two views and the required model tiers.
+the top. Research shows one row per track and one column per playable age.
+Show which projects are ready, active, complete or excluded by a level 4
+specialization. In Upgrades, place the first step under its actual level.
+Orbital installations begin at 2, arsenals at 3 and ascension complexes at 4.
+Each numbered step shows its own price. The benefit table shows totals by
+level and the gain over the previous level, or the full benefit on first
+build. Distinguish zero gain from a level that cannot be built. Links connect
+the two views and required model tiers.
 The engine supplies prerequisites, costs, effects and world limits. During
 play, the selected colony supplies the actual quote for the next upgrade.
 
@@ -507,27 +510,15 @@ One human, none to three scripted rivals, one system, and the whole climb:
 five tiers, agents and research, fleets and strikes, the exchange, and the
 ascension as the last run. The opening and the skirmish survive only as
 rulesets of the engine (its fixtures, the tests, the dev escape) and in
-saves made under them; they look as they always did.
+saves made under them.
 
-- **The first minutes** teach what the opening taught, through the advisor
-  line (`src/lib/firstSteps.ts`): survey a world, claim worlds until the
-  first run can start (a game's needs three, and the line says how many
-  you have), raise throughput, start training, see it through, with the
-  five steps as dots after the race. The steps are read from the frame by
-  the engine's own rule for the opening's thread. Only what is urgent (an
-  inbound raid, a cut relay, a siege, a salvo) interrupts them; advice about
-  later things (launch windows, the exchange, scarce materials, a
-  rival's ordinary run, which the plate and the top bar already say) waits
-  until the model is Analytical. While one side of the coupling is already
-  being raised and the two are level, "Show" points at the other.
 - **Alone** (an empty table; `isSolo` in `src/lib/players.ts`): everything
   that answers another player goes. No rival strip or table in the top bar
   and no table panel; the path to win is your line only, without legend or
-  comparison; the advisor's race is your sigil alone and its objective is
-  "Complete the ascension to win; the clock keeps the score."; the defence
+  comparison. The defence
   chip shows only on a world where a remnant holds out (pacifying is the one
   fight left); the arsenal, interception and strike blocks stay hidden; the
-  defence lattice and ground defences fold into one closed **Defences** group
+  defence lattice folds into one closed **Defences** group
   at the foot of a world ("no one else is here to attack"), still there and
   still buildable. Shipyard, military works, sensors and fleets stay:
   pacifying a remnant takes a fleet. Glossary terms that speak of captors,
@@ -536,14 +527,10 @@ saves made under them; they look as they always did.
   title, "Alone with the star, your mind ascended in 25 min, on 5 worlds.",
   and Time, Worlds, Tier and Peak throughput with no second column. A solo
   save's Continue line names no rival.
-- **Quiet until it matters.** Agents and research are listed in the frame
-  from the first tick, locked; until one can be deployed or started (or
-  the model is past Foundation) the gauge keeps the plain Upkeep · Training
-  · Free split, the mind stays shut and A and R do nothing. A family the sim
-  keeps for later on a world (a tier or a research to reach first:
-  shipyard ring, military works, strategic arsenal, ascension complex) is
-  one quiet line under **Later**, its name and the sim's reason, until it
-  can be built. The exchange stays the small glyph beside Stock.
+- **Availability.** Economy opens at Foundation. The research and agent
+  drawer remains available even when a project is unaffordable. Agents unlock
+  at Analytical. A world lists later installations under **Later**, with
+  the engine's reason for each lock.
 
 - **Top bar.** Your model is its sigil and tier name (no label). In a game,
   the wordmark goes at 1760px wide and below, and the Stock, Throughput and
@@ -556,17 +543,11 @@ saves made under them; they look as they always did.
   `→ Strategic` or `→ Ascension`, `1:24 left`, `progress unknown`, `stalled`
   or `not training`. The slot keeps its width, so the bar never jumps. A run
   that would win the match turns the slot alert.
-- **Advisor.** On the left, the race: both sides' sigils, side by side
-  (and the first steps' dots through the first minutes). On the right,
-  either what wins ("First to complete the ascension wins, or take
-  Antares."; under the skirmish fixture "First to Strategic wins, or take
-  Antares.") or one observation from the frame: an
-  inbound raid or assault, the rival's ascension, a cut relay, a rival run, a
-  stall, a launch window, a material nobody is bringing in, or the limiter.
-  Urgent facts stay while they are true. Advice is said for 30 ticks, then
-  rests for 240. Nothing more urgent is ever hidden behind advice
-  (`src/lib/advisor.ts`). While a plate is saying something, the line does
-  not say it too: a rival-run plate hides the rival-run observation.
+- **Map alerts.** The map starts clear in every mode. A short status line
+  appears during incoming raids and fleets, battles, sieges, relay outages,
+  interrupted training and a rival's winning run. **Show** opens the
+  affected world. The line disappears when the event ends and skips events
+  already on a plate or in a dedicated tracker (`src/lib/alerts.ts`).
 - **Announcement.** When the rival begins a run, a plate drops in at the top
   of the map: the kicker, the target tier in serif, and whether finishing it
   wins. It does not pause the game. It leaves after 9 s, or when the run
@@ -598,8 +579,8 @@ saves made under them; they look as they always did.
     stat named on hover), level pips or "not built", and the recycle
     control. Then its order: cost against what you hold, time, the wait
     when short ("· in 12 s", "· no income"), and Build, Upgrade or Repair.
-    A compact comparison shows the change in support, range or defences.
-    Mines and harvest platforms show the world's income per tick before
+    A compact comparison shows changes in support and defences.
+    Mines show the world's income per tick before
     and after construction, including all materials whose yields change.
     Warnings, an outage clock, the ascension channel and work in progress
     sit under it.
@@ -670,7 +651,7 @@ are drawn as unknowns, and anything hostile is held to send.
   ("⏱ 10 s idle", from `retool_ticks`), and while it retools the lit option
   reads "retooling 0:07" and one line under the row says why the income is
   zero ("The mine makes nothing meanwhile… Switching again starts the
-  retool over."; a harvest platform keeps producing, and the line says so).
+  retool over.").
 - **Where to get a material.** An order refused for want of a material
   points at the fix in the sim's terms (`src/ui/MaterialFix.tsx`, from
   `src/lib/mining.ts`). Best is a mine of yours that could work it: "No mine
@@ -732,7 +713,7 @@ are drawn as unknowns, and anything hostile is held to send.
     row puts the sides against each other, yours on the left when you
     fight: name, a PRESS badge when pressing, units against the stage's
     start as pips (struck when lost) or "4/6", the last round's cost
-    ("−1"), and "+ lattice" or "+ ground site" for fixed defences. Under it
+    ("−1"), and "+ lattice" or "+ military works" for fixed defences. Under it
     one strength bar, each side's share in its colour, the fixed share
     hatched. Then the engine's forecast in one strong line ("You hold orbit
     in about 20 s.", win or loss toned; the last round's cost is read out to
@@ -762,12 +743,8 @@ are drawn as unknowns, and anything hostile is held to send.
   forecast, and Reinforce…, **Show the battle**, Dismiss. It follows the
   fight to the surface and goes when the battle ends or after 20 s. A
   battle that begins at your world with no plate up gets the same plate.
-  The advisor names the one thing that can still land in time, in order: a
-  reinforcement that lands first, a unit built there, a lattice or ground
-  defence level raised there; otherwise "Nothing of yours can reach it or be
-  raised there before it lands." During a battle it says how it is going
-  ("Rime is under attack, a battle for orbit: you hold orbit in about
-  20 s.") with Show the battle.
+  Once the plate closes, an active battle keeps a short forecast and
+  a link to the world.
 - **After capture** a world is damaged (orbital defences offline, the rest
   degraded) and settling: a dotted ring on the map and `SETTLING · 1:23` in
   its header (what settling means on hover).
@@ -801,7 +778,7 @@ explicit than war, and every number is still the frame's.
 - **The arsenal rack.** A world with an arsenal shows **Strategic arsenal**
   as a rack: one slot per warhead of capacity, filled (`--strike` on its
   soft ground) when ready, a slot filling from the bottom while a warhead is
-  built, dashed when empty; "2 of 4 warheads". Under it, the warhead's build
+  built, dashed when empty; "2 of 12 warheads". Under it, the warhead's build
   card (cost, time, Build or Cancel, and the sim's reason: "A warhead is
   already under construction.", "The arsenal is full."), then **Plan a
   strike…** and how many rival worlds are in reach. A world that could hold
@@ -809,7 +786,7 @@ explicit than war, and every number is still the frame's.
   and develop a working level-three datacenter here.").
 - **Interception wherever defence is shown.** A world's panel says
   "Interception 2 warheads per salvo" next to its forces, with "as last
-  surveyed" when the figure is old; a lattice, ground-defence or shipyard row
+  surveyed" when the figure is old; a lattice, military works or shipyard row
   keeps the sim's sentence on what it intercepts.
 - **On a rival world**, the two yields side by side: name, "needs 3 · you
   have 4", the sim's effect sentence, and the sim's reason when it cannot
@@ -841,7 +818,7 @@ explicit than war, and every number is still the frame's.
   a strategic strike", "Helios in 2:27", what is coming and its
   yield, the sim's sentence for that yield, then Coming / You stop / Would
   land in large mono. Below, every answer the frame offers (raise the
-  lattice, build the ground defences, repair, station warships from another
+  lattice, build military works, repair, station warships from another
   world), each with its time against the clock ("in time" or "too late"),
   its cost and a button; or "Nothing you can order now finishes before it
   lands." If its defences already stop all of it, it says so and lists
@@ -859,9 +836,6 @@ explicit than war, and every number is still the frame's.
   slow ring of ash on the map, then the plate, larger, in ash, "Tempest is
   gone", for 14 s. The body stays on the map as a ring broken twice, its
   name dimmed; its panel says who destroyed it and when, and what it was.
-- **The advisor** names the salvo at you first, in numbers: "Sovereign 2's
-  salvo reaches Helios in 2:17. 2 of 3 would get through its defences as
-  they stand: raise its interception before it lands."
 - **The last salvo** to arrive at a world is public, so its panel shows it
   to everyone: "Last salvo · Sovereign 2's, cripple · 1:40 ago", a pip per
   warhead (white-hot for landed, an open ring for stopped), "2 of 3 landed"
@@ -922,13 +896,7 @@ from anywhere on screen.
 - **While it runs**, a tracker sits at the top of the map for each side
   ascending: sigil with progress, whose, where, a hairline progress bar
   (dashed when unknown), time left or "progress unknown", and, when
-  interrupted, the sim's reason ("Reconnect the site to resume."). The
-  advisor says only what can be done about the rival's: "Cut Antares's relay
-  and the ascension freezes; take Antares and it is lost. A raid can launch
-  now: 35 s, strength 52 against garrison 24." Every option it names is one
-  the frame offers (a raid or assault on the site, raids on rival worlds
-  that feed its compute), with the sim's reason when it cannot go. What
-  stops a sequence is the contract's own description of it.
+  interrupted, the sim's reason ("Reconnect the site to resume.").
 - **It completes**: your win gets its own beat, the ring and five ripples in
   `--ascend`, a turning dotted halo, the fifth sigil drawn large, "The
   ascension is complete", and the result card after.
@@ -945,7 +913,7 @@ A duel looks exactly as it did. Everything below appears only when
   same words everywhere ("Builds for war and takes worlds by force.": at a table
   the sim gives the human no special weight, so the copy does not either).
 - **Names.** Players are named by id, as the sim names them. Every plate,
-  advisor line, forecast stage, siege block, salvo plate, log row, tooltip
+  map alert, forecast stage, siege block, salvo plate, log row, tooltip
   and result card says whose: "Sovereign 4 takes Ember from Sovereign 2…",
   never "the rival". You are "You" in lists and "your" in sentences.
 - **The top bar.** The opponent closest to winning (`frame.rival`) keeps the
@@ -959,8 +927,7 @@ A duel looks exactly as it did. Everything below appears only when
 - **The race.** The model panel keeps one path, not four. Your mark and the
   leader's bar in its colour are drawn as in a duel; the others are small
   marks at their positions, with "+N" in the legend. The race is about
-  whoever is closest; the rest are context. The objective reads "First to
-  Strategic wins, or be the last sovereign standing (2 rivals left)."
+  whoever is closest to winning.
 - **A crowded map.** A held world wears its holder's colour and mark; an
   opponent's craft is tagged with its owner's mark instead of the word
   RIVAL; a siege between two others leads its tag with the attacker's mark.
@@ -999,11 +966,7 @@ A duel looks exactly as it did. Everything below appears only when
   cannot make."), a stepper
   kept inside the most you can buy now, "max", what you pay out of what you
   have, the sim's reason when it is closed, and a small brass Trade button:
-  a trade is a plain order, one press. The advisor points to it only when
-  something you are working towards is short of a material with no income
-  of it at all and an offer is open: "The run to Strategic needs 225 more
-  rare materials, and none is coming in. The exchange sells it at 5 common
-  for 1."
+  trades take one press.
 - **Dated knowledge.** Defence on your own worlds is exact; on anyone
   else's it is dated: "Defence orbit 30 surface 2 · seen 2:10 ago", "in
   view", or "Defence unknown". A forecast against unknown defence draws its

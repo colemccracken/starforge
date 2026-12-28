@@ -28,13 +28,12 @@ pub const ASCENSION: u8 = 5;
 pub const ARSENAL_DATACENTER: u8 = 3;
 pub const OFFLINE_REPAIR_PERCENT: u32 = 50;
 
-const BUILDABLE_INFRASTRUCTURE_KINDS: [InfrastructureKind; 6] = [
+const BUILDABLE_INFRASTRUCTURE_KINDS: [InfrastructureKind; 5] = [
     InfrastructureKind::MiningSite,
     InfrastructureKind::EnergyProducer,
     InfrastructureKind::Datacenter,
     InfrastructureKind::ShipyardRing,
     InfrastructureKind::MilitaryWorks,
-    InfrastructureKind::GroundDefenseSite,
 ];
 
 pub fn buildable_infrastructure_kinds() -> &'static [InfrastructureKind] {
@@ -180,10 +179,9 @@ fn repair_cost(
             rare_materials: 4,
         },
         InfrastructureKind::DefenseLattice
-        | InfrastructureKind::SensorArray
         | InfrastructureKind::ComputePlatform
         | InfrastructureKind::StrategicArsenal
-        | InfrastructureKind::HarvestPlatform
+        | InfrastructureKind::SolarArray
         | InfrastructureKind::AscensionComplex
         | InfrastructureKind::Datacenter => ResourceStockpiles {
             common_materials: 40,
@@ -199,11 +197,6 @@ fn repair_cost(
             common_materials: 60,
             volatiles: 16,
             rare_materials: 8,
-        },
-        InfrastructureKind::GroundDefenseSite => ResourceStockpiles {
-            common_materials: 35,
-            volatiles: 10,
-            rare_materials: 4,
         },
     };
 
@@ -261,10 +254,9 @@ fn construction_cost(
             rare_materials: 8,
         },
         InfrastructureKind::DefenseLattice
-        | InfrastructureKind::SensorArray
         | InfrastructureKind::ComputePlatform
         | InfrastructureKind::StrategicArsenal
-        | InfrastructureKind::HarvestPlatform
+        | InfrastructureKind::SolarArray
         | InfrastructureKind::AscensionComplex
         | InfrastructureKind::Datacenter => ResourceStockpiles {
             common_materials: 80,
@@ -281,11 +273,6 @@ fn construction_cost(
             volatiles: 35,
             rare_materials: 12,
         },
-        InfrastructureKind::GroundDefenseSite => ResourceStockpiles {
-            common_materials: 90,
-            volatiles: 30,
-            rare_materials: 10,
-        },
     };
 
     scale_cost_by_percent(base_cost, industry_cost_percent(industry_level))
@@ -301,15 +288,13 @@ fn construction_duration(
         InfrastructureKind::MiningSite => 3,
         InfrastructureKind::EnergyProducer => 4,
         InfrastructureKind::DefenseLattice
-        | InfrastructureKind::SensorArray
         | InfrastructureKind::ComputePlatform
         | InfrastructureKind::StrategicArsenal
-        | InfrastructureKind::HarvestPlatform
+        | InfrastructureKind::SolarArray
         | InfrastructureKind::AscensionComplex
         | InfrastructureKind::Datacenter => 4,
         InfrastructureKind::ShipyardRing => 6,
         InfrastructureKind::MilitaryWorks => 5,
-        InfrastructureKind::GroundDefenseSite => 5,
     };
     let build_adjustment = match build_capacity {
         BuildCapacity::Constrained => 1,
@@ -342,6 +327,7 @@ pub(crate) fn scale_cost_by_percent(cost: ResourceStockpiles, factor: u32) -> Re
 
 impl crate::BalanceConfig {
     pub(crate) fn construction_factor(&self, kind: &InfrastructureKind, target_level: u8) -> u32 {
+        let target_level = kind.build_step(target_level);
         self.skirmish
             .as_ref()
             .and_then(|s| {
@@ -372,7 +358,7 @@ impl crate::BalanceConfig {
             preview.cost = scale_cost_by_percent(cost.clone(), industry_cost_percent(industry));
         }
         let level = if self.level_scaling {
-            u32::from(target_level)
+            u32::from(kind.build_step(target_level))
         } else {
             1
         };
@@ -386,7 +372,7 @@ impl crate::BalanceConfig {
             .saturating_mul(level)
             .saturating_mul(self.build_duration_multiplier)
             .max(1);
-        if *kind == InfrastructureKind::GroundDefenseSite
+        if *kind == InfrastructureKind::MilitaryWorks
             && let Some(c) = self.conflict()
         {
             preview.duration_ticks = c.garrison_build_ticks.saturating_mul(level).max(1);
@@ -435,27 +421,26 @@ impl crate::BalanceConfig {
             .unwrap_or_else(|| training_preview(target, models))
     }
     pub fn level_cap(&self, world: &crate::LocationKind, family: &InfrastructureKind) -> u8 {
-        if *family == InfrastructureKind::StrategicArsenal {
-            return if self.friction.as_ref().is_some_and(|r| r.ordnance.is_some()) {
-                2
-            } else {
-                0
-            };
-        }
-        if *family == InfrastructureKind::AscensionComplex {
-            return u8::from(self.is_full_match());
-        }
-        let Some(role) = self.world_roles.get(world) else {
-            return crate::MAX_INFRASTRUCTURE_LEVEL;
-        };
-        if role.forbidden.contains(family) {
+        if (*family == InfrastructureKind::StrategicArsenal
+            && self.friction.as_ref().is_none_or(|r| r.ordnance.is_none()))
+            || (*family == InfrastructureKind::AscensionComplex && !self.is_full_match())
+        {
             return 0;
         }
-        role.family_caps
-            .get(family)
-            .copied()
-            .unwrap_or(role.level_cap)
-            .min(crate::MAX_INFRASTRUCTURE_LEVEL)
+        let cap = self
+            .world_roles
+            .get(world)
+            .map_or(crate::MAX_INFRASTRUCTURE_LEVEL, |role| {
+                if role.forbidden.contains(family) {
+                    return 0;
+                }
+                role.family_caps
+                    .get(family)
+                    .copied()
+                    .unwrap_or(role.level_cap)
+            })
+            .min(crate::MAX_INFRASTRUCTURE_LEVEL);
+        if cap < family.min_level() { 0 } else { cap }
     }
 
     pub fn expedition_cost_at(

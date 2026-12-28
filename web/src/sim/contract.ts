@@ -220,7 +220,7 @@ export type Command =
   | { type: "deploy_agent"; agent: AgentKind }
   /** Retire an active agent, freeing its throughput at once. */
   | { type: "retire_agent"; agent: AgentKind }
-  /** Begin the next level of a research track. Specializations require both parents and exclude one another. */
+  /** Begin the next level of a research track. Level 4 specializations exclude one another. */
   | { type: "start_research"; track: TrackKind }
   /**
    * Abandon a research project. Progress is lost; materials are not refunded.
@@ -648,19 +648,7 @@ export interface Availability {
   reason: string | null;
 }
 
-export type TrackKind =
-  | "power_systems"
-  | "datacenter_systems"
-  | "reliability_systems"
-  | "extraction_and_industry"
-  | "propulsion_and_logistics"
-  | "sensors_and_intelligence"
-  | "orbital_warfare"
-  | "planetary_warfare"
-  | "strategic_ordnance"
-  | "model_distillation"
-  | "embodied_intelligence"
-  | "swarm_tactics";
+export type TrackKind = "economy" | "training" | "inference" | "defense" | "military";
 
 /**
  * Projects run in parallel, one per track. Only one specialization may run
@@ -682,8 +670,8 @@ export interface Research {
 export interface ResearchTrack {
   kind: TrackKind;
   name: string;
-  /** Specializations require level one of both parents. Absent on ordinary tracks. */
-  parents?: TrackKind[];
+  /** The first project on an unresearched track starts here. */
+  min_level: number;
   level: number;
   max_level: number;
   /** What the track gives at its current level; null at level 0. */
@@ -698,6 +686,8 @@ export interface ResearchTrack {
  * prerequisites are missing, another specialization was chosen or throughput is short.
  */
 export interface ResearchOption {
+  name: string;
+  level: number;
   cost: Resources;
   /** Productive ticks needed (ticks during which it holds its throughput). */
   ticks: number;
@@ -925,7 +915,7 @@ export interface Body {
 
   // --- Stage 12 ---
 
-  /** Ticks of retooling left on this world's mine; null while it produces. `output.income` reads zero meanwhile (a harvest platform keeps producing). */
+  /** Ticks of retooling left on this world's mine; null while it produces. `output.income` reads zero meanwhile. */
   retooling_ticks: number | null;
 }
 
@@ -977,7 +967,7 @@ export interface UnitOption {
  *    warships and lattice in rounds. The world stays connected and its orbital
  *    installations work until orbit falls.
  *  - "surface_battle" (stage 12): orbit is won and troops are fighting the
- *    ground forces and ground defence site in rounds.
+ *    ground forces and military works in rounds.
  *  - "blockade": the attacker holds orbit. The relay is cut for as long as they do.
  *  - "hold": the attacker also holds the surface and is taking the world. When
  *    `remaining_ticks` reaches zero the world changes hands, damaged.
@@ -1088,20 +1078,20 @@ export type InfraKind =
   | "datacenter"
   | "shipyard_ring"
   | "military_works"
-  | "ground_defense_site"
   | "ascension_complex"
   /** The surface family that builds and launches warheads. */
   | "strategic_arsenal"
   // Orbital installations. `shipyard_ring` above is orbital too.
   | "defense_lattice"
-  | "sensor_array"
   | "compute_platform"
-  | "harvest_platform";
+  | "solar_array";
 
 export type Condition = "operational" | "degraded" | "offline";
 
 export interface Infra {
   kind: InfraKind;
+  /** The first build starts at its unlock tier. */
+  min_level: number;
   /** 0 means not built yet. */
   level: number;
   max_level: number;
@@ -1148,8 +1138,8 @@ export interface InfraEffect {
   current: number;
   /** Value after the next upgrade; equals `current` at max level. */
   next: number;
-  /** World income per tick after upgrading a mine or harvest platform under current conditions.
-   * Includes the other installation. Omitted at the cap and on older engines. */
+  /** World income per tick after upgrading a mine under current conditions.
+   * Omitted at the cap and on older engines. */
   next_income?: Resources;
 }
 
@@ -1520,11 +1510,8 @@ export type RulesResponse = { ok: true; rules: GuideRules } | { ok: false; code:
 
 /** One side of a forecast battle. */
 export interface Combatant extends Forces {
-  orbital_warfare: number;
-  /** Defaults to zero. A defender loses this bonus once its orbit falls. */
-  planetary_warfare?: number;
-  /** Attacker's occupation specialization level, default zero. */
-  swarm_tactics?: number;
+  /** Completed Military research level, or zero. */
+  military?: number;
   /** Model tier of an active Battle Coordinator; null or absent for none. */
   coordinator_tier?: number | null;
   /** The order in the first defended stage; a later engagement starts steady. */
@@ -1611,8 +1598,6 @@ export interface GuideInstallation extends GuideUnlockBase {
   world_caps: Partial<Record<BodyKind, number>>;
   /** Same-world working datacenter level needed (the strategic arsenal). */
   datacenter_level: number | null;
-  /** A further cap before Analytical. */
-  foundation_cap: number | null;
   /** Per upgrade at standard capacity, no hazard or bonuses. */
   levels: { level: number; cost: Resources; cost_multiplier: number; ticks: number }[];
   /** The family's effect per working level; keys depend on the family. */
@@ -1639,8 +1624,8 @@ export interface GuideResearch extends GuideUnlockBase {
   ticks: number;
   throughput: number;
   cost: Resources;
-  effect: number;
-  /** The total effect at this level (it replaces the previous level's). */
+  bonuses: Record<string, number>;
+  /** Total effects at this level. */
   description: string;
 }
 
@@ -1701,7 +1686,7 @@ export interface GuideRules {
     cripple_survivor_divisor: number;
     offline_repair_percent: number;
   };
-  sensors: null | { base: number; array_per_level: number; track: string; agent: string };
+  sensors: null | { base: number; track: string; agent: string };
   /** Trait modifiers low to high; world kinds not listed are at 100%. */
   production: {
     energy_percent: [number, number, number];

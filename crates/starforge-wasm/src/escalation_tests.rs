@@ -51,10 +51,10 @@ fn armed() -> GameSession {
     let mut s = scene().snapshot();
     s.state.players[0]
         .research
-        .set_level(ResearchBranch::Technology(Track::StrategicOrdnance), 2);
+        .set_level(ResearchBranch::Technology(Track::Military), 4);
     s.state.locations[0]
         .infrastructure
-        .push(installation(K::StrategicArsenal, 2));
+        .push(installation(K::StrategicArsenal, 3));
     s.state.locations[0].friction.warheads = 8;
     GameSession::from_snapshot(s)
 }
@@ -154,6 +154,121 @@ fn every_mode_serializes_the_additions_and_dispatches_the_new_orders() {
     keys(&fr["frame"]["transits"][0]["strike"], "yield warheads");
 }
 #[test]
+fn each_installation_starts_at_its_age_and_advances_once_per_age() {
+    let base = scene().snapshot();
+    for kind in starforge_core::infrastructure_family_kinds() {
+        let first = match kind {
+            K::ShipyardRing | K::DefenseLattice | K::SolarArray | K::ComputePlatform => 2,
+            K::StrategicArsenal => 3,
+            K::AscensionComplex => 4,
+            K::MilitaryWorks | K::Datacenter | K::MiningSite | K::EnergyProducer => 1,
+        };
+        let mut snap = base.clone();
+        snap.state.locations[0]
+            .infrastructure
+            .retain(|i| i.kind != *kind);
+        let action = Command::Upgrade {
+            body: 1,
+            infra: kind.clone(),
+        };
+        for target in first..=4 {
+            if target > 1 {
+                snap.state.players[0].model_tier = target - 1;
+                let mut locked = GameSession::from_snapshot(snap.clone());
+                let frame = f(&locked, PLAYER);
+                let row = infrastructure(&frame, 1, kind.clone());
+                assert_eq!((row.min_level, row.max_level), (first, 4));
+                let quote = row.upgrade.as_ref().unwrap();
+                assert!(!quote.enabled, "{kind:?} at level {target}");
+                let err = locked
+                    .issue_frame_command(PLAYER, action.clone())
+                    .unwrap_err();
+                assert_eq!(err.code, "tier_required");
+                assert_eq!(quote.reason.as_ref(), Some(&err.message));
+            }
+            snap.state.players[0].model_tier = target;
+            if target == 3 {
+                snap.state.players[0]
+                    .research
+                    .levels
+                    .insert(Track::Military, 3);
+            }
+            let mut game = GameSession::from_snapshot(snap);
+            let frame = f(&game, PLAYER);
+            let quote = infrastructure(&frame, 1, kind.clone())
+                .upgrade
+                .as_ref()
+                .unwrap();
+            assert!(
+                quote.enabled,
+                "{kind:?} at level {target}: {:?}",
+                quote.reason
+            );
+            order(&mut game, PLAYER, action.clone());
+            game.advance_ticks(quote.ticks);
+            assert_eq!(
+                infrastructure(&f(&game, PLAYER), 1, kind.clone()).level,
+                target,
+                "{kind:?}"
+            );
+            snap = game.snapshot();
+        }
+        let mut capped = GameSession::from_snapshot(snap);
+        assert!(
+            infrastructure(&f(&capped, PLAYER), 1, kind.clone())
+                .upgrade
+                .is_none()
+        );
+        assert_eq!(
+            capped.issue_frame_command(PLAYER, action).unwrap_err().code,
+            "max_infrastructure_level"
+        );
+    }
+}
+
+#[test]
+fn late_installations_require_a_working_local_datacenter() {
+    for kind in [K::StrategicArsenal, K::AscensionComplex] {
+        for outage in [false, true] {
+            let mut snap = scene().snapshot();
+            snap.state.players[0]
+                .research
+                .levels
+                .insert(Track::Military, 3);
+            let home = &mut snap.state.locations[0];
+            if outage {
+                home.friction.outage = Some((K::Datacenter, 15));
+            } else {
+                let dc = home
+                    .infrastructure
+                    .iter_mut()
+                    .find(|i| i.kind == K::Datacenter)
+                    .unwrap();
+                dc.wear = snap.config.balance.wear.offline;
+                dc.condition = Condition::Offline;
+            }
+            let mut game = GameSession::from_snapshot(snap);
+            let frame = f(&game, PLAYER);
+            let quote = infrastructure(&frame, 1, kind.clone())
+                .upgrade
+                .as_ref()
+                .unwrap();
+            assert!(!quote.enabled);
+            let err = game
+                .issue_frame_command(
+                    PLAYER,
+                    Command::Upgrade {
+                        body: 1,
+                        infra: kind.clone(),
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(quote.reason.as_ref(), Some(&err.message));
+        }
+    }
+}
+
+#[test]
 fn ordnance_prerequisites_queue_cancellation_capacity_and_payment() {
     let mut s = scene();
     let build = Command::Upgrade {
@@ -163,14 +278,20 @@ fn ordnance_prerequisites_queue_cancellation_capacity_and_payment() {
     assert!(!s.preview(PLAYER, build.clone()).unwrap().enabled);
     let mut snap = s.snapshot();
     snap.state.players[0].model_tier = 2;
+    snap.state.players[0]
+        .research
+        .levels
+        .insert(Track::Military, 2);
     s = GameSession::from_snapshot(snap);
     let research = Command::StartResearch {
-        track: Track::StrategicOrdnance,
+        track: Track::Military,
     };
     assert!(!s.preview(PLAYER, research.clone()).unwrap().enabled);
     let mut g = scene();
-    order(&mut g, PLAYER, research);
+    order(&mut g, PLAYER, research.clone());
     g.advance_ticks(75);
+    order(&mut g, PLAYER, research);
+    g.advance_ticks(135);
     assert!(
         !g.preview(
             PLAYER,
@@ -192,7 +313,7 @@ fn ordnance_prerequisites_queue_cancellation_capacity_and_payment() {
     assert!(!g.preview(PLAYER, b.clone()).unwrap().enabled);
     order(&mut g, PLAYER, Command::CancelWarhead { body: 1 });
     assert_eq!(f(&g, PLAYER).stockpiles, next.stockpiles);
-    for n in 1..=4 {
+    for n in 1..=12 {
         order(&mut g, PLAYER, b.clone());
         g.advance_ticks(89);
         assert_eq!(
@@ -204,7 +325,11 @@ fn ordnance_prerequisites_queue_cancellation_capacity_and_payment() {
     assert!(!g.preview(PLAYER, b).unwrap().enabled);
     assert!(!g.preview(PLAYER, shoot(2, Yield::Destroy)).unwrap().enabled);
     assert!(!g.preview(PLAYER, shoot(0, Yield::Cripple)).unwrap().enabled);
-    assert!(!g.preview(PLAYER, shoot(5, Yield::Cripple)).unwrap().enabled);
+    assert!(
+        !g.preview(PLAYER, shoot(13, Yield::Cripple))
+            .unwrap()
+            .enabled
+    );
 }
 #[test]
 fn launch_is_public_stock_is_private_and_a_stale_survey_can_be_wrong() {
@@ -249,7 +374,7 @@ fn launch_is_public_stock_is_private_and_a_stale_survey_can_be_wrong() {
     );
     g.advance_ticks(60);
     assert_eq!(f(&g, PLAYER).bodies[1].interception, Some(2));
-    assert_eq!(f(&g, RIVAL).bodies[1].interception, Some(3));
+    assert_eq!(f(&g, RIVAL).bodies[1].interception, Some(4));
     same(&g, 220);
     g.advance_ticks(220);
     assert!(
@@ -271,7 +396,7 @@ fn homeworld_destruction_ends_the_siege_and_eliminates_the_owner() {
         s.state.locations[4].controller = None;
         s.state.locations[4].territory = TerritoryState::Neutral;
         let l = &mut s.state.locations[1];
-        l.infrastructure.push(installation(K::GroundDefenseSite, 1));
+        l.infrastructure.push(installation(K::MilitaryWorks, 1));
         l.military.forces = Forces {
             ships: 2,
             troops: 4,
@@ -557,7 +682,7 @@ fn both_penetrating_yields_cancel_the_active_sequence_on_impact() {
         let mut snap = armed().snapshot();
         snap.state.locations[1]
             .infrastructure
-            .push(installation(K::AscensionComplex, 1));
+            .push(installation(K::AscensionComplex, 4));
         snap.state.players[1].training = Some(starforge_core::TrainingRunState {
             exposure_used: false,
             target_tier: 5,
@@ -639,7 +764,7 @@ fn a_stockpiled_standard_or_aggressor_uses_the_right_yield_against_a_fortified_t
         if y == Yield::Cripple {
             snap.state.locations[1]
                 .infrastructure
-                .push(installation(K::AscensionComplex, 1));
+                .push(installation(K::AscensionComplex, 4));
             snap.state.players[1].training = Some(starforge_core::TrainingRunState {
                 exposure_used: false,
                 target_tier: 5,
@@ -949,7 +1074,7 @@ fn simultaneous_salvos_keep_distinct_contacts_and_the_latest_public_result() {
     let mut snap = armed().snapshot();
     snap.state.locations[4]
         .infrastructure
-        .push(installation(K::DefenseLattice, 1));
+        .push(installation(K::MilitaryWorks, 1));
     let mut g = GameSession::from_snapshot(snap);
     for n in [1, 3] {
         order(
@@ -1109,7 +1234,10 @@ fn recycling_prices_completed_levels_and_releases_the_berth_at_completion() {
     g.advance_ticks(4);
     let last = f(&g, PLAYER);
     assert_eq!(last.bodies[0].orbital_slots, before.bodies[0].orbital_slots);
-    assert_eq!(infrastructure(&last, body, infra.clone()).level, 2);
+    assert_eq!(
+        infrastructure(&last, body, infra.clone()).level,
+        infra.min_level() + 1
+    );
     g.advance_tick();
     let done = f(&g, PLAYER);
     assert_eq!(
@@ -1300,7 +1428,7 @@ fn recycle_refuses_protected_sites_sieges_and_unfinished_work() {
                 (1, K::MiningSite)
             }
             "ascension" => {
-                l.infrastructure.push(installation(K::AscensionComplex, 1));
+                l.infrastructure.push(installation(K::AscensionComplex, 4));
                 snap.state.players[0].training = Some(starforge_core::TrainingRunState {
                     target_tier: 5,
                     ascension_site_location_id: Some(1),
@@ -1313,7 +1441,7 @@ fn recycle_refuses_protected_sites_sieges_and_unfinished_work() {
                 (1, K::AscensionComplex)
             }
             "units" => {
-                l.infrastructure.push(installation(K::ShipyardRing, 1));
+                l.infrastructure.push(installation(K::ShipyardRing, 2));
                 l.military.queue.push(UnitKind::Warship);
                 (1, K::ShipyardRing)
             }
@@ -1594,16 +1722,16 @@ fn v5_loads_and_a_rebuilt_mine_starts_immediately_on_its_best_material() {
 fn standalone_strike_matches_live_impact_and_bill() {
     for (ships, lattice, ground, blockaded, n, y) in [
         (0, 0, 0, false, 1, Yield::Cripple),
-        (2, 1, 3, false, 4, Yield::Destroy),
+        (2, 2, 3, false, 4, Yield::Destroy),
         (3, 2, 2, true, 3, Yield::Destroy),
-        (4, 2, 5, true, 8, Yield::Destroy),
+        (4, 2, 4, true, 8, Yield::Destroy),
         (1, 0, 0, false, 1, Yield::Destroy),
-        (3, 1, 1, false, 8, Yield::Cripple),
+        (3, 2, 1, false, 8, Yield::Cripple),
     ] {
         let mut s = armed().snapshot();
         let l = &mut s.state.locations[1];
         l.military.forces.ships = ships;
-        for (k, level) in [(K::DefenseLattice, lattice), (K::GroundDefenseSite, ground)] {
+        for (k, level) in [(K::DefenseLattice, lattice), (K::MilitaryWorks, ground)] {
             if level > 0 {
                 l.infrastructure.push(installation(k, level));
             }
@@ -1649,7 +1777,7 @@ fn standalone_strike_matches_live_impact_and_bill() {
         );
         assert_eq!(
             forecast["build"]["arsenal_levels"],
-            n.div_ceil(r.capacity_per_level)
+            n.div_ceil(r.capacity_per_level).max(3)
         );
         let launch = shoot(n, y);
         let eta = game.preview(PLAYER, launch.clone()).unwrap().ticks.unwrap();
@@ -1681,7 +1809,7 @@ fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
         (
             (7, 5),
             (5, 4),
-            1,
+            2,
             1,
             false,
             0,
@@ -1689,29 +1817,29 @@ fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
             [Press, Steady],
         ),
         (
-            (8, 0),
+            (14, 0),
             (3, 6),
-            1,
+            2,
             1,
             false,
-            1,
+            2,
             [Some(3), Some(2)],
             [Steady, Press],
         ),
         (
             (6, 5),
             (2, 4),
-            1,
+            2,
             1,
             true,
-            1,
+            2,
             [Some(4), Some(2)],
             [Steady, Steady],
         ),
         (
-            (6, 2),
+            (14, 2),
             (3, 4),
-            1,
+            2,
             2,
             false,
             2,
@@ -1726,7 +1854,7 @@ fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
             2,
             2,
             false,
-            1,
+            2,
             [None, Some(3)],
             [Steady, Press],
         ),
@@ -1748,8 +1876,7 @@ fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
                 .push(installation(K::DefenseLattice, lattice));
         }
         if site > 0 {
-            l.infrastructure
-                .push(installation(K::GroundDefenseSite, site));
+            l.infrastructure.push(installation(K::MilitaryWorks, site));
         }
         if cut {
             l.relay_status = RelayStatus::Disconnected;
@@ -1758,19 +1885,8 @@ fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
         // Another working colony keeps the defender's agent allocated even when this relay falls.
         for (p, tier) in s.state.players.iter_mut().zip(coordinators) {
             p.model_tier = tier.unwrap_or(4);
-            for track in [Track::OrbitalWarfare, Track::PlanetaryWarfare] {
-                p.research
-                    .set_level(ResearchBranch::Technology(track), tech);
-            }
-        }
-        for l in &mut s.state.locations {
-            if l.controller.is_some() {
-                for i in &mut l.infrastructure {
-                    if matches!(i.kind, K::Datacenter | K::EnergyProducer) {
-                        i.tier = 5;
-                    }
-                }
-            }
+            p.research
+                .set_level(ResearchBranch::Technology(Track::Military), tech);
         }
         let mut game = GameSession::from_snapshot(s);
         game.advance_tick();
@@ -1785,8 +1901,8 @@ fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
                 );
             }
         }
-        let attacker = json!({"ships":a.0,"troops":a.1,"orbital_warfare":tech,"planetary_warfare":tech,"coordinator_tier":coordinators[0],"stance":stances[0]});
-        let world = json!({"ships":d.0,"troops":d.1,"orbital_warfare":tech,"planetary_warfare":tech,"coordinator_tier":coordinators[1],"stance":stances[1],"lattice":lattice,"ground_site":site,"cut_off":cut});
+        let attacker = json!({"ships":a.0,"troops":a.1,"military":tech,"coordinator_tier":coordinators[0],"stance":stances[0]});
+        let world = json!({"ships":d.0,"troops":d.1,"military":tech,"coordinator_tier":coordinators[1],"stance":stances[1],"lattice":lattice,"ground_site":site,"cut_off":cut});
         let quote = request(
             &mut Simulator::default(),
             json!({"op":"forecast_battle","mode":"full","attacker":attacker,"world":world}),
@@ -1806,7 +1922,7 @@ fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
         );
         assert_eq!(
             forecast["build"]["shipyard_levels"],
-            a.0.div_ceil(w.warship.support)
+            a.0.div_ceil(w.warship.support).max(2)
         );
         assert_eq!(
             forecast["build"]["works_levels"],
@@ -1896,5 +2012,14 @@ fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
         assert_eq!(forecast["defender_left"], json!(l.military.forces));
         outcomes.insert(result);
     }
-    assert_eq!(outcomes.len(), 4);
+    assert_eq!(
+        outcomes,
+        [
+            "repelled_in_orbit",
+            "landing_repelled",
+            "occupation",
+            "blockade"
+        ]
+        .into()
+    );
 }

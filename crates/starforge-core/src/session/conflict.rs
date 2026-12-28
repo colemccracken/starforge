@@ -13,10 +13,8 @@ fn active_levels(location: &LocationState, kind: InfrastructureKind) -> u32 {
 
 impl ConflictConfig {
     pub(crate) fn garrison(&self, location: &LocationState) -> u32 {
-        self.garrison_per_level.saturating_mul(active_levels(
-            location,
-            InfrastructureKind::GroundDefenseSite,
-        ))
+        self.garrison_per_level
+            .saturating_mul(active_levels(location, InfrastructureKind::MilitaryWorks))
     }
 }
 
@@ -24,7 +22,7 @@ impl GameSession {
     pub(crate) fn combat_bonus(
         &self,
         location: &LocationState,
-        track: crate::mind::Track,
+        track: crate::mind::Bonus,
         agent: crate::mind::AgentKind,
     ) -> u32 {
         let Some(p) = location
@@ -50,7 +48,7 @@ impl GameSession {
             c.garrison(l),
             100 + self.combat_bonus(
                 l,
-                crate::mind::Track::PlanetaryWarfare,
+                crate::mind::Bonus::PlanetaryWarfare,
                 crate::mind::AgentKind::BattleCoordinator,
             ),
         )
@@ -141,7 +139,7 @@ impl GameSession {
         crate::balance::percent(
             levels.saturating_mul(rules.force_per_level),
             100 + p.agent_bonus(m, crate::mind::AgentKind::BattleCoordinator)
-                + p.tech(m, crate::mind::Track::OrbitalWarfare),
+                + p.tech(m, crate::mind::Bonus::OrbitalWarfare),
         )
     }
 
@@ -226,7 +224,7 @@ impl GameSession {
                 let duration = rules.cut_ticks;
                 let reduction = self.combat_bonus(
                     target,
-                    crate::mind::Track::ReliabilitySystems,
+                    crate::mind::Bonus::ReliabilitySystems,
                     crate::mind::AgentKind::LogisticsCoordinator,
                 );
                 let duration =

@@ -13,7 +13,7 @@ Starforge is built around one central tension: every unit of industrial and comp
 ## Canonical Vocabulary
 
 - `Planetary Body`: Any major location on the strategic map, including planets, moons, asteroid clusters, and gas giants.
-- `Orbital Installation`: A player-built structure in orbit, such as a relay, shipyard ring, defense lattice, sensor array, or compute platform.
+- `Orbital Installation`: A player-built structure in orbit, such as a shipyard ring, defense lattice, solar array or compute platform.
 - `Command Nexus`: The structure that establishes sovereignty over a planetary body or orbital installation.
 - `Territory State`: The player-relative state of a location: `owned`, `contested`, `neutral`, `destroyed`, or `obscured`.
 - `Hostile Remnant`: A localized non-sovereign hostile presence on a neutral world, such as an autonomous defense cluster, rogue colony, or dormant military ruin.
@@ -77,7 +77,7 @@ The player controls:
 A typical match follows a three-phase arc:
 
 1. `Opening`: Survey nearby worlds, establish early extraction, stabilize homeworld compute, and deploy the first few agents for maintenance and scouting.
-2. `Midgame`: Expand the relay network, contest valuable worlds, branch into military or research specialization, and decide whether to begin higher-tier training.
+2. `Midgame`: Expand the relay network, contest valuable worlds, choose which research tracks to develop, and decide whether to begin higher-tier training.
 3. `Endgame`: Defend or attack decisive infrastructure, force territorial collapse, or channel enough compute into the superintelligence path to end the match.
 
 ### Victory Paths
@@ -175,14 +175,14 @@ Surveyed information remains known permanently unless the location is destroyed.
 
 Each eligible body has a limited set of orbital slots. Orbital installations are critical because they determine whether a location can connect to the empire, build fleets, extend sensor coverage, or host offworld compute.
 
-Core orbital installation families are:
+All four orbital installations first become available at Analytical, starting at level 2. Each uses one berth regardless of level. A blockade shuts down solar arrays, compute platforms and defense lattices. A shipyard can keep building warships with local materials.
 
-- Relay uplink
 - Shipyard ring
 - Defense lattice
-- Sensor array
+- Solar array
 - Compute platform
-- Harvest platform
+
+Every colony has a built-in relay uplink.
 
 ### Territory States
 
@@ -253,36 +253,36 @@ No world is universally best. Some excel at compute, some at fuel or defense, an
 
 ### Development Rule
 
-Build one level at a time on each world. Connected locations can spend empire stockpiles. Disconnected locations use their own stores until the relay recovers.
+An installation or research project requires the model age that matches its level. Level 1 is Foundation, level 2 Analytical, level 3 Strategic and level 4 Transcendent. The first build starts at the first available level. After that, upgrade one step at a time. For example, a Strategic empire can build a level 3 arsenal directly but must wait for Transcendent to upgrade it to level 4. The fifth model state ends the match and has no upgrades.
+
+Connected worlds spend from empire stockpiles. A disconnected world uses local stores until the relay recovers. Prices and build time start at the first available step, even for late unlocks. Repairs restore the existing level.
+
+World limits still apply. Habitable planets allow level 4. Gas giants allow level 3 and cannot host surface datacenters. Asteroid clusters and moons stop at level 2. Volcanic and ice worlds allow level 3, with level 4 energy producers on volcanic worlds and level 4 datacenters on ice worlds. Barren worlds stop at level 3 except for datacenters, which stop at level 1. A world whose limit falls below an installation’s starting level cannot build it.
 
 ### Installation benefits by level
 
-These are **totals** for one working installation in a Full match, before local modifiers. Subtract adjacent columns to find the gain. A dash means that level is unavailable. Press **T** and choose **Upgrades**, or click a building name, for its costs, prerequisites, world limits and next upgrade on a specific colony.
+These are totals for one working installation in a Full match, before local modifiers. A dash means that level is unavailable. The first build grants the full amount shown. After that, subtract adjacent columns to find the gain. Press **T** and choose **Upgrades**, or click a building name, to see costs, prerequisites, world limits and the next upgrade on a specific colony.
 
-| Installation | Benefit | L1 | L2 | L3 | L4 | L5 |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Harvest platform | Common / tick | 1 | 2 | 3 | 4 | 5 |
-| Harvest platform | Volatiles / tick on most worlds | 1 | 2 | 3 | 4 | 5 |
-| Harvest platform | Volatiles / tick on a gas giant | 2 | 4 | 6 | — | — |
-| Mining site | Share of base deposit yield | 100% | 150% | 200% | 250% | 300% |
-| Energy producer | Energy | 40 | 80 | 120 | 160 | 200 |
-| Datacenter | Compute capacity | 40 | 80 | 120 | 160 | 200 |
-| Compute platform | Compute capacity | 38 | 76 | 114 | 152 | 190 |
-| Sensor array | Added sensor radius | 95 | 190 | 285 | 380 | 475 |
-| Shipyard ring | Warships supported | 4 | 8 | 12 | 16 | 20 |
-| Military works | Ground forces supported | 6 | 12 | 18 | 24 | 30 |
-| Defence lattice | Orbital defence | 22 | 44 | 66 | 88 | 110 |
-| Defence lattice | Warheads stopped per salvo | 1 | 2 | 3 | 4 | 5 |
-| Ground defences | Landing defence | 12 | 24 | 36 | 48 | 60 |
-| Ground defences | Warheads stopped per salvo | 1 | 1 | 2 | 2 | 3 |
-| Strategic arsenal | Warheads stored at one site | 4 | 8 | — | — | — |
-| Ascension complex | Site for the final training run | 1 | — | — | — | — |
+| Installation | Benefit | L1 | L2 | L3 | L4 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Mining site | Share of base deposit yield | 100% | 150% | 200% | 250% |
+| Energy producer | Energy | 40 | 80 | 120 | 160 |
+| Datacenter | Compute capacity | 40 | 80 | 120 | 160 |
+| Military works | Landing defence | 12 | 24 | 36 | 48 |
+| Military works | Ground forces supported | 6 | 12 | 18 | 24 |
+| Military works | Warheads stopped per salvo | 1 | 1 | 2 | 2 |
+| Solar array | Energy | — | 76 | 114 | 152 |
+| Compute platform | Compute capacity | — | 76 | 114 | 152 |
+| Shipyard ring | Warships supported | — | 8 | 12 | 16 |
+| Defence lattice | Orbital defence | — | 44 | 66 | 88 |
+| Defence lattice | Warheads stopped per salvo | — | 2 | 3 | 4 |
+| Strategic arsenal | Warheads stored at one site | — | — | 12 | 16 |
+| Ascension complex | Site for the final training run | — | — | — | 1 |
 
-- **Harvest platforms** produce alongside mines. Level 2 adds 1 common and 1 volatile per tick over level 1, or 1 common and 2 volatiles on a gas giant. The gas giant row replaces the normal volatile row. Skirmish doubles the Full harvest rates. A blockade stops harvesting.
-- **Mines** add 50 percentage points of base yield per upgrade. The game applies material focus, deposits and bonuses before rounding down. A 1-unit base yield can still produce 1 at level 2. The world card shows actual income under current conditions.
-- **Power and compute** vary with local traits, world type and bonuses. Extra capacity needs available energy to increase throughput.
-- **Shipyards and military works** raise empire-wide support. Production time per unit stays fixed. **Ground defences** gain interception only at odd levels. Interception applies in matches with strategic strikes.
-- The **strategic arsenal** needs Strategic Ordnance and a working level 3 datacenter on the same world. The **ascension complex** needs a working level 4 datacenter there and must stay connected during ascension.
+- **Mines** gain 50 percentage points of base yield per upgrade. The game applies material focus, deposits and bonuses before rounding down. A 1-unit base yield can still produce 1 at level 2. The world card shows actual income under current conditions.
+- **Surface power and compute** vary with local traits, world type and bonuses. A solar array captures energy independently of surface energy potential. Extra capacity needs matching power to increase throughput.
+- **Military works** defend against landings and train ground forces from Foundation. At Analytical, build a shipyard and escort troops with warships to move or attack. Each upgrade raises empire-wide unit support. Production time per unit stays fixed. Military works gain one interception each at levels 1 and 3 in games with strategic strikes.
+- A **strategic arsenal** needs Military level 3 and a working level 3 datacenter on the same world. An **ascension complex** needs a working level 4 datacenter there and must stay connected during ascension.
 
 ### Energy and Datacenter Relationship
 
@@ -374,7 +374,7 @@ There is also a terminal fifth state:
 
 The fifth state is not a normal operational tier. Reaching it ends the match immediately.
 
-Full matches use these base training requirements. A working level-three datacenter is required for Strategic. The ascension complex requires a working level-four datacenter.
+Full matches use these base training requirements. Strategic requires a connected, working datacenter of at least level 2. The ascension complex requires a working level-four datacenter.
 
 | Target | Throughput | Connected worlds | Base ticks |
 | --- | ---: | ---: | ---: |
@@ -383,7 +383,7 @@ Full matches use these base training requirements. A working level-three datacen
 | Transcendent | 510 | 5 | 290 |
 | Superintelligent | 775 | 5 | 365 |
 
-Skirmish ends at Strategic. Its final run requires 340 throughput, four connected worlds and a level-four datacenter, and takes 260 ticks before bonuses.
+Skirmish ends at Strategic. Its final run requires 340 throughput, four connected worlds and a level 2 datacenter, and takes 260 ticks before bonuses.
 
 ### Training Runs
 
@@ -503,15 +503,21 @@ Research can be accelerated by research-focused agents and higher model tiers, b
 
 ### Core Technology Branches
 
-At Analytical, research both supporting technologies in a row to level one to unlock its specialization. Completing the first level of a specialization closes the other two for this match. Abandoning it before completion reopens the choice. All supporting technologies stay available.
+In Foundation, settle worlds and add power and compute to meet the first training requirements. Economy is the one optional research track. At Analytical, the other tracks open directly at level 2. Projects on different tracks may run in parallel. Complete each track in order and choose a single level 4 specialization at Transcendent. Cancelling it before completion frees the choice. Finishing it leaves levels 1–3 of every other track available.
 
-| Plan | Supporting technologies | Specialization | Level one / two |
-| --- | --- | --- | --- |
-| Train quickly | Adaptive Power Routing and FlashAttention | Model Distillation | New training runs, including ascension, take 15% / 30% less time |
-| Build up colonies | Neural Prospecting and Route Optimization | Embodied Intelligence | Connected installations gain 40% / 80% more construction work per tick |
-| Capture worlds | Self-Play Tactics and Terrain Models | Swarm Tactics | New occupations last 60 / 40 ticks, down from 80 |
+Press **T** and choose **Research** for names, requirements, costs and effects. These are total bonuses at each level. Each column replaces the preceding one.
 
-Level two unlocks at Strategic in Full. Solo matches omit Swarm Tactics. Fault Prediction, Sensor Fusion and, in competitive Full matches, Strategic Ordnance remain independent.
+| Track | L1 · Foundation | L2 · Analytical | L3 · Strategic | L4 · Transcendent specialization |
+| --- | --- | --- | --- | --- |
+| Economy | Neural Prospecting · +20% mining | Route Optimization · +35% mining, −12% travel time | Autonomous Logistics · +50% mining, −22% travel time, +30% construction work | Embodied Intelligence · +65% mining, −22% travel time, +80% construction work |
+| Training | — | Mixed Precision · −10% training time | Curriculum Learning · −20% training time | Model Distillation · −35% training time |
+| Inference | — | Adaptive Power Routing · +20% surface energy and datacenter capacity | FlashAttention · +32% to both | Speculative Decoding · +48% to both |
+| Defense | — | Sensor Fusion · +65 sensor range, −10% wear and outage duration | Fault Prediction · +100 range, −20% wear and outage duration | Predictive Defense · +160 range, −35% wear and outage duration |
+| Military | — | Self-Play Tactics · +20% unit and fixed defence strength | Strategic Ordnance · +35% strength, unlocks arsenals and crippling salvos | Swarm Tactics · +50% strength, −50% occupation time, unlocks destructive salvos |
+
+Training bonuses apply to new runs, including ascension. Military specialization reduces new occupations from 80 to 40 ticks. Research uses a connected working datacenter and takes throughput after training and agents. Paused projects retain progress. Cancelling loses the materials spent.
+
+Skirmish ends on reaching Strategic, so it only offers projects through level 2. Solo games omit Military research and strategic strikes. The opening tutorial ends at Analytical and has no research.
 
 ### Progression Intent
 
@@ -552,7 +558,7 @@ Primary intel sources are:
 
 - Scout drones
 - Patrol fleets
-- Orbital sensor arrays
+- Defense research and the Scout Director on connected worlds
 - Contested ground presence
 - Advanced detection technologies
 
@@ -584,17 +590,12 @@ Core military families are:
 - `Transport Ships`: Move invasion forces, expansion packages, and support payloads
 - `Ground Forces`: Required for surface capture
 - `Air Defense Wings`: Planetary defensive air or aerospace cover
-- `Ground Defense Sites`: Surface fortifications and anti-landing systems
+- `Military Works` provide fixed landing defense and train local troops
 - `Strategic Warheads`: Late-game denial and destruction tools
 
 ### Military Production
 
-Military assets require the appropriate production structures:
-
-- Orbital shipyards for fleets
-- Surface military works for ground forces
-- Ordnance complexes for strategic weapons
-- Defense construction yards for static fortifications
+Military works train ground forces from Foundation. Every fleet needs at least one escorting warship, built in an orbital shipyard from Analytical. Defense lattices protect orbit. Strategic arsenals build and launch warheads from Strategic in competitive Full matches.
 
 Military production also competes for materials, energy, and maintenance attention.
 
@@ -654,12 +655,7 @@ Destruction is appropriate when:
 
 ### Strategic Warhead Rules
 
-Strategic warheads do not require a separate escalation track beyond their normal prerequisites. They are gated by:
-
-- High research investment
-- Significant material cost
-- Specialized production infrastructure
-- Long build lead time
+Strategic Ordnance at Military level 3 unlocks arsenals and crippling salvos. A working level 3 datacenter is required at the arsenal site. Military level 4 unlocks destructive salvos. Upgrading an arsenal increases storage but does not unlock a new yield.
 
 They are intended to be rare and decisive, not routine.
 
@@ -806,10 +802,10 @@ The following scenarios should remain valid whenever the document is revised:
 | Datacenter | Provides compute capacity |
 | Relay Uplink | Connects a location to the empire network |
 | Shipyard Ring | Produces fleets and orbital logistics assets |
-| Military Works | Produces ground forces and defense equipment |
+| Military Works | Trains ground forces, protects the surface and intercepts warheads |
 | Defense Lattice | Provides orbital protection and anti-missile interception |
-| Ground Defense Site | Provides anti-landing, local defense strength, and missile interception |
-| Sensor Array | Extends survey and detection coverage |
+| Solar Array | Captures energy in orbit |
+| Strategic Arsenal | Builds, stores and launches warheads |
 | Compute Platform | Provides offworld compute in orbit |
 | Ascension Complex | Hosts the final superintelligence victory project |
 
@@ -852,20 +848,13 @@ Each infrastructure family on a world follows a single progression path rather t
 
 ### Technology Branches
 
-| Branch | Focus |
-| --- | --- |
-| Adaptive Power Routing | Energy production |
-| FlashAttention | Datacenter capacity |
-| Model Distillation | Training and ascension time |
-| Neural Prospecting | Mine output |
-| Route Optimization | Expedition time |
-| Embodied Intelligence | Connected construction speed |
-| Self-Play Tactics | Warship and lattice strength |
-| Terrain Models | Surface combat strength |
-| Swarm Tactics | Occupation time |
-| Fault Prediction | Wear and relay outage duration |
-| Sensor Fusion | Sensor range |
-| Strategic Ordnance | Crippling and destructive strikes |
+| Track | Focus | First level | Specialization |
+| --- | --- | ---: | --- |
+| Economy | Mining, flight times and construction | 1 | Embodied Intelligence |
+| Training | Training and ascension time | 2 | Model Distillation |
+| Inference | Energy and datacenter capacity | 2 | Speculative Decoding |
+| Defense | Sensor range, wear and relay outages | 2 | Predictive Defense |
+| Military | Combat, strategic strikes and occupation | 2 | Swarm Tactics |
 
 ## 13. Balancing Framework
 

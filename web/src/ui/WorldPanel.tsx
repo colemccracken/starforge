@@ -275,14 +275,14 @@ function DefenceChip({ game, frame, body }: { game: Game; frame: Frame; body: Bo
   if (d.kind === "legacy")
     return (
       <span class="world__garrison" data-tip="Defence against an assault, as last seen.">
-        <Glyph name="ground_defense_site" size={13} />
+        <Glyph name="military_works" size={13} />
         <Term k="garrison">Garrison</Term> <span class="num">{fmtInt(d.garrison)}</span>
       </span>
     );
   if (d.kind === "unknown")
     return (
       <span class="world__garrison world__defence--unknown" data-tip="Never observed. A survey, or a world of yours in sensor range, shows it.">
-        <Glyph name="ground_defense_site" size={13} />
+        <Glyph name="military_works" size={13} />
         Defence unknown
       </span>
     );
@@ -296,7 +296,7 @@ function DefenceChip({ game, frame, body }: { game: Game; frame: Frame; body: Bo
         : "As last seen: it may have changed since.";
   return (
     <span class={`world__garrison world__defence world__defence--${d.kind}`} data-tip={tip}>
-      <Glyph name="ground_defense_site" size={13} />
+      <Glyph name="military_works" size={13} />
       Defence <span class="world__defence-n">orbit <span class="num">{fmtInt(d.defence.orbital)}</span></span>
       <span class="world__defence-n">surface <span class="num">{fmtInt(d.defence.surface)}</span></span>
       {d.kind === "seen" ? (
@@ -884,7 +884,7 @@ function BuildList({ game, frame, body, rows, orbit }: { game: Game; frame: Fram
       {guard.length + quiet.length ? (
         <details class="infra-fold">
           <summary class="infra-fold__head label">
-            <Glyph name="ground_defense_site" size={12} />
+            <Glyph name="military_works" size={12} />
             Defences <span class="num">{guard.length + quiet.length}</span>
             <span class="infra-fold__why">no one else is here to attack</span>
           </summary>
@@ -952,14 +952,8 @@ function BerthStrip({ game, body, rows }: { game: Game; body: Body; rows: Infra[
   );
 }
 
-/**
- * Alone (an empty table), the families that exist only to answer another
- * player: the defence lattice, ground defences and the strategic arsenal.
- * They fold into one closed group at the foot unless work is under way on
- * one. Sensors stay (they still date what you know of a remnant), and so do
- * the shipyard and military works: pacifying a remnant takes a fleet.
- */
-const ANSWERS_OTHERS: ReadonlySet<InfraKind> = new Set<InfraKind>(["defense_lattice", "ground_defense_site", "strategic_arsenal"]);
+/** Only a rival makes these useful. Military works and ships can still clear remnants. */
+const ANSWERS_OTHERS: ReadonlySet<InfraKind> = new Set<InfraKind>(["defense_lattice", "strategic_arsenal"]);
 
 function foldsAlone(r: Infra): boolean {
   return ANSWERS_OTHERS.has(r.kind) && !r.project && !r.repair;
@@ -968,7 +962,7 @@ function foldsAlone(r: Infra): boolean {
 /**
  * A family not built here that the sim keeps for later: no project, and its
  * build refused for a tier or a research still to reach ("Reach Analytical
- * to build military production.", "Research Strategic Ordnance and…"), not
+ * to build level 2 shipyard ring.", "Research Strategic Ordnance and…"), not
  * for materials or a busy family. Any other refusal keeps its full row.
  */
 function isLater(r: Infra): boolean {
@@ -1044,7 +1038,7 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
         {eff && !compare && (built || eff.next !== eff.current) ? (
           <span
             class={`infra__effect t-${eff.stat}`}
-            data-tip={`${STAT_NAME[eff.stat]} ${fmtInt(eff.current)}${eff.next !== eff.current ? `, ${fmtInt(eff.next)} at level ${infra.level + 1}` : ""}`}
+            data-tip={`${STAT_NAME[eff.stat]} ${fmtInt(eff.current)}${eff.next !== eff.current ? `, ${fmtInt(eff.next)} at level ${Math.max(infra.level + 1, infra.min_level)}` : ""}`}
           >
             <Glyph name={eff.stat} size={11} />
             <span class="num">{fmtInt(eff.current)}</span>
@@ -1056,7 +1050,7 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
             ) : null}
           </span>
         ) : null}
-        {built ? <Pips value={infra.level} max={infra.max_level} class="pips--level" /> : <span class="infra__unbuilt">not built</span>}
+        {built ? <Pips value={infra.level} max={infra.max_level} class="pips--level" /> : <span class="infra__unbuilt">Starts at L{infra.min_level}</span>}
         {recycle ? (
           <button
             type="button"
@@ -1150,7 +1144,6 @@ function MiningChoice({ game, body, options }: { game: Game; body: Body; options
   const y = body.traits?.yields ?? null;
   const f = game.frame.value;
   const retool = body.retooling_ticks !== null && f ? Math.max(0, body.retooling_ticks - (game.clock.value - f.tick)) : null;
-  const harvest = (body.infrastructure ?? []).some((i) => i.kind === "harvest_platform" && i.level > 0);
   const working = options.find((o) => o.active)?.material ?? null;
   return (
     <>
@@ -1201,7 +1194,7 @@ function MiningChoice({ game, body, options }: { game: Game; body: Body; options
           <span>
             <Term k="retool">Retooling</Term>
             {working ? ` for ${MATERIAL_WORD[working]}` : ""}: <span class="num">{fmtEta(retool)}</span> left. The mine makes nothing meanwhile, so its income
-            reads zero{harvest ? "; the harvest platform keeps producing" : ""}. Switching again starts the retool over.
+            reads zero. Switching again starts the retool over.
           </span>
         </p>
       ) : null}
@@ -1215,7 +1208,7 @@ function RecycleConfirm({ game, body, infra, option, onDone }: { game: Game; bod
   return (
     <div class="recycle" role="group" aria-label={`Recycle ${INFRA_NAME[infra.kind]}`}>
       <p class="recycle__line">
-        <Term k="recycle">Recycle</Term> {infra.level > 1 ? `all ${infra.level} levels` : "it"}: <Cost cost={option.refund} /> back
+        <Term k="recycle">Recycle</Term> {infra.level > infra.min_level ? "all levels" : "it"}: <Cost cost={option.refund} /> back
         {option.ticks > 0 ? (
           <>
             {" "}
@@ -1263,8 +1256,8 @@ function ProjectProgress({ game, frame, infra }: { game: Game; frame: Frame; inf
       : p.kind === "repair"
         ? "Repairing"
         : infra.level === 0
-          ? "Building"
-          : `Upgrading to level ${infra.level + 1}`;
+          ? `Building level ${infra.min_level}`
+          : `Upgrading to level ${Math.max(infra.level + 1, infra.min_level)}`;
   return (
     <div class={`project project--${p.kind}`}>
       <div class="project__head">

@@ -13,6 +13,7 @@
   color: inherit;
 }
 .tree-link {
+  white-space: nowrap;
   font-size: var(--fs-small);
   color: var(--empire);
   min-height: var(--sp-5);
@@ -127,25 +128,31 @@
   background: radial-gradient(ellipse at 35% 15%, var(--ink-2), transparent 65%);
 }
 .tech__intro, .tech__legend { color: var(--ivory-2); margin-block: 0 var(--sp-3); }
-.tech-path {
+.tech-grid__head, .tech-lane {
   display: grid;
-  grid-template-columns: 18% 35% 10% 37%;
+  grid-template-columns: repeat(var(--ages), minmax(0, 1fr));
+  column-gap: var(--sp-3);
+}
+.tech-grid__head { font-size: var(--fs-small); color: var(--ivory-2); letter-spacing: .04em; }
+.tech-lane h3 {
+  display: flex;
   align-items: center;
-  border-bottom: var(--hair) solid var(--line-2);
-  padding: var(--sp-2) 0;
+  gap: var(--sp-2);
+  grid-column: 1 / -1;
+  color: var(--ivory-2);
+  margin: var(--sp-3) 0 var(--sp-1);
 }
-.tech-path h3 { color: var(--ivory-2); letter-spacing: 0.09em; }
-.tech-path.is-active h3 { color: var(--empire); }
-.tech-path__parents { align-self: stretch; display: grid; grid-template-rows: 1fr 1fr; gap: var(--sp-1); }
-.tech-path > svg {
-  width: 100%;
-  height: 0;
-  min-height: 100%;
-  stroke: var(--line-3);
-  fill: none;
+.tech-lane:has([aria-pressed=true]) h3 { color: var(--empire); }
+.tech-lane .tech-node { position: relative; overflow-wrap: anywhere; }
+.tech-lane .tech-node + .tech-node::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  width: var(--sp-3);
+  border-top: var(--hair) solid var(--ivory-3);
 }
-.tech-path > svg path { vector-effect: non-scaling-stroke; }
-.tech-path.is-active > svg { stroke: var(--throughput); }
+.tech-lane .tech-node.is-done small { color: var(--success); }
 .tech .tech-node {
   width: 100%;
   gap: var(--sp-2);
@@ -158,15 +165,11 @@
   transition: background var(--dur-1), border-color var(--dur-1);
 }
 .tech-node > svg { flex: none; color: var(--ivory-2); }
-.tech-node.is-done > svg { color: var(--success); }
 .tech-node small { display: block; font: 400 var(--fs-num-s)/1.4 var(--font-mono); color: var(--ivory-2); }
 .tech .tech-node--path { align-self: stretch; color: var(--throughput-hi); font-weight: 500; }
 .tech .tech-node--path > svg { color: inherit; }
 .tech .tech-node:hover { border-color: var(--ivory-3); background: var(--ink-3); }
 .tech .tech-node[aria-pressed=true] { border-color: var(--throughput); background: var(--throughput-soft); }
-.tech-node__effect { display: block; font-size: var(--fs-small); font-weight: 400; color: var(--ivory-2); margin-top: var(--sp-1); }
-.tech__independent { margin: var(--sp-4) 0 var(--sp-2); color: var(--ivory-2); }
-.tech__others { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-2); }
 
 /* Installation levels */
 .tech-build + .tech-build { margin-top: var(--sp-4); }
@@ -191,7 +194,7 @@
 .tech-build__row .glyph { flex: none; }
 .tech-build__chain {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   font: 400 var(--fs-small)/1 var(--font-mono);
 }
 .tech .tech-build__chain button {
@@ -312,10 +315,7 @@
 .tech-caps div { display: flex; justify-content: space-between; padding-block: var(--sp-1); break-inside: avoid; }
 
 @media (max-width: 1050px) {
-  .tech-path { grid-template-columns: 44% 12% 44%; }
-  .tech-path h3 { grid-column: 1 / -1; margin-bottom: var(--sp-2); }
   .tech__scroll, .tech__detail { padding-inline: var(--sp-4); }
-  .tech__others { grid-template-columns: repeat(2, 1fr); }
   .tech__tiers { gap: var(--sp-4); }
   .tech__tiers button { font-size: var(--fs-body); gap: var(--sp-2); }
   .tech__tiers button:not(:last-child)::after { margin-right: calc(-1 * var(--sp-2)); }
@@ -342,4 +342,15 @@
   .tech-build h3 > span:nth-child(2), .tech-build__row > span { display: none; }
   .tech .tech-build__row > button { font-size: var(--fs-small); }
   .tech__tabs { margin-inline: var(--sp-4); gap: var(--sp-3); }
+}
+
+@media (max-width: 1040px) {
+  .tech-grid__head { display: none; }
+  .tech-grid .tech-node { padding: var(--sp-2); font-size: var(--fs-small); }
+}
+@media (max-width: 580px) {
+  .tech-lane { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+  .tech-lane h3 { width: 100%; }
+  .tech-lane .tech-node { width: calc(50% - var(--sp-1)); }
+  .tech-lane .tech-node + .tech-node::before { display: none; }
 }

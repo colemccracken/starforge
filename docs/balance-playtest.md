@@ -2,7 +2,7 @@
 
 ## Smaller systems, research paths and homeworld victory
 
-The release CLI finished all 48 games on seeds 0 through 11. Duels paired
+Before the four-age progression changes, the release CLI finished all 48 games on seeds 0 through 11. Duels paired
 Standard with Aggressor. Four-player games used Standard, Easy, Standard
 and Aggressor in seat order.
 
@@ -27,7 +27,7 @@ target/release/starforge-cli bot-match --mode "$mode" --seed 0 --seeds 12 --play
 ```
 
 In the development build, `?state=mind-paths` opens a full match with all
-three specializations available. Reload to try a different path from the
+five level 4 specializations available. Reload to try a different path from the
 same position. Use `?state=stalled` to check the repair list across two
 worlds and `?state=esc-crippled` to find offline installations.
 

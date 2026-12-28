@@ -211,7 +211,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
     {
         let infra = home.infrastructure.as_ref()?;
         let lattice = infra.iter().find(|i| i.kind == "defense_lattice")?;
-        let ground = infra.iter().find(|i| i.kind == "ground_defense_site")?;
+        let ground = infra.iter().find(|i| i.kind == "military_works")?;
         let fort = if lattice.level < 3 {
             lattice
         } else if home.garrison.unwrap_or(0) < 60 {
@@ -221,8 +221,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         };
         if let Some(o) = &fort.upgrade
             && fort.project.is_none()
-            && (fort.level < 3
-                || fort.kind == "ground_defense_site" && home.garrison.unwrap_or(0) < 60)
+            && (fort.level < 3 || fort.kind == "military_works" && home.garrison.unwrap_or(0) < 60)
         {
             if o.enabled {
                 return Some(Command::Upgrade {
@@ -230,7 +229,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
                     infra: if fort.kind == "defense_lattice" {
                         InfrastructureKind::DefenseLattice
                     } else {
-                        InfrastructureKind::GroundDefenseSite
+                        InfrastructureKind::MilitaryWorks
                     },
                 });
             }
@@ -362,7 +361,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         && body.connected == Some(true)
         && let Some(order) = upgrade(
             body.infrastructure.iter().flatten().map(|i| (body, i)),
-            InfrastructureKind::GroundDefenseSite,
+            InfrastructureKind::MilitaryWorks,
         )
     {
         return Some(order);
@@ -398,7 +397,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             b.intel == "owned"
                 && b.infrastructure.iter().flatten().any(|i| {
                     i.kind == "defense_lattice"
-                        && i.level == 1
+                        && i.level == BASE_LATTICE_LEVEL
                         && i.upgrade.as_ref().is_some_and(|o| o.enabled)
                 })
         })
@@ -534,6 +533,16 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
             });
         }
         if let Some(order) = upgrade(families(), family.clone()) {
+            return Some(order);
+        }
+        // Once surface generators reach the age or terrain cap, use a berth.
+        if war
+            && family == InfrastructureKind::EnergyProducer
+            && let Some(order) = upgrade(
+                families().filter(|(b, _)| b.connected == Some(true)),
+                InfrastructureKind::SolarArray,
+            )
+        {
             return Some(order);
         }
         saving = tuning.save_ticks > 0
@@ -696,7 +705,7 @@ fn choose_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
                 return None;
             }
             // Invest the reserve while training. New colonies and repairs still take priority.
-            if let Some(order) = upgrade(families(), InfrastructureKind::GroundDefenseSite) {
+            if let Some(order) = upgrade(families(), InfrastructureKind::MilitaryWorks) {
                 return Some(order);
             }
         }
@@ -1008,10 +1017,10 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
         .is_some_and(|o| f.compute.free.saturating_add(110) >= o.required_throughput);
     if margin && f.training.is_none() && !tuning.aggressive && standard {
         // If every connected site has hit its cap, waiting for a building cannot close the gap.
-        let (family, tech) = if f.compute.capacity <= f.compute.energy {
-            ("datacenter", DatacenterSystems)
+        let family = if f.compute.capacity <= f.compute.energy {
+            "datacenter"
         } else {
-            ("energy_producer", PowerSystems)
+            "energy_producer"
         };
         if !f
             .bodies
@@ -1019,21 +1028,18 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
             .filter(|b| b.connected == Some(true))
             .flat_map(|b| b.infrastructure.iter().flatten())
             .any(|i| i.kind == family && (i.level < i.max_level || i.project.is_some()))
-            && let Some(order) = start(tech)
+            && let Some(order) = start(Inference)
         {
             return Some(order);
         }
         return None;
     }
     if tuning.aggressive
-        && let Some(order) = start(SwarmTactics)
-            .or_else(|| start(OrbitalWarfare))
-            .or_else(|| start(PlanetaryWarfare))
-            .or_else(|| {
-                (!margin || f.training.is_some())
-                    .then(|| deploy(BattleCoordinator))
-                    .flatten()
-            })
+        && let Some(order) = start(Military).or_else(|| {
+            (!margin || f.training.is_some())
+                .then(|| deploy(BattleCoordinator))
+                .flatten()
+        })
     {
         return Some(order);
     }
@@ -1072,37 +1078,25 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
             return Some(order);
         }
         if f.income.common < 24
-            && let Some(order) = start(ExtractionAndIndustry)
+            && let Some(order) = start(Economy)
         {
             return Some(order);
         }
-        if let Some(order) = start(ModelDistillation).or_else(|| start(EmbodiedIntelligence)) {
+        if let Some(order) = start(Training).or_else(|| start(Economy)) {
             return Some(order);
         }
-        let priority = if f.compute.energy < f.compute.capacity {
-            [PowerSystems, DatacenterSystems]
-        } else {
-            [DatacenterSystems, PowerSystems]
-        };
-        for t in priority {
-            if let Some(order) = start(t) {
-                return Some(order);
-            }
+        if let Some(order) = start(Inference) {
+            return Some(order);
         }
         if f.training.as_ref().is_some_and(|r| r.target_tier >= 4) {
-            for t in [
-                ReliabilitySystems,
-                PlanetaryWarfare,
-                PropulsionAndLogistics,
-                OrbitalWarfare,
-            ] {
+            for t in [Defense, Military, Economy] {
                 if let Some(order) = start(t) {
                     return Some(order);
                 }
             }
         }
     } else {
-        if let Some(order) = deploy(ScoutDirector).or_else(|| start(SensorsAndIntelligence)) {
+        if let Some(order) = deploy(ScoutDirector).or_else(|| start(Defense)) {
             return Some(order);
         }
         if f.model.tier >= 3
@@ -1117,11 +1111,7 @@ fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
                 || f.training_option.as_ref().is_some_and(|o| {
                     f.compute.throughput.saturating_sub(f.compute.upkeep) < o.required_throughput
                 }))
-            && let Some(order) = start(if f.compute.energy < f.compute.capacity {
-                PowerSystems
-            } else {
-                DatacenterSystems
-            })
+            && let Some(order) = start(Inference)
         {
             return Some(order);
         }
@@ -1139,12 +1129,10 @@ fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         body.infrastructure
             .as_ref()?
             .iter()
-            .find(|i| {
-                i.kind == "ground_defense_site" && i.upgrade.as_ref().is_some_and(|o| o.enabled)
-            })
+            .find(|i| i.kind == "military_works" && i.upgrade.as_ref().is_some_and(|o| o.enabled))
             .map(|_| Command::Upgrade {
                 body: body.id,
-                infra: InfrastructureKind::GroundDefenseSite,
+                infra: InfrastructureKind::MilitaryWorks,
             })
     };
     if standard
@@ -1181,7 +1169,7 @@ fn conflict_order(frame: &Frame, tuning: BotTuning) -> Option<Command> {
         .infrastructure
         .iter()
         .flatten()
-        .find(|i| i.kind == "ground_defense_site")?;
+        .find(|i| i.kind == "military_works")?;
     let (unfortified_reserve, second_guard_reserve, colony_reserve) = if frame.research.is_some() {
         (850, 2400, 1600)
     } else {
@@ -1505,7 +1493,7 @@ fn reserve_base<'a>(f: &'a Frame, home: &Body) -> Option<&'a Body> {
         })
 }
 
-pub(crate) const BASE_LATTICE_LEVEL: u8 = 1;
+pub(crate) const BASE_LATTICE_LEVEL: u8 = 2;
 pub(crate) const EASY_MUSTER_TICK: u64 = 950;
 pub(crate) const EASY_FORCE: (u32, u32) = (1, 1);
 pub(crate) const AGGRESSOR_FORCE: (u32, u32) = (4, 6);
@@ -1600,12 +1588,12 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
             .find_map(|v| {
                 owned().find(|b| {
                     b.id == v.destination
-                        && level(b, "ground_defense_site") < v.forces.unwrap().troops as u8
-                        && build(b, GroundDefenseSite).is_some()
+                        && level(b, "military_works") < v.forces.unwrap().troops as u8
+                        && build(b, MilitaryWorks).is_some()
                 })
             })
         {
-            return build(b, GroundDefenseSite);
+            return build(b, MilitaryWorks);
         }
         if let Some(run) = f.rival.as_ref().and_then(|r| r.training.as_ref())
             && f.tick.is_multiple_of(u64::from(t.reaction_ticks.get()) * 3)
@@ -1647,7 +1635,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
         return None;
     }
     if !aggressive && t.defend_contacts && (threat || at_war) {
-        if let Some(order) = research_order(f, t, crate::mind::Track::OrbitalWarfare) {
+        if let Some(order) = research_order(f, t, crate::mind::Track::Military) {
             return Some(order);
         }
         if let Some(agent) = f
@@ -1697,26 +1685,9 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
     }
     if !aggressive
         && t.defend_contacts
-        && (f.income.volatiles <= 3 && f.stockpiles.volatiles < 150
-            || f.model.tier >= 3
-                && f.training_option.as_ref().is_some_and(|o| {
-                    f.stockpiles
-                        .volatiles
-                        .saturating_add(100 * f.income.volatiles)
-                        < o.cost.volatiles
-                }))
-        && f.stockpiles.common > 350
-        && let Some(b) = owned()
-            .filter(|b| build(b, HarvestPlatform).is_some())
-            .min_by_key(|b| (b.kind != "gas_giant", level(b, "harvest_platform")))
-    {
-        return build(b, HarvestPlatform);
-    }
-    if !aggressive
-        && t.defend_contacts
         && f.rival.as_ref().is_some_and(|r| r.model.tier >= 2)
-        && level(home, "ground_defense_site") == 0
-        && let Some(c) = build(home, GroundDefenseSite)
+        && level(home, "military_works") == 0
+        && let Some(c) = build(home, MilitaryWorks)
     {
         return Some(c);
     }
@@ -1874,8 +1845,8 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
             }
         }
         if threat
-            && level(home, "ground_defense_site") < if t.defend_contacts { 2 } else { 1 }
-            && let Some(c) = build(home, GroundDefenseSite)
+            && level(home, "military_works") < if t.defend_contacts { 2 } else { 1 }
+            && let Some(c) = build(home, MilitaryWorks)
         {
             return Some(c);
         }
@@ -1969,7 +1940,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
 }
 
 fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
-    use crate::{escalation::StrikeYield, frame::Owner, mind::Track::StrategicOrdnance};
+    use crate::{escalation::StrikeYield, frame::Owner, mind::Track::Military};
     let owned = || f.bodies.iter().filter(|b| b.owner == Some(Owner::You));
     let build = |b: &Body, k: InfrastructureKind| {
         let i = b
@@ -1988,7 +1959,7 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
             continue;
         };
         if b.interception.unwrap_or(0) < t.strike?.warheads
-            && let Some(c) = build(b, InfrastructureKind::GroundDefenseSite)
+            && let Some(c) = build(b, InfrastructureKind::MilitaryWorks)
                 .or_else(|| build(b, InfrastructureKind::DefenseLattice))
         {
             return Some(c);
@@ -2023,14 +1994,14 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
         .as_ref()?
         .tracks
         .iter()
-        .find(|tr| tr.kind == StrategicOrdnance)?;
+        .find(|tr| tr.kind == Military)?;
     if f.bodies.iter().any(|b| b.known_rival_arsenal == Some(true)) {
         for b in owned().filter(|b| {
             developed_base(f).is_some_and(|base| base.id == b.id)
                 || f.training.as_ref().and_then(|r| r.site) == Some(b.id)
         }) {
             if b.interception.unwrap_or(0) < 4
-                && let Some(c) = build(b, InfrastructureKind::GroundDefenseSite)
+                && let Some(c) = build(b, InfrastructureKind::MilitaryWorks)
                     .or_else(|| build(b, InfrastructureKind::DefenseLattice))
             {
                 return Some(c);
@@ -2185,7 +2156,7 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
     if site.is_none() && f.income.rare < 7 && f.stockpiles.rare < 900 {
         return None;
     }
-    if tech.level == 0 {
+    if tech.level < 3 {
         return research_order(f, t, tech.kind);
     }
     let arsenal = owned().find(|b| b.arsenal.is_some());
@@ -2195,7 +2166,7 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
     let a = b.arsenal.as_ref()?;
     if a.warheads >= 2
         && t.aggressive
-        && tech.level == 1
+        && tech.level == 3
         && let Some(order) = research_order(f, t, tech.kind)
     {
         return Some(order);

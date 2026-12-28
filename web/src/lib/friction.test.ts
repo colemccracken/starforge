@@ -1,16 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Frame, GameEvent, Incident } from "../sim/contract";
-import { analytical } from "../test/engine";
+import { fixtureFrame } from "../test/fixtures";
 import { newestAgent } from "./allocation";
 import { runInterruption } from "./ascension";
 import { anyStock, covers, cutOff, defaultResponse, incidentLeft, isOutage, openIncident, purseFor, responsesInOrder } from "./friction";
 import { agentOf } from "./log";
 
-/**
- * A real full game at the Analytical model, played on until the rival's fleet
- * blockades one world while the others stay connected.
- */
-const f: Frame = analytical().until((x) => x.bodies.some((b) => b.owner === "you" && b.disconnected), 600, "a colony cut off");
+const f: Frame = fixtureFrame("fr-cutoff"); // fixture: fr-cutoff
 const connected = f.bodies.find((b) => b.owner === "you" && b.connected)!;
 const cut = f.bodies.find((b) => b.owner === "you" && b.disconnected)!;
 

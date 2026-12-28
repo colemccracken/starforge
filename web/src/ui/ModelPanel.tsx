@@ -36,7 +36,7 @@ export function ModelPanel({ game }: { game: Game }) {
     <section class={`panel model${match ? " model--match" : ""}`} aria-labelledby="model-title">
       <header class="panel__head">
         <div class="model__heading">
-          <Label>Sovereign model · <Term k="tier">tier</Term> {f.model.tier} of {top}</Label>
+          <Label>Model · <Term k="tier">tier</Term> {f.model.tier} of {top}</Label>
           {game.rules.value && (
             <button class="tree-link" aria-haspopup="dialog" data-tip="Research and upgrades (T)" onClick={() => game.techTree.value = f.research ? "research" : "upgrades"}>
               <Glyph name="research" size={13} /> Tech tree

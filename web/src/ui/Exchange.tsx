@@ -22,7 +22,7 @@ export function ExchangePanel({ game }: { game: Game }) {
   const [amount, setAmount] = useState(1);
   // a new pair opens at one unit (or nothing, when nothing can be bought)
   useEffect(() => setAmount((n) => clampAmount(n, offer)), [at?.give, at?.get, offer?.max]);
-  // opened for a figure (a shortfall the advisor named): start there
+  // Use the known shortfall when opening from a blocked order.
   useEffect(() => {
     if (at?.amount) setAmount(clampAmount(at.amount, offer));
     // eslint-disable-next-line react-hooks/exhaustive-deps

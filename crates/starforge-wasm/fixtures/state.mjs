@@ -100,9 +100,8 @@ export function established(s, tier = 2) {
         const h = home(s, p.player_id);
         p.model_tier = tier;
         stock(h);
-        const max = tier > 1 ? 5 : 2;
-        level(h, 'Datacenter', max);
-        level(h, 'EnergyProducer', max);
+        level(h, 'Datacenter', tier);
+        level(h, 'EnergyProducer', tier);
         if (tier > 1) {
             level(h, 'ShipyardRing', 2);
             level(h, 'MilitaryWorks', 2);

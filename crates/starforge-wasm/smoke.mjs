@@ -14,17 +14,17 @@ const {call,callRaw,command,frame,step,match,request} = client(module);
 assert.equal(callRaw(new Uint8Array([255])).ok, false);
 const guide = call({op:'rules',mode:'full'}).rules;
 const unit = guide.unlocks.find(n => n.id === 'warship');
-const fleet = {ships:1,troops:1,orbital_warfare:0,stance:'steady'};
+const fleet = {ships:1,troops:1,military:0,stance:'steady'};
 const fight = call({op:'forecast_battle',mode:'full',attacker:fleet,
     world:{...fleet,lattice:0,ground_site:0,cut_off:false}}).forecast;
 assert.equal(fight.result,'repelled_in_orbit');
 const swarm = call({op:'forecast_battle',mode:'full',
-    attacker:{...fleet,orbital_warfare:1,planetary_warfare:1,swarm_tactics:2},
+    attacker:{...fleet,military:4},
     world:{...fleet,ships:0,troops:0,lattice:0,ground_site:0,cut_off:false}}).forecast;
 assert.equal(swarm.hold_ticks,40);
 assert.equal(fight.stages[0].attacker.strength,unit.strength);
-assert.equal(call({op:'forecast_strike',mode:'full',warheads:2,yield:'destroy',
-    world:{lattice:1,ground_site:0,ships:0,blockaded:false}}).forecast.result,'crippled');
+assert.equal(call({op:'forecast_strike',mode:'full',warheads:3,yield:'destroy',
+    world:{lattice:2,ground_site:0,ships:0,blockaded:false}}).forecast.result,'crippled');
 call({op:'new_game', seed:42});
 assert.equal(frame().compute.free, 30);
 command({type:'survey', target:4});
@@ -35,14 +35,14 @@ command({type:'claim', target:4});
 assert.equal(step(20), 25);
 assert.equal(frame().bodies[3].connected, true);
 step(13);
-command({type:'upgrade',body:1,infra:'datacenter'});
+command({type:'upgrade',body:4,infra:'datacenter'});
 step(20);
 command({type:'upgrade',body:4,infra:'energy_producer'});
 step(14);
 assert.equal(frame().compute.limiter, 'energy');
 assert.equal(frame().compute.throughput, 40);
 step(6);
-assert.deepEqual(frame().compute, {energy:100,capacity:80,limiter:'capacity',throughput:80,upkeep:10,training:0,agents:0,research:0,free:70});
+assert.deepEqual(frame().compute, {energy:100,capacity:70,limiter:'capacity',throughput:70,upkeep:10,training:0,agents:0,research:0,free:60});
 command({type:'start_training'});
 assert.equal(frame().compute.training, 60);
 step(60);
@@ -187,7 +187,7 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
         if (solo && f.research.projects.length === 2) {
             const [first, second] = f.research.projects;
             assert.deepEqual(f.research.active, first);
-            assert.deepEqual([first.track, second.track], ['datacenter_systems', 'reliability_systems']);
+            assert.deepEqual([first.track, second.track], ['inference', 'defense']);
             parallelResearch ||= f.research.projects.every(p => p.progress_ticks > 0 && !p.paused);
         }
         eventIndex = f.next_event_index;
@@ -214,13 +214,17 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
             .sort((a,b)=> multiRival
                 ? (b.i.effect.next-b.i.effect.current)/b.i.upgrade.cost.common - (a.i.effect.next-a.i.effect.current)/a.i.upgrade.cost.common
                 : a.i.level - b.i.level || b.i.effect.next - a.i.effect.next)[0];
+        // Once strategic weapons compete with construction, add power or capacity in unused berths.
+        const orbital = limiter === 'energy_producer' ? 'solar_array' : 'compute_platform';
+        const boost = counterAscension && f.model.tier >= 3 && infrastructure.find(({i}) =>
+            i.kind === orbital && !i.level && i.upgrade?.enabled);
         const scarce = b => ['gas_giant','asteroid_cluster'].includes(b.kind) && !owned.some(o => o.kind === b.kind);
         const choose = kind => f.bodies.filter(b => b[kind]?.enabled && (kind!=='survey' || b.intel!=='surveyed')).sort((a, b) =>
             Number(scarce(b)) - Number(scarce(a)) || a[kind].ticks - b[kind].ticks)[0];
         const claim = choose('claim'), pacify = choose('pacify'), survey = choose('survey');
         const weapon = counterAscension && escalationOrder(f, owned, launched);
         const home=owned.find(b=>b.is_home);
-        const fort=multiRival && home?.infrastructure.find(i=>i.kind==='ground_defense_site' && i.level<3 && i.upgrade?.enabled);
+        const fort=multiRival && home?.infrastructure.find(i=>i.kind==='military_works' && i.level<3 && i.upgrade?.enabled);
         const homeMine=home?.infrastructure.find(i=>i.kind==="mining_site");
         const goal = Math.max(900, f.training_option?.cost.common ?? 0);
         const surplus = f.exchange?.filter(o => o.enabled && o.get === 'common')
@@ -249,19 +253,19 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
             }
             command(weapon);
         }
-        else if (counterAscension && launched && f.research.tracks.find(t => t.kind === 'power_systems' && !t.level)?.next?.enabled)
-            command({type:'start_research',track:'power_systems'});
-        else if (counterAscension && launched && f.research.tracks.find(t => t.kind === 'model_distillation' && !t.level)?.next?.enabled)
-            command({type:'start_research',track:'model_distillation'});
+        else if (counterAscension && launched && f.research.tracks.find(t => t.kind === 'inference' && !t.level)?.next?.enabled)
+            command({type:'start_research',track:'inference'});
+        else if (counterAscension && launched && f.research.tracks.find(t => t.kind === 'training' && !t.level)?.next?.enabled)
+            command({type:'start_research',track:'training'});
         else if (repair) command({type:'repair', body:repair.b.id, infra:repair.i.kind});
         else if (mind && !deployed && f.agents.find(a => a.kind === 'economic_optimizer')?.deploy.enabled) {
             command({type:'deploy_agent',agent:'economic_optimizer'}); deployed = true;
         }
-        else if (mind && !researched && f.research?.tracks.find(t => t.kind === 'datacenter_systems')?.next?.enabled)
-            command({type:'start_research',track:'datacenter_systems'});
-        else if (solo && f.research.projects.some(p => p.track === 'datacenter_systems')
-            && f.research.tracks.find(t => t.kind === 'reliability_systems')?.next?.enabled)
-            command({type:'start_research',track:'reliability_systems'});
+        else if (mind && !researched && f.research?.tracks.find(t => t.kind === 'inference')?.next?.enabled)
+            command({type:'start_research',track:'inference'});
+        else if (solo && f.research.projects.some(p => p.track === 'inference')
+            && f.research.tracks.find(t => t.kind === 'defense')?.next?.enabled)
+            command({type:'start_research',track:'defense'});
         else if (f.training_option?.enabled && (!counterAscension || f.model.tier < 4 || crippled)) command({type:'start_training'});
         else if (f.model.tier >= 2 && owned.find(b => b.is_home)?.infrastructure.some(i => i.kind === 'datacenter' && (i.level < 4 || mind && !multiRival) && i.upgrade?.enabled))
             command({type:'upgrade',body:owned.find(b => b.is_home).id, infra:'datacenter'});
@@ -270,8 +274,8 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
         else if (f.training_option?.blockers.every(b => b.startsWith('Not enough '))) {
             // Bank the quoted setup cost once the compute and development gates are met.
         }
-        else if (f.training?.target_tier === 2 && owned.length >= 3 && owned.find(b => b.is_home).infrastructure.some(i => i.kind === 'mining_site' && i.level < 3 && i.upgrade?.enabled))
-            command({type:'upgrade',body:owned.find(b => b.is_home).id,infra:'mining_site'});
+        else if (boost && f.training_option && f.compute.free < f.training_option.required_throughput)
+            command({type:'upgrade', body:boost.b.id, infra:orbital});
         else if (upgrade && (!f.training || owned.length >= 4) && (f.training || f.compute.free < f.training_option.required_throughput))
             command({type:'upgrade', body:upgrade.b.id, infra:limiter});
         else if (multiRival && homeMine?.upgrade?.enabled && homeMine.level<4 && f.model.tier>=2 && owned.length>=4 && f.training_option && f.training_option.blockers.some(b=>b.startsWith('Not enough'))) {
@@ -289,6 +293,10 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
         step(interval);
     }
     if (counterAscension) {
+        const built = frame().bodies.filter(b => b.owner === 'you').flatMap(b => b.infrastructure);
+        for (const kind of ['solar_array', 'compute_platform']) {
+            assert.ok(built.some(i => i.kind === kind && i.level === 2), `deploy a level 2 ${kind}`);
+        }
         assert.ok(launched && crippled && frame().events.some(e=>e.kind==='rival_ascension_interrupted'), 'cripple the announced ascension site');
         const impact = frame().events.find(e=>e.kind==='world_crippled');
         assert.equal(impact.tick, 2552);
@@ -304,13 +312,11 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     assert.equal(result.winner, 'you');
     assert.equal(result.path, 'model');
     if (solo) assert.ok(parallelResearch, 'both research tracks must progress together');
-    if (multiRival) assert.equal(result.tick, 1345);
-    else if (counterAscension) assert.equal(result.tick, 2876);
-    else if (solo) {
-        assert.equal(result.tick, 2045);
-    }
-    else if (mode === 'full') assert.equal(result.tick, 1994);
-    else assert.equal(result.tick, mind ? 1260 : 1188);
+    if (multiRival) assert.equal(result.tick, 947);
+    else if (counterAscension) assert.equal(result.tick, 2881);
+    else if (solo) assert.equal(result.tick, 2005);
+    else if (mode === 'full') assert.equal(result.tick, 2098);
+    else assert.equal(result.tick, mind ? 775 : 620);
     assert.equal(step(100), result.tick);
     if (mind) assert.ok(deployed && researched, 'the human must deploy and complete research');
     if (mode === 'full') assert.ok(ascended && frame().model.tier === 5);
@@ -318,45 +324,61 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
 }
 
 
-// A belt trades starting volatiles for rare income. Its only upgrade must pay out.
-for (const mode of ['skirmish', 'full']) {
-    call({op:'new_game', mode, seed:42, rivals:[]});
-    const start = frame();
-    const belts = start.bodies.filter(b => b.kind === 'asteroid_cluster');
-    for (const b of belts) command({type:'survey', target:b.id});
-    step(Math.max(...belts.map(b => b.survey.ticks)));
-    const belt = frame().bodies.find(b => b.kind === 'asteroid_cluster' && !b.site);
+// Build the first network through expansion, with no level-two installations.
+function districtOpening(mode, rivals) {
+    call({op:'new_game', mode, seed:42, rivals});
+    const bodies = frame().bodies;
+    const home = bodies.find(b => b.is_home);
+    const moon = bodies.find(b => b.orbit.parent === home.id);
+    const belts = bodies.filter(b => b.kind === 'asteroid_cluster');
+    for (const b of [moon, ...belts]) command({type:'survey', target:b.id});
+    step(moon.survey.ticks);
+    command({type:'claim', target:moon.id});
+    step(frame().transits.find(t => t.kind === 'claim').arrive_tick - frame().tick);
+    const develop = body => {
+        command(upgrade(body, 'datacenter'));
+        command(upgrade(body, 'energy_producer'));
+    };
+    develop(moon);
     const before = frame();
+    const belt = before.bodies.find(b => b.kind === 'asteroid_cluster' && !b.site);
     command({type:'claim', target:belt.id});
     step(belt.claim.ticks);
     const settled = frame();
-    // Subtract home production during the trip to isolate the cost net of local stores.
+    // Subtract network production during the trip to isolate the cost net of local stores.
     assert.ok(settled.stockpiles.volatiles < before.stockpiles.volatiles + before.income.volatiles * belt.claim.ticks);
     const mine = installation(settled.bodies.find(b => b.id === belt.id), 'mining_site');
+    assert.match(mine.upgrade.reason, /Analytical/);
+    assert.equal(request({op:'command',command:upgrade(belt,'mining_site')}).code, 'tier_required');
+    develop(belt);
+    step(20);
+    command({type:'start_training'});
+    return {belt, mine, settled};
+}
+
+// A belt trades starting volatiles for rare income. Its only mine upgrade must pay out.
+for (const mode of ['skirmish', 'full']) {
+    const {belt, mine, settled} = districtOpening(mode, []);
     const {next_income, ...focus} = mine.effect;
     assert.deepEqual(focus, {stat:'rare', current:2, next:3});
-    command({type:'upgrade', body:belt.id, infra:'mining_site'});
+    step(frame().training.required_ticks);
+    assert.equal(frame().model.tier, 2);
+    command(upgrade(belt, 'mining_site'));
     step(mine.upgrade.ticks);
     assert.deepEqual(frame().bodies.find(b => b.id === belt.id).output.income, next_income);
     assert.equal(frame().income.rare, settled.income.rare + 1);
 }
 
-// A single raid during Analytical. Replay the same position without the raid to
-// measure how much time the defender loses, including the automatic restoration.
-call({op:'new_game', seed:42, mode:'skirmish'});
+// Replay the same position without a raid to measure the cost of a cut during training.
+districtOpening('skirmish');
+step(120);
 const district = frame().bodies;
 const rivalMoon = district.find(b => b.kind === 'moon' && b.orbit.parent !== district.find(h => h.is_home).id).id;
 command({type:'survey', target:rivalMoon});
-let raidFrame = frame();
-while (!raidFrame.rival.training || !raidFrame.bodies.find(b => b.id === rivalMoon).raid?.enabled) {
-    assert.ok(raidFrame.tick < 700, 'no surveyed raid target during training');
-    const moon = raidFrame.bodies.find(b => b.id === rivalMoon);
-    if (raidFrame.tick % 40 === 0 && moon.survey?.enabled && !moon.raid?.enabled)
-        command({type:'survey', target:rivalMoon});
-    step(1);
-    raidFrame = frame(raidFrame.next_event_index);
-}
+step(120);
+const raidFrame = frame();
 const raidTarget = raidFrame.bodies.find(b => b.id === rivalMoon);
+assert.ok(raidFrame.rival.training && raidTarget.raid.enabled);
 const control = call({op:'save'}).snapshot;
 command({type:'raid', target:raidTarget.id});
 step(raidTarget.raid.ticks);
@@ -373,7 +395,7 @@ const finishRun = () => {
 const disrupted = finishRun();
 call({op:'load',snapshot:control});
 const uninterrupted = finishRun();
-assert.deepEqual([cutTick, disrupted, uninterrupted], [352, 515, 492]);
+assert.deepEqual([cutTick, disrupted, uninterrupted], [385, 456, 402]);
 console.log(`ABI raid cut ${raidTarget.name} at tick ${cutTick}. Easy reached Analytical at ${disrupted}, compared with ${uninterrupted} without the raid.`);
 
 // The conquest campaign pays for its forces from a fresh human seat. Its
@@ -387,9 +409,9 @@ function upgrade(body, infra) {
 
 function escalationOrder(f, owned, launched) {
     if (launched || f.model.tier < 3) return;
-    const track=f.research.tracks.find(t=>t.kind==='strategic_ordnance');
-    if (!track.level && track.next?.enabled) return {type:'start_research',track:track.kind};
-    if (track.level===1 && track.next?.enabled) return {type:'start_research',track:track.kind};
+    const track=f.research.tracks.find(t=>t.kind==='military');
+    // Military 3 unlocks the arsenal. Finish the specialization for the destroy branch.
+    if (track.next?.enabled) return {type:'start_research',track:track.kind};
     const site=f.bodies.find(b=>b.id===f.rival.training?.site);
     const scout=site ?? f.bodies.find(b=>b.owner==='rival' && b.intel !== 'surveyed');
     if(scout && scout.intel!=='surveyed' && scout.survey?.enabled)return {type:'survey',target:scout.id};
@@ -399,11 +421,10 @@ function escalationOrder(f, owned, launched) {
         if(b)return upgrade(b,'strategic_arsenal');
         return;
     }
-    if(base.arsenal.capacity<8 && installation(base,'strategic_arsenal')?.upgrade?.enabled)return upgrade(base,'strategic_arsenal');
     const option=site?.strike?.cripple;
-    if(option?.enabled && base.arsenal.warheads>=Math.min(8,option.warheads_needed+3))
+    if(track.level===4 && option?.enabled && base.arsenal.warheads>=Math.min(8,option.warheads_needed+3))
         return {type:'launch_strike',origin:base.id,target:site.id,warheads:base.arsenal.warheads,yield:'cripple'};
-    if(base.arsenal.build.enabled)return {type:'build_warhead',body:base.id};
+    if(base.arsenal.warheads < 8 && base.arsenal.build.enabled)return {type:'build_warhead',body:base.id};
 }
 
 function openingWarOrder(f, home, hub, owned) {
@@ -425,8 +446,6 @@ function openingWarOrder(f, home, hub, owned) {
             .sort((a, b) => installation(a, kind).level - installation(b, kind).level)[0];
         if (site) return upgrade(site, kind);
     }
-    const mine = installation(home, 'mining_site');
-    if (f.training && mine.level < 3 && mine.upgrade?.enabled) return upgrade(home, 'mining_site');
 }
 
 function campaignOrder(f) {
@@ -453,8 +472,10 @@ function campaignOrder(f) {
         const factory = installation(home, kind);
         if (!factory.level && factory.upgrade?.enabled) return upgrade(home, kind);
     }
-    const unit = home.units.find(u => u.enabled && u.supported.used < (u.unit === 'warship' ? 4 : 6));
+    const unit = home.units.find(u => u.enabled && u.supported.used < (u.unit === 'warship' ? 8 : 6));
     if (unit) return {type:'build_unit', body:home.id, unit:unit.unit, count:1};
+    if (installation(home, 'military_works').upgrade?.enabled) return upgrade(home, 'military_works');
+    if (f.research.tracks.find(t=>t.kind==='military')?.next?.enabled) return {type:'start_research', track:'military'};
     const blockade = f.bodies.find(b => b.contest?.attacker === 'you'
         && b.contest.stage === 'blockade' && b.contest.forces.ships > 0);
     const marines = owned.filter(b => b.forces.troops > 0)
@@ -493,7 +514,7 @@ function militaryCampaign(mode = 'skirmish') {
             assert.equal(f.players.find(p=>p.defeated).worlds, 0);
             for (const stage of stages) assert.ok(events.includes(stage), stage);
             assert.equal(capture.body, f.players.find(p => p.defeated).home);
-            assert.equal(f.tick, mode === 'full' ? 875 : 719);
+            assert.equal(f.tick, mode === 'full' ? 1288 : 989);
             console.log(`ABI staged conquest at tick ${f.tick}, throughput ${f.compute.throughput}.`);
             if (process.env.STARFORGE_TRACE_CAMPAIGN) console.log(JSON.stringify(orders));
             return throughput;
@@ -514,7 +535,7 @@ militaryCampaign('full');
 call({op:'new_game',seed:42,mode:'skirmish',rival:'aggressor'});
 step(3600);
 assert.deepEqual([frame().match.outcome?.winner,frame().match.outcome?.path],['rival','conquest']);
-assert.equal(frame().tick, 780);
+assert.equal(frame().tick, 750);
 console.log(`ABI passive human lost to Aggressor at tick ${frame().tick}.`);
 
 modelMatch('skirmish', false);
@@ -528,7 +549,7 @@ call({op:'new_game', seed:42, mode:'skirmish', rival:'standard'});
 command({type:'survey', target:3});
 step(18);
 command({type:'claim', target:3});
-step(749 - frame().tick);
+step(719 - frame().tick);
 const defended = frame();
 assert.equal(defended.match.outcome, null);
 assert.equal(defended.bodies.find(b => b.id === 3).owner, 'you');
@@ -537,19 +558,20 @@ step(1);
 const fallen = frame();
 assert.deepEqual([fallen.match.outcome.path, fallen.match.outcome.winner], ['conquest', 'rival']);
 assert.equal(fallen.bodies.find(b => b.id === 3).owner, null);
-assert.equal(fallen.events.find(e => e.kind === 'world_lost' && e.body === 1).tick, 750);
+assert.equal(fallen.events.find(e => e.kind === 'world_lost' && e.body === 1).tick, 720);
 console.log(`ABI Standard took the homeworld at tick ${fallen.tick}. The surviving colony became neutral.`);
 
-modelMatch("full", true, true, undefined, 29);
+modelMatch("full", true, true, undefined, 2);
 
 
 function exerciseSalvos(f, order) {
+    assert.equal(f.research.tracks.find(t => t.kind === 'military').level, 4);
     const checkpoint=call({op:'save'}).snapshot;
     const saved=JSON.parse(checkpoint);
     const target=f.bodies.find(b=>b.id===order.target);
     const local=saved.state.locations.find(l=>l.location_id===target.id);
-    const defence=local.infrastructure.filter(i=>['DefenseLattice','GroundDefenseSite'].includes(i.kind) && i.condition!=='Offline')
-        .reduce((sum,i)=>sum+(i.kind==='GroundDefenseSite'?Math.ceil(i.tier/2):i.tier),Math.floor(local.military.forces.ships/2));
+    const defence=local.infrastructure.filter(i=>['DefenseLattice','MilitaryWorks'].includes(i.kind) && i.condition!=='Offline')
+        .reduce((sum,i)=>sum+(i.kind==='MilitaryWorks'?Math.ceil(i.tier/2):i.tier),Math.floor(local.military.forces.ships/2));
     assert.ok(defence+1<=order.warheads);
     command({...order, warheads:defence+1});
     const transit=frame().transits.find(t=>t.kind==='strike');
@@ -663,6 +685,7 @@ function midBattleOrders() {
     const save = tacticalSave();
     // Keep the opposing stance fixed across these two branches of one fight.
     save.config.balance.skirmish.reaction_ticks = 600;
+    save.state.players[0].model_tier = 2;
     const [home, target] = save.state.locations;
     home.military.forces = {ships:6, troops:2};
     target.military.forces = {ships:6, troops:0};
@@ -734,12 +757,12 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
         }
         assert.ok(f.tick < (mode === 'full' ? 4800 : 3600));
         const home = f.bodies.find(b => b.is_home && b.owner === 'you');
-        const fort = home?.infrastructure.find(i => ['defense_lattice', 'ground_defense_site'].includes(i.kind)
+        const fort = home?.infrastructure.find(i => ['defense_lattice', 'military_works'].includes(i.kind)
             && i.level < 3 && i.upgrade?.enabled);
         if (fort) command(upgrade(home, fort.kind));
         step(12);
     }
 }
-watchRivals('skirmish', ['easy', 'standard'], 1565);
-watchRivals('full', ['easy', 'aggressor', 'easy'], 822, 2);
+watchRivals('skirmish', ['easy', 'standard'], 894);
+watchRivals('full', ['easy', 'aggressor', 'easy'], 1033);
 modelMatch('skirmish', true, false, ['aggressor', 'aggressor', 'aggressor'], 3);

@@ -1,47 +1,49 @@
 import { describe, expect, it } from "vitest";
 import type { Frame } from "../sim/contract";
 import { newGame } from "../test/engine";
-import { bestSurveyTarget } from "./guide";
 import { costBlocked, findAction, largestPreviewRail, payment, previewAction } from "./previewMath";
 
 /** The opening on the real engine at one of its first steps, or left alone until wear degrades the datacenter. */
-function opening(at: "start" | "probe" | "surveyed" | "upgrading" | "bottleneck" | "damaged"): Frame {
+function opening(at: "start" | "probe" | "surveyed" | "colony" | "upgrading" | "bottleneck" | "damaged"): Frame {
   const game = newGame("opening");
-  const home = game.home().id;
+  if (["colony", "upgrading", "bottleneck"].includes(at)) {
+    game.survey(4);
+    game.claim(4);
+  }
   if (at === "damaged") {
     const degraded = (f: Frame) => game.home(f).infrastructure!.find((i) => i.kind === "datacenter")!.condition !== "operational";
     return game.until(degraded, 3000, "a degraded datacenter", 10);
   }
   if (at === "probe") {
-    game.order({ type: "survey", target: bestSurveyTarget(game.frame())!.id });
+    game.order({ type: "survey", target: 4 });
     return game.step(2);
   }
-  if (at === "surveyed") game.survey(bestSurveyTarget(game.frame())!.id);
+  if (at === "surveyed") game.survey(4);
   if (at === "upgrading") {
-    game.order({ type: "upgrade", body: home, infra: "datacenter" });
+    game.order({ type: "upgrade", body: 4, infra: "datacenter" });
     return game.step(3);
   }
   // capacity raised first: energy limits
-  if (at === "bottleneck") game.upgrade(home, "datacenter");
+  if (at === "bottleneck") game.upgrade(4, "datacenter");
   return game.frame();
 }
 
 function fixture(at: Parameters<typeof opening>[0] = "start") {
   const frame = opening(at);
-  const home = frame.bodies.find(b => b.is_home)!;
+  const home = frame.bodies.find(b => b.id === 4 && b.owner === "you") ?? frame.bodies.find(b => b.is_home)!;
   return { frame, home };
 }
 
 describe("action previews", () => {
   it.each([
-    ["energy_producer", "energy", "capacity"],
-    ["datacenter", "capacity", "energy"],
-  ] as const)("shows the idle rail for %s at balance", (kind, raised, limiter) => {
-    const { frame, home } = fixture();
+    ["energy_producer", "energy", "capacity", 60],
+    ["datacenter", "capacity", "energy", 30],
+  ] as const)("shows the idle rail for %s at balance", (kind, raised, limiter, gain) => {
+    const { frame, home } = fixture("colony");
     const p = previewAction(frame, findAction(frame, home.id, kind)!);
-    expect(p.change).toMatchObject({ [raised]: 40, [limiter]: 0, throughput: 0 });
-    expect(p.compute).toMatchObject({ [raised]: 80, [limiter]: 40, throughput: 40, limiter, free: 30 });
-    expect(p.verdict).toContain(`40 idle ${raised}`);
+    expect(p.change).toMatchObject({ [raised]: gain, [limiter]: 0, throughput: 0 });
+    expect(p.compute).toMatchObject({ [raised]: 40 + gain, [limiter]: 40, throughput: 40, limiter, free: 30 });
+    expect(p.verdict).toContain(`${gain} idle ${raised}`);
     expect(p.newlyMeetsThroughput).toBe(false);
   });
 
@@ -50,13 +52,13 @@ describe("action previews", () => {
     const action = findAction(frame, home.id, "energy_producer")!;
     const opt = frame.training_option!;
     opt.owned_worlds = 1;
-    opt.required_throughput = 70;
+    opt.required_throughput = 60;
     const p = previewAction(frame, action);
-    expect(p.compute).toEqual({ energy: 80, capacity: 80, throughput: 80, free: 70, limiter: "balanced" });
-    expect(p.change.throughput).toBe(40);
+    expect(p.compute).toEqual({ energy: 100, capacity: 70, throughput: 70, free: 60, limiter: "capacity" });
+    expect(p.change.throughput).toBe(30);
     expect(p.newlyMeetsThroughput).toBe(true);
     expect(p.verdict).toContain("Enough throughput for Analytical.");
-    opt.required_throughput = 71;
+    opt.required_throughput = 61;
     expect(previewAction(frame, action).newlyMeetsThroughput).toBe(false);
     opt.required_throughput = frame.compute.free;
     expect(previewAction(frame, action).newlyMeetsThroughput).toBe(false);
@@ -77,13 +79,15 @@ describe("action previews", () => {
     const { frame, home } = fixture("bottleneck");
     frame.compute.capacity = 65;
     const p = previewAction(frame, findAction(frame, home.id, "energy_producer")!);
-    expect(p.compute).toMatchObject({ energy: 80, throughput: 65, free: 55, limiter: "capacity" });
+    expect(p.compute).toMatchObject({ energy: 100, throughput: 65, free: 55, limiter: "capacity" });
     expect(p.change.throughput).toBe(25);
   });
 
   it.each(["common", "volatiles", "rare"] as const)("adds a mine's %s delta to empire income", material => {
     const { frame, home } = fixture();
     const mine = home.infrastructure!.find(i => i.kind === "mining_site")!;
+    mine.upgrade!.enabled = true;
+    mine.upgrade!.reason = null;
     mine.effect = { stat: material, current: 3, next: 8 };
     frame.income[material] = 11;
     const p = previewAction(frame, findAction(frame, home.id, mine.kind)!);

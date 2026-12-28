@@ -42,19 +42,26 @@ export function starts() {
 }
 const deploy = (agent) => command({ type: 'deploy_agent', agent });
 const research = (track) => command({ type: 'start_research', track });
-function researchBase(mode = 'skirmish') {
-    start(mode);
+function researchBase() {
+    start('skirmish');
     edit((s) => {
         established(s);
+        const base = home(s, 1);
+        const moon = loc(s, 3);
+        settle(s, moon, 1);
+        level(moon, 'Datacenter', 1);
+        level(moon, 'EnergyProducer', 1);
+        level(base, 'ComputePlatform', 2);
+        level(base, 'SolarArray', 2);
         const extra = s.state.locations.find(
             (l) => l.kind === 'HabitablePlanet' && !l.controller && !l.hostile_remnant,
         );
         settle(s, extra, 1);
-        level(extra, 'EnergyProducer', 5);
-        level(extra, 'Datacenter', 5);
+        level(extra, 'EnergyProducer', 2);
+        level(extra, 'Datacenter', 2);
     });
     step(1);
-    return frame().bodies.find((b) => b.owner === 'you' && !b.is_home).id;
+    return frame().bodies.find((b) => b.owner === 'you' && !b.is_home && b.id !== 3).id;
 }
 // Fill developed worlds to their legal local caps, then pay for the run through the ABI.
 function developed(mode, rivals, tier) {
@@ -62,7 +69,7 @@ function developed(mode, rivals, tier) {
     edit((s) => {
         established(s, tier);
         const p = player(s, 1);
-        if (tier >= 3) p.research.levels = { power_systems: 2, datacenter_systems: 2 };
+        if (tier >= 3) p.research.levels = { inference: 3 };
         const candidates = s.state.locations.filter(
             (l) =>
                 !l.controller &&
@@ -72,16 +79,22 @@ function developed(mode, rivals, tier) {
         for (const l of candidates) {
             settle(s, l, 1);
             const role = s.config.balance.world_roles[l.kind];
-            const cap = (k) => role?.family_caps?.[k] ?? role?.level_cap ?? 5;
+            const cap = (k) => Math.min(tier, role?.family_caps?.[k] ?? role?.level_cap ?? 4);
             level(l, 'EnergyProducer', cap('EnergyProducer'));
             level(l, 'Datacenter', cap('Datacenter'));
         }
-        if (tier === 4) level(home(s, 1), 'AscensionComplex', 1);
+        if (tier === 2) {
+            for (const site of [home(s, 1), candidates[0]]) {
+                level(site, 'ComputePlatform', 2);
+                level(site, 'SolarArray', 2);
+            }
+        }
+        if (tier === 4) level(home(s, 1), 'AscensionComplex', 4);
     });
     step(1);
 }
 export function mind() {
-    let extra = researchBase();
+    const extra = researchBase();
     record(
         'mind-agents',
         null,
@@ -103,37 +116,37 @@ export function mind() {
     record(
         'mind-suspended',
         extra,
-        'Cutting the second relay suspends the fifth agent, the Battle Coordinator.',
+        'Cutting the colony relay suspends the fifth agent, the Battle Coordinator.',
         (f) =>
             f.agents.filter((a) => a.suspended).length === 1 &&
             f.agents.find((a) => a.kind === 'battle_coordinator').suspended,
     );
     restore(base);
-    research('datacenter_systems');
+    research('inference');
     step(8);
     record(
         'mind-research',
         null,
-        'FlashAttention has completed eight research ticks.',
+        'Adaptive Power Routing has completed eight research ticks.',
         (f) => f.research.active?.progress_ticks === 8 && !f.research.active.paused,
     );
     restore(base);
     four.forEach(deploy);
-    research('extraction_and_industry');
+    research('military');
     step(2);
     sever();
     record(
         'mind-paused',
         extra,
-        'The cut relay pauses Neural Prospecting with its progress intact.',
+        'The cut relay pauses Self-Play Tactics with its progress intact.',
         (f) => f.research.active?.paused && f.research.active.progress_ticks > 0,
     );
     restore(base);
     const tracks = [
-        'datacenter_systems',
-        'sensors_and_intelligence',
-        'extraction_and_industry',
-        'propulsion_and_logistics',
+        'inference',
+        'defense',
+        'economy',
+        'training',
     ];
     tracks.forEach(research);
     step(4);
@@ -141,7 +154,7 @@ export function mind() {
     record(
         'mind-parallel',
         null,
-        'Three projects run and the fourth, Route Optimization, is paused.',
+        'Three projects run and the fourth, Mixed Precision, is paused.',
         (f) =>
             f.research.projects.length === 4 &&
             f.research.projects.filter((p) => !p.paused).length === 3 &&
@@ -150,7 +163,7 @@ export function mind() {
     developed('skirmish', ['easy'], 2);
     deploy('maintenance_overseer');
     deploy('scout_director');
-    research('power_systems');
+    research('inference');
     command({ type: 'start_training' });
     step(3);
     const training = snapshot();
@@ -178,16 +191,16 @@ export function mind() {
     step(3);
     outcome('sk-won-model', 1, 'model');
 
-    // Ready to compare all three paths from the same position in a full game.
-    researchBase('full');
-    const prerequisites = new Set(frame().research.tracks.flatMap((t) => t.parents ?? []));
-    prerequisites.forEach(research);
-    until((f) => !f.research.projects.length, 100, 1);
+    developed('full', ['easy'], 4);
+    edit((s) => {
+        player(s, 1).research.levels = { economy: 3, training: 3, inference: 3, defense: 3, military: 3 };
+    });
+    step(1);
     record(
         'mind-paths',
         null,
-        'All three specializations are available. Completing the first level commits you to that path.',
-        (f) => f.research.tracks.filter((t) => t.parents?.length && t.next?.enabled).length === 3,
+        'All five specializations are available. Completing level 4 commits you to that track.',
+        (f) => f.research.tracks.filter((t) => t.next?.level === 4 && t.next.enabled).length === 5,
     );
 }
 export function progression() {
@@ -328,7 +341,7 @@ export function exploration() {
             level(l, 'EnergyProducer', 1);
             level(l, 'Datacenter', 1);
         }
-        level(home(s, 1), 'EnergyProducer', 2);
+        player(s, 2).model_tier = 2;
         see(s, 2, 3);
     });
     step(1);
@@ -358,12 +371,14 @@ export function exploration() {
     edit((s) => {
         established(s);
         for (const id of [3, 4, 7, 10]) settle(s, loc(s, id), 1);
+        level(home(s, 1), 'SolarArray', 2);
+        level(home(s, 1), 'ComputePlatform', 2);
         see(s, 1, s.state.locations.find((l) => l.hostile_remnant).location_id);
     });
     step(1);
     deploy('maintenance_overseer');
     deploy('economic_optimizer');
-    research('propulsion_and_logistics');
+    research('training');
     const target = frame().bodies.find((b) => b.pacify?.enabled);
     command({ type: 'pacify', target: target.id });
     step(2);
