@@ -431,7 +431,9 @@ same views before play.
 The dialog uses `--tech-width` and `--tech-height`. Model sigils run across
 the top. In Research, two supporting technologies converge on each
 specialization. In Upgrades, each numbered step shows the price for that
-step alone. Links connect the two views and the required model tiers.
+step alone. The benefit table shows totals by level and highlights the gain
+over the previous level. A zero gain is distinct from a level that cannot be
+built. Gas giants have a separate volatile row in the pregame chart. Links connect the two views and the required model tiers.
 The engine supplies prerequisites, costs, effects and world limits. During
 play, the selected colony supplies the actual quote for the next upgrade.
 
@@ -596,6 +598,9 @@ saves made under them; they look as they always did.
     stat named on hover), level pips or "not built", and the recycle
     control. Then its order: cost against what you hold, time, the wait
     when short ("· in 12 s", "· no income"), and Build, Upgrade or Repair.
+    A compact comparison shows the change in support, range or defences.
+    Mines and harvest platforms show the world's income per tick before
+    and after construction, including all materials whose yields change.
     Warnings, an outage clock, the ascension channel and work in progress
     sit under it.
   - **Refusals are said once.** The same sentence on two or more rows

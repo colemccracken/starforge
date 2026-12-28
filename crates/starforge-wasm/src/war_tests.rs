@@ -519,6 +519,49 @@ fn dispatch_golden_keys_include_preview_units_and_public_winning_run() {
 }
 
 #[test]
+fn harvest_upgrade_quotes_both_materials_alongside_the_mine() {
+    use starforge_core::LocationKind::{GasGiant, HabitablePlanet};
+
+    for (kind, volatiles) in [(HabitablePlanet, 1), (GasGiant, 2)] {
+        let mut s = new_game(42, MatchMode::Full).unwrap().snapshot();
+        let l = &mut s.state.locations[0];
+        l.kind = kind;
+        l.infrastructure.push(facility(Kind::HarvestPlatform, 1));
+        let g = GameSession::from_snapshot(s);
+        let frame = g.frame(PLAYER, 0).unwrap();
+        let home = &frame.bodies[0];
+        let now = &home.output.as_ref().unwrap().income;
+        let platform = home
+            .infrastructure
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|i| i.kind == "harvest_platform")
+            .unwrap();
+        let quote = platform
+            .effect
+            .as_ref()
+            .unwrap()
+            .next_income
+            .as_ref()
+            .unwrap();
+        assert_eq!(quote.common, now.common + 1);
+        assert_eq!(quote.volatiles, now.volatiles + volatiles);
+        assert_eq!(quote.rare, now.rare);
+
+        let mut s = g.snapshot();
+        s.state.locations[0]
+            .infrastructure
+            .iter_mut()
+            .find(|i| i.kind == Kind::HarvestPlatform)
+            .unwrap()
+            .tier = 2;
+        let upgraded = GameSession::from_snapshot(s).frame(PLAYER, 0).unwrap();
+        assert_eq!(quote, &upgraded.bodies[0].output.as_ref().unwrap().income);
+    }
+}
+
+#[test]
 fn orbital_output_sensor_coverage_and_support_shut_down_under_a_blockade() {
     let g = game();
     let base = g.frame(PLAYER, 0).unwrap();

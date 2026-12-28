@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Game, TreePage } from "../game/game";
-import { fmtDuration, fmtInt, INFRA_NAME, KIND_NAME, MATERIAL_NAME, MATERIALS } from "../lib/format";
+import { fmtDuration, fmtInt, fmtRate, INFRA_NAME, KIND_NAME, MATERIAL_NAME, MATERIALS } from "../lib/format";
 import { mindAwake } from "../lib/firstSteps";
 import { isSolo } from "../lib/players";
-import { installationEffect, researchMarks, researchPaths, technologyTree, type Technology, type TechnologyTree } from "../lib/technology";
+import { installationEffect, installationStats, levelChange, researchMarks, researchPaths, technologyTree, type Technology, type TechnologyTree } from "../lib/technology";
 import type { Body, BodyKind, Frame, GuideInstallation, GuideResearch, GuideRules, GuideTier, InfraKind, Resources, TrackKind } from "../sim/contract";
 import { Glyph, type GlyphName } from "./Glyph";
 import { Sigil } from "./Sigil";
 import { Cost } from "./bits";
+import { UpgradeImpact } from "./UpgradeImpact";
 import "../styles/technology.css";
 
 type View = {
@@ -324,6 +325,52 @@ function ResearchDetail({ v, t }: { v: View; t: Technology }) {
   );
 }
 
+function LevelBenefits({ v, u }: { v: View; u: GuideInstallation }) {
+  const { level, world } = v;
+  const stats = installationStats(u, v.tree.strike, world?.kind);
+  const harvest = u.id === "harvest_platform";
+  return (
+    <table class="tech-benefits">
+      <caption class="label">
+        {harvest ? "Base output per tick" : "Base effect by level"}
+        {harvest && world?.kind === "gas_giant" && " · Gas giant"}
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Level</th>
+          {u.levels.map((l) => (
+            <th key={l.level} scope="col" class={l.level === level ? "is-selected" : ""}>
+              <button aria-label={`Show level ${l.level} benefits`} aria-pressed={l.level === level}
+                onClick={() => v.inspect(u.id, l.level)}>{l.level}</button>
+            </th>
+          ))}
+          <th scope="col">Gain at L{level}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {stats.map((stat) => {
+          const change = levelChange(stat, level);
+          const gain = change ? change.after - change.before : null;
+          return (
+            <tr key={stat.name}>
+              <th scope="row">{stat.name}</th>
+              {u.levels.map((l) => {
+                const total = stat.totals[l.level - 1];
+                return <td key={l.level} class={l.level === level ? "is-selected" : ""}>
+                  {total === undefined ? "—" : fmtInt(total) + (stat.percent ? "%" : "")}
+                </td>;
+              })}
+              <td class={gain ? "t-success" : ""}>
+                {gain === null ? "—" : gain === 0 ? "0" : fmtRate(gain) + (stat.percent ? " pts" : "")}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 function BuildingDetail({ v, u }: { v: View; u: GuideInstallation }) {
   const { rules, tree, world, level } = v;
   const local = world?.infrastructure?.find((i) => i.kind === u.id);
@@ -336,6 +383,7 @@ function BuildingDetail({ v, u }: { v: View; u: GuideInstallation }) {
     <>
       <Title icon={u.id as InfraKind} name={buildingName(u)} label={u.placement === "orbital" ? "Orbital installation" : "Surface installation"} />
       <p>{installationEffect(u)}</p>
+      <LevelBenefits v={v} u={u} />
       <h4 class="label">Level {level} requires</h4>
       <div class="tech-links">
         <TierLink v={v} tier={minTier} />
@@ -347,9 +395,13 @@ function BuildingDetail({ v, u }: { v: View; u: GuideInstallation }) {
       {world && <section class="tech-local">
         <strong>{world.name} · {limit ? `Level ${local?.level ?? 0} of ${limit}` : "Unavailable here"}</strong>
         {local?.project ? <p>{{ upgrade: "Building", repair: "Repairing", recycle: "Recycling" }[local.project.kind]} · {fmtDuration(local.project.remaining_ticks * rules.tick_seconds)} remaining</p>
-          : limit !== undefined && level > limit ? <p>Above this world’s limit.</p>
+          : limit !== undefined && level > limit ? (limit ? <p>Above this world’s limit.</p> : null)
           : local?.repair ? <p>Repair this installation before upgrading.</p>
-          : next ? <><Quote rules={rules} cost={next.cost} ticks={next.ticks} /><p>{next.reason ?? "Ready to build."}</p></> : null}
+          : next && local ? <>
+            {local.effect && <UpgradeImpact body={world} infra={local} rules={rules} strikes={!!tree.strike} />}
+            <Quote rules={rules} cost={next.cost} ticks={next.ticks} />
+            <p>{next.reason ?? "Ready to build."}</p>
+          </> : null}
         {local && <button class="tech-jump" onClick={() => v.goTo(local.kind)}>View on {world.name} <span aria-hidden="true">→</span></button>}
       </section>}
       <h4 class="label">Base cost per upgrade</h4>

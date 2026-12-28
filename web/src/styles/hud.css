@@ -1123,6 +1123,18 @@ button.infra__name:hover, button.infra-later__name:hover {
 .infra__effect .infra__arrow + .num {
   color: inherit;
 }
+.upgrade-impact {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--ivory-2);
+  font-size: var(--fs-small);
+  margin-top: var(--sp-1);
+}
+.upgrade-impact > span { white-space: nowrap; }
+.upgrade-impact .num { font-size: var(--fs-num-s); }
+.upgrade-impact strong { font-weight: 500; }
 .infra__unbuilt {
   flex: none;
   font: italic 500 12px / 1 var(--font-serif);

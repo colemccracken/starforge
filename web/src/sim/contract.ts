@@ -1148,6 +1148,9 @@ export interface InfraEffect {
   current: number;
   /** Value after the next upgrade; equals `current` at max level. */
   next: number;
+  /** World income per tick after upgrading a mine or harvest platform under current conditions.
+   * Includes the other installation. Omitted at the cap and on older engines. */
+  next_income?: Resources;
 }
 
 export interface ProjectOption {

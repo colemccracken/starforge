@@ -253,9 +253,36 @@ No world is universally best. Some excel at compute, some at fuel or defense, an
 
 ### Development Rule
 
-Infrastructure progresses locally through per-family development queues, one level at a time from level 1 through level 5. Connected locations may draw from empire-wide stockpiles, while disconnected locations can only use their own local stockpiles until the relay network is restored.
+Build one level at a time on each world. Connected locations can spend empire stockpiles. Disconnected locations use their own stores until the relay recovers.
 
-This keeps logistics legible without requiring manual cargo routing in the first design.
+### Installation benefits by level
+
+These are **totals** for one working installation in a Full match, before local modifiers. Subtract adjacent columns to find the gain. A dash means that level is unavailable. Press **T** and choose **Upgrades**, or click a building name, for its costs, prerequisites, world limits and next upgrade on a specific colony.
+
+| Installation | Benefit | L1 | L2 | L3 | L4 | L5 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Harvest platform | Common / tick | 1 | 2 | 3 | 4 | 5 |
+| Harvest platform | Volatiles / tick on most worlds | 1 | 2 | 3 | 4 | 5 |
+| Harvest platform | Volatiles / tick on a gas giant | 2 | 4 | 6 | — | — |
+| Mining site | Share of base deposit yield | 100% | 150% | 200% | 250% | 300% |
+| Energy producer | Energy | 40 | 80 | 120 | 160 | 200 |
+| Datacenter | Compute capacity | 40 | 80 | 120 | 160 | 200 |
+| Compute platform | Compute capacity | 38 | 76 | 114 | 152 | 190 |
+| Sensor array | Added sensor radius | 95 | 190 | 285 | 380 | 475 |
+| Shipyard ring | Warships supported | 4 | 8 | 12 | 16 | 20 |
+| Military works | Ground forces supported | 6 | 12 | 18 | 24 | 30 |
+| Defence lattice | Orbital defence | 22 | 44 | 66 | 88 | 110 |
+| Defence lattice | Warheads stopped per salvo | 1 | 2 | 3 | 4 | 5 |
+| Ground defences | Landing defence | 12 | 24 | 36 | 48 | 60 |
+| Ground defences | Warheads stopped per salvo | 1 | 1 | 2 | 2 | 3 |
+| Strategic arsenal | Warheads stored at one site | 4 | 8 | — | — | — |
+| Ascension complex | Site for the final training run | 1 | — | — | — | — |
+
+- **Harvest platforms** produce alongside mines. Level 2 adds 1 common and 1 volatile per tick over level 1, or 1 common and 2 volatiles on a gas giant. The gas giant row replaces the normal volatile row. Skirmish doubles the Full harvest rates. A blockade stops harvesting.
+- **Mines** add 50 percentage points of base yield per upgrade. The game applies material focus, deposits and bonuses before rounding down. A 1-unit base yield can still produce 1 at level 2. The world card shows actual income under current conditions.
+- **Power and compute** vary with local traits, world type and bonuses. Extra capacity needs available energy to increase throughput.
+- **Shipyards and military works** raise empire-wide support. Production time per unit stays fixed. **Ground defences** gain interception only at odd levels. Interception applies in matches with strategic strikes.
+- The **strategic arsenal** needs Strategic Ordnance and a working level 3 datacenter on the same world. The **ascension complex** needs a working level 4 datacenter there and must stay connected during ascension.
 
 ### Energy and Datacenter Relationship
 

@@ -333,9 +333,11 @@ for (const mode of ['skirmish', 'full']) {
     // Subtract home production during the trip to isolate the cost net of local stores.
     assert.ok(settled.stockpiles.volatiles < before.stockpiles.volatiles + before.income.volatiles * belt.claim.ticks);
     const mine = installation(settled.bodies.find(b => b.id === belt.id), 'mining_site');
-    assert.deepEqual(mine.effect, {stat:'rare', current:2, next:3});
+    const {next_income, ...focus} = mine.effect;
+    assert.deepEqual(focus, {stat:'rare', current:2, next:3});
     command({type:'upgrade', body:belt.id, infra:'mining_site'});
     step(mine.upgrade.ticks);
+    assert.deepEqual(frame().bodies.find(b => b.id === belt.id).output.income, next_income);
     assert.equal(frame().income.rare, settled.income.rare + 1);
 }
 

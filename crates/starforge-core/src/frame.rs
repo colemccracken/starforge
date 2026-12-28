@@ -293,6 +293,9 @@ pub struct InfraEffect {
     pub stat: String,
     pub current: u32,
     pub next: u32,
+    /// Total world income after a mine or harvest upgrade, including secondary yields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_income: Option<Resources>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MiningOption {
@@ -2684,6 +2687,7 @@ fn effect(
         _ => return None,
     };
     let current = measure(&l.economy);
+    let mut next_income = None;
     let next = if level >= max_level {
         current
     } else {
@@ -2701,16 +2705,19 @@ fn effect(
                 wear: 0,
             });
         }
-        measure(&state::compute_location_economy(
-            &upgraded,
-            balance,
-            tick,
-            Some(owner),
-        ))
+        let projected = state::compute_location_economy(&upgraded, balance, tick, Some(owner));
+        if matches!(
+            kind,
+            InfrastructureKind::MiningSite | InfrastructureKind::HarvestPlatform
+        ) {
+            next_income = Some((&projected.extraction_output).into());
+        }
+        measure(&projected)
     };
     Some(InfraEffect {
         stat: stat.into(),
         current,
         next,
+        next_income,
     })
 }

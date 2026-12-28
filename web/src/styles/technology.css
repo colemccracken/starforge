@@ -270,6 +270,31 @@
 .tech-quote > span { gap: var(--sp-1); }
 .tech-quote .cost, .tech-prices .cost { gap: var(--sp-2); }
 .tech__note { color: var(--ivory-2); font-size: var(--fs-small); margin: var(--sp-3) 0; }
+.tech-benefits {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.tech-benefits caption {
+  margin: var(--sp-4) 0 var(--sp-2);
+  color: var(--ivory-1);
+  text-align: left;
+}
+.tech-benefits :is(td, th) {
+  padding: var(--sp-1);
+  font-weight: 400;
+  border-bottom: var(--hair) solid var(--line-2);
+  line-height: var(--lh-tight);
+}
+.tech-benefits tr > :first-child { text-align: left; padding-left: 0; }
+.tech-benefits tr > :last-child { text-align: right; white-space: nowrap; padding-right: 0; }
+.tech-benefits thead th:not(:first-child, :last-child) { padding: 0; }
+.tech .tech-benefits button { width: 100%; min-width: var(--sp-5); min-height: var(--sp-6); color: var(--empire); }
+.tech .tech-benefits button:hover { color: var(--ivory-0); text-decoration: underline; }
+.tech-benefits .is-selected { color: var(--ivory-0); background: var(--throughput-soft); }
+.tech-benefits .is-selected button { color: var(--throughput-hi); }
 .tech-local { padding-top: var(--sp-3); }
 .tech-local .tech-jump { margin-top: var(--sp-2); }
 .tech .tech-prices button {

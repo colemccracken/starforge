@@ -38,6 +38,7 @@ import { YIELD_NAME, strikesExist } from "../lib/strike";
 import { activeMaterial, shortOf, yieldRank } from "../lib/mining";
 import { MaterialFix } from "./MaterialFix";
 import { Portrait } from "./Portrait";
+import { UpgradeImpact } from "./UpgradeImpact";
 
 export function WorldPanel({ game }: { game: Game }) {
   const f = game.frame.value;
@@ -1019,6 +1020,8 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
   const built = infra.level > 0;
   const action = projectAction(body, infra);
   const isRepair = !!infra.repair;
+  const compare = !over && !confirming && !infra.project && !isRepair && !!infra.upgrade &&
+    (!eff || !!eff.next_income);
   const purpose = infra.description && !isOutage(infra.description) ? infra.description : INFRA_PURPOSE[infra.kind];
   const why = action && !action.option.enabled ? action.option.reason : null;
   const quietWhy = said(why);
@@ -1038,7 +1041,7 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
         </span>
         <InstallationName game={game} frame={frame} kind={infra.kind} purpose={purpose} />
         {cond && cond !== "operational" ? <span class={`chip chip--${cond}`}>{CONDITION_NAME[cond]}</span> : null}
-        {eff && (built || eff.next !== eff.current) ? (
+        {eff && !compare && (built || eff.next !== eff.current) ? (
           <span
             class={`infra__effect t-${eff.stat}`}
             data-tip={`${STAT_NAME[eff.stat]} ${fmtInt(eff.current)}${eff.next !== eff.current ? `, ${fmtInt(eff.next)} at level ${infra.level + 1}` : ""}`}
@@ -1067,6 +1070,7 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
           </button>
         ) : null}
       </div>
+      {compare && <UpgradeImpact body={body} infra={infra} rules={game.rules.value} strikes={strikesExist(frame)} />}
       {here ? (
         <div class={`infra__channel${here.stalled ? " is-stalled" : ""}`}>
           <Bar value={here.progress ?? 0} tone="throughput" />
