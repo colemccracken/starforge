@@ -515,6 +515,43 @@ fn api_mode_metrics_save_and_load_work() {
 }
 
 #[test]
+fn cancel_research_selects_the_requested_project_on_a_shared_track() {
+    let (_temp, path) = temp_session_path();
+    let mut snapshot = starforge_scenarios::spatial_match_harness(42, true)
+        .unwrap()
+        .instantiate_session(SessionId::new(1))
+        .snapshot();
+    snapshot.state.players[0].model_tier = 2;
+    for site in &mut snapshot.state.locations[0].infrastructure {
+        site.tier = 2;
+    }
+    fs::write(&path, snapshot.to_json().unwrap()).unwrap();
+    let order = |args: &[&str]| {
+        cli_command()
+            .args(args)
+            .args(["-p", "1", "-s"])
+            .arg(&path)
+            .assert()
+    };
+    for id in ["solar_tracking", "optimizer_cache"] {
+        order(&["start-research", "--track", "inference", "--technology", id]).success();
+    }
+    order(&["status"])
+        .success()
+        .stdout(predicate::str::contains("[solar_tracking]"))
+        .stdout(predicate::str::contains("[optimizer_cache]"));
+    order(&["cancel-research", "--track", "inference"])
+        .failure()
+        .stderr(predicate::str::contains("technology"));
+    order(&["cancel-research", "--technology", "optimizer_cache"]).success();
+    order(&["status"])
+        .success()
+        .stdout(predicate::str::contains("[solar_tracking]"))
+        .stdout(predicate::str::contains("[optimizer_cache]").not());
+    order(&["cancel-research", "--track", "inference"]).success();
+}
+
+#[test]
 fn skirmish_snapshot_steps_the_opponent_and_bot_match_reports_both_seats() {
     let (_temp, path) = temp_session_path();
     cli_command()

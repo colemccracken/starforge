@@ -227,10 +227,14 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             args,
             starforge_core::frame::Command::StartResearch { track, technology },
         ),
-        CliCommand::CancelResearch { args, track } => opening::command(
+        CliCommand::CancelResearch {
+            args,
+            track,
+            technology,
+        } => opening::command(
             None,
             args,
-            starforge_core::frame::Command::CancelResearch { track },
+            starforge_core::frame::Command::CancelResearch { track, technology },
         ),
         CliCommand::CancelTraining(args) => {
             opening::command(None, args, starforge_core::frame::Command::CancelTraining)
@@ -501,10 +505,14 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
             args,
             starforge_core::frame::Command::StartResearch { track, technology },
         ),
-        CliCommand::CancelResearch { args, track } => opening::command(
+        CliCommand::CancelResearch {
+            args,
+            track,
+            technology,
+        } => opening::command(
             Some(api_base),
             args,
-            starforge_core::frame::Command::CancelResearch { track },
+            starforge_core::frame::Command::CancelResearch { track, technology },
         ),
         CliCommand::CancelTraining(args) => opening::command(
             Some(api_base),

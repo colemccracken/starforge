@@ -188,7 +188,9 @@ impl GameSession {
         let offer = if let Some(id) = technology {
             projects.find(|p| p.id == id)
         } else {
-            projects.min_by_key(|p| p.level <= current)
+            projects
+                .filter(|p| !player.research.is_researching(track, &p.id))
+                .min_by_key(|p| track.project_priority(current, p.level))
         };
         offer.ok_or_else(|| {
             ValidationError::new(
@@ -222,10 +224,10 @@ impl GameSession {
                 "The match has ended.",
             ));
         }
-        if p.research.has_project(ResearchBranch::Technology(track)) {
+        if p.research.is_researching(track, &offer.id) {
             return Some(ValidationError::new(
                 "research_active",
-                format!("{} already has a research project.", track.name()),
+                format!("{} is already in progress.", offer.name),
             ));
         }
         if p.model_tier < rule.tier {
@@ -270,33 +272,34 @@ impl GameSession {
         &mut self,
         id: PlayerId,
         track: Option<Track>,
+        technology: Option<&str>,
     ) -> Result<Vec<EventKind>, ValidationError> {
         self.require_mind()?;
         let projects = &mut self.player_state_mut(id)?.research.projects;
-        let index = match track {
-            Some(track) => projects
-                .iter()
-                .position(|p| p.branch == ResearchBranch::Technology(track))
-                .ok_or_else(|| {
-                    ValidationError::new(
-                        "no_active_project",
-                        format!("{} has no research project to cancel.", track.name()),
-                    )
-                })?,
-            None if projects.len() == 1 => 0,
-            None if projects.is_empty() => {
-                return Err(ValidationError::new(
-                    "no_active_project",
-                    "There is no research project to cancel.",
-                ));
-            }
-            None => {
-                return Err(ValidationError::new(
-                    "research_track_required",
-                    "Choose a track to cancel when multiple research projects are in progress.",
-                ));
-            }
+        // Older clients can omit a selector only if their choice is unambiguous.
+        let mut matches = projects.iter().enumerate().filter(|(_, project)| {
+            track.is_none_or(|t| project.branch.track() == Some(t))
+                && technology.is_none_or(|id| project.matches_technology(id))
+        });
+        let Some((index, _)) = matches.next() else {
+            return Err(ValidationError::new(
+                "no_active_project",
+                "No research project matches that selection.",
+            ));
         };
+        if matches.next().is_some() {
+            return Err(if track.is_none() && technology.is_none() {
+                ValidationError::new(
+                    "research_track_required",
+                    "Choose which research project to cancel by technology or track.",
+                )
+            } else {
+                ValidationError::new(
+                    "research_technology_required",
+                    "Choose a technology to cancel when a track has multiple projects.",
+                )
+            });
+        }
         let project = projects.remove(index);
         Ok(vec![EventKind::ResearchCancelled {
             name: project

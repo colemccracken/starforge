@@ -881,8 +881,16 @@ fn regroup_for_landing(f: &Frame) -> Option<Command> {
 fn research_order(f: &Frame, tuning: BotTuning, track: crate::mind::Track) -> Option<Command> {
     let research = f.research.as_ref()?;
     let row = research.tracks.iter().find(|t| t.kind == track)?;
-    // Keep the original cadence of one research project per track and age.
+    // This plan invests in unlocking ages. Save the budget if a project
+    // already underway will unlock the same age.
     let next = row.next.as_ref().filter(|n| n.level > row.level)?;
+    if research
+        .projects
+        .iter()
+        .any(|p| p.track == track && p.target_level == next.level)
+    {
+        return None;
+    }
     let buffer = if research.projects.is_empty() {
         0
     } else {

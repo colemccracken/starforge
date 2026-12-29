@@ -232,7 +232,8 @@ rules in the CLI and browser. For example:
 cli=target/release/starforge-cli
 "$cli" deploy-agent -s full.json -p 1 --agent economic_optimizer
 "$cli" start-research -s full.json -p 1 --track inference --technology solar_tracking
-"$cli" cancel-research -s full.json -p 1 --track inference
+"$cli" start-research -s full.json -p 1 --track inference --technology optimizer_cache
+"$cli" cancel-research -s full.json -p 1 --technology optimizer_cache
 "$cli" retire-agent -s full.json -p 1 --agent economic_optimizer
 "$cli" upgrade -s full.json -p 1 --body 1 --infra ascension_complex
 "$cli" start-training -s full.json -p 1
@@ -241,7 +242,9 @@ cli=target/release/starforge-cli
 ```
 
 After upkeep, training reserves compute first, followed by agents in deployment
-order and research projects in start order. Each track can have one project.
+order and research projects in start order. Distinct projects can run in
+parallel within a track and across tracks. Each needs its own free throughput
+and setup materials to start.
 The tracks are `economy`, `training`, `inference`, `defense` and `military`.
 Solo games omit Military. Economy starts at level 1 and the others start at
 level 2. Full has one Foundation project and four per track in each later age.
@@ -249,11 +252,17 @@ Complete any one project to unlock the following level in its track once
 your model reaches that tier. You can still research every remaining project,
 including all level 4 projects across tracks. Benefits stack.
 Pass the `technology` ID from an entry in `options` to `start_research`.
-Omit it to select the project shown in `next`.
-A project that cannot get its throughput pauses and keeps its progress.
-Use `cancel-research --track TRACK` to abandon a project. The track is optional
-when only one project exists. Cancelled work loses its setup materials. In full
-mode the fourth run channels through a working ascension complex and wins at tier five. Raids can hit the uplink on any surveyed rival world. Harness comparisons also
+Omit it to select the project shown in `next`, which skips projects already
+in progress. A project that loses throughput pauses and keeps its progress.
+Use `cancel-research --technology ID` to abandon a specific project from
+`research.projects`. Use `cancel-research --track TRACK` when a track has
+exactly one project in progress. Omit both selectors only if there is a single
+project across all tracks. Paused projects count toward these totals.
+Cancelled work loses its progress and setup materials.
+
+In full mode the fourth run channels through a working ascension complex and
+wins at tier five. Raids can hit the uplink on any surveyed rival world.
+Harness comparisons also
 accept `training-only`, `no-agents`, `no-research` and `agents-first`. Use `make wasm-smoke` to test the
 packaged module under `target/` without publishing the live browser asset.
 

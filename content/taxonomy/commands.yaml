@@ -34,7 +34,7 @@ entries:
     title: StartResearchProject
     kind: command
     parent_id: commands
-    summary: Starts the next level of a research branch when research budget and site requirements are met.
+    summary: Starts an eligible project when site, material and throughput requirements are met. Projects in the same track can run together.
     status: implemented
     implementation_keys:
       - command_kind.start_research_project

@@ -40,6 +40,7 @@ export const groups = {
         'mind-paths': 'Transcendent research',
         'mind-paused': 'Research paused',
         'mind-parallel': 'Research in parallel',
+        'mind-same-track': 'Two Training projects',
         'mind-contest': 'Training stalled',
         'mind-tierup': 'Tier-up beat',
     },

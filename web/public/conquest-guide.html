@@ -187,7 +187,7 @@ main.failed { display: none; }
 <section id="tree">
   <h2>Military tech tree</h2>
   <p>Each level requires the matching age. Foundation opens Economy research and local ground defence. Analytical opens the remaining research tracks and orbital construction. Build a shipyard and warships to move troops.</p>
-  <p>Research one project at a time in each track. Finish any project to open the next level once you reach its age. You can always return for the others, and their effects stack.</p>
+  <p>You can research multiple projects in the same track at once if you have enough free throughput and materials. Finish any project to open the next level once you reach its age. You can always return for the others, and their effects stack.</p>
   <p class="sub">Everything military, placed under the model tier that unlocks it. Select anything to see its cost, what it needs and what it leads to.</p>
   <div class="tree" id="treeEl"><svg id="links" aria-hidden="true"></svg></div>
   <div class="detail" id="detail" aria-live="polite"></div>
@@ -461,7 +461,7 @@ main.failed { display: none; }
   "cancel_training": { "name": "Cancel training", "does": "Abandons a training run in progress." },
   "respond_incident": { "name": "Respond to an incident", "does": "Answers an incident at one of your worlds with the response you choose." },
   "retire_agent": { "name": "Retire an agent", "does": "Retires an agent and frees the throughput it held." },
-  "cancel_research": { "name": "Cancel research", "does": "Stops a research project in progress. Setup materials are lost." },
+  "cancel_research": { "name": "Cancel research", "does": "Stops the selected project. You lose its progress and setup materials. Other projects keep their progress." },
   "exchange": { "name": "Exchange", "does": "Trades {u.rate} units of one material for one of another. {r.unlocks.economy_3_alt.name} reduces this to {r.unlocks.economy_3_alt.bonuses.market_making} for one." },
   "cancel_units": { "name": "Cancel units", "does": "Takes waiting units off a world's build queue. The one already in production stays." },
   "land": { "name": "Land", "does": "Orders troops waiting aboard a blockading fleet down to the surface, after a landing has failed." },

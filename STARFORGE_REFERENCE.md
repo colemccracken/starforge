@@ -531,7 +531,9 @@ This makes relay disruption a meaningful military and economic weapon.
 
 Training advances your model to a new age. Research buys lasting improvements within an age. Both draw on the same free throughput.
 
-Research needs a connected, working datacenter. Starting a project spends its materials and reserves throughput while it runs. **One project can run per track**. Multiple tracks can run at once. After upkeep, training and agents have priority over research. The engine serves research in start order. A paused project keeps its progress. Cancelling it loses progress and materials.
+Research needs a connected, working datacenter. **Free throughput determines how many projects can run together**, even in the same track and age. Starting each project spends its materials and reserves its throughput. For example, Heliostat Tracking and Optimizer Pruning each need 28 throughput. With 56 free and enough materials, you can run both at once.
+
+After upkeep, training and agents have priority over research. Projects draw throughput in start order. A project that no longer fits pauses and keeps its progress. Smaller projects can still run. Cancelling a project loses its progress and materials and leaves the others in place.
 
 ### Core Technology Branches
 

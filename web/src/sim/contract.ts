@@ -227,9 +227,10 @@ export type Command =
   | { type: "start_research"; track: TrackKind; technology?: string }
   /**
    * Abandon a research project. Progress is lost; materials are not refunded.
-   * `track` names the project; it may be omitted only when exactly one is running.
+   * Use technology for an exact match. A track alone must match just one project.
+   * Omit both selectors only when a single project is in progress.
    */
-  | { type: "cancel_research"; track?: TrackKind }
+  | { type: "cancel_research"; track?: TrackKind; technology?: string }
   /** Abandon the active training run. Progress is lost; materials are not refunded. */
   | { type: "cancel_training" }
   /** Queue `count` units at a world with the right structure (shipyard ring for warships, military works for ground forces). */
@@ -702,7 +703,7 @@ export interface Availability {
 export type TrackKind = "economy" | "training" | "inference" | "defense" | "military";
 
 /**
- * Projects run in parallel, one per track. Completing one project in an age
+ * Distinct technologies can run in parallel, including within a track. Completing one project in an age
  * opens the next age of the track and leaves all earlier projects available.
  * Each project reserves its own throughput while it runs. Throughput is served upkeep, the training run, agents (in
  * deployment order), then research projects in the order they were started.
@@ -1536,7 +1537,7 @@ export interface GameEvent {
   duration_ticks?: number | null;
   /** The salvo's numbers on strike events (launched on launch; all four on arrival). Null on other events. `transit` is set on every strike event, launch included. */
   strike: { yield: "cripple" | "destroy"; launched: number; intercepted: number | null; landed: number | null } | null;
-  /** The research track a research_* event concerns (stage 11: projects run in parallel, one per track); null otherwise. */
+  /** The research track a research_* event concerns, or null otherwise. */
   track: TrackKind | null;
   /** Structured detail (see EventData); null when the event has none. */
   data: EventData | null;

@@ -202,12 +202,14 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
         }
         for p in r.projects {
             println!(
-                "Research {} [{}] {}/{} {}",
+                "Research {} [{}] · {} · {}/{} ticks · {} throughput{}",
                 p.name,
                 p.technology,
+                p.track.name(),
                 p.progress_ticks,
                 p.required_ticks,
-                if p.paused { "(paused)" } else { "" }
+                p.throughput,
+                if p.paused { " (paused)" } else { "" }
             );
         }
     }

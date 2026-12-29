@@ -55,8 +55,11 @@ pub(crate) fn render_status_lines(
     }
     for project in &view.research.projects {
         lines.push(format!(
-            "Research project: {} level {} progress {}/{} requiring {} research throughput{}",
+            "Research project: {}{} level {} progress {}/{} requiring {} research throughput{}",
             render_research_branch(project.branch),
+            project
+                .technology_id()
+                .map_or_else(String::new, |id| format!(" [{id}]")),
             project.target_level,
             project.progress_ticks,
             project.required_ticks,

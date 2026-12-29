@@ -78,7 +78,7 @@ describe("allocation", () => {
     const s = shedOf(paused);
     expect(s.researchPaused).toBe(true);
     expect(s.research).toBeGreaterThan(0);
-    expect(shedSentence(paused)).toMatch(/^Training paused\./);
+    expect(shedSentence(paused)).toMatch(/^Mixed Precision paused\./);
 
     const asleep = suspended();
     const t = shedOf(asleep);
@@ -97,7 +97,7 @@ describe("allocation", () => {
     expect(s.research).toBe(newer.throughput);
     // the newest of those still running: the one the sim would pause next
     expect(newestProject(f.research)?.track).toBe("economy");
-    expect(shedSentence(f)).toMatch(/^Training paused\. \d+ more throughput runs it/);
+    expect(shedSentence(f)).toMatch(/^Mixed Precision paused\. \d+ more throughput runs it/);
     const allPaused = structuredClone(f);
     for (const p of allPaused.research!.projects) p.paused = true;
     expect(shedSentence(allPaused)).toMatch(/^4 research projects paused\. \d+ more throughput runs them all/);
@@ -155,8 +155,10 @@ describe("mind previews", () => {
     const p = previewAction(f, action);
     expect(p.allocation!.after.research - p.allocation!.before.research).toBe(action.throughput);
     expect(p.verdict).toMatch(new RegExp(`^Free ${f.compute.free} → ${f.compute.free - action.throughput}\\.`));
-    // the running track itself is refused, in the sim's words
-    expect(findMindAction(f, "research", "inference")!.option.reason).toBe("Inference already has a research project.");
+    const active = f.research!.projects[0]!;
+    const next = findMindAction(f, "research", "inference")!;
+    expect(actionName(next)).not.toBe(active.technology);
+    expect(findMindAction(f, "research", active.technology)!.option.enabled).toBe(false);
   });
 
   it("resolves pins for mind actions and refuses unknown ones", () => {
@@ -318,11 +320,17 @@ it("keeps a project preview tied to its own quote through cancellation and compl
   expect(previewAction(frame, small).cost.common).toBeLessThan(previewAction(frame, other).cost.common);
   const pin = { bodyId: null, kind: "research", name: actionName(small) };
   const building = game.order({ type: "start_research", track: "training", technology: "training_2" });
-  expect(resolveAction(building, pin)!.option.enabled).toBe(false);
-  const cancelled = game.order({ type: "cancel_research", track: "training" });
-  expect(resolveAction(cancelled, pin)!.option.enabled).toBe(true);
-  const second = game.order({ type: "start_research", track: "training", technology: "batch_packing" });
-  const complete = game.step(second.research!.projects[0]!.required_ticks);
+  const pinned = resolveAction(building, pin)!;
+  expect(pinned.option.enabled).toBe(true);
+  const preview = previewAction(building, pinned);
+  const together = game.order({ type: "start_research", track: "training", technology: "batch_packing" });
+  expect(together.compute.research).toBe(preview.allocation!.after.research);
+  expect(together.compute.free).toBe(preview.compute.free);
+  expect(resolveAction(together, pin)!.option.enabled).toBe(false);
+  const cancelled = game.order({ type: "cancel_research", track: "training", technology: "training_2" });
+  expect(cancelled.research!.projects.map(p => p.technology)).toEqual(["batch_packing"]);
+  expect(resolveAction(cancelled, pin)!.option.enabled).toBe(false);
+  const complete = game.step(cancelled.research!.projects[0]!.required_ticks);
   expect(resolveAction(complete, pin)).toBeNull();
   expect(findMindAction(complete, "research", "training_2")!.option.enabled).toBe(true);
 });

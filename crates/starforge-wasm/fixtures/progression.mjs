@@ -204,6 +204,25 @@ export function mind() {
         (f) => f.research.tracks.every(t => t.options.filter(o => o.level === 2 && o.enabled).length === 4),
     );
 
+    command({ type: 'start_research', track: 'training', technology: 'training_2' });
+    step(6);
+    command({ type: 'start_research', track: 'training', technology: 'training_2_alt' });
+    step(4);
+    record(
+        'mind-same-track',
+        null,
+        'Mixed Precision and Gradient Accumulation are running together. Two more Analytical Training projects are available.',
+        (f) => {
+            const [first, second] = f.research.projects;
+            const training = f.research.tracks.find(t => t.kind === 'training');
+            return f.research.projects.length === 2 &&
+                first.technology === 'training_2' && first.progress_ticks === 10 &&
+                second.technology === 'training_2_alt' && second.progress_ticks === 4 &&
+                f.compute.research === first.throughput + second.throughput &&
+                training.options.filter(o => o.level === 2 && o.enabled).length === 2;
+        },
+    );
+
     developed('full', ['easy'], 4);
     edit((s) => {
         player(s, 1).research.levels = { economy: 3, training: 3, inference: 3, defense: 3, military: 3 };

@@ -87,6 +87,7 @@ export const FIXTURE_STEPS: Readonly<Record<string, FixtureSteps>> = {
   "mind-paths": { mind: "research" },
   "mind-paused": { mind: "research" },
   "mind-parallel": { mind: "research" },
+  "mind-same-track": { mind: "research" },
   // war
   "war-start": { start: "full", rivals: ["standard"] },
   "war-compose-win": { composer: { origin: "home", target: "focus", forces: { ships: 4, troops: 6 } } },

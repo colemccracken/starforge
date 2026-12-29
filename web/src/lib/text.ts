@@ -79,7 +79,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   research: {
     term: "Research",
-    text: "Each project gives a permanent benefit. Finish any project to unlock the next age in that track. Earlier projects stay available.",
+    text: "Each project gives a permanent benefit. Run several in the same track while throughput allows. Finish any one to unlock the next age of that track. Earlier projects stay available.",
   },
   shed: {
     term: "Shed load",

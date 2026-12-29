@@ -4,8 +4,8 @@
  * is the sim's own sentence; every number is the frame's. Hovering or
  * focusing Deploy, Retire or Start redraws the gauge as it would be after.
  * Abandoning a project destroys its progress, so it is held, not clicked.
- * Research runs in parallel (stage 11): one project per track, each with its
- * own reservation, progress, pause and abandon.
+ * Each research project has its own reservation, progress and cancellation.
+ * Multiple projects can run in the same track.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Game, MindTab } from "../game/game";
@@ -190,16 +190,16 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
       game.revealTrack.value = null;
       game.revealTechnology.value = null;
       const button = document.querySelector<HTMLButtonElement>(`[aria-controls="track-${reveal}"]`);
-      const target = (technology && document.getElementById(`research-${technology}`)) || button;
+      const target = (technology && (document.getElementById(`study-${technology}`)
+        ?? document.getElementById(`research-${technology}`))) || button;
       target?.focus({ preventScroll: true });
       (target?.closest(".track-project") ?? target)?.scrollIntoView({ block: "nearest" });
     });
     return () => cancelAnimationFrame(raf);
   }, [reveal, game]);
   if (!research) return <p class="mind__intro">There is no research in this match.</p>;
-  const byTrack = new Map(projects.map((p) => [p.track, p]));
   const row = (t: ResearchTrack) => (
-    <TrackRow key={t.kind} game={game} f={f} t={t} open={open === t.kind} project={byTrack.get(t.kind) ?? null}
+    <TrackRow key={t.kind} game={game} f={f} t={t} open={open === t.kind} projects={projects.filter(p => p.track === t.kind)}
       picked={picked[t.kind]} onPick={(id) => setPicked((old) => ({ ...old, [t.kind]: id }))}
       onToggle={() => setOpen(open === t.kind ? null : t.kind)} />
   );
@@ -216,7 +216,7 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
           : "Finish any project to unlock the next age of its track. All other projects stay available."}
       </p>
       <section class="tracks" aria-label="Research tracks"><ul>{tracks.map(row)}</ul></section>
-      <p class="mind__intro">Run projects in parallel, one per track. Training and agents take priority. Paused projects keep their progress.</p>
+      <p class="mind__intro">Free throughput lets you run multiple projects in any track. Training and agents take priority. Paused projects keep their progress.</p>
     </>
   );
 }
@@ -273,19 +273,18 @@ function Projects({ game, f, research }: { game: Game; f: Frame; research: Resea
             } else if (ahead) why = `It waits behind ${ahead}, which come back first.`;
             else why = "Paused until its site and compute are available.";
           }
-          const id = `abandon-research-${p.track}`;
           return (
-            <li key={p.track} class={`study${p.paused ? " is-paused" : ""}`}>
+            <li key={p.technology} id={`study-${p.technology}`} tabIndex={-1} class={`study${p.paused ? " is-paused" : ""}`}>
               <div class="study__top">
                 <span class="study__name">
                   {p.name ?? name(p.track)} <span class="study__level">{name(p.track)} · L{p.target_level}</span>
                 </span>
                 <span class="study__pct num">{p.paused ? "paused" : `${Math.floor(value * 100)}%`}</span>
                 <HoldConfirm
-                  id={id}
+                  id={`abandon-research-${p.technology}`}
                   class="btn btn--quiet btn--small btn--danger study__abandon"
                   note={`Abandon ${p.name ?? name(p.track)}. Progress and materials are lost.`}
-                  onGo={() => game.command(projects.length > 1 ? { type: "cancel_research", track: p.track } : { type: "cancel_research" })}
+                  onGo={() => game.command({ type: "cancel_research", track: p.track, technology: p.technology })}
                 >
                   Abandon
                 </HoldConfirm>
@@ -308,28 +307,33 @@ function Projects({ game, f, research }: { game: Game; f: Frame; research: Resea
   );
 }
 
-function TrackRow({ game, f, t, open, project, onToggle, picked, onPick }: {
-  game: Game; f: Frame; t: ResearchTrack; open: boolean; project: ResearchProject | null;
+function TrackRow({ game, f, t, open, projects, onToggle, picked, onPick }: {
+  game: Game; f: Frame; t: ResearchTrack; open: boolean; projects: ResearchProject[];
   onToggle: () => void; picked?: string; onPick: (id: string) => void;
 }) {
-  const path = open ? technologyTrack(t.kind, game.rules.value?.unlocks ?? [], t, project ?? undefined) : null;
+  const path = open ? technologyTrack(t.kind, game.rules.value?.unlocks ?? [], t, projects) : null;
   const selected = path?.levels.flatMap(l => l.choices).find(c => c.id === picked) ?? path?.preferred;
   const age = path?.levels.find(l => l.level === selected?.level);
-  const action = selected?.option ? findMindAction(f, "research", selected.id) : null;
+  const project = selected?.project;
+  const action = selected?.option && !project ? findMindAction(f, "research", selected.id) : null;
   const ready = t.options.filter(o => o.enabled).length;
-  const done = !project && !t.options.length;
+  const paused = projects.filter(p => p.paused).length;
+  const running = projects.length - paused;
+  const done = !projects.length && !t.options.length;
   const pct = project ? Math.floor(progressOf(project, f, game.clock.value).value * 100) : 0;
-  const status = project ? (project.paused ? "Paused" : `${pct}%`)
-    : done ? "Complete"
-    : t.min_level > f.model.tier ? tierName(t.min_level)
-    : ready ? `${ready} ready` : "Locked";
+  const status = done ? "Complete" : t.min_level > f.model.tier ? tierName(t.min_level) : "Locked";
   const id = `track-${t.kind}`;
   return (
-    <li class={`track${open ? " is-open" : ""}${project ? " is-active" : ""}${project?.paused ? " is-paused" : ""}${done ? " is-done" : ""}`}>
+    <li class={`track${open ? " is-open" : ""}${projects.length ? " is-active" : ""}${done ? " is-done" : ""}`}>
       <button type="button" class="track__row" aria-expanded={open} aria-controls={id} onClick={onToggle}>
         <span class="track__name"><Glyph name={researchMarks[t.kind]} size={14} />{t.name}</span>
         <span class="track__count num" data-tip="Completed projects in this track">{t.completed.length} / {t.options.length + t.completed.length}</span>
-        <span class={`track__status${ready && !project ? " is-ready" : ""}`}>{status}</span>
+        <span class={`track__status${ready ? " is-ready" : ""}`}>
+          {running > 0 && <span>{running} running</span>}
+          {paused > 0 && <span class="t-alert">{paused} paused</span>}
+          {ready > 0 && <span>{ready} ready</span>}
+          {!projects.length && !ready && status}
+        </span>
         <Glyph name="arrow" size={11} class="track__chev" />
       </button>
       {open && (
@@ -360,7 +364,7 @@ function TrackRow({ game, f, t, open, project, onToggle, picked, onPick }: {
                 {selected.id === c.id && c.status !== "Complete" && (
                   <div class="track-project__quote">
                     <p>{c.effect}</p>
-                    {project?.technology === c.id ? (
+                    {project ? (
                       <div class="track__meta">{c.status} · {pct}% · {fmtInt(project.throughput)} throughput</div>
                     ) : action && <>
                       <div class="track__meta">

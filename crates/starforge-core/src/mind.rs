@@ -117,6 +117,11 @@ impl Track {
         self.min_level().max(current.saturating_add(1))
     }
 
+    /// Track-only orders advance one age first, then fill gaps before looking further ahead.
+    pub(crate) fn project_priority(self, current: u8, level: u8) -> (bool, bool) {
+        (level != self.next_level(current), level > current)
+    }
+
     pub fn technology_id(self, level: u8, alternative: bool) -> String {
         let suffix = if alternative { "_alt" } else { "" };
         format!("{}_{level}{suffix}", <&str>::from(self))
@@ -250,13 +255,21 @@ impl MindRules {
 }
 
 impl crate::ResearchProjectState {
-    pub(crate) fn technology_id(&self) -> Option<String> {
+    /// Stable ID of the project, including projects from saves predating explicit IDs.
+    pub fn technology_id(&self) -> Option<String> {
         let track = self.branch.track()?;
         Some(
             self.technology
                 .clone()
                 .unwrap_or_else(|| track.technology_id(self.target_level, self.alternative)),
         )
+    }
+
+    pub(crate) fn matches_technology(&self, id: &str) -> bool {
+        match self.technology.as_deref() {
+            Some(technology) => technology == id,
+            None => self.technology_id().as_deref() == Some(id),
+        }
     }
 
     pub(crate) fn technology_name<'a>(&self, rules: Option<&'a MindRules>) -> Option<&'a str> {
@@ -269,6 +282,12 @@ impl crate::ResearchProjectState {
 }
 
 impl PlayerResearchState {
+    pub(crate) fn is_researching(&self, track: Track, id: &str) -> bool {
+        self.projects
+            .iter()
+            .any(|project| project.branch.track() == Some(track) && project.matches_technology(id))
+    }
+
     pub(crate) fn completed_ids(&self, track: Track) -> BTreeSet<String> {
         self.completed.get(&track).cloned().unwrap_or_else(|| {
             let level = self.levels.get(&track).copied().unwrap_or(0);

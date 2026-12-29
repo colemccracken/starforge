@@ -340,25 +340,25 @@ relevant, and never restyle its colours.
 
 ### The three-way choice: the ledger
 
-Under the dial in a match, a ledger of five cells in the band's order:
-Upkeep, Training (Ascend during the ascension), Agents, Research, Free. Each
-cell has a 4px strip in its segment's texture, a sentence-case label, the
-reserved number, and a note (running, stalled, interrupted; beads for agents;
-for research one progress hairline per project, a paused one dashed in alert,
-or idle). Agents and Research are
-buttons that open the mind drawer on their tab. It is how training, agents
-and research compete without a pie chart: one band, one order, one ledger.
+The ledger below the dial follows the band's order of Upkeep, Training
+(Ascend during the ascension), Agents, Research and Free. Give each cell a
+4px strip in its segment's texture, a sentence-case label, its reservation
+and a status. Use beads for agents. For up to six research projects, show a
+progress line per project, oldest first. Dash paused lines in alert. If the
+only project pauses, show “paused”. Above six projects show running / total
+with running and paused counts in the tooltip. Agents and Research open their
+respective tabs in the mind drawer.
 
 **Shed load is state, not an event.** When the sim sheds, the shed load
 keeps its place on the dial as a dashed alert ghost running on from the
 funded end past the coupling cursor, so you see how far throughput would
 have to reach. Its ledger cell turns alert with a dashed strip, and the line
-under the dial names what is shed and why, from frame numbers only:
-"Propulsion and Logistics paused. 19 more throughput runs it; capacity is the
-limiter." ("2 research projects paused" when more than one is) or
-"Ascension interrupted: Rime's relay is cut." Each paused project keeps its
-own ghost. Shedding order is the contract's (research, the newest project
-first, then agents newest first, then training); the UI never decides it.
+under the dial explains the shortfall from frame numbers. Name the project
+when only one is paused, such as “Heliostat Tracking paused”. For several,
+show the count, such as “2 research projects paused”. Each keeps its own
+ghost. The engine serves training, agents in deployment order, then research
+projects in start order. Later projects that fit can keep running when an
+earlier one pauses.
 
 ### Previews
 
@@ -396,18 +396,17 @@ between its two tabs. Plates and toasts move into the space beside it.
   what it would do at the next tier ("At Strategic: …") beside that tier's
   sigil. A suspended agent says why. Deploy and Retire preview the split.
   The latest act any agent took is quoted at the top, in its own words.
-- **Research** can run one project per track while resources allow.
-  The panel lists projects under way first,
-  oldest first (the order the sim serves them), one compact row each: name
-  and level, percent or "paused", its own progress bar, then time left and
-  its reservation, or, paused, why ("Needs 55; 36 is free. Older projects are
-  served first.", or, when a later, smaller one runs past it, "Later projects
-  that fit run meanwhile."), and its own hold-to-abandon. One line under the list
-  says what abandoning does: "Abandoning frees its throughput; the progress
-  is lost and materials are not refunded." The tab carries the count (running, +paused in
-  alert). Economy begins in Foundation. Training, Inference, Defense and
+- **Research** can run several projects in a single track and age, limited
+  by free throughput. Identify each running or paused project by its
+  technology ID so that status, previews and cancellation stay independent.
+  List projects under way first, oldest first. Each compact row shows the
+  name, track, level, progress and its own hold-to-abandon control. Give
+  running projects a time estimate and reservation. For paused projects
+  explain the shortfall. One note under the list explains the loss of
+  progress and setup materials. The tab shows the running count and the
+  paused count in alert. Economy begins in Foundation. Training, Inference, Defense and
   Military begin in Analytical, with Military omitted in solo play.
-  Track rows show a count of completed projects and how many are ready.
+  Track rows show how many projects are complete, running, paused and ready.
   An open track groups projects by age. Each project can be completed once.
   Completing any project opens the next age of the track at the matching
   model tier. All unfinished projects remain available, including earlier

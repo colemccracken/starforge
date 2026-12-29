@@ -267,12 +267,33 @@ async fn hosted_guest_can_run_and_cancel_parallel_research() {
         frame(&r, &host).await["frame"]["research"]["projects"],
         json!([])
     );
+    let another = json!({"op":"command","command":{
+        "type":"start_research","track":"defense","technology":"home_watch"
+    }});
+    assert_eq!(call(&r, &guest, another).await["ok"], true);
     let mut cancel = json!({"op":"command","command":{"type":"cancel_research"}});
     assert_eq!(
         call(&r, &guest, cancel.clone()).await["code"],
         "research_track_required"
     );
     cancel["command"]["track"] = "defense".into();
+    assert_eq!(
+        call(&r, &guest, cancel.clone()).await["code"],
+        "research_technology_required"
+    );
+    let mut targeted = cancel.clone();
+    targeted["command"]["technology"] = projects[1]["technology"].clone();
+    assert_eq!(
+        call(&r, &guest, targeted.clone()).await["code"],
+        "no_active_project"
+    );
+    targeted["command"]["technology"] = "home_watch".into();
+    assert_eq!(call(&r, &guest, targeted).await["ok"], true);
+    assert_eq!(
+        frame(&r, &guest).await["frame"]["research"]["projects"],
+        research["projects"]
+    );
+    // Only one project remains in Defense, so the legacy selector is precise again.
     assert_eq!(call(&r, &guest, cancel).await["ok"], true);
     assert_eq!(
         frame(&r, &guest).await["frame"]["research"]["active"],

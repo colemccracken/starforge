@@ -97,10 +97,29 @@ describe("Technology tree", () => {
     const ids = level().choices.map(c => c.id);
     const run = game.order({ type: "start_research", track: "military", technology: "escort_drives" });
     expect(level().preferred).toMatchObject({ id: "escort_drives", status: "Running" });
-    expect(level().choices.find(c => c.id === "military_2")!.status).toBe("Track busy");
+    expect(level().choices.find(c => c.id === "military_2")!.status).toBe("Ready");
     game.step(run.research!.projects[0]!.required_ticks);
     expect(level().choices.map(c => c.id)).toEqual(ids);
     for (const c of level().choices) expect(c.status).toBe(c.id === "escort_drives" ? "Complete" : "Ready");
+  });
+
+  it("tracks sibling projects by ID across a pause and a targeted cancellation", () => {
+    const game = fixtureGame("mind-same-track"); // fixture: mind-same-track
+    const rules = engine().rules(game.frame().match.mode);
+    const research = game.frame().research!;
+    const choices = (state: typeof research) => technologyTree(rules, false, state).byChoice.get("training_2")!.choices;
+    const sibling = research.projects.find(p => p.technology === "training_2_alt")!;
+    const original = research.projects.find(p => p.technology === "training_2")!;
+    expect(choices(research).find(c => c.id === original.technology)).toMatchObject({ status: "Running", project: original });
+    expect(choices(research).find(c => c.id === sibling.technology)).toMatchObject({ status: "Running", project: sibling });
+    sibling.paused = true;
+    expect(choices(research).find(c => c.id === sibling.technology)!.status).toBe("Paused");
+    expect(choices(research).find(c => c.id === original.technology)!.status).toBe("Running");
+
+    const after = game.order({ type: "cancel_research", track: "training", technology: sibling.technology });
+    expect(after.research!.projects).toEqual([original]);
+    expect(choices(after.research!).find(c => c.id === sibling.technology)!.status).toBe("Ready");
+    expect(choices(after.research!).find(c => c.id === original.technology)!.status).toBe("Running");
   });
 
   it("opens the next age after one project and keeps earlier projects available", () => {
@@ -159,13 +178,17 @@ describe("Technology tree", () => {
     };
     game.order({ type: "start_research", track: "military", technology: "military_4_alt" });
     expect(status("military_4_alt")).toBe("Running");
-    expect(status("military_4")).toBe("Track busy");
+    expect(status("military_4")).toBe("Ready");
     expect(status("training_4")).toBe("Ready");
+    game.order({ type: "start_research", track: "military", technology: "military_4" });
+    expect(status("military_4")).toBe("Running");
+    expect(status("military_4_alt")).toBe("Running");
     const run = game.order({ type: "start_research", track: "training", technology: "training_4_alt" });
     game.step(Math.max(...run.research!.projects.map(p => p.required_ticks)));
     expect(status("military_4_alt")).toBe("Complete");
     expect(status("training_4_alt")).toBe("Complete");
-    expect(status("military_4")).toBe("Ready");
+    expect(status("military_4")).toBe("Complete");
+    expect(status("forward_bases")).toBe("Ready");
     expect(status("training_4")).toBe("Ready");
     expect(status("military_2_alt")).toBe("Ready");
   });

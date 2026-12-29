@@ -189,6 +189,13 @@ function chooseMining(frame, owned) {
     return command;
 }
 
+// These scripted campaigns budget for one purchase at a time in each track.
+// A second project can now be offered while the first is still in progress.
+function readyIdleTrack(f, kind) {
+    if (f.research?.projects.some(p => p.track === kind)) return;
+    return f.research?.tracks.find(t => t.kind === kind && t.next?.enabled);
+}
+
 // Script a human seat through the public ABI. Choose only orders offered in its frame.
 function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     let crippled=false, launched=false;
@@ -273,18 +280,18 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
             }
             command(weapon);
         }
-        else if (counterAscension && launched && f.research.tracks.find(t => t.kind === 'inference' && !t.level)?.next?.enabled)
+        else if (counterAscension && launched && readyIdleTrack(f, 'inference')?.level === 0)
             command({type:'start_research',track:'inference'});
-        else if (counterAscension && launched && f.research.tracks.find(t => t.kind === 'training' && !t.level)?.next?.enabled)
+        else if (counterAscension && launched && readyIdleTrack(f, 'training')?.level === 0)
             command({type:'start_research',track:'training'});
         else if (repair) command({type:'repair', body:repair.b.id, infra:repair.i.kind});
         else if (mind && !deployed && f.agents.find(a => a.kind === 'economic_optimizer')?.deploy.enabled) {
             command({type:'deploy_agent',agent:'economic_optimizer'}); deployed = true;
         }
-        else if (mind && !researched && f.research?.tracks.find(t => t.kind === 'inference')?.next?.enabled)
+        else if (mind && !researched && readyIdleTrack(f, 'inference'))
             command({type:'start_research',track:'inference'});
         else if (solo && f.research.projects.some(p => p.track === 'inference')
-            && f.research.tracks.find(t => t.kind === 'defense')?.next?.enabled)
+            && readyIdleTrack(f, 'defense'))
             command({type:'start_research',track:'defense'});
         else if (f.training_option?.enabled && (!counterAscension || f.model.tier < 4 || crippled)) command({type:'start_training'});
         else if (f.model.tier >= 2 && owned.find(b => b.is_home)?.infrastructure.some(i => i.kind === 'datacenter' && (i.level < 4 || mind && !multiRival) && i.upgrade?.enabled))
@@ -452,7 +459,7 @@ function escalationOrder(f, owned, launched) {
     if (launched || f.model.tier < 3) return;
     const track=f.research.tracks.find(t=>t.kind==='military');
     // Buy one project per age to reach the authorization for destructive salvos.
-    if (track.next?.enabled && track.next.level > track.level) return {type:'start_research',track:track.kind};
+    if (readyIdleTrack(f, 'military') && track.next.level > track.level) return {type:'start_research',track:track.kind};
     const site=f.bodies.find(b=>b.id===f.rival.training?.site);
     const scout=site ?? f.bodies.find(b=>b.owner==='rival' && b.intel !== 'surveyed');
     if(scout && scout.intel!=='surveyed' && scout.survey?.enabled)return {type:'survey',target:scout.id};
@@ -516,7 +523,8 @@ function campaignOrder(f) {
     const unit = home.units.find(u => u.enabled && u.supported.used < (u.unit === 'warship' ? 8 : 6));
     if (unit) return {type:'build_unit', body:home.id, unit:unit.unit, count:1};
     if (installation(home, 'military_works').upgrade?.enabled) return upgrade(home, 'military_works');
-    if (f.research.tracks.find(t=>t.kind==='military' && t.next?.level > t.level)?.next?.enabled) return {type:'start_research', track:'military'};
+    const military = readyIdleTrack(f, 'military');
+    if (military && military.next.level > military.level) return {type:'start_research', track:'military'};
     const blockade = f.bodies.find(b => b.contest?.attacker === 'you'
         && b.contest.stage === 'blockade' && b.contest.forces.ships > 0);
     const marines = owned.filter(b => b.forces.troops > 0)

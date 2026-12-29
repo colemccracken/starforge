@@ -190,7 +190,11 @@ impl GameSession {
                         reason,
                     });
                 }
-                let next = options.iter().min_by_key(|p| p.level <= level).cloned();
+                let next = options
+                    .iter()
+                    .filter(|option| !p.research.is_researching(kind, &option.id))
+                    .min_by_key(|option| kind.project_priority(level, option.level))
+                    .cloned();
                 ResearchTrack {
                     kind,
                     name: kind.name().into(),

@@ -778,9 +778,6 @@
   display: block;
   margin: 4px 0 0;
 }
-.track.is-paused .track__status {
-  color: var(--alert);
-}
 
 .tracks {
   margin-top: var(--sp-2);
@@ -830,6 +827,9 @@
 .track.is-open .track__name { color: var(--empire); }
 .track__count { color: var(--ivory-3); font-size: var(--fs-num-s); }
 .track__status {
+  display: grid;
+  justify-items: end;
+  padding-block: var(--sp-1);
   justify-self: end;
   font-size: var(--fs-num-s);
   color: var(--ivory-3);

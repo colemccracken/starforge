@@ -41,7 +41,7 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   const world = worlds.find((b) => b.id === worldId) ?? worlds.find((b) => b.is_home) ?? worlds[0];
   const solo = frame ? isSolo(frame) : !game.hosted && game.rivals.value.length === 0;
   const tree = technologyTree(rules, solo, frame?.research);
-  const firstPath = tree.tracks.find(t => t.project) ?? tree.tracks.find(t => t.ready) ?? tree.tracks[0];
+  const firstPath = tree.tracks.find(t => t.preferred.project) ?? tree.tracks.find(t => t.ready) ?? tree.tracks[0];
   const firstBuilding = tree.buildings.find((b) => b.id === "datacenter") ?? tree.buildings[0]!;
   const [page, setPage] = useState<TreePage>(initial === "research" ? "research" : "upgrades");
   const tab = firstPath ? page : "upgrades";
@@ -345,7 +345,7 @@ function ResearchDetail({ v, node }: { v: View; node: TechnologyLevel }) {
   const track = tree.tracks.find(t => t.kind === node.track)!;
   const choice = node.choices.find(c => c.id === v.selection)!;
   const { live } = track;
-  const project = track.project?.technology === choice.id ? track.project : null;
+  const { project } = choice;
   const leads = [...track.levels, ...tree.buildings].filter(u => u.requires.includes(node.id));
   const name = trackTitle(node.track);
   const canPlay = !!frame && !frame.match.outcome && mindAwake(frame);

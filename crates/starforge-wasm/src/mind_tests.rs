@@ -286,7 +286,7 @@ fn projects_share_compute_and_cancel_independently() {
             technology: None,
         };
         assert!(game.preview(PLAYER, start.clone()).unwrap().enabled);
-        issue(&mut game, start.clone());
+        issue(&mut game, start);
         let f = frame(&game);
         let research = f.research.unwrap();
         assert_eq!(
@@ -302,18 +302,19 @@ fn projects_share_compute_and_cancel_independently() {
             f.compute.research,
             research.projects.iter().map(|p| p.throughput).sum::<u32>()
         );
-        let option = research
-            .tracks
+        let active = &research.projects[i];
+        let row = research.tracks.iter().find(|t| t.kind == track).unwrap();
+        let option = row
+            .options
             .iter()
-            .find(|t| t.kind == track)
-            .unwrap()
-            .next
-            .as_ref()
+            .find(|o| o.id == active.technology)
             .unwrap();
         assert!(!option.enabled);
-        let err = game.issue_frame_command(PLAYER, start).unwrap_err();
+        let duplicate = choose(track, &active.technology);
+        let err = game.issue_frame_command(PLAYER, duplicate).unwrap_err();
+        assert_eq!(err.code, "research_active");
         assert_eq!(option.reason.as_ref(), Some(&err.message));
-        assert!(err.message.contains(track.name()));
+        assert!(row.next.as_ref().unwrap().enabled);
     }
     game.advance_ticks(4);
     let before = frame(&game);
@@ -322,7 +323,10 @@ fn projects_share_compute_and_cancel_independently() {
     let mut game = GameSession::from_snapshot_json(&game.snapshot_json().unwrap()).unwrap();
     assert_eq!(frame(&game).research.as_ref(), Some(&research));
     for track in [None, Some(Track::Military)] {
-        let cancel = Command::CancelResearch { track };
+        let cancel = Command::CancelResearch {
+            track,
+            technology: None,
+        };
         let preview = game.preview(PLAYER, cancel.clone()).unwrap();
         assert!(!preview.enabled);
         let err = game.issue_frame_command(PLAYER, cancel).unwrap_err();
@@ -336,6 +340,7 @@ fn projects_share_compute_and_cancel_independently() {
         &mut game,
         Command::CancelResearch {
             track: Some(Training),
+            technology: None,
         },
     );
     let current = frame(&game);
@@ -364,13 +369,20 @@ fn projects_share_compute_and_cancel_independently() {
         &mut game,
         Command::CancelResearch {
             track: Some(Defense),
+            technology: None,
         },
     );
     assert_eq!(
         frame(&game).research.unwrap().active,
         Some(research.projects[2].clone())
     );
-    issue(&mut game, Command::CancelResearch { track: None });
+    issue(
+        &mut game,
+        Command::CancelResearch {
+            track: None,
+            technology: None,
+        },
+    );
     let f = frame(&game);
     let r = f.research.unwrap();
     assert!(r.projects.is_empty() && r.active.is_none());
@@ -384,6 +396,145 @@ fn projects_share_compute_and_cancel_independently() {
             .collect::<Vec<_>>(),
         [Training, Defense, Inference]
     );
+}
+
+#[test]
+fn same_track_projects_share_throughput_and_complete_together_after_reload() {
+    use Track::Training;
+    let mut game = fixture(3);
+    let initial = frame(&game).training_option.unwrap();
+    for id in [
+        "training_2",
+        "training_2_alt",
+        "batch_packing",
+        "sample_reuse",
+    ] {
+        let next = track_row(&game, Training).next.unwrap();
+        assert!(next.enabled);
+        assert_eq!(next.id, id);
+        issue(
+            &mut game,
+            Command::StartResearch {
+                track: Training,
+                technology: None,
+            },
+        );
+    }
+    // Starting projects alone cannot unlock the next age.
+    let next = choose(Training, "training_3");
+    assert!(!game.preview(PLAYER, next.clone()).unwrap().enabled);
+    game.advance_ticks(7);
+    let before = frame(&game);
+    assert_eq!(before.compute.research, 55 * 2 + 28 * 2);
+    let research = before.research.unwrap();
+    assert_eq!(research.projects.len(), 4);
+    assert!(
+        research
+            .projects
+            .iter()
+            .all(|p| p.progress_ticks == 7 && !p.paused)
+    );
+    let mut game = GameSession::from_snapshot_json(&game.snapshot_json().unwrap()).unwrap();
+    assert_eq!(frame(&game).research.as_ref(), Some(&research));
+
+    game.advance_ticks(38 - 7);
+    assert_eq!(
+        track_row(&game, Training).completed,
+        ["batch_packing", "sample_reuse"]
+    );
+    assert_eq!(frame(&game).compute.research, 110);
+    assert!(game.preview(PLAYER, next.clone()).unwrap().enabled);
+    issue(&mut game, next);
+    game.advance_ticks(75 - 38);
+    let after = frame(&game);
+    let projects = after.research.unwrap().projects;
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].technology, "training_3");
+    assert_eq!(projects[0].progress_ticks, 37);
+    assert_eq!(
+        track_row(&game, Training).completed,
+        [
+            "training_2",
+            "training_2_alt",
+            "batch_packing",
+            "sample_reuse"
+        ]
+    );
+    let run = after.training_option.unwrap();
+    assert_eq!(run.required_throughput + 50, initial.required_throughput);
+    assert_eq!(run.required_ticks, 90);
+}
+
+#[test]
+fn same_track_projects_pause_individually_and_smaller_projects_can_use_spare_compute() {
+    use Track::Training;
+    let mut game = fixture(2);
+    issue(&mut game, Command::StartTraining);
+    issue(&mut game, choose(Training, "training_2"));
+    issue(&mut game, choose(Training, "training_2_alt"));
+    game.advance_ticks(3);
+    relay(&mut game, 4, RelayStatus::Disconnected);
+    // The second project needs 55, but a 28-throughput project still fits.
+    let paused = choose(Training, "training_2_alt");
+    assert_eq!(
+        game.issue_frame_command(PLAYER, paused).unwrap_err().code,
+        "research_active"
+    );
+    issue(&mut game, choose(Training, "batch_packing"));
+    game.advance_tick();
+    let before = frame(&game);
+    let projects = before.research.unwrap().projects;
+    assert_eq!(
+        projects
+            .iter()
+            .map(|p| (p.progress_ticks, p.paused))
+            .collect::<Vec<_>>(),
+        [(4, false), (3, true), (1, false)]
+    );
+    assert_eq!(before.compute.research, 55 + 28);
+    let too_large = choose(Training, "sample_reuse");
+    let preview = game.preview(PLAYER, too_large.clone()).unwrap();
+    assert!(!preview.enabled);
+    let err = game.issue_frame_command(PLAYER, too_large).unwrap_err();
+    assert_eq!(err.code, "insufficient_throughput");
+    assert_eq!(preview.reason.as_ref(), Some(&err.message));
+    assert_eq!(frame(&game).stockpiles, before.stockpiles);
+
+    let ambiguous = Command::CancelResearch {
+        track: Some(Training),
+        technology: None,
+    };
+    assert!(!game.preview(PLAYER, ambiguous.clone()).unwrap().enabled);
+    assert_eq!(
+        game.issue_frame_command(PLAYER, ambiguous)
+            .unwrap_err()
+            .code,
+        "research_technology_required"
+    );
+    let cancel = Command::CancelResearch {
+        track: Some(Training),
+        technology: Some("training_2".into()),
+    };
+    assert!(game.preview(PLAYER, cancel.clone()).unwrap().enabled);
+    issue(&mut game, cancel.clone());
+    assert!(game.issue_frame_command(PLAYER, cancel).is_err());
+    let current = frame(&game);
+    assert_eq!(current.stockpiles, before.stockpiles);
+    assert_eq!(current.compute.research, 55 + 28);
+    let remaining = current.research.unwrap().projects;
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining[0].technology, "training_2_alt");
+    assert!(!remaining[0].paused);
+    assert_eq!(remaining[0].progress_ticks, 3);
+    assert_eq!(remaining[1], projects[2]);
+    issue(
+        &mut game,
+        Command::CancelResearch {
+            track: None,
+            technology: Some("batch_packing".into()),
+        },
+    );
+    assert_eq!(frame(&game).research.unwrap().projects, remaining[..1]);
 }
 
 #[test]
@@ -816,12 +967,13 @@ fn research_allows_backfill_and_concurrent_final_age_tracks() {
     let standard = choose(Training, "training_4");
     let opposite = choose(Military, "military_4_alt");
     issue(&mut game, alt.clone());
-    assert!(!game.preview(PLAYER, standard.clone()).unwrap().enabled);
+    assert!(game.preview(PLAYER, standard.clone()).unwrap().enabled);
     assert!(game.preview(PLAYER, opposite.clone()).unwrap().enabled);
     issue(
         &mut game,
         Command::CancelResearch {
             track: Some(Training),
+            technology: None,
         },
     );
     assert!(game.preview(PLAYER, alt.clone()).unwrap().enabled);
@@ -1963,7 +2115,13 @@ fn a_connected_colony_can_host_training_and_research_when_home_is_cut_off() {
             .iter()
             .any(|reason| reason.contains("level 4 connected datacenter"))
     );
-    issue(&mut session, Command::CancelResearch { track: None });
+    issue(
+        &mut session,
+        Command::CancelResearch {
+            track: None,
+            technology: None,
+        },
+    );
     assert!(
         session
             .issue_frame_command(

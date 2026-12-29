@@ -182,8 +182,10 @@ export function shedSentence(f: Pick<Frame, "compute" | "training" | "agents" | 
   if (s.trainingStalled && run) parts.push(run.kind === "ascension" ? "ascension interrupted" : "training stalled");
   if (s.agents.length === 1) parts.push(`${s.agents[0]!.name} suspended`);
   else if (s.agents.length > 1) parts.push(`${s.agents.length} agents suspended`);
-  if (s.projects.length === 1) parts.push(`${trackName(f.research, s.projects[0]!.track)} paused`);
-  else if (s.projects.length > 1) parts.push(`${s.projects.length} research projects paused`);
+  if (s.projects.length === 1) {
+    const p = s.projects[0]!;
+    parts.push(`${p.name ?? trackName(f.research, p.track)} paused`);
+  } else if (s.projects.length > 1) parts.push(`${s.projects.length} research projects paused`);
   const head = list(parts);
   const first = head.charAt(0).toUpperCase() + head.slice(1);
   // a run that keeps its reservation but cannot progress is held by its site or worlds, not throughput

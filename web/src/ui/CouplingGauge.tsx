@@ -417,11 +417,16 @@ function Ledger({ frame, preview, onOpen }: { frame: Frame; preview: ActionPrevi
         <span class="ledger__open">Research</span>,
         projects.length === 1 && projects[0]!.paused ? (
           <span class="t-alert">paused</span>
+        ) : projects.length > 6 ? (
+          // Individual progress bars no longer fit the ledger at this size.
+          <span class="num" data-tip={`${projects.length - pausedN} running, ${pausedN} paused`}>
+            {projects.length - pausedN} / {projects.length}
+          </span>
         ) : projects.length ? (
           // one hairline per project, oldest first; a paused one dashed in alert
           <span class="ledger__bars" aria-hidden="true">
             {projects.map((p) => (
-              <span key={p.track} class={`ledger__bar${p.paused ? " is-paused" : ""}`}>
+              <span key={p.technology} class={`ledger__bar${p.paused ? " is-paused" : ""}`}>
                 <i style={{ transform: `scaleX(${p.paused ? 0 : pct(p)})` }} />
               </span>
             ))}

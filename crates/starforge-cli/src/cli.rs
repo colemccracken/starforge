@@ -11,6 +11,8 @@ const AFTER_HELP: &str = r#"Command Quick Reference:
   starforge-cli new [--session <PATH>]
   starforge-cli frame --session <PATH> --player <PLAYER> [--json] [--events-from <INDEX>]
   starforge-cli start-training --session <PATH> --player <PLAYER>
+  starforge-cli start-research --session <PATH> --player <PLAYER> --track <TRACK> [--technology <ID>]
+  starforge-cli cancel-research --session <PATH> --player <PLAYER> [--track <TRACK>] [--technology <ID>]
   starforge-cli status --session <PATH> --player <PLAYER>
   starforge-cli map --session <PATH> --player <PLAYER>
   starforge-cli map-parity --mode full --players 4 --seed 42 [--seeds <COUNT>] [--json]
@@ -221,21 +223,26 @@ pub(crate) enum Command {
         #[arg(long)]
         agent: starforge_core::mind::AgentKind,
     },
+    /// Start a project. Multiple projects in the same track can share available throughput.
     StartResearch {
         #[command(flatten)]
         args: SessionPlayerArgs,
         #[arg(long)]
         track: starforge_core::mind::Track,
-        /// Technology ID from the frame, e.g. batch_packing. Defaults to the next age, then unfinished earlier projects.
+        /// Technology ID from the frame, e.g. batch_packing. Defaults to the track's next project, skipping active projects.
         #[arg(long)]
         technology: Option<String>,
     },
+    /// Abandon one project. With no selectors, exactly one project must be in progress.
     CancelResearch {
         #[command(flatten)]
         args: SessionPlayerArgs,
-        /// Required when more than one project is in progress.
+        /// Restrict the selection to this track.
         #[arg(long)]
         track: Option<starforge_core::mind::Track>,
+        /// Project ID shown by frame. Required when multiple projects match.
+        #[arg(long)]
+        technology: Option<String>,
     },
     CancelTraining(SessionPlayerArgs),
     Map(SessionPlayerArgs),

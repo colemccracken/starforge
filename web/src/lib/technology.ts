@@ -16,7 +16,8 @@ export interface TechnologyChoice extends ResearchChoice {
   ticks: number;
   throughput: number;
   option?: ResearchOption;
-  status: "Complete" | "Running" | "Paused" | "Ready" | "Track busy" | "Locked" | null;
+  project?: ResearchProject;
+  status: "Complete" | "Running" | "Paused" | "Ready" | "Locked" | null;
 }
 
 export interface TechnologyLevel {
@@ -33,7 +34,6 @@ export interface Technology {
   kind: TrackKind;
   levels: TechnologyLevel[];
   live?: ResearchTrack;
-  project?: ResearchProject;
   preferred: TechnologyChoice;
   ready: number;
   total: number;
@@ -52,17 +52,18 @@ export function technologyTrack(
   kind: TrackKind,
   catalog: GuideRules["unlocks"],
   live?: ResearchTrack,
-  project?: ResearchProject,
+  projects: readonly ResearchProject[] = [],
 ): Technology | null {
   const entries = catalog.filter((u): u is GuideResearch => u.kind === "research" && u.track === kind);
   const items = new Map<string, TechnologyChoice>();
+  const active = new Map(projects.map(p => [p.technology, p]));
   const completed = new Set(live?.completed);
   const available = new Set(live?.options.map(o => o.id));
   // A save can have fewer projects than today's catalog. Use the frame as
   // the authority for what actually exists in this match.
   for (const u of entries) {
     const done = completed.has(u.id);
-    if (live && !done && !available.has(u.id) && project?.technology !== u.id) continue;
+    if (live && !done && !available.has(u.id) && !active.has(u.id)) continue;
     items.set(u.id, {
       id: u.id, name: u.name, level: u.level, effect: u.gain,
       cost: u.cost, ticks: u.ticks, throughput: u.throughput,
@@ -70,12 +71,14 @@ export function technologyTrack(
     });
   }
   for (const option of live?.options ?? []) {
-    // A running project only occupies the track. Its peers remain purchasable afterward.
-    const busy = project && option.level <= Math.max(project.target_level, live?.level ?? 0);
-    items.set(option.id, { ...option, option, status: option.enabled ? "Ready" : busy ? "Track busy" : "Locked" });
+    items.set(option.id, { ...option, option, status: option.enabled ? "Ready" : "Locked" });
   }
-  const running = project && items.get(project.technology);
-  if (running) running.status = project.paused ? "Paused" : "Running";
+  for (const [id, project] of active) {
+    const choice = items.get(id);
+    if (!choice) continue;
+    choice.project = project;
+    choice.status = project.paused ? "Paused" : "Running";
+  }
   const all = [...items.values()].sort((a, b) => a.level - b.level);
   if (!all.length) return null;
   const levels = [...new Set(all.map(c => c.level))].map((level): TechnologyLevel => {
@@ -88,7 +91,7 @@ export function technologyTrack(
     };
   });
   return {
-    kind, levels, live, project, preferred: preferredProject(all),
+    kind, levels, live, preferred: preferredProject(all),
     ready: all.filter(c => c.status === "Ready").length, total: all.length,
   };
 }
@@ -105,7 +108,7 @@ export function technologyTree(rules: GuideRules, solo: boolean, live?: Frame["r
   for (const kind of Object.keys(researchMarks) as TrackKind[]) {
     const track = live?.tracks.find(t => t.kind === kind);
     if ((live && !track) || !research.some(u => u.track === kind)) continue;
-    const path = technologyTrack(kind, research, track, live?.projects.find(p => p.track === kind));
+    const path = technologyTrack(kind, research, track, live?.projects.filter(p => p.track === kind));
     if (!path) continue;
     tracks.push(path);
     for (const node of path.levels) {

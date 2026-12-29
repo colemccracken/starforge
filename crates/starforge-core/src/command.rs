@@ -80,6 +80,8 @@ pub enum CommandKind {
     CancelResearch {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<crate::mind::Track>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        technology: Option<String>,
     },
     CancelTraining,
 

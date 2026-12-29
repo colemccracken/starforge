@@ -745,7 +745,9 @@ impl GameSession {
             }
             CommandKind::DeployAgent { agent } => self.deploy_agent(player_id, agent),
             CommandKind::RetireAgent { agent } => self.retire_agent(player_id, agent),
-            CommandKind::CancelResearch { track } => self.cancel_research(player_id, track),
+            CommandKind::CancelResearch { track, technology } => {
+                self.cancel_research(player_id, track, technology.as_deref())
+            }
             CommandKind::CancelTraining => self.cancel_training(player_id),
             CommandKind::NoOp | CommandKind::AdvanceTick => Ok(Vec::new()),
             CommandKind::SetThroughputBudget {

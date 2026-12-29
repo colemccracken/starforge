@@ -62,7 +62,8 @@ fn useful_affordable(f: &Frame) -> bool {
         || f.research
             .iter()
             .flat_map(|r| &r.tracks)
-            .any(|t| t.next.as_ref().is_some_and(|o| o.enabled))
+            .flat_map(|t| &t.options)
+            .any(|o| o.enabled)
         || f.bodies.iter().any(|b| {
             [&b.survey, &b.claim, &b.pacify, &b.raid]
                 .into_iter()
@@ -108,7 +109,7 @@ impl MaterialSamples {
             offer(&o.cost);
         }
         if let Some(r) = &f.research {
-            for o in r.tracks.iter().filter_map(|t| t.next.as_ref()).filter(|o| {
+            for o in r.tracks.iter().flat_map(|t| &t.options).filter(|o| {
                 o.enabled
                     || o.reason
                         .as_ref()
