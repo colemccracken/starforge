@@ -43,7 +43,8 @@ export function starts() {
 const deploy = (agent) => command({ type: 'deploy_agent', agent });
 const research = (track) => command({ type: 'start_research', track });
 function researchBase() {
-    start('skirmish');
+    // A habitable focus supplies an unguarded colony with standard compute and power.
+    start('skirmish', ['easy'], 2);
     edit((s) => {
         established(s);
         const base = home(s, 1);

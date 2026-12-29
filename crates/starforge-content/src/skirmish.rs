@@ -2,37 +2,46 @@
 //! vary the economy and spacing between districts and the contested core.
 use super::*;
 use solar::Settlement;
-use starforge_core::{config::SingularSite, orbit::Orbit};
+use starforge_core::{
+    config::{PlanetFocus, SingularSite},
+    orbit::Orbit,
+};
 
 const TURN: u32 = 360_000;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Shape {
-    Compact,
-    Frontier,
-    AsteroidBelt,
-    TwinMoons,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Axes {
+    pub spacing: u8,
+    pub planet_focus: PlanetFocus,
+    pub home_moons: u8,
 }
 
-impl Shape {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Compact => "compact",
-            Self::Frontier => "frontier",
-            Self::AsteroidBelt => "asteroid_belt",
-            Self::TwinMoons => "twin_moons",
+impl Axes {
+    // Draw from a separate stream before table size, terrain, or phase retries
+    // can affect the result. Every combination is available in either mode.
+    fn roll(seed: u64) -> Self {
+        use PlanetFocus::*;
+        let mut rng = SeededRng::new(seed);
+        Self {
+            spacing: rng.roll_inclusive_u8(0, 100),
+            planet_focus: roll_from_slice(&mut rng, &[Habitable, Ice, AsteroidBelt, Volcanic]),
+            home_moons: rng.roll_inclusive_u8(1, 2),
         }
     }
 
-    // Gas giants first, followed by the support rings in placement order.
-    // Leave room for up to five extra rings in large custom duel rulesets.
+    // Move the gas and support rings out together. The two endpoints have
+    // the same radial ordering and leave room for 16 units of ring jitter.
+    // The home districts and the three singular sites stay in their safe bands.
     fn radii(self) -> [u32; 6] {
-        match self {
-            Self::Compact => [310, 250, 195, 370, 430, 490],
-            Self::Frontier => [465, 565, 275, 370, 205, 515],
-            Self::AsteroidBelt => [350, 455, 245, 520, 190, 405],
-            Self::TwinMoons => [390, 290, 205, 485, 535, 345],
-        }
+        [
+            (300, 465),
+            (350, 535),
+            (240, 360),
+            (190, 260),
+            (400, 585),
+            (450, 635),
+        ]
+        .map(|(compact, frontier)| compact + (frontier - compact) * u32::from(self.spacing) / 100)
     }
 }
 
@@ -50,7 +59,7 @@ struct Layout<'a> {
     terrain: SeededRng,
     angles: SeededRng,
     homes: Vec<u32>,
-    shape: Shape,
+    axes: Axes,
     fallback: bool,
 }
 
@@ -180,45 +189,38 @@ impl Layout<'_> {
         [vein, array, furnace]
     }
 
-    /// Spend the remaining body budget in full rings whenever possible. An
-    /// odd shared body stays near the star, with no privileged district.
-    fn support(&mut self, mut count: usize) -> Vec<StartingLocation> {
+    /// The chosen planet type gets the first complete ring. A small duel
+    /// with just one spare world still gets that type near the shared sites.
+    fn support(&mut self, count: usize) -> Vec<StartingLocation> {
         use LocationKind::*;
         let mut planets = Vec::with_capacity(count);
         let n = self.homes.len();
-        if n == 2 {
-            // Compact systems always have a shared garden. In a minimum
-            // sized asteroid system the only spare body must be a belt.
-            let last_belt = self.shape == Shape::AsteroidBelt && count == 1;
-            if self.shape == Shape::Compact || (!last_belt && count % 2 == 1) {
-                planets.push(self.central(HabitablePlanet, "Dawn", 165));
-                count -= 1;
-            }
-            if !count.is_multiple_of(n) {
-                planets.push(self.central(AsteroidCluster, "Silver Belt", 140));
-                count -= 1;
-            }
-        }
-        let ice = (IceWorld, ["Frost", "Nix"]);
-        let garden = (HabitablePlanet, ["Haven", "Arcadia"]);
-        let belt = (AsteroidCluster, ["Quartz Belt", "Jade Belt"]);
-        let (first, second) = match self.shape {
-            Shape::Compact => (ice, garden),
-            Shape::Frontier => (garden, ice),
-            Shape::AsteroidBelt => (belt, roll_from_slice(&mut self.terrain, &[ice, garden])),
-            Shape::TwinMoons => (roll_from_slice(&mut self.terrain, &[ice, garden]), belt),
-        };
-        let rings = [
-            first,
-            second,
+        let mut rings = [
+            (HabitablePlanet, ["Haven", "Arcadia"]),
+            (IceWorld, ["Frost", "Nix"]),
+            (AsteroidCluster, ["Quartz Belt", "Jade Belt"]),
             (VolcanicWorld, ["Scoria", "Caldera"]),
             (GasGiant, ["Cirrus", "Zephyr"]),
-            (HabitablePlanet, ["Vale", "Oasis"]),
         ];
+        let first = match self.axes.planet_focus {
+            PlanetFocus::Habitable => 0,
+            PlanetFocus::Ice => 1,
+            PlanetFocus::AsteroidBelt => 2,
+            PlanetFocus::Volcanic => 3,
+        };
+        rings.swap(0, first);
+        if count == 1 {
+            let (kind, names) = &rings[0];
+            return vec![self.central(kind.clone(), names[0], 140)];
+        }
+        if !count.is_multiple_of(n) {
+            planets.push(self.central(HabitablePlanet, "Dawn", 140));
+        }
+        self.terrain.shuffle(&mut rings[1..]);
         for ((kind, names), radius) in rings
             .into_iter()
             .take(count / n)
-            .zip(self.shape.radii().into_iter().skip(1))
+            .zip(self.axes.radii().into_iter().skip(1))
         {
             planets.extend(self.ring(kind, names, radius));
         }
@@ -232,9 +234,8 @@ pub(super) fn generate(
     skirmish: &starforge_core::config::SkirmishConfig,
     attempt: u8,
     fallback: bool,
-) -> Result<(String, Vec<StartingLocation>), ContentError> {
+) -> Result<(Axes, Vec<StartingLocation>), ContentError> {
     use LocationKind::*;
-    use Shape::*;
     let world = &ruleset.world;
     let players = &scenario.players;
     let n = players.len().max(2);
@@ -264,20 +265,26 @@ pub(super) fn generate(
     }
 
     // Rerolls change the phases, never the requested seed, district owners,
-    // number of worlds, or system type. Solo uses the same draws as a duel.
+    // number of worlds, or any of the axes. Solo uses the same draws as a duel.
     let mut rng = SeededRng::new(scenario.seed.0);
-    let mut count = if n == 2 {
-        usize::from(rng.roll_inclusive_u8(world.body_count_min, world.body_count_max))
+    let mut axes = Axes::roll(rng.next_u64());
+    let count = if n == 2 {
+        // Only custom duel budgets below 14 cannot fit twin moons, gas
+        // giants, both safe rocks, a planet of the chosen type and all sites.
+        if world.body_count_max < 14 {
+            axes.home_moons = 1;
+        }
+        let count = rng.roll_inclusive_u8(world.body_count_min, world.body_count_max);
+        usize::from(if axes.home_moons == 2 {
+            count.max(14)
+        } else {
+            count
+        })
     } else {
-        n * if full { 6 } else { 5 } + 3
+        // Keep the same number of non-moons for both moon populations.
+        let planets_per_home = if full { 5 } else { 4 };
+        n * (planets_per_home + usize::from(axes.home_moons)) + 3
     };
-    // Twin duels need at least 14 bodies to keep a gas ring and one more neutral world.
-    let shapes = [TwinMoons, Frontier, AsteroidBelt, Compact];
-    let skip_twins = n == 2 && world.body_count_max < 14;
-    let shape = roll_from_slice(&mut rng, &shapes[usize::from(skip_twins)..]);
-    if shape == TwinMoons {
-        count = count.max(14);
-    }
     let mut seats: Vec<_> = players.iter().map(Some).collect();
     if n > 2 {
         rng.shuffle(&mut seats);
@@ -300,7 +307,7 @@ pub(super) fn generate(
         terrain: rng,
         angles,
         homes,
-        shape,
+        axes,
         fallback,
     };
     let mut bodies = Vec::with_capacity(count);
@@ -316,13 +323,13 @@ pub(super) fn generate(
         ));
     }
     let moons = layout.moons(None);
-    let twins = if shape == TwinMoons {
+    let twins = if axes.home_moons == 2 {
         layout.moons(Some(&moons))
     } else {
         Vec::new()
     };
     let rocks = layout.ring(BarrenWorld, ["Flint", "Chert"], 680);
-    let mut gas = layout.ring(GasGiant, ["Orison", "Tempest"], shape.radii()[0]);
+    let mut gas = layout.ring(GasGiant, ["Orison", "Tempest"], axes.radii()[0]);
     let mut support = layout.support(count - 4 * n - 3 - twins.len());
     let prizes = layout.prizes(support.iter().any(|b| b.kind == IceWorld));
     if n == 2 {
@@ -348,7 +355,7 @@ pub(super) fn generate(
     for (i, b) in bodies.iter_mut().enumerate() {
         b.location_id = i as u32 + 1;
     }
-    Ok((shape.name().into(), bodies))
+    Ok((axes, bodies))
 }
 
 #[cfg(test)]
@@ -399,6 +406,27 @@ mod tests {
     }
 
     #[test]
+    fn every_spacing_focus_and_moon_count_can_coexist() {
+        let settings: BTreeSet<_> = (0..20_000)
+            .map(|seed| Axes::roll(SeededRng::new(seed).next_u64()))
+            .collect();
+        assert_eq!(settings.len(), 101 * 4 * 2);
+        for axes in settings {
+            let radii = axes.radii();
+            assert!(radii.iter().all(|&r| (180..=640).contains(&r)));
+            if axes.spacing > 0 {
+                let closer = Axes {
+                    spacing: axes.spacing - 1,
+                    ..axes
+                }
+                .radii();
+                assert!(radii[0] > closer[0] && radii[1] > closer[1]);
+                assert!(radii.iter().zip(closer).all(|(&r, c)| r >= c));
+            }
+        }
+    }
+
+    #[test]
     fn candidates_vary_composition_and_keep_clearance_at_every_speed() {
         for mode in ["skirmish", "full"] {
             let (mut rules, mut scenario) = documents(mode);
@@ -406,7 +434,7 @@ mod tests {
                 configure_seats(&mut rules, &mut scenario, &vec![None; n]).unwrap();
                 let mut slow = rules.clone();
                 slow.world.orbit_speed_multiplier = std::num::NonZeroU32::MIN;
-                let mut shapes = BTreeSet::new();
+                let mut combinations = BTreeSet::new();
                 let mut mixes = BTreeSet::new();
                 for seed in 0..128 {
                     scenario.seed = MatchSeed(seed);
@@ -414,8 +442,36 @@ mod tests {
                         generate(r, &scenario, r.balance.skirmish.as_ref().unwrap(), 0, false)
                             .unwrap()
                     };
-                    let (shape, bodies) = candidate(&rules);
-                    shapes.insert(shape);
+                    let (axes, bodies) = candidate(&rules);
+                    combinations.insert((axes.planet_focus, axes.home_moons));
+                    let moons = bodies
+                        .iter()
+                        .filter(|b| b.kind == LocationKind::Moon)
+                        .count();
+                    assert_eq!(moons, n * usize::from(axes.home_moons));
+                    let focus = match axes.planet_focus {
+                        PlanetFocus::Habitable => LocationKind::HabitablePlanet,
+                        PlanetFocus::Ice => LocationKind::IceWorld,
+                        PlanetFocus::AsteroidBelt => LocationKind::AsteroidCluster,
+                        PlanetFocus::Volcanic => LocationKind::VolcanicWorld,
+                    };
+                    let [gas, first, ..] = axes.radii();
+                    let on_ring = |kind, radius| {
+                        bodies
+                            .iter()
+                            .filter(|b| {
+                                b.kind == kind
+                                    && b.site.is_none()
+                                    && (radius..=radius + 16).contains(&b.orbit.unwrap().radius)
+                            })
+                            .count()
+                    };
+                    assert_eq!(on_ring(LocationKind::GasGiant, gas), n);
+                    if bodies.len() - moons - 3 * n - 3 == 1 {
+                        assert_eq!(on_ring(focus, 140), 1);
+                    } else {
+                        assert_eq!(on_ring(focus, first), n);
+                    }
                     let mut mix: Vec<_> = bodies.iter().map(|b| b.kind.clone()).collect();
                     mix.sort();
                     assert_eq!(mix.iter().collect::<BTreeSet<_>>().len(), 7);
@@ -434,39 +490,49 @@ mod tests {
                         );
                     }
                 }
-                assert_eq!(shapes.len(), 4);
+                assert_eq!(combinations.len(), 8);
                 assert!(mixes.len() >= 3);
             }
         }
     }
 
     #[test]
-    fn symmetric_fallback_is_checked_for_every_shape_and_table() {
+    fn symmetric_fallback_keeps_settings_for_each_focus_and_moon_count() {
         for mode in ["skirmish", "full"] {
             let (mut rules, mut scenario) = documents(mode);
             for n in 1..=4 {
                 configure_seats(&mut rules, &mut scenario, &vec![None; n]).unwrap();
                 let ids: Vec<_> = scenario.players.iter().map(|p| p.id).collect();
-                let mut shapes = BTreeSet::new();
-                for seed in 0..64 {
+                let mut combinations = BTreeSet::new();
+                for seed in 0..128 {
                     scenario.seed = MatchSeed(seed);
+                    let (axes, _) = generate(
+                        &rules,
+                        &scenario,
+                        rules.balance.skirmish.as_ref().unwrap(),
+                        0,
+                        false,
+                    )
+                    .unwrap();
+                    if !combinations.insert((axes.planet_focus, axes.home_moons)) {
+                        continue;
+                    }
                     let (bodies, report) = balanced_system(&rules, &scenario, &ids, 0).unwrap();
                     assert!(report.passed && report.matched_starts && report.fallback);
+                    assert_eq!(report.home_moons, axes.home_moons);
                     assert_eq!(
-                        report.home_moons,
-                        if report.archetype == "twin_moons" {
-                            2
-                        } else {
-                            1
+                        report.layout,
+                        starforge_core::config::SystemLayout::Axes {
+                            spacing: axes.spacing,
+                            planet_focus: axes.planet_focus,
                         }
                     );
                     check_clearance(&bodies);
-                    shapes.insert(report.archetype);
-                    if shapes.len() == 4 {
+                    if combinations.len() == 8 {
                         break;
                     }
                 }
-                assert_eq!(shapes.len(), 4);
+                assert_eq!(combinations.len(), 8);
             }
         }
     }
@@ -491,7 +557,7 @@ mod tests {
         let (mut rules, mut scenario) = documents("full");
         configure_seats(&mut rules, &mut scenario, &[None, None]).unwrap();
         scenario.seed = MatchSeed(141);
-        let (_, bodies) = generate(
+        let (axes, bodies) = generate(
             &rules,
             &scenario,
             rules.balance.skirmish.as_ref().unwrap(),
@@ -499,7 +565,7 @@ mod tests {
             false,
         )
         .unwrap();
-        let initial = parity::assess(&rules.balance, &bodies, &[PlayerId(1), PlayerId(2)]);
+        let initial = parity::assess(&rules.balance, &bodies, &[PlayerId(1), PlayerId(2)], axes);
         assert_eq!(
             initial
                 .checks

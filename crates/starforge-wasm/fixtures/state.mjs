@@ -8,11 +8,11 @@ export const { request, match, call, command, frame, step } = client(new WebAsse
 export const fixtures = new Map();
 export const reached = new Map();
 let mode, rivals, edited;
-export function start(m, r = ['easy']) {
+export function start(m, r = ['easy'], seed = 42) {
     mode = m;
     rivals = m === 'opening' ? [] : r;
     edited = false;
-    call({ op: 'new_game', mode, seed: 42, ...(m === 'opening' ? {} : { rivals }) });
+    call({ op: 'new_game', mode, seed, ...(m === 'opening' ? {} : { rivals }) });
 }
 export const snapshot = () => call({ op: 'save' }).snapshot;
 export const restore = (snapshot) => call({ op: 'load', snapshot });

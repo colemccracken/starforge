@@ -175,7 +175,8 @@ fn safe_district_even_fully_built_cannot_train_tier_three() {
 
 #[test]
 fn roles_and_material_costs_agree_in_projection_and_execution() {
-    let mut bundle = compiled(42, &[]);
+    // The asteroid focus supplies an ordinary belt to compare with Deep Vein.
+    let mut bundle = compiled(4, &[]);
     bundle.game_config.balance.home_stockpiles = Some(ResourceStockpiles {
         common_materials: 10000,
         volatiles: 10000,

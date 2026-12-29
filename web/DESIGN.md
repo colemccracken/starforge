@@ -482,10 +482,15 @@ mode: no mode cards, no "skirmish", no "full match".
   never contesting anything, as Easy would.
 - **The system behind it** is the one this seed and this table make: the
   preview is the same `newGame(seed, "full", table)` that New game runs, so
-  adding a rival grows the system (21, 27, 35 worlds) where it is drawn. An
+  adding a third or fourth player grows the system where it is drawn. An
   empty table goes to the sim as `rivals: []`, never omitted (omitted means
   one rival); alone, the system is the duel's, its second home an ordinary
   unclaimed world.
+- **Parity** sits below the seed and in the hosted lobby. Show the seed's
+  spacing, planet focus and moon count together. The expanded comparison
+  places spacing on a read-only scale from compact to frontier. It also
+  shows each player's longest trip and the largest simultaneous gap for
+  every route. Earlier reports can carry a single archetype label.
 - **Continue** offers the most recent save, whatever its rules. One kept
   under rules the game no longer starts (an opening or a skirmish from
   before there was one game) loads and plays as it was and says "earlier

@@ -1,6 +1,38 @@
 # Competitive balance playtest
 
-## Opening parity across generated systems
+## Independent spacing, planet focus and moon count
+
+The release audit covered 16,648 systems across both modes and all four
+table sizes. Each group included seeds 0–1,999, the seven boundary seeds
+listed below and the first seed for each of the 74 combinations absent
+from that range. All 808 combinations occurred in each group. All systems
+passed within four attempts. No fallback was needed.
+
+These counts use only the 2,000 consecutive seeds. Each seed kept the same
+three settings across modes and player counts.
+
+| Planet focus | One moon per home | Two moons per home |
+| --- | ---: | ---: |
+| Habitable | 237 | 253 |
+| Ice | 252 | 264 |
+| Asteroid belt | 246 | 269 |
+| Volcanic | 244 | 235 |
+
+Independently timing the survey and claim at every departure from tick 0
+through 240 confirmed each seat kept a distinct safe rich barren world.
+The highest observed trip time was 37 ticks and the largest gap was eight.
+The median worst gap across the consecutive seeds was three ticks in duels,
+five with three players and six with four players. The seed-42 conquest
+replays finished at tick 1,186 in Skirmish and 1,348 in Full.
+
+To see all 808 combinations in one consecutive sweep, run the following
+after building the release CLI.
+
+```bash
+target/release/starforge-cli map-parity --mode full --players 4 --seed 0 --seeds 4750
+```
+
+## Previous generator with four exclusive archetypes
 
 The release generator passed 80,056 checks across Skirmish and Full, one
 through four players, seeds 0–9,999 and seven boundary values per combination.

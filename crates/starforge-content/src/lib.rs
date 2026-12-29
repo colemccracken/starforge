@@ -245,11 +245,9 @@ fn balanced_system(
     let config = rules.balance.skirmish.as_ref().expect("competitive rules");
     for attempt in 0..=candidates {
         let fallback = attempt == candidates;
-        let (archetype, mut bodies) =
-            skirmish::generate(rules, scenario, config, attempt, fallback)?;
+        let (axes, mut bodies) = skirmish::generate(rules, scenario, config, attempt, fallback)?;
         apply_hazards(rules, &mut bodies);
-        let mut report = parity::assess(&rules.balance, &bodies, players);
-        report.archetype = archetype;
+        let mut report = parity::assess(&rules.balance, &bodies, players, axes);
         report.attempts = attempt + 1;
         report.fallback = fallback;
         if report.passed {
@@ -257,8 +255,8 @@ fn balanced_system(
         }
         if fallback {
             return Err(ContentError::Validation(format!(
-                "No balanced {} layout for seed {} after {} attempts. Final assessment: {report:?}",
-                report.archetype, scenario.seed.0, report.attempts
+                "No balanced layout for seed {} after {} attempts. Final assessment: {report:?}",
+                scenario.seed.0, report.attempts
             )));
         }
     }

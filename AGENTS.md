@@ -173,7 +173,11 @@ target/release/starforge-cli map-parity --mode full --players 2 --seed 11
 target/release/starforge-cli map-parity --mode skirmish --players 4 --seed 0 --seeds 10000
 ```
 
-Use `--json` for one report per line. `seat_ticks` gives each seat's longest trip
+Use `--json` for one report per line. Each new report includes `spacing`
+(0 compact to 100 frontier), `planet_focus` and `home_moons`. These are
+independent draws shared by the whole table. Older reports keep their
+`archetype`. A sweep counts combinations and breaks down each planet focus
+by moons per home. `seat_ticks` gives each seat's longest trip
 over departures at ticks 0 through 240. `max_gap` compares seats at the same
 departure tick. Solo compares both starts of the corresponding duel. The
 report lives on `scenario.parity` and travels with a save. The browser gets it

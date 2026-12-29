@@ -1,4 +1,4 @@
-import type { MapParity } from "../sim/contract";
+import type { MapParity, PlanetFocus } from "../sim/contract";
 import { Glyph } from "./Glyph";
 
 const criteria: Record<string, string> = {
@@ -12,16 +12,18 @@ const criteria: Record<string, string> = {
   tidal_furnace: "Tidal Furnace",
 };
 
-const features: Record<string, string> = {
-  compact: "Gas giants orbit close to the shared central sites.",
-  frontier: "Gas giants orbit farther out, closer to the homeworlds.",
-  asteroid_belt: "Extra asteroid clusters offer more places to mine rare materials.",
-  twin_moons: "One moon favors energy. The other holds more supplies.",
+const focusNames: Record<PlanetFocus, string> = {
+  habitable: "Habitable worlds",
+  ice: "Ice worlds",
+  asteroid_belt: "Asteroid belt",
+  volcanic: "Volcanic worlds",
 };
 
 /** Show route timings without disclosing destinations or survey results. */
 export function SystemParity({ report, solo }: { report: MapParity; solo?: boolean }) {
-  const system = report.archetype.replaceAll("_", " ");
+  const system = "spacing" in report
+    ? `Spacing ${report.spacing} · ${focusNames[report.planet_focus]}`
+    : report.archetype.replaceAll("_", " ");
   const moons = report.home_moons;
   const seats = report.checks[0]?.seat_ticks.map((_, i) => solo ? ["You", "Vacant"][i] : `P${i + 1}`);
   return (
@@ -29,7 +31,7 @@ export function SystemParity({ report, solo }: { report: MapParity; solo?: boole
       <summary>
         <Glyph name="orbit" size={16} />
         <span class="parity__name">
-          {report.archetype === "twin_moons" ? "Twin moons at every home" : `${system} · ${moons} ${moons === 1 ? "moon" : "moons"} per home`}
+          {system} · {moons === 1 ? "1 moon" : `${moons} moons`} per home
         </span>
         <span class={report.passed ? "parity__pass" : "parity__fail"}>
           <Glyph name={report.passed ? "check" : "alert"} size={14} />
@@ -37,8 +39,17 @@ export function SystemParity({ report, solo }: { report: MapParity; solo?: boole
         </span>
         <Glyph name="arrow" size={14} />
       </summary>
+      {"spacing" in report && (
+        <div class="parity__spacing" role="meter" aria-label="Orbital spacing, compact to frontier"
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={report.spacing}>
+          Compact
+          <span><i style={{ left: `${report.spacing}%` }} /></span>
+          Frontier
+        </div>
+      )}
       <p>
-        {features[report.archetype]} {solo ? "Both potential starts" : "All players"} {report.matched_starts ? "have matched starting resources." : "have different starts."}
+        {moons === 2 && "One moon favors energy. The other holds more supplies. "}
+        {solo ? "Both potential starts" : "All players"} {report.matched_starts ? "have matched starting resources." : "have different starts."}
         {" "}Routes include survey, any required pacification, and claim from home.
       </p>
       <p>

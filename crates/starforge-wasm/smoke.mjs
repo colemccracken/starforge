@@ -66,6 +66,9 @@ console.log('ABI, save/load continuation and opening complete at tick 198.');
     // The same geography and assessment survive a reload and a change of opponents.
     const {parity} = call({op:'new_game', mode:'full', seed:42, rivals:['standard','easy']});
     assert.ok(parity.passed && parity.matched_starts);
+    assert.ok(Number.isInteger(parity.spacing) && parity.spacing >= 0 && parity.spacing <= 100);
+    assert.ok(['habitable', 'ice', 'volcanic', 'asteroid_belt'].includes(parity.planet_focus));
+    assert.ok([1, 2].includes(parity.home_moons));
     assert.ok(parity.checks.some(c => c.metric === 'rich_barren'));
     for (const check of parity.checks) {
         assert.equal(check.seat_ticks.length, 3);
@@ -313,7 +316,7 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
         }
         assert.ok(launched && crippled && frame().events.some(e=>e.kind==='rival_ascension_interrupted'), 'cripple the announced ascension site');
         const impact = frame().events.find(e=>e.kind==='world_crippled');
-        assert.equal(impact.tick, 2816);
+        assert.equal(impact.tick, 2696);
         console.log(`ABI crippled the rival ascension site at tick ${impact.tick}.`);
     }
     if (multiRival) {
@@ -326,11 +329,11 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     assert.equal(result.winner, 'you');
     assert.equal(result.path, 'model');
     if (solo) assert.ok(parallelResearch, 'both research tracks must progress together');
-    if (multiRival) assert.equal(result.tick, 838);
-    else if (counterAscension) assert.equal(result.tick, 3265);
-    else if (solo) assert.equal(result.tick, 1829);
-    else if (mode === 'full') assert.equal(result.tick, 2608);
-    else assert.equal(result.tick, mind ? 760 : 644);
+    if (multiRival) assert.equal(result.tick, 910);
+    else if (counterAscension) assert.equal(result.tick, 3065);
+    else if (solo) assert.equal(result.tick, 2069);
+    else if (mode === 'full') assert.equal(result.tick, 3213);
+    else assert.equal(result.tick, mind ? 655 : 686);
     assert.equal(step(100), result.tick);
     if (mind) assert.ok(deployed && researched, 'the human must deploy and complete research');
     if (mode === 'full') assert.ok(ascended && frame().model.tier === 5);
@@ -340,7 +343,8 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
 
 // Build the first network through expansion, with no level-two installations.
 function districtOpening(mode, rivals) {
-    call({op:'new_game', mode, seed:42, rivals});
+    const {parity} = call({op:'new_game', mode, seed:0, rivals});
+    assert.equal(parity.planet_focus, 'asteroid_belt');
     const bodies = frame().bodies;
     const home = bodies.find(b => b.is_home);
     const moon = bodies.find(b => b.orbit.parent === home.id);
@@ -547,7 +551,7 @@ function militaryCampaign(mode = 'skirmish') {
             assert.equal(f.players.find(p=>p.defeated).worlds, 0);
             for (const stage of stages) assert.ok(events.includes(stage), stage);
             assert.equal(capture.body, f.players.find(p => p.defeated).home);
-            assert.equal(f.tick, mode === 'full' ? 1120 : 1255);
+            assert.equal(f.tick, mode === 'full' ? 1348 : 1186);
             console.log(`ABI staged conquest at tick ${f.tick}, throughput ${f.compute.throughput}.`);
             if (process.env.STARFORGE_TRACE_CAMPAIGN) console.log(JSON.stringify(orders));
             return throughput;
@@ -594,7 +598,7 @@ assert.equal(fallen.bodies.find(b => b.id === 3).owner, null);
 assert.equal(fallen.events.find(e => e.kind === 'world_lost' && e.body === 1).tick, 720);
 console.log(`ABI Standard took the homeworld at tick ${fallen.tick}. The surviving colony became neutral.`);
 
-modelMatch("full", true, true, undefined, 1);
+modelMatch("full", true, true, undefined, 4);
 
 
 function exerciseSalvos(f, order) {
@@ -611,7 +615,7 @@ function exerciseSalvos(f, order) {
     step(transit.arrive_tick-f.tick);
     const events=frame(f.next_event_index).events;
     assert.ok(events.some(e=>e.kind==='strike_intercepted'), 'defender must intercept a previously penetrating salvo');
-    assert.equal(transit.arrive_tick, 2816);
+    assert.equal(transit.arrive_tick, 2696);
     console.log(`ABI announced salvo against ${target.name}: ${defence} intercepts at launch, all ${defence+1} stopped at tick ${transit.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
     const soft=f.bodies.filter(b=>b.id!==target.id && b.owner==='rival' && b.strike?.destroy.enabled)
@@ -622,7 +626,7 @@ function exerciseSalvos(f, order) {
     step(flight.arrive_tick-f.tick);
     const dead=frame().bodies.find(b=>b.id===soft.id);
     assert.ok(dead.destroyed && !dead.claim && !dead.infrastructure);
-    assert.equal(flight.arrive_tick, 2816);
+    assert.equal(flight.arrive_tick, 2696);
     console.log(`ABI destroyed ${soft.name} at tick ${flight.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
 }
@@ -774,6 +778,8 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
             assert.ok(defeated.target_id && defeated.target_id !== f.you);
             assert.equal(defeated.tick, expectedTick);
             if (f.players.length === 4 && mode === 'full') {
+                // Exercise the full four-player budget with two moons around each home.
+                assert.equal(f.bodies.filter(b => b.kind === 'moon').length, 8);
                 const bytes = Buffer.byteLength(JSON.stringify(f));
                 console.log(`Late four-seat full frame: ${bytes} bytes at tick ${f.tick} (budget ${FRAME_BUDGET_BYTES}).`);
                 assert.ok(bytes <= FRAME_BUDGET_BYTES, 'late frame exceeded its JSON budget');
@@ -797,7 +803,7 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
     }
 }
 // Standard picks Gradient Accumulation to close its training throughput gap.
-watchRivals('skirmish', ['easy', 'standard'], 1235);
+watchRivals('skirmish', ['easy', 'standard'], 1160);
 assert.deepEqual(JSON.parse(call({op:'save'}).snapshot).state.players[2].research.alternatives.training, [2]);
-watchRivals('full', ['easy', 'aggressor', 'easy'], 1034, 4);
+watchRivals('full', ['easy', 'aggressor', 'easy'], 1012, 5);
 modelMatch('skirmish', true, false, ['aggressor', 'aggressor', 'aggressor'], 3);

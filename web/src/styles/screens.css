@@ -360,6 +360,25 @@ button.tseat__drop:focus-visible {
 .parity__name::first-letter {
   text-transform: uppercase;
 }
+.parity__spacing {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-2);
+}
+.parity__spacing span {
+  flex: 1;
+  position: relative;
+  height: var(--hair);
+  background: var(--line-2);
+}
+.parity__spacing i {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: var(--empire);
+  transform: translate(-50%, -50%) rotate(45deg);
+}
 .parity__pass,
 .parity__fail {
   display: inline-flex;

@@ -38,9 +38,34 @@ pub struct ScenarioConfig {
     pub connections: Vec<LocationConnection>,
 }
 
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, strum::IntoStaticStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum PlanetFocus {
+    Habitable,
+    Ice,
+    AsteroidBelt,
+    Volcanic,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SystemLayout {
+    Axes {
+        /// From compact (0) to frontier (100). Home moons are counted separately.
+        spacing: u8,
+        planet_focus: PlanetFocus,
+    },
+    /// Preserve earlier saves without inventing settings for their original maps.
+    Legacy { archetype: String },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapParity {
-    pub archetype: String,
+    #[serde(flatten)]
+    pub layout: SystemLayout,
     pub attempts: u8,
     pub fallback: bool,
     pub passed: bool,

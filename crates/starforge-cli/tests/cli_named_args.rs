@@ -96,6 +96,10 @@ fn map_parity_sweeps_without_writing_a_session() {
     for (i, row) in rows.iter().enumerate() {
         assert_eq!(row["seed"], 11 + i);
         assert_eq!(row["parity"]["passed"], true);
+        assert!(row["parity"]["spacing"].as_u64().unwrap() <= 100);
+        assert!(row["parity"]["planet_focus"].is_string());
+        assert!((1..=2).contains(&row["parity"]["home_moons"].as_u64().unwrap()));
+        assert!(row["parity"].get("archetype").is_none());
         assert_eq!(
             row["parity"]["checks"][0]["seat_ticks"]
                 .as_array()
@@ -104,6 +108,21 @@ fn map_parity_sweeps_without_writing_a_session() {
             4
         );
     }
+    cli_command()
+        .args(["map-parity", "--seed", "4"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("spacing 93/100"))
+        .stdout(predicate::str::contains(
+            "asteroid belt focus · 2 moons per home",
+        ));
+    cli_command()
+        .args(["map-parity", "--seed", "1", "--seeds", "4"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("4 distinct combinations"))
+        .stdout(predicate::str::contains("1 moon"))
+        .stdout(predicate::str::contains("2 moons"));
     cli_command()
         .args([
             "map-parity",

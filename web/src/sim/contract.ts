@@ -307,11 +307,16 @@ export type Failure = { ok: false; code: string; message: string };
 
 export type Response<T = object> = ({ ok: true } & T) | Failure;
 
-/** Static, seed-specific opening assessment. A solo match compares both potential starts.
- * Timings include survey, any required pacification and claim from home at base speed.
- * The opening tutorial and older engines/saves have no assessment. */
-export interface MapParity {
-  archetype: string;
+export type PlanetFocus = "habitable" | "ice" | "asteroid_belt" | "volcanic";
+
+/** Static opening assessment. Each seat shares the same independently drawn
+ * spacing, planet focus and moon count. Solo compares both potential starts.
+ * Timings cover survey, any required pacification and claim from home at base speed.
+ * Older saves may have just an archetype or no assessment at all. */
+export type MapParity = (
+  | { spacing: number; planet_focus: PlanetFocus }
+  | { archetype: string }
+) & {
   attempts: number;
   fallback: boolean;
   passed: boolean;
@@ -328,7 +333,7 @@ export interface MapParity {
     gap_limit: number;
     time_limit: number | null;
   }[];
-}
+};
 
 export type NewGameResponse = Response<{ parity?: MapParity }>;
 export type LoadResponse = Response<{ parity?: MapParity }>;

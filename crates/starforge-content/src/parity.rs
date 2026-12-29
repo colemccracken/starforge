@@ -4,7 +4,7 @@
 use starforge_core::{
     BalanceConfig, BuildCapacity, EnergyPotential, LocationKind, PlayerId, RelayStatus,
     ResourceRichness, StartingLocation, TerritoryState, TransitKind,
-    config::{MapParity, ParityCheck, SingularSite},
+    config::{MapParity, ParityCheck, SingularSite, SystemLayout},
     orbit::{distance, position},
 };
 
@@ -15,17 +15,21 @@ const STEP: u32 = 1;
 
 /// Check a generated system before committing it. Solo uses both starts of its
 /// underlying duel, including the vacant home. No target IDs enter the report.
-pub fn assess(
+pub(super) fn assess(
     balance: &BalanceConfig,
     bodies: &[StartingLocation],
     seats: &[PlayerId],
+    axes: crate::skirmish::Axes,
 ) -> MapParity {
     let mut report = MapParity {
-        archetype: String::new(),
+        layout: SystemLayout::Axes {
+            spacing: axes.spacing,
+            planet_focus: axes.planet_focus,
+        },
         attempts: 1,
         fallback: false,
         passed: false,
-        home_moons: 0,
+        home_moons: axes.home_moons,
         window_ticks: WINDOW,
         sample_step: STEP,
         matched_starts: false,
@@ -34,11 +38,10 @@ pub fn assess(
     if affordable(balance)
         && valid_sites(bodies)
         && let Some(homes) = starts(bodies, seats)
-        && let Some(moon_count) = matched_kits(bodies, &homes)
+        && matched_kits(bodies, &homes) == Some(axes.home_moons)
         && let Some(checks) = measure(balance, bodies, &homes)
     {
         report.matched_starts = true;
-        report.home_moons = moon_count;
         report.passed = checks.iter().all(|c| {
             c.max_gap <= c.gap_limit
                 && c.time_limit
@@ -348,6 +351,22 @@ mod tests {
         compile_scenario_bundle(&rules, &scenario).unwrap()
     }
 
+    fn settings(scenario: &starforge_core::ScenarioConfig) -> crate::skirmish::Axes {
+        let report = scenario.parity.as_ref().unwrap();
+        let SystemLayout::Axes {
+            spacing,
+            planet_focus,
+        } = report.layout
+        else {
+            panic!("expected a fresh system")
+        };
+        crate::skirmish::Axes {
+            spacing,
+            planet_focus,
+            home_moons: report.home_moons,
+        }
+    }
+
     #[test]
     fn guarded_site_matches_actual_survey_pacification_and_claim() {
         let bundle = duel();
@@ -401,6 +420,7 @@ mod tests {
         let mut bundle = duel();
         let balance = &bundle.game_config.balance;
         let scenario = &mut bundle.scenario_config;
+        let axes = settings(scenario);
         let bodies = &mut scenario.starting_locations;
         // Each barren initially lies 14 degrees from its own home. One is
         // catching up to its home, while the other is pulling further ahead.
@@ -411,7 +431,7 @@ mod tests {
             elapsed(balance, bodies, &bodies[0], &bodies[3], 0),
             elapsed(balance, bodies, &bodies[1], &bodies[5], 0)
         );
-        let report = assess(balance, bodies, &scenario.player_ids);
+        let report = assess(balance, bodies, &scenario.player_ids, axes);
         assert!(!report.passed);
         let check = report
             .checks
@@ -423,7 +443,7 @@ mod tests {
         // Identically slow routes are also unacceptable.
         bodies[3].orbit.as_mut().unwrap().phase_mdeg = 45_000;
         bodies[5].orbit.as_mut().unwrap().phase_mdeg = 225_000;
-        let report = assess(balance, bodies, &scenario.player_ids);
+        let report = assess(balance, bodies, &scenario.player_ids, axes);
         assert!(!report.passed);
         let check = report
             .checks
@@ -446,7 +466,13 @@ mod tests {
         let scenario = bundle.scenario_config;
         balance.home_stockpiles = Some(cost);
         let check = |rules: &BalanceConfig| {
-            assess(rules, &scenario.starting_locations, &scenario.player_ids).passed
+            assess(
+                rules,
+                &scenario.starting_locations,
+                &scenario.player_ids,
+                settings(&scenario),
+            )
+            .passed
         };
         assert!(check(&balance));
         balance.home_stockpiles.as_mut().unwrap().volatiles -= 1;
@@ -460,7 +486,12 @@ mod tests {
         let reject = |mutate: fn(&mut [StartingLocation])| {
             let mut bodies = scenario.starting_locations.clone();
             mutate(&mut bodies);
-            let report = assess(&bundle.game_config.balance, &bodies, &scenario.player_ids);
+            let report = assess(
+                &bundle.game_config.balance,
+                &bodies,
+                &scenario.player_ids,
+                settings(scenario),
+            );
             assert!(!report.passed);
         };
         reject(|b| b[1].starting_infrastructure.clear());

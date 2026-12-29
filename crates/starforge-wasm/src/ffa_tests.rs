@@ -356,10 +356,10 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
                     check_actual_claims(&g, &expansions, "rich_barren");
                 }
                 if n > 2 {
-                    assert_eq!(
-                        bodies.len(),
-                        n * (if mode == MatchMode::Full { 6 } else { 5 }) + 3
-                    );
+                    // Extra moons increase the budget, preserving the other planets.
+                    let planets_per_seat = if mode == MatchMode::Full { 5 } else { 4 };
+                    assert_eq!(satellites.len(), n * usize::from(report.home_moons));
+                    assert_eq!(bodies.len() - satellites.len(), n * planets_per_seat + 3);
                 }
             }
         }
@@ -447,7 +447,7 @@ fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
         g.advance_ticks(700);
         g.state_hash()
     });
-    assert_eq!(hashes, [1568847693508223479, 10486220965802647330]);
+    assert_eq!(hashes, [17348730790233114667, 12915011218600067182]);
 }
 
 #[test]

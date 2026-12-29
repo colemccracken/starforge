@@ -1,6 +1,6 @@
 use crate::DynError;
-use starforge_core::config::{MapParity, Personality};
-use std::collections::BTreeMap;
+use starforge_core::config::{MapParity, Personality, SystemLayout};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn summary(p: &MapParity) -> String {
     let status = if p.passed { "passed" } else { "failed" };
@@ -11,12 +11,22 @@ pub(super) fn summary(p: &MapParity) -> String {
     };
     let moons = if p.home_moons == 1 { "moon" } else { "moons" };
     let launches = p.window_ticks / p.sample_step + 1;
+    let system = match &p.layout {
+        SystemLayout::Axes {
+            spacing,
+            planet_focus,
+        } => {
+            let focus: &str = (*planet_focus).into();
+            format!(
+                "spacing {spacing}/100 (compact to frontier) · {} focus",
+                focus.replace('_', " ")
+            )
+        }
+        SystemLayout::Legacy { archetype } => archetype.replace('_', " "),
+    };
     format!(
-        "{} · {} {moons} per home · parity {status} on attempt {}{fallback} · {launches} launch times through tick {}",
-        p.archetype.replace('_', " "),
-        p.home_moons,
-        p.attempts,
-        p.window_ticks
+        "{system} · {} {moons} per home · parity {status} on attempt {}{fallback} · {launches} launch times through tick {}",
+        p.home_moons, p.attempts, p.window_ticks
     )
 }
 
@@ -36,7 +46,8 @@ pub(super) fn audit(
     } else {
         format!("{players} players")
     };
-    let mut layouts = BTreeMap::new();
+    let mut combinations = BTreeSet::new();
+    let mut counts = BTreeMap::new();
     let mut worst = BTreeMap::new();
     let (mut rerolled, mut fallback) = (0, 0);
     for seed in first..=last {
@@ -77,7 +88,16 @@ pub(super) fn audit(
                 );
             }
         } else {
-            *layouts.entry(p.archetype).or_insert(0_u32) += 1;
+            let SystemLayout::Axes {
+                spacing,
+                planet_focus,
+            } = p.layout
+            else {
+                return Err("Generated map is missing its settings".into());
+            };
+            combinations.insert((spacing, planet_focus, p.home_moons));
+            let row = counts.entry(planet_focus).or_insert([0_u32; 2]);
+            row[usize::from(p.home_moons - 1)] += 1;
             rerolled += u32::from(p.attempts > 1);
             fallback += u32::from(p.fallback);
             for c in p.checks {
@@ -92,8 +112,16 @@ pub(super) fn audit(
         println!(
             "{mode} · {seats} · seeds {first}–{last} · {count} passed · {rerolled} retried · {fallback} fallbacks"
         );
-        for (name, total) in layouts {
-            println!("{name:<16} {total}");
+        println!(
+            "{} distinct combinations · spacing {}–{} of 100",
+            combinations.len(),
+            combinations.first().unwrap().0,
+            combinations.last().unwrap().0
+        );
+        println!("{:<16} {:>9} {:>9}", "Planet focus", "1 moon", "2 moons");
+        for (focus, [single, twin]) in counts {
+            let name: &str = focus.into();
+            println!("{name:<16} {single:>9} {twin:>9}");
         }
         println!("Largest simultaneous gaps in ticks");
         for (metric, (gap, limit, seed)) in worst {
