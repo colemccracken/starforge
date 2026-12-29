@@ -85,7 +85,7 @@ export function opening() {
         'endcard',
         null,
         `The opening ends at Analytical on tick ${frame().tick}.`,
-        (f) => f.opening.finished && f.tick === 158,
+        (f) => f.opening.finished && f.tick === 138,
     );
     restore(ready);
     // Repair both datacenters, then time the run so generator wear stalls it.
@@ -96,16 +96,16 @@ export function opening() {
     });
     command({ type: 'repair', body: 1, infra: 'datacenter' });
     command({ type: 'repair', body: 4, infra: 'datacenter' });
-    step(64);
+    step(84);
     command({ type: 'start_training' });
     until((f) => f.training?.stalled, frame().training.required_ticks, 4);
     record(
         'stalled',
         4,
-        'Both generators have degraded. Training stalls at 62 ticks with 50 energy and 60 throughput required.',
+        'Both generators have degraded. Training stalls at 42 ticks with 50 energy and 60 throughput required.',
         (f) =>
             f.training.stalled &&
-            f.training.progress_ticks === 62 &&
+            f.training.progress_ticks === 42 &&
             f.training.required_throughput === 60 &&
             f.compute.energy === 50 &&
             f.bodies

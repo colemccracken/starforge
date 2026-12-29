@@ -267,7 +267,7 @@ export function progression() {
         (f) =>
             f.rival.training.kind === 'ascension' &&
             f.rival.training.site !== null &&
-            f.rival.training.required_ticks === 245,
+            f.rival.training.required_ticks === 300,
     );
     step(500);
     outcome('full-lost', 2, 'model');

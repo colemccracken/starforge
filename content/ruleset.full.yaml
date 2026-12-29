@@ -198,10 +198,10 @@ balance:
   upkeep_by_tier: [10, 20, 42, 70, 90]
   final_tier: 5
   training_tiers:
-    2: { required_throughput: 90, required_ticks: 160, minimum_worlds: 3 }
-    3: { required_throughput: 280, required_ticks: 165, minimum_worlds: 4 }
-    4: { required_throughput: 510, required_ticks: 195, minimum_worlds: 5 }
-    5: { required_throughput: 775, required_ticks: 245, minimum_worlds: 5 }
+    2: { required_throughput: 90, required_ticks: 60, minimum_worlds: 3 }
+    3: { required_throughput: 280, required_ticks: 120, minimum_worlds: 4 }
+    4: { required_throughput: 510, required_ticks: 180, minimum_worlds: 5 }
+    5: { required_throughput: 775, required_ticks: 300, minimum_worlds: 5 }
   recycle_refund_percent: 50
   recycle_ticks: 5
   retool_ticks: 10

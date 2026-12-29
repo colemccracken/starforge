@@ -1052,7 +1052,7 @@ mod tests {
                 CommandKind::StartTrainingRun { target_tier: 2 },
             )
             .expect("training should start");
-        session.advance_ticks(32);
+        session.advance_ticks(starforge_core::training_preview(2, 0).required_ticks);
 
         let player = session
             .player_view(PlayerId::new(1))

@@ -72,8 +72,12 @@ describe("research benefits", () => {
     expect(changes("sample_reuse", early)).toEqual([["1400", "1120"]]);
     expect(changes("training_3_alt", early)).toEqual([["1200", "0"]]);
     expect(changes("tensor_streaming", early)).toEqual([["775", "740"]]);
-    expect(changes("training_4", late)).toEqual([["196s", "160s"]]);
-    expect(changes("final_validation", late)).toEqual([["196s", "184s"]]);
+    expect(changes("training_4", late)).toEqual([["240s", "195s"]]);
+    expect(changes("final_validation", late)).toEqual([["240s", "225s"]]);
+
+    const custom = structuredClone(full);
+    custom.tiers.at(-1)!.training!.ticks = 301;
+    expect(researchBenefits(custom, null, "final_validation")[0]).toMatchObject({ before: "301s", after: "286s" });
   });
 
   it("stacks unit assembly discounts, support and agent costs from unrelated projects", () => {

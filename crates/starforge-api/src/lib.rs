@@ -1213,7 +1213,7 @@ mod tests {
             request(
                 Method::POST,
                 "/sessions/1/step",
-                json_body(&StepSessionRequest { ticks: 32 }),
+                json_body(&StepSessionRequest { ticks: 60 }),
             ),
             StatusCode::OK,
         )

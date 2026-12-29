@@ -2865,13 +2865,17 @@ mod tests {
         )));
     }
 
+    fn ascension_session() -> GameSession {
+        let mut config = GameConfig::default();
+        // Keep power and compute online for all four runs without maintenance orders.
+        config.balance.wear.industrial_rate = 0;
+        config.balance.wear.datacenter_rate = 0;
+        GameSession::new(SessionId::new(1), config, ascension_fixture_scenario())
+    }
+
     #[test]
     fn training_runs_advance_model_tier_and_end_in_victory() {
-        let mut session = GameSession::new(
-            SessionId::new(1),
-            GameConfig::default(),
-            ascension_fixture_scenario(),
-        );
+        let mut session = ascension_session();
 
         for target_tier in 2..=5 {
             let training_requirement = match target_tier {
@@ -3018,11 +3022,7 @@ mod tests {
 
     #[test]
     fn ascension_sequence_is_interrupted_by_relay_cut() {
-        let mut session = GameSession::new(
-            SessionId::new(1),
-            GameConfig::default(),
-            ascension_fixture_scenario(),
-        );
+        let mut session = ascension_session();
 
         for (target_tier, reserved_for_training) in [(2, 20), (3, 35), (4, 50)] {
             session

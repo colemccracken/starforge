@@ -422,14 +422,14 @@ The fifth state is not a normal operational tier. Reaching it ends the match imm
 
 Full matches use these base training requirements. Strategic requires a connected, working datacenter of at least level 2. The ascension complex requires a working level-four datacenter.
 
-| Target | Throughput | Connected worlds | Base ticks |
-| --- | ---: | ---: | ---: |
-| Analytical | 90 | 3 | 160 |
-| Strategic | 280 | 4 | 165 |
-| Transcendent | 510 | 5 | 195 |
-| Superintelligent | 775 | 5 | 245 |
+| Target | Throughput | Connected worlds | Base ticks | Time at 1× |
+| --- | ---: | ---: | ---: | ---: |
+| Analytical | 90 | 3 | 60 | 1 min |
+| Strategic | 280 | 4 | 120 | 2 min |
+| Transcendent | 510 | 5 | 180 | 3 min |
+| Superintelligent (Ascension) | 775 | 5 | 300 | 5 min |
 
-The opening tutorial reaches Analytical in 80 training ticks. Skirmish uses the same Analytical run as Full and ends at Strategic. Its final run requires 340 throughput, four connected worlds and a level 2 datacenter, and takes 175 ticks before bonuses.
+The opening tutorial and Skirmish use the same training times as Full. The tutorial ends at Analytical. Skirmish ends at Strategic, where the final run requires 340 throughput, four connected worlds and a level 2 datacenter.
 
 ### Training Runs
 

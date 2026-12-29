@@ -514,7 +514,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
     let snapshot = ok(&mut b, json!({"op":"save"}))["snapshot"].clone();
     ok(&mut b, json!({"op":"load","snapshot":snapshot}));
     for sim in [&mut a, &mut b] {
-        assert_eq!(ok(sim, json!({"op":"step","ticks":80}))["tick"], 158);
+        assert_eq!(ok(sim, json!({"op":"step","ticks":60}))["tick"], 138);
     }
     assert_eq!(
         ok(&mut a, json!({"op":"frame","events_from":0})),
@@ -687,7 +687,7 @@ fn opening_pacing_keeps_the_player_busy() {
     );
     let floor =
         balance.travel.probe_min + balance.travel.min + balance.training(2, 0).required_ticks;
-    assert!(floor >= 98, "opening floor is {floor} ticks");
+    assert!(floor >= 78, "opening floor is {floor} ticks");
 }
 
 #[test]
@@ -964,15 +964,15 @@ fn skirmish_dispatch_save_load_and_terminal_step_match_uninterrupted_run() {
 fn explicit_opening_keeps_stepping_after_analytical_with_neutral_fields() {
     let mut session = ready();
     issue(&mut session, Command::StartTraining);
-    session.advance_ticks(79);
+    session.advance_ticks(59);
     assert_eq!(frame(&session).model.tier, 1);
     session.advance_tick();
     let f = frame(&session);
-    assert_eq!(f.tick, 158);
+    assert_eq!(f.tick, 138);
     assert!(f.opening.unwrap().finished && f.r#match.outcome.is_none());
     assert!(f.events.iter().all(|e| e.actor.is_none()));
     session.advance_tick();
-    assert_eq!(frame(&session).tick, 159);
+    assert_eq!(frame(&session).tick, 139);
     // The launch that led to this colony carries the same neutral opening fields.
     let mut start = new_game(42, MatchMode::Opening).unwrap();
     issue(&mut start, Command::Survey { target: 4 });
@@ -1107,6 +1107,16 @@ fn guide_catalog_has_resolvable_dependencies_and_mode_specific_live_quotes() {
             rules["tiers"].as_array().unwrap().len(),
             usize::from(live.r#match.winning_tier)
         );
+        assert_eq!(rules["tick_seconds"], 1);
+        for (tier, minutes) in rules["tiers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .zip([1, 2, 3, 5])
+        {
+            assert_eq!(tier["training"]["ticks"], minutes * 60);
+        }
         assert_eq!(rules["strike"].is_object(), live.r#match.strikes);
         let quote = &rules["tiers"][1]["training"];
         let training = live.training_option.unwrap();

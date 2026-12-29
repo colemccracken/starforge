@@ -1118,8 +1118,6 @@ fn cut_changes_compute_income_and_training_until_automatic_restoration() {
         "location_not_surveyed"
     );
     scout_conflict(&mut game);
-    game.issue_frame_command(DEFENDER, Command::StartTraining)
-        .unwrap();
     let surveyed = frame(&game);
     let ticks = surveyed.bodies[4].raid.as_ref().unwrap().ticks;
     game.issue_frame_command(HUMAN, Command::Raid { target: 5 })
@@ -1142,6 +1140,9 @@ fn cut_changes_compute_income_and_training_until_automatic_restoration() {
             break;
         }
     }
+    // The flight outlasts Analytical training. Start the run when sensors warn of the raid.
+    game.issue_frame_command(DEFENDER, Command::StartTraining)
+        .unwrap();
     let eta = surveyed.tick + u64::from(ticks);
     game.advance_ticks((eta - game.current_tick().0) as u32);
     let f = defender(&game);
