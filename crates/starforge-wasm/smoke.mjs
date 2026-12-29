@@ -68,6 +68,7 @@ console.log('ABI, save/load continuation and opening complete at tick 198.');
     assert.ok(parity.passed && parity.matched_starts);
     assert.ok(Number.isInteger(parity.spacing) && parity.spacing >= 0 && parity.spacing <= 100);
     assert.equal(parity.orbit_speed_percent, 100);
+    assert.deepEqual(parity.star, {kind:'yellow_white', habitable_inner:608, habitable_outer:912});
     assert.ok(['habitable', 'ice', 'volcanic', 'asteroid_belt'].includes(parity.planet_focus));
     assert.ok([1, 2].includes(parity.home_moons));
     assert.ok(parity.checks.some(c => c.metric === 'rich_barren'));
@@ -88,6 +89,7 @@ console.log('ABI, save/load continuation and opening complete at tick 198.');
     const poll = (token) => match('table_call', { token, request: { op: 'frame', events_from: 0 } }).frame;
     control(host.token, 'start');
     assert.equal(match('table_info').parity, undefined);
+    assert.equal(match('table_info').star_kind, parity.star.kind);
     assert.deepEqual(request({ op: 'table_control', body: { token: guest.token, action: 'pause' } }), {
         status: 403, body: { ok: false, code: 'not_host', message: 'Only the host seat can control the clock.' },
     });
@@ -317,7 +319,7 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
         }
         assert.ok(launched && crippled && frame().events.some(e=>e.kind==='rival_ascension_interrupted'), 'cripple the announced ascension site');
         const impact = frame().events.find(e=>e.kind==='world_crippled');
-        assert.equal(impact.tick, 2784);
+        assert.equal(impact.tick, 2626);
         console.log(`ABI crippled the rival ascension site at tick ${impact.tick}.`);
     }
     if (multiRival) {
@@ -330,11 +332,11 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     assert.equal(result.winner, 'you');
     assert.equal(result.path, 'model');
     if (solo) assert.ok(parallelResearch, 'both research tracks must progress together');
-    if (multiRival) assert.equal(result.tick, 910);
-    else if (counterAscension) assert.equal(result.tick, 3153);
-    else if (solo) assert.equal(result.tick, 2069);
-    else if (mode === 'full') assert.equal(result.tick, 3349);
-    else assert.equal(result.tick, mind ? 655 : 686);
+    if (multiRival) assert.equal(result.tick, 962);
+    else if (counterAscension) assert.equal(result.tick, 3025);
+    else if (solo) assert.equal(result.tick, 2320);
+    else if (mode === 'full') assert.equal(result.tick, 3461);
+    else assert.equal(result.tick, mind ? 655 : 662);
     assert.equal(step(100), result.tick);
     if (mind) assert.ok(deployed && researched, 'the human must deploy and complete research');
     if (mode === 'full') assert.ok(ascended && frame().model.tier === 5);
@@ -553,7 +555,7 @@ function militaryCampaign(mode = 'skirmish') {
             assert.equal(f.players.find(p=>p.defeated).worlds, 0);
             for (const stage of stages) assert.ok(events.includes(stage), stage);
             assert.equal(capture.body, f.players.find(p => p.defeated).home);
-            assert.equal(f.tick, mode === 'full' ? 1348 : 1186);
+            assert.equal(f.tick, mode === 'full' ? 1438 : 1276);
             console.log(`ABI staged conquest at tick ${f.tick}, throughput ${f.compute.throughput}.`);
             if (process.env.STARFORGE_TRACE_CAMPAIGN) console.log(JSON.stringify(orders));
             return throughput;
@@ -579,7 +581,7 @@ console.log(`ABI passive human lost to Aggressor at tick ${frame().tick}.`);
 
 modelMatch('skirmish', false);
 modelMatch('skirmish', true);
-modelMatch('full', true, false, undefined, 0);
+modelMatch('full', true);
 modelMatch('full', true, false, []);
 
 breakOccupation();
@@ -617,7 +619,7 @@ function exerciseSalvos(f, order) {
     step(transit.arrive_tick-f.tick);
     const events=frame(f.next_event_index).events;
     assert.ok(events.some(e=>e.kind==='strike_intercepted'), 'defender must intercept a previously penetrating salvo');
-    assert.equal(transit.arrive_tick, 2784);
+    assert.equal(transit.arrive_tick, 2626);
     console.log(`ABI announced salvo against ${target.name}: ${defence} intercepts at launch, all ${defence+1} stopped at tick ${transit.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
     const soft=f.bodies.filter(b=>b.id!==target.id && b.owner==='rival' && b.strike?.destroy.enabled)
@@ -628,7 +630,7 @@ function exerciseSalvos(f, order) {
     step(flight.arrive_tick-f.tick);
     const dead=frame().bodies.find(b=>b.id===soft.id);
     assert.ok(dead.destroyed && !dead.claim && !dead.infrastructure);
-    assert.equal(flight.arrive_tick, 2784);
+    assert.equal(flight.arrive_tick, 2622);
     console.log(`ABI destroyed ${soft.name} at tick ${flight.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
 }
@@ -805,7 +807,7 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
     }
 }
 // Standard picks Gradient Accumulation to close its training throughput gap.
-watchRivals('skirmish', ['easy', 'standard'], 1160);
+watchRivals('skirmish', ['easy', 'standard'], 1233);
 assert.deepEqual(JSON.parse(call({op:'save'}).snapshot).state.players[2].research.completed.training, ['training_2_alt']);
-watchRivals('full', ['easy', 'aggressor', 'easy'], 1109, 5);
+watchRivals('full', ['easy', 'aggressor', 'easy'], 886, 15);
 modelMatch('skirmish', true, false, ['aggressor', 'aggressor', 'aggressor'], 3);

@@ -60,6 +60,7 @@ export function MapView({ game }: { game: Game }) {
       }
       r.render({
         frame: f,
+        starKind: game.sim.parity?.star?.kind ?? game.hosted?.info.peek()?.star_kind,
         t: game.clock.peek(),
         now,
         selected: game.selected.peek(),

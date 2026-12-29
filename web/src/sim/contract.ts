@@ -308,6 +308,14 @@ export type Failure = { ok: false; code: string; message: string };
 export type Response<T = object> = ({ ok: true } & T) | Failure;
 
 export type PlanetFocus = "habitable" | "ice" | "asteroid_belt" | "volcanic";
+export type StarKind = "red_dwarf" | "orange_dwarf" | "yellow_dwarf" | "yellow_white";
+
+/** Orbital distances use the same units as Body.orbit.radius. */
+export interface SystemStar {
+  kind: StarKind;
+  habitable_inner: number;
+  habitable_outer: number;
+}
 
 /** Static opening assessment. Each seat shares the same independently drawn
  * spacing, planet focus, moon count and orbital speed. Solo compares both potential starts.
@@ -319,6 +327,8 @@ export type MapParity = (
   | { spacing: number; planet_focus: PlanetFocus; orbit_speed_percent: number }
   | { archetype: string }
 ) & {
+  /** Saves generated before stellar zones retain their original orbits. */
+  star?: SystemStar;
   attempts: number;
   fallback: boolean;
   passed: boolean;

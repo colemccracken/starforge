@@ -3,7 +3,7 @@
  * latest Frame and a fractional sim time, so orbits, transits and effects move
  * smoothly between ticks.
  */
-import type { Body, Frame, Intel } from "../sim/contract";
+import type { Body, Frame, Intel, StarKind } from "../sim/contract";
 import { bezier, bezierTangent, clamp, easeOutCubic, transferControl, type Vec } from "../lib/orbit";
 import { needsRepair } from "../lib/repairs";
 import { mulberry32 } from "../lib/rng";
@@ -58,6 +58,7 @@ export interface WorldLayers {
 
 export interface RenderInput {
   frame: Frame;
+  starKind?: StarKind;
   /** Fractional sim time. */
   t: number;
   /** performance.now() */
@@ -245,7 +246,7 @@ export class MapRenderer {
       drawSensors(ctx, frame, t, { outer: this.proj.outer, toScreen: (x, y) => this.cam.toScreen(x, y) }, this.owners.you, 1);
     }
     if (!input.attract) this.drawRelays(frame, byId, input);
-    this.drawStar(star, now, input.reducedMotion);
+    this.drawStar(star, now, input.reducedMotion, input.starKind);
     if (!input.attract) this.drawTransits(frame, input, byId, star);
     const items = this.drawBodies(input, star);
     const winput: WorldInput = { frame, items, t, now, reduced: input.reducedMotion };
@@ -456,19 +457,23 @@ export class MapRenderer {
     ctx.restore();
   }
 
-  private drawStar(s: Vec, now: number, reduced: boolean): void {
+  private drawStar(s: Vec, now: number, reduced: boolean, kind?: StarKind): void {
     const ctx = this.ctx;
     const pal = this.pal;
+    const light = kind === "red_dwarf" ? pal.starGlow : kind === "orange_dwarf" ? pal.starWarm
+      : kind === "yellow_white" ? pal.frost : pal.starCore;
+    const corona = kind === "red_dwarf" || kind === "orange_dwarf" ? pal.ember
+      : kind === "yellow_white" ? pal.starCool : pal.starGlow;
     const z = clamp(Math.pow(this.cam.zoom, 0.4), 0.85, 2.2);
     const breathe = reduced ? 1 : 1 + 0.035 * Math.sin(now / 1500) + 0.014 * Math.sin(now / 470 + 1.3);
     const core = 8.5 * z;
     const glowR = 70 * z * breathe;
     ctx.save();
     const g = ctx.createRadialGradient(s.x, s.y, core * 0.4, s.x, s.y, glowR);
-    g.addColorStop(0, rgba(pal.starGlow, 0.42));
-    g.addColorStop(0.18, rgba(pal.starGlow, 0.16));
-    g.addColorStop(0.5, rgba(pal.starGlow, 0.04));
-    g.addColorStop(1, rgba(pal.starGlow, 0));
+    g.addColorStop(0, rgba(corona, 0.42));
+    g.addColorStop(0.18, rgba(corona, 0.16));
+    g.addColorStop(0.5, rgba(corona, 0.04));
+    g.addColorStop(1, rgba(corona, 0));
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(s.x, s.y, glowR, 0, TAU);
@@ -480,8 +485,8 @@ export class MapRenderer {
       const a = rot + (i / 16) * TAU;
       const len = core * (2.2 + ((i * 37) % 7) / 4 + (reduced ? 0 : 0.25 * Math.sin(now / 900 + i)));
       const rg = ctx.createLinearGradient(s.x, s.y, s.x + Math.cos(a) * len, s.y + Math.sin(a) * len);
-      rg.addColorStop(0, rgba(pal.starCore, 0.18));
-      rg.addColorStop(1, rgba(pal.starCore, 0));
+      rg.addColorStop(0, rgba(light, 0.18));
+      rg.addColorStop(1, rgba(light, 0));
       ctx.strokeStyle = rg;
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
@@ -489,9 +494,9 @@ export class MapRenderer {
       ctx.stroke();
     }
     const cg = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, core);
-    cg.addColorStop(0, pal.starCore);
-    cg.addColorStop(0.7, rgba(pal.starCore, 0.95));
-    cg.addColorStop(1, rgba(pal.starGlow, 0.6));
+    cg.addColorStop(0, light);
+    cg.addColorStop(0.7, rgba(light, 0.95));
+    cg.addColorStop(1, rgba(corona, 0.6));
     ctx.fillStyle = cg;
     ctx.beginPath();
     ctx.arc(s.x, s.y, core, 0, TAU);

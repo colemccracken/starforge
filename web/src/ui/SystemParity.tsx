@@ -1,4 +1,4 @@
-import type { MapParity, PlanetFocus } from "../sim/contract";
+import type { MapParity, PlanetFocus, StarKind } from "../sim/contract";
 import { Glyph } from "./Glyph";
 
 const criteria: Record<string, string> = {
@@ -19,6 +19,13 @@ const focusNames: Record<PlanetFocus, string> = {
   volcanic: "Volcanic worlds",
 };
 
+const starNames: Record<StarKind, string> = {
+  red_dwarf: "Red dwarf",
+  orange_dwarf: "Orange dwarf",
+  yellow_dwarf: "Yellow dwarf",
+  yellow_white: "Yellow-white star",
+};
+
 /** Show route timings without disclosing destinations or survey results. */
 export function SystemParity({ report, solo }: { report: MapParity; solo?: boolean }) {
   const system = "spacing" in report
@@ -31,6 +38,7 @@ export function SystemParity({ report, solo }: { report: MapParity; solo?: boole
       <summary>
         <Glyph name="orbit" size={16} />
         <span class="parity__name">
+          {report.star && <>{starNames[report.star.kind]} · </>}
           {system} · {moons === 1 ? "1 moon" : `${moons} moons`} per home
           {"spacing" in report && (
             <span class="parity__orbits">
@@ -53,6 +61,7 @@ export function SystemParity({ report, solo }: { report: MapParity; solo?: boole
         </div>
       )}
       <p>
+        {report.star && <>All homes orbit in the habitable zone, {report.star.habitable_inner}–{report.star.habitable_outer} units from the star. </>}
         {"spacing" in report && "Orbital speed changes how fast planets and belts circle the star. Moons keep their usual pace around each planet. "}
         {moons === 2 && "One moon favors energy. The other holds more supplies. "}
         {solo ? "Both potential starts" : "All players"} {report.matched_starts ? "have matched starting resources." : "have different starts."}

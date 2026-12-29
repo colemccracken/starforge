@@ -50,6 +50,27 @@ pub enum PlanetFocus {
     Volcanic,
 }
 
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, strum::IntoStaticStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum StarKind {
+    RedDwarf,
+    OrangeDwarf,
+    YellowDwarf,
+    YellowWhite,
+}
+
+/// Inclusive radii in the same units as an Orbit. Persist these with the
+/// assessment so a future change to the presets cannot reinterpret a save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SystemStar {
+    pub kind: StarKind,
+    pub habitable_inner: u32,
+    pub habitable_outer: u32,
+}
+
 // Saves from before the speed draw used the ruleset's normal periods.
 fn normal_orbit_speed() -> u8 {
     100
@@ -74,6 +95,8 @@ pub enum SystemLayout {
 pub struct MapParity {
     #[serde(flatten)]
     pub layout: SystemLayout,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub star: Option<SystemStar>,
     pub attempts: u8,
     pub fallback: bool,
     pub passed: bool,

@@ -283,10 +283,13 @@ impl Table {
             "speed":self.speed, "tick":self.game.current_tick().0,
             "code_required":self.code.is_some(), "seats":seats
         });
-        if self.phase == Phase::Lobby
-            && let Some(report) = &self.game.scenario().parity
-        {
-            info["parity"] = json!(report);
+        if let Some(report) = &self.game.scenario().parity {
+            if self.phase == Phase::Lobby {
+                info["parity"] = json!(report);
+            }
+            if let Some(star) = report.star {
+                info["star_kind"] = json!(star.kind);
+            }
         }
         info
     }

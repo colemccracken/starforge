@@ -172,12 +172,14 @@ target/release/starforge-cli map-parity --mode full --players 2 --seed 11
 target/release/starforge-cli map-parity --mode skirmish --players 4 --seed 0 --seeds 10000
 ```
 
-Use `--json` for one report per line. Each new report includes `spacing`
+Use `--json` for one report per line. New reports give the star type in
+`star.kind` and the inclusive radial limits in `star.habitable_inner` and
+`star.habitable_outer`. Older saves omit `star`. Each new report includes `spacing`
 (0 compact to 100 frontier), `planet_focus`, `home_moons` and `orbit_speed_percent`
 (50, 75, 100, 125 or 150). These are independent draws shared by the whole table.
 The engine applies the speed to periods around the star before checking parity.
 Older reports with three settings default to 100% orbital speed. Earlier
-archetype labels are preserved. A sweep counts combinations and speeds and breaks down each planet focus
+archetype labels are preserved. A sweep counts combinations, stars and speeds and breaks down each planet focus
 by moons per home. `seat_ticks` gives each seat's longest trip
 over departures at ticks 0 through 240. `max_gap` compares seats at the same
 departure tick. Solo compares both starts of the corresponding duel. The

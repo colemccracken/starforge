@@ -11,6 +11,15 @@ pub(super) fn summary(p: &MapParity) -> String {
     };
     let moons = if p.home_moons == 1 { "moon" } else { "moons" };
     let launches = p.window_ticks / p.sample_step + 1;
+    let star = p.star.map_or_else(String::new, |s| {
+        let kind: &str = s.kind.into();
+        format!(
+            "{} · habitable zone {}–{} · ",
+            kind.replace('_', " "),
+            s.habitable_inner,
+            s.habitable_outer
+        )
+    });
     let system = match &p.layout {
         SystemLayout::Axes {
             spacing,
@@ -26,7 +35,7 @@ pub(super) fn summary(p: &MapParity) -> String {
         SystemLayout::Legacy { archetype } => archetype.replace('_', " "),
     };
     format!(
-        "{system} · {} {moons} per home · parity {status} on attempt {}{fallback} · {launches} launch times through tick {}",
+        "{star}{system} · {} {moons} per home · parity {status} on attempt {}{fallback} · {launches} launch times through tick {}",
         p.home_moons, p.attempts, p.window_ticks
     )
 }
@@ -48,6 +57,7 @@ pub(super) fn audit(
         format!("{players} players")
     };
     let mut combinations = BTreeSet::new();
+    let mut stars = BTreeMap::new();
     let mut speeds = BTreeMap::new();
     let mut counts = BTreeMap::new();
     let mut worst = BTreeMap::new();
@@ -98,7 +108,15 @@ pub(super) fn audit(
             else {
                 return Err("Generated map is missing its settings".into());
             };
-            combinations.insert((spacing, planet_focus, p.home_moons, orbit_speed_percent));
+            let star = p.star.ok_or("Generated map is missing its star")?;
+            combinations.insert((
+                spacing,
+                planet_focus,
+                p.home_moons,
+                orbit_speed_percent,
+                star.kind,
+            ));
+            *stars.entry(star.kind).or_insert(0_u32) += 1;
             *speeds.entry(orbit_speed_percent).or_insert(0_u32) += 1;
             let row = counts.entry(planet_focus).or_insert([0_u32; 2]);
             row[usize::from(p.home_moons - 1)] += 1;
@@ -121,6 +139,17 @@ pub(super) fn audit(
             combinations.len(),
             combinations.first().unwrap().0,
             combinations.last().unwrap().0
+        );
+        println!(
+            "Stars · {}",
+            stars
+                .into_iter()
+                .map(|(kind, n)| {
+                    let name: &str = kind.into();
+                    format!("{} ({n})", name.replace('_', " "))
+                })
+                .collect::<Vec<_>>()
+                .join(" · ")
         );
         println!(
             "Orbital speed · {}",

@@ -58,7 +58,9 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
         for home in homes {
             let origin = pos(home.location_id);
             assert_eq!(home.kind, Kind::HabitablePlanet);
-            assert_eq!(home.orbit.unwrap().radius, 760);
+            let star = report.star.unwrap();
+            let home_radius = home.orbit.unwrap().radius;
+            assert!((star.habitable_inner..=star.habitable_outer).contains(&home_radius));
             let safe = [
                 bodies
                     .iter()
@@ -69,7 +71,7 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
             for b in &safe {
                 assert!(
                     b.orbit.unwrap().parent == Some(home.location_id)
-                        || b.orbit.unwrap().radius.abs_diff(760) <= 80
+                        || b.orbit.unwrap().radius.abs_diff(home_radius) <= 80
                 );
                 assert!(
                     b.hostile_remnant.is_none() && !b.has_environmental_hazard && b.site.is_none()
@@ -85,7 +87,7 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
             for scarce in [Kind::GasGiant, Kind::AsteroidCluster] {
                 let source = bodies.iter().find(|b| b.kind == scarce).unwrap();
                 assert!(
-                    source.orbit.unwrap().radius < 500
+                    source.orbit.unwrap().radius.abs_diff(home_radius) > 250
                         && distance(origin, pos(source.location_id)) > 250
                 );
             }
@@ -175,8 +177,8 @@ fn safe_district_even_fully_built_cannot_train_tier_three() {
 
 #[test]
 fn roles_and_material_costs_agree_in_projection_and_execution() {
-    // The asteroid focus supplies an ordinary belt to compare with Deep Vein.
-    let mut bundle = compiled(4, &[]);
+    // The ice focus and an extra ordinary belt exercise both economies.
+    let mut bundle = compiled(139, &[]);
     bundle.game_config.balance.home_stockpiles = Some(ResourceStockpiles {
         common_materials: 10000,
         volatiles: 10000,

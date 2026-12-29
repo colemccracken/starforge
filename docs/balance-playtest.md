@@ -1,6 +1,30 @@
 # Competitive balance playtest
 
-## Variable orbital speed
+## Stars and habitable zones
+
+All 38,000 openings passed the eight parity checks for departures from
+tick 0 through 240. The sweep covered seeds 0–4,749 in Skirmish and Full
+with one through four players. Solo checks the corresponding duel.
+Of these openings, 1,517 (3.99%) needed a new layout. Every seed retained
+its star, spacing, planet focus, moon count and orbital speed. All passed
+within six attempts and none needed the symmetric fallback. The longest
+survey and claim for a safe rich barren world took 38 ticks (limit 45).
+
+| Mode | Solo retries | Two players | Three players | Four players |
+| --- | ---: | ---: | ---: | ---: |
+| Skirmish | 116 | 116 | 256 | 300 |
+| Full | 108 | 108 | 228 | 285 |
+
+The 4,750 seeds included 1,137 red dwarfs, 1,212 orange dwarfs, 1,220
+yellow dwarfs and 1,181 yellow-white stars. They covered 4,072 distinct
+settings. A separate test of the random draws found all 16,160 possible
+combinations. The opening checks measure access to resources and objectives.
+They do not predict win rates.
+
+To repeat the four-player Full sample, run
+`target/release/starforge-cli map-parity --mode full --players 4 --seed 0 --seeds 4750`.
+
+## Previous generator with variable orbital speed
 
 Across 48,888 generated systems, all 4,040 combinations of spacing, planet
 focus, moon count and orbital speed passed the opening checks in each mode
@@ -23,8 +47,8 @@ the original orbital speed and all three other settings.
 | 1.5× | 774 | 3.62% | 10.85% | 15.50% |
 | All speeds | 4,750 | 4.32% | 10.97% | 15.96% |
 
-Use the release CLI to check the four-player sample or sweep through the
-first appearance of every combination.
+These commands covered the four-player sample and the first appearance of
+every combination in that version.
 
 ```bash
 target/release/starforge-cli map-parity --mode full --players 4 --seed 0 --seeds 4750

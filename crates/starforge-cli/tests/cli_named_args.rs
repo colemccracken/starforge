@@ -96,6 +96,11 @@ fn map_parity_sweeps_without_writing_a_session() {
     for (i, row) in rows.iter().enumerate() {
         assert_eq!(row["seed"], 11 + i);
         assert_eq!(row["parity"]["passed"], true);
+        let star = &row["parity"]["star"];
+        assert!(star["kind"].is_string());
+        assert!(
+            star["habitable_inner"].as_u64().unwrap() < star["habitable_outer"].as_u64().unwrap()
+        );
         assert!(row["parity"]["spacing"].as_u64().unwrap() <= 100);
         assert!(
             [50, 75, 100, 125, 150]
@@ -117,6 +122,9 @@ fn map_parity_sweeps_without_writing_a_session() {
         .assert()
         .success()
         .stdout(predicate::str::contains("spacing 93/100"))
+        .stdout(predicate::str::contains(
+            "orange dwarf · habitable zone 480–720",
+        ))
         .stdout(predicate::str::contains("orbital speed 125%"))
         .stdout(predicate::str::contains(
             "asteroid belt focus · 2 moons per home",
@@ -126,6 +134,7 @@ fn map_parity_sweeps_without_writing_a_session() {
         .assert()
         .success()
         .stdout(predicate::str::contains("4 distinct combinations"))
+        .stdout(predicate::str::contains("Stars · "))
         .stdout(predicate::str::contains("Orbital speed"))
         .stdout(predicate::str::contains("1 moon"))
         .stdout(predicate::str::contains("2 moons"));

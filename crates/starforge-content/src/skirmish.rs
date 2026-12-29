@@ -1,16 +1,18 @@
-//! Seeded competitive systems. Keep a matched outer district at every home,
-//! vary the economy and spacing between districts and the contested core.
+//! Seeded competitive systems. A star sets the home band, then its climate
+//! biases the kinds of worlds on the surrounding rings.
 use super::*;
 use solar::Settlement;
 use starforge_core::{
-    config::{PlanetFocus, SingularSite},
+    config::{PlanetFocus, SingularSite, StarKind, SystemStar},
     orbit::Orbit,
 };
 
 const TURN: u32 = 360_000;
+const ROCK_DISTANCE: u32 = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Axes {
+    pub star: SystemStar,
     pub spacing: u8,
     pub planet_focus: PlanetFocus,
     pub home_moons: u8,
@@ -22,8 +24,22 @@ impl Axes {
     // can affect the result. Every combination is available in either mode.
     fn roll(seed: u64) -> Self {
         use PlanetFocus::*;
+        // The first random word chooses the star and seeds the separate stream
+        // for the other settings. Keep their existing draws stable.
+        let (kind, home) = match seed % 4 {
+            0 => (StarKind::RedDwarf, 520),
+            1 => (StarKind::YellowWhite, 760),
+            2 => (StarKind::OrangeDwarf, 600),
+            _ => (StarKind::YellowDwarf, 680),
+        };
+        let star = SystemStar {
+            kind,
+            habitable_inner: home * 4 / 5,
+            habitable_outer: home * 6 / 5,
+        };
         let mut rng = SeededRng::new(seed);
         Self {
+            star,
             spacing: rng.roll_inclusive_u8(0, 100),
             planet_focus: roll_from_slice(&mut rng, &[Habitable, Ice, AsteroidBelt, Volcanic]),
             home_moons: rng.roll_inclusive_u8(1, 2),
@@ -33,19 +49,43 @@ impl Axes {
         }
     }
 
-    // Move the gas and support rings out together. The two endpoints have
-    // the same radial ordering and leave room for 16 units of ring jitter.
-    // The home districts and the three singular sites stay in their safe bands.
-    fn radii(self) -> [u32; 6] {
+    fn home_radius(self) -> u32 {
+        (self.star.habitable_inner + self.star.habitable_outer) / 2
+    }
+
+    pub(super) fn in_habitable_zone(self, radius: u32) -> bool {
+        (self.star.habitable_inner..=self.star.habitable_outer).contains(&radius)
+    }
+
+    // Two hot orbits, one temperate orbit outside the home moons, then four
+    // cold orbits. Every slot has room for another 16 units of radial jitter.
+    fn radii(self) -> [u32; 7] {
+        let h = self.home_radius();
         [
-            (300, 465),
-            (350, 535),
-            (240, 360),
-            (190, 260),
-            (400, 585),
-            (450, 635),
+            (164, h - 270),
+            (h - 210, h - 176),
+            (h + 80, h + 88),
+            (h + 260, h + 365),
+            (h + 320, h + 455),
+            (h + 390, h + 545),
+            (h + 450, h + 630),
         ]
         .map(|(compact, frontier)| compact + (frontier - compact) * u32::from(self.spacing) / 100)
+    }
+
+    // Relative game weights, ordered as in RING_KINDS. Sample a slot
+    // conditional on kind for guaranteed worlds, and a kind conditional
+    // on slot for the remaining worlds.
+    fn weights(self, radius: u32) -> [u8; 6] {
+        if radius < self.star.habitable_inner {
+            [0, 0, 5, 45, 3, 27]
+        } else if self.in_habitable_zone(radius) {
+            [50, 0, 10, 5, 5, 25]
+        } else if radius < self.home_radius() * 5 / 3 {
+            [0, 35, 30, 2, 30, 12]
+        } else {
+            [0, 55, 10, 1, 35, 6]
+        }
     }
 
     /// Scale the period before spatial_body applies the ruleset multiplier.
@@ -61,6 +101,29 @@ impl Axes {
     }
 }
 
+use LocationKind::*;
+const GAS: usize = 4;
+const RING_KINDS: [(LocationKind, [&str; 2]); 6] = [
+    (HabitablePlanet, ["Haven", "Arcadia"]),
+    (IceWorld, ["Frost", "Nix"]),
+    (AsteroidCluster, ["Quartz Belt", "Jade Belt"]),
+    (VolcanicWorld, ["Scoria", "Caldera"]),
+    (GasGiant, ["Cirrus", "Zephyr"]),
+    (BarrenWorld, ["Basalt", "Tuff"]),
+];
+
+fn weighted(rng: &mut SeededRng, weights: &[u8]) -> usize {
+    let total: u64 = weights.iter().map(|&w| u64::from(w)).sum();
+    let mut ticket = rng.next_u64() % total;
+    for (index, &weight) in weights.iter().enumerate() {
+        if ticket < u64::from(weight) {
+            return index;
+        }
+        ticket -= u64::from(weight);
+    }
+    unreachable!("each weighted draw has at least one eligible orbit or kind")
+}
+
 struct Layout<'a> {
     world: &'a WorldGenerationDocument,
     terrain: SeededRng,
@@ -71,6 +134,19 @@ struct Layout<'a> {
 }
 
 impl Layout<'_> {
+    // Compute the phase that reaches the requested angle relative to a
+    // home halfway through the shared launch window.
+    fn mid_opening_offset(&self, radius: u32, target: u32) -> u32 {
+        let motion = |r| {
+            let mut orbit = self.axes.stellar_orbit(r, 0);
+            orbit.period_ticks = orbit
+                .period_ticks
+                .div_ceil(self.world.orbit_speed_multiplier.get());
+            orbit.angle(u64::from(parity::WINDOW / 2))
+        };
+        (TURN + target + motion(self.axes.home_radius()) - motion(radius)) % TURN
+    }
+
     fn neutral(&mut self, kind: LocationKind, name: &str, path: Orbit) -> StartingLocation {
         // IDs are assigned once, after assembling all the rings in display order.
         solar::spatial_body(
@@ -133,15 +209,18 @@ impl Layout<'_> {
     /// Co-orbitals share terrain and a common offset from their own home.
     /// A little independent jitter leaves room for different launch windows.
     fn ring(&mut self, kind: LocationKind, names: [&str; 2], radius: u32) -> Vec<StartingLocation> {
-        let local = kind == LocationKind::BarrenWorld;
-        let (radius, offset) = if local {
-            // The inner, faster-moving rock catches up during the opening.
-            (radius, TURN - 6_000)
+        let h = self.axes.home_radius();
+        let local = radius == h - ROCK_DISTANCE;
+        let offset = if local {
+            // The rock catches up sooner on small, fast systems. Give it
+            // enough head start to reach conjunction near mid-opening.
+            self.mid_opening_offset(radius, 0).min(TURN - 6_000)
+        } else if self.fallback && kind == GasGiant {
+            // On tiny duels a lone ice world may also supply volatiles.
+            // Keep the paired gas giants close to their own starts.
+            self.mid_opening_offset(radius, 0)
         } else {
-            (
-                radius + u32::from(self.terrain.roll_inclusive_u8(0, 16)),
-                (self.angles.next_u64() % u64::from(TURN)) as u32,
-            )
+            (self.angles.next_u64() % u64::from(TURN)) as u32
         };
         let mut template = self.neutral(kind, names[0], self.axes.stellar_orbit(radius, 0));
         if local {
@@ -172,21 +251,16 @@ impl Layout<'_> {
         self.neutral(kind, name, self.axes.stellar_orbit(radius, phase))
     }
 
-    fn prizes(&mut self, ice_ring: bool) -> [StartingLocation; 3] {
+    fn prizes(&mut self) -> [StartingLocation; 3] {
         use LocationKind::*;
         let mut orbits = [76, 106];
         self.terrain.shuffle(&mut orbits);
         let offset = u32::from(self.terrain.roll_inclusive_u8(0, 10));
         let mut vein = self.central(AsteroidCluster, "Amber Belt", orbits[0] + offset);
         vein.site = Some(SingularSite::DeepVein);
-        // Pacification requires an extra flight. Keep the Array on the
-        // innermost orbit even when it occupies a habitable planet.
-        let (kind, name) = if ice_ring && self.terrain.next_u64().is_multiple_of(2) {
-            (HabitablePlanet, "Eos")
-        } else {
-            (IceWorld, "Rime")
-        };
-        let mut array = self.central(kind, name, 46 + offset);
+        // The guarded site needs a third flight, so it stays near the star.
+        // A volcanic surface supports its tier-three datacenter in this heat.
+        let mut array = self.central(VolcanicWorld, "Pyre", 46 + offset);
         array.site = Some(SingularSite::DormantArray);
         array.hostile_remnant = Some(roll_hostile_remnant(&mut self.terrain, &array.kind));
         array.starting_infrastructure.push(InfrastructureSeed {
@@ -198,42 +272,80 @@ impl Layout<'_> {
         [vein, array, furnace]
     }
 
-    /// The chosen planet type gets the first complete ring. A small duel
-    /// with just one spare world still gets that type near the shared sites.
-    fn support(&mut self, count: usize) -> Vec<StartingLocation> {
-        use LocationKind::*;
-        let mut planets = Vec::with_capacity(count);
+    /// Choose actual radii before placing worlds. A single draw applies to
+    /// all seats on a ring. Only duel maps can have one leftover world.
+    fn support(&mut self, count: usize) -> (Vec<StartingLocation>, Vec<StartingLocation>) {
         let n = self.homes.len();
-        let mut rings = [
-            (HabitablePlanet, ["Haven", "Arcadia"]),
-            (IceWorld, ["Frost", "Nix"]),
-            (AsteroidCluster, ["Quartz Belt", "Jade Belt"]),
-            (VolcanicWorld, ["Scoria", "Caldera"]),
-            (GasGiant, ["Cirrus", "Zephyr"]),
-        ];
-        let first = match self.axes.planet_focus {
+        let mut planets = Vec::with_capacity(count);
+        let mut slots = self
+            .axes
+            .radii()
+            .map(|r| r + u32::from(self.terrain.roll_inclusive_u8(0, 16)))
+            .to_vec();
+        let focus = match self.axes.planet_focus {
             PlanetFocus::Habitable => 0,
             PlanetFocus::Ice => 1,
             PlanetFocus::AsteroidBelt => 2,
             PlanetFocus::Volcanic => 3,
         };
-        rings.swap(0, first);
+        let axes = self.axes;
+        let mut choose_slot = |kind: usize, terrain: &mut SeededRng| {
+            let weights: Vec<_> = slots
+                .iter()
+                .map(|&radius| {
+                    // Leave the local district free of the mandatory gas ring.
+                    if kind == GAS && radius.abs_diff(axes.home_radius()) <= 250 {
+                        0
+                    } else {
+                        axes.weights(radius)[kind]
+                    }
+                })
+                .collect();
+            slots.remove(weighted(terrain, &weights))
+        };
+        let gas_radius = choose_slot(GAS, &mut self.terrain);
+        let gas = self.ring(GasGiant, ["Orison", "Tempest"], gas_radius);
+        let (kind, names) = RING_KINDS[focus].clone();
         if count == 1 {
-            let (kind, names) = &rings[0];
-            return vec![self.central(kind.clone(), names[0], 140)];
+            // A lone rare deposit belongs by the contested core. A lone
+            // temperate or cold world must stay in its own climate band.
+            if matches!(kind, VolcanicWorld | AsteroidCluster) {
+                planets.push(self.central(kind, names[0], 140));
+            } else {
+                let radius = choose_slot(focus, &mut self.terrain);
+                // Bisect the actual home angles at mid-opening. Pick either
+                // side of the star to avoid favoring a particular seat.
+                let arc = (self.homes[1] + TURN - self.homes[0]) % TURN;
+                let side = u32::from(self.angles.roll_inclusive_u8(0, 1)) * (TURN / 2);
+                let phase =
+                    (self.homes[0] + self.mid_opening_offset(radius, arc / 2 + side)) % TURN;
+                planets.push(self.neutral(kind, names[0], self.axes.stellar_orbit(radius, phase)));
+            }
+            return (gas, planets);
         }
+        let radius = choose_slot(focus, &mut self.terrain);
+        planets.extend(self.ring(kind, names, radius));
         if !count.is_multiple_of(n) {
-            planets.push(self.central(HabitablePlanet, "Dawn", 140));
+            let (kind, _) =
+                RING_KINDS[weighted(&mut self.terrain, &self.axes.weights(140))].clone();
+            planets.push(self.central(kind, "Dawn", 140));
         }
-        self.terrain.shuffle(&mut rings[1..]);
-        for ((kind, names), radius) in rings
-            .into_iter()
-            .take(count / n)
-            .zip(self.axes.radii().into_iter().skip(1))
-        {
-            planets.extend(self.ring(kind, names, radius));
+        self.terrain.shuffle(&mut slots);
+        let mut used = [0; RING_KINDS.len()];
+        used[focus] = 1;
+        for radius in slots.into_iter().take(count / n - 1) {
+            let index = weighted(&mut self.terrain, &self.axes.weights(radius));
+            let (kind, names) = RING_KINDS[index].clone();
+            let mut ring = self.ring(kind, names, radius);
+            used[index] += 1;
+            if used[index] > 1 {
+                for b in &mut ring {
+                    b.name.push_str(&format!(" ({})", used[index]));
+                }
+            }
+            planets.extend(ring);
         }
-        planets
+        (gas, planets)
     }
 }
 
@@ -327,7 +439,7 @@ pub(super) fn generate(
             i as u32 + 1,
             HabitablePlanet,
             if seat.is_some() { "Prime" } else { "Antares" },
-            axes.stellar_orbit(760, layout.homes[i]),
+            axes.stellar_orbit(axes.home_radius(), layout.homes[i]),
             Settlement::Home(seat),
         ));
     }
@@ -337,10 +449,13 @@ pub(super) fn generate(
     } else {
         Vec::new()
     };
-    let rocks = layout.ring(BarrenWorld, ["Flint", "Chert"], 680);
-    let mut gas = layout.ring(GasGiant, ["Orison", "Tempest"], axes.radii()[0]);
-    let mut support = layout.support(count - 4 * n - 3 - twins.len());
-    let prizes = layout.prizes(support.iter().any(|b| b.kind == IceWorld));
+    let rocks = layout.ring(
+        BarrenWorld,
+        ["Flint", "Chert"],
+        axes.home_radius() - ROCK_DISTANCE,
+    );
+    let (mut gas, mut support) = layout.support(count - 4 * n - 3 - twins.len());
+    let prizes = layout.prizes();
     if n == 2 {
         // Preserve the duel order: two homes, then moon/rock for each home.
         for (moon, rock) in moons.into_iter().zip(rocks) {
@@ -415,25 +530,116 @@ mod tests {
     }
 
     #[test]
-    fn every_spacing_focus_and_moon_count_can_coexist_at_each_orbital_speed() {
-        let settings: BTreeSet<_> = (0..100_000)
+    fn each_star_allows_all_spacing_focus_moon_and_speed_combinations() {
+        let settings: BTreeSet<_> = (0..400_000)
             .map(|seed| Axes::roll(SeededRng::new(seed).next_u64()))
             .collect();
-        assert_eq!(settings.len(), 101 * 4 * 2 * 5);
+        assert_eq!(settings.len(), 4 * 101 * 4 * 2 * 5);
         for axes in settings {
             assert!([50, 75, 100, 125, 150].contains(&axes.orbit_speed_percent));
             let radii = axes.radii();
-            assert!(radii.iter().all(|&r| (180..=640).contains(&r)));
+            assert!(radii.windows(2).all(|w| w[1] - w[0] >= 40));
+            assert!(axes.in_habitable_zone(axes.home_radius()));
+            assert!(axes.in_habitable_zone(radii[2] + 16));
+            assert!(radii[1] + 16 < axes.star.habitable_inner);
+            assert!(radii[3] > axes.star.habitable_outer);
             if axes.spacing > 0 {
                 let closer = Axes {
                     spacing: axes.spacing - 1,
                     ..axes
                 }
                 .radii();
-                assert!(radii[0] > closer[0] && radii[1] > closer[1]);
+                assert!(radii[3] > closer[3] && radii[4] > closer[4]);
                 assert!(radii.iter().zip(closer).all(|(&r, c)| r >= c));
             }
         }
+    }
+
+    #[test]
+    fn lone_rare_deposits_keep_both_duel_starts_in_reach() {
+        for (mode, seed) in [("skirmish", 567), ("full", 2962)] {
+            let (rules, mut scenario) = documents(mode);
+            scenario.seed = MatchSeed(seed);
+            let map = compile_scenario_config(&rules, &scenario).unwrap();
+            let report = map.parity.unwrap();
+            assert!(report.passed);
+            let rare = report.checks.iter().find(|c| c.metric == "rare").unwrap();
+            assert!(rare.max_gap <= 25);
+            assert!(map.starting_locations.iter().any(|b| {
+                b.site.is_none() && b.kind == VolcanicWorld && b.orbit.unwrap().radius == 140
+            }));
+        }
+    }
+
+    #[test]
+    fn actual_rings_favor_hot_volcanoes_and_cold_giants_but_allow_exceptions() {
+        let (mut rules, mut scenario) = documents("full");
+        configure_seats(&mut rules, &mut scenario, &[None; 4]).unwrap();
+        let mut volcanoes = [0; 2];
+        let mut giants = [0; 2];
+        let mut belts = [0; 2];
+        for seed in 0..1024 {
+            scenario.seed = MatchSeed(seed);
+            let (axes, bodies) = generate(
+                &rules,
+                &scenario,
+                rules.balance.skirmish.as_ref().unwrap(),
+                0,
+                false,
+            )
+            .unwrap();
+            for body in bodies.iter().filter(|b| b.site.is_none()) {
+                let r = body.orbit.unwrap().radius;
+                if axes.in_habitable_zone(r) {
+                    continue;
+                }
+                let cold = usize::from(r > axes.star.habitable_outer);
+                match body.kind {
+                    VolcanicWorld => volcanoes[cold] += 1,
+                    GasGiant => giants[cold] += 1,
+                    AsteroidCluster => belts[cold] += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(volcanoes[0] > volcanoes[1] && volcanoes[1] > 0);
+        assert!(giants[1] > giants[0] && giants[0] > 0);
+        assert!(belts[1] > belts[0] && belts[0] > 0);
+    }
+
+    #[test]
+    fn single_cold_or_temperate_world_bisects_duel_starts_midway_through_opening() {
+        let (mut rules, mut scenario) = documents("skirmish");
+        rules.world.body_count_min = 12;
+        rules.world.body_count_max = 12;
+        let mut covered = BTreeSet::new();
+        for seed in 0..2048 {
+            scenario.seed = MatchSeed(seed);
+            let (axes, bodies) = generate(
+                &rules,
+                &scenario,
+                rules.balance.skirmish.as_ref().unwrap(),
+                0,
+                false,
+            )
+            .unwrap();
+            if !matches!(axes.planet_focus, PlanetFocus::Ice | PlanetFocus::Habitable) {
+                continue;
+            }
+            let angle = |i: usize| {
+                bodies[i]
+                    .orbit
+                    .unwrap()
+                    .angle(u64::from(parity::WINDOW / 2))
+            };
+            let delta = |i| {
+                let gap = angle(i).abs_diff(angle(10));
+                gap.min(TURN - gap)
+            };
+            assert!(delta(0).abs_diff(delta(1)) <= 1);
+            covered.insert((axes.star.kind, axes.planet_focus, axes.orbit_speed_percent));
+        }
+        assert_eq!(covered.len(), 4 * 2 * 5);
     }
 
     #[test]
@@ -465,26 +671,37 @@ mod tests {
                         PlanetFocus::AsteroidBelt => LocationKind::AsteroidCluster,
                         PlanetFocus::Volcanic => LocationKind::VolcanicWorld,
                     };
-                    let [gas, first, ..] = axes.radii();
-                    let on_ring = |kind, radius| {
+                    let neutral = |kind| {
                         bodies
                             .iter()
                             .filter(|b| {
-                                b.kind == kind
-                                    && b.site.is_none()
-                                    && (radius..=radius + 16).contains(&b.orbit.unwrap().radius)
+                                b.kind == kind && b.site.is_none() && b.homeworld_of.is_none()
                             })
                             .count()
                     };
-                    assert_eq!(on_ring(LocationKind::GasGiant, gas), n);
-                    if bodies.len() - moons - 3 * n - 3 == 1 {
-                        assert_eq!(on_ring(focus, 140), 1);
-                    } else {
-                        assert_eq!(on_ring(focus, first), n);
+                    assert!(neutral(LocationKind::GasGiant) >= n);
+                    let single = bodies.len() - moons - 3 * n - 3 == 1;
+                    assert!(neutral(focus.clone()) >= if single { 1 } else { n });
+                    for b in &bodies {
+                        let r = b.orbit.unwrap().radius;
+                        if b.kind == LocationKind::HabitablePlanet {
+                            assert!(axes.in_habitable_zone(r));
+                        }
+                        if b.kind == LocationKind::IceWorld {
+                            assert!(r > axes.star.habitable_outer);
+                        }
+                        if b.homeworld_of.is_some() {
+                            assert_eq!(r, axes.home_radius());
+                        }
                     }
                     let mut mix: Vec<_> = bodies.iter().map(|b| b.kind.clone()).collect();
                     mix.sort();
-                    assert_eq!(mix.iter().collect::<BTreeSet<_>>().len(), 7);
+                    // Cold orbits can carry belts or giants instead of ice.
+                    let kinds = mix.iter().collect::<BTreeSet<_>>();
+                    assert_eq!(
+                        kinds.len(),
+                        6 + usize::from(kinds.contains(&LocationKind::IceWorld))
+                    );
                     mixes.insert(mix);
                     check_clearance(&bodies);
                     let (slow_axes, unscaled) = candidate(&slow);
@@ -499,13 +716,19 @@ mod tests {
                             (period * 100).div_ceil(u32::from(axes.orbit_speed_percent))
                         };
                         assert_eq!(b.period_ticks, expected);
-                        assert_eq!(
-                            a,
-                            Orbit {
-                                period_ticks: b.period_ticks.div_ceil(3),
-                                ..b
-                            }
-                        );
+                        assert_eq!(a.period_ticks, b.period_ticks.div_ceil(3));
+                        assert_eq!((a.parent, a.radius), (b.parent, b.radius));
+                        assert_eq!(fast.kind, slow.kind);
+                        // Only the local rocks and the lone climate-bound
+                        // focus world compensate for drift at mid-opening.
+                        if b.radius != axes.home_radius() - ROCK_DISTANCE
+                            && !(single
+                                && fast.kind == focus
+                                && fast.homeworld_of.is_none()
+                                && matches!(focus, IceWorld | HabitablePlanet))
+                        {
+                            assert_eq!(a.phase_mdeg, b.phase_mdeg);
+                        }
                     }
                 }
                 assert_eq!(combinations.len(), 8);
@@ -542,6 +765,7 @@ mod tests {
                     let (bodies, report) = balanced_system(&rules, &scenario, &ids, 0).unwrap();
                     assert!(report.passed && report.matched_starts && report.fallback);
                     assert_eq!(report.home_moons, axes.home_moons);
+                    assert_eq!(report.star, Some(axes.star));
                     assert_eq!(
                         report.layout,
                         starforge_core::config::SystemLayout::Axes {
@@ -607,6 +831,7 @@ mod tests {
         assert_eq!(accepted.seed, scenario.seed);
         let report = accepted.parity.unwrap();
         assert!(report.passed && !report.fallback);
+        assert_eq!(report.star, initial.star);
         assert_eq!(report.layout, initial.layout);
         assert_eq!(report.attempts, 2);
         assert_eq!((report.sample_step, report.window_ticks), (1, 240));

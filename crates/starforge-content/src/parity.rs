@@ -8,7 +8,7 @@ use starforge_core::{
     orbit::{distance, position},
 };
 
-const WINDOW: u32 = 240;
+pub(super) const WINDOW: u32 = 240;
 // Even adjacent launch ticks can fall on opposite sides of a travel-time
 // rounding boundary. Check every legal departure in the opening.
 const STEP: u32 = 1;
@@ -22,6 +22,7 @@ pub(super) fn assess(
     axes: crate::skirmish::Axes,
 ) -> MapParity {
     let mut report = MapParity {
+        star: Some(axes.star),
         layout: SystemLayout::Axes {
             spacing: axes.spacing,
             planet_focus: axes.planet_focus,
@@ -37,6 +38,13 @@ pub(super) fn assess(
         checks: vec![],
     };
     if affordable(balance)
+        && bodies.iter().all(|b| {
+            b.orbit.is_some_and(|o| match b.kind {
+                LocationKind::HabitablePlanet => axes.in_habitable_zone(o.radius),
+                LocationKind::IceWorld => o.radius > axes.star.habitable_outer,
+                _ => true,
+            })
+        })
         && valid_sites(bodies)
         && let Some(homes) = starts(bodies, seats)
         && matched_kits(bodies, &homes) == Some(axes.home_moons)
@@ -78,10 +86,7 @@ fn valid_sites(bodies: &[StartingLocation]) -> bool {
                 b.hostile_remnant.is_some() == (site == DormantArray)
                     && match site {
                         DeepVein => b.kind == LocationKind::AsteroidCluster,
-                        DormantArray => matches!(
-                            b.kind,
-                            LocationKind::IceWorld | LocationKind::HabitablePlanet
-                        ),
+                        DormantArray => b.kind == LocationKind::VolcanicWorld,
                         TidalFurnace => b.kind == LocationKind::VolcanicWorld,
                     }
             }) && candidates.next().is_none()
@@ -363,6 +368,7 @@ mod tests {
             panic!("expected a fresh system")
         };
         crate::skirmish::Axes {
+            star: report.star.unwrap(),
             spacing,
             planet_focus,
             orbit_speed_percent,
@@ -501,6 +507,18 @@ mod tests {
         reject(|b| b[2].orbital_slots += 1);
         reject(|b| b[3].has_environmental_hazard = true);
         reject(|b| b[5].resource_richness = ResourceRichness::Moderate);
+        reject(|b| {
+            for home in &mut b[..2] {
+                home.orbit.as_mut().unwrap().radius = 100;
+            }
+        });
+        reject(|b| {
+            let ice = b
+                .iter_mut()
+                .find(|b| b.kind == LocationKind::IceWorld)
+                .unwrap();
+            ice.orbit.as_mut().unwrap().radius = 150;
+        });
         reject(|b| b.iter_mut().for_each(|l| l.hostile_remnant = None));
         reject(|b| {
             let extra = b

@@ -9,7 +9,7 @@
  * Frame the wasm module returns, and that is where its contract lives.
  */
 
-import type { MapParity } from "../contract";
+import type { MapParity, StarKind } from "../contract";
 
 export const PROTOCOL = 1;
 
@@ -17,6 +17,8 @@ export const PROTOCOL = 1;
 export interface MatchInfo {
   /** Only a lobby publishes its static opening assessment. */
   parity?: MapParity;
+  /** Available even when reconnecting after the lobby. */
+  star_kind?: StarKind;
   protocol: 1;
   mode: "skirmish" | "full";
   seed: number;

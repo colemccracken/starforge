@@ -40,6 +40,7 @@ describe("real frames keep the contract", () => {
     sim.load(snapshot);
     expect(sim.parity).toEqual(report);
     const legacy = JSON.parse(snapshot);
+    delete legacy.scenario.parity.star;
     delete legacy.scenario.parity.orbit_speed_percent;
     delete legacy.scenario.parity.spacing;
     delete legacy.scenario.parity.planet_focus;
@@ -55,10 +56,11 @@ describe("real frames keep the contract", () => {
   });
 
   it("changes the home year independently of spacing, planet focus, moon count and local moon periods", () => {
-    for (const [seed, rate, year] of [[855, 50, 7196], [647, 75, 4798], [5098, 100, 3598], [4, 125, 2879], [7386, 150, 2399]] as const) {
+    for (const [seed, rate, year] of [[9861, 50, 7196], [31504, 75, 4798], [20892, 100, 3598], [27061, 125, 2879], [40268, 150, 2399]] as const) {
       const game = newGame("full", { seed });
       expect(game.sim.parity).toMatchObject({
         spacing: 93, planet_focus: "asteroid_belt", home_moons: 2, orbit_speed_percent: rate, passed: true,
+        star: { kind: "yellow_white", habitable_inner: 608, habitable_outer: 912 },
       });
       const home = game.home();
       expect(home.orbit.period_ticks).toBe(year);
@@ -67,15 +69,35 @@ describe("real frames keep the contract", () => {
     }
   });
 
+  it("keeps every home and habitable planet in the star's zone across modes and table sizes", () => {
+    for (const [seed, kind, radius] of [[6, "red_dwarf", 520], [2, "orange_dwarf", 600], [0, "yellow_dwarf", 680], [1, "yellow_white", 760]] as const) {
+      for (const mode of ["skirmish", "full"] as const) {
+        const game = newGame(mode, { seed, rivals: mode === "full" ? ["standard", "easy", "easy"] : [] });
+        const star = game.sim.parity!.star!;
+        expect(star.kind).toBe(kind);
+        expect(game.home().orbit.radius).toBe(radius);
+        for (const body of game.frame().bodies) {
+          if (body.kind === "habitable_planet") {
+            expect(body.orbit.radius).toBeGreaterThanOrEqual(star.habitable_inner);
+            expect(body.orbit.radius).toBeLessThanOrEqual(star.habitable_outer);
+          }
+          if (body.kind === "ice_world") expect(body.orbit.radius).toBeGreaterThan(star.habitable_outer);
+        }
+      }
+    }
+  });
+
   it("treats a pre-speed save as normal speed and keeps its existing orbits", () => {
     const { sim } = newGame("full", { seed: 42 });
     const old = JSON.parse(sim.save());
     delete old.scenario.parity.orbit_speed_percent;
+    delete old.scenario.parity.star;
     const orbits = sim.frame(0).bodies.map(b => b.orbit);
     sim.newGame(0, "full", ["easy"]);
     expect(sim.parity).toMatchObject({ orbit_speed_percent: 50 });
     sim.load(JSON.stringify(old));
     expect(sim.parity).toMatchObject({ orbit_speed_percent: 100 });
+    expect(sim.parity?.star).toBeUndefined();
     expect(sim.frame(0).bodies.map(b => b.orbit)).toEqual(orbits);
   });
 
