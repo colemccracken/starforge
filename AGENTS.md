@@ -140,7 +140,7 @@ session=opening.json
 "$cli" upgrade -s "$session" -p 1 --body 4 --infra energy_producer
 "$cli" step -s "$session" --ticks 20
 "$cli" start-training -s "$session" -p 1
-"$cli" step -s "$session" --ticks 120
+"$cli" step -s "$session" --ticks 80
 "$cli" frame -s "$session" -p 1
 ```
 

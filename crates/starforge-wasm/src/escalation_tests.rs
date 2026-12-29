@@ -289,10 +289,10 @@ fn ordnance_prerequisites_queue_cancellation_capacity_and_payment() {
     };
     assert!(!s.preview(PLAYER, research.clone()).unwrap().enabled);
     let mut g = scene();
-    order(&mut g, PLAYER, research.clone());
-    g.advance_ticks(75);
-    order(&mut g, PLAYER, research);
-    g.advance_ticks(135);
+    for ticks in [50, 90] {
+        order(&mut g, PLAYER, research.clone());
+        g.advance_ticks(ticks);
+    }
     assert!(
         !g.preview(
             PLAYER,

@@ -254,24 +254,24 @@ describe("hosted fixtures: a RemoteSim plays each through the in-page host", () 
     expect(h.sim.link.value).toBe("online");
   });
 
-  it("hs-defeated: Grace is out at tick 816; the match runs on for the others", async () => {
+  it("hs-defeated: Grace is out at tick 720; the match runs on for the others", async () => {
     const h = await hosted("hs-defeated");
     const f = h.frame();
-    expect(f.tick).toBe(816);
+    expect(f.tick).toBe(720);
     expect(f.players.find((p) => p.you)).toMatchObject({ name: "Grace", defeated: true });
     expect(f.players.filter((p) => !p.defeated).length).toBeGreaterThanOrEqual(2);
     expect(h.sim.info.value!.state).toBe("running");
     h.pass(3000);
     await h.sim.poll();
-    expect(h.frame().tick).toBe(819);
+    expect(h.frame().tick).toBe(723);
   });
 
-  it("hs-result: finished at tick 824; Ada won by her model; Grace sees it", async () => {
+  it("hs-result: finished at tick 739; Ada won by her model; Grace sees it", async () => {
     const h = await hosted("hs-result");
     const f = h.frame();
     expect(h.sim.info.value!.state).toBe("finished");
     expect(f.you).toBe(2);
-    expect(f.match.outcome).toMatchObject({ path: "model", tick: 824, winner: "rival", winner_id: 1 });
+    expect(f.match.outcome).toMatchObject({ path: "model", tick: 739, winner: "rival", winner_id: 1 });
     expect(f.players.find((p) => p.id === 1)!.name).toBe("Ada");
     expect(await h.sim.join("Lin")).toMatchObject({ ok: false, code: "finished" });
   });

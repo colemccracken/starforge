@@ -31,49 +31,52 @@ if [[ "$mode" == full ]]; then
     order 84 upgrade --body 3 --infra energy_producer
     order 90 upgrade --body 4 --infra energy_producer
     order 108 start-training
-    order 348 upgrade --body 1 --infra shipyard_ring
-    order 354 upgrade --body 1 --infra military_works
-    order 360 build-unit --body 1 --unit ground_force --count 1
-    order 366 survey --target 8
-    order 372 build-unit --body 1 --unit warship --count 1
-    order 378 survey --target 10
-    order 384 survey --target 14
-    order 390 survey --target 12
-    order 396 survey --target 5
-    order 402 survey --target 6
-    order 408 assault --target 8
-    order 414 survey --target 7
-    order 420 survey --target 11
-    order 426 survey --target 13
-    order 432 survey --target 15
-    order 438 build-unit --body 1 --unit warship --count 1
-    order 456 build-unit --body 1 --unit ground_force --count 1
-    order 486 assault --target 10
+    order 270 upgrade --body 1 --infra shipyard_ring
+    order 276 upgrade --body 1 --infra military_works
+    order 282 build-unit --body 1 --unit ground_force --count 1
+    order 288 survey --target 10
+    order 294 build-unit --body 1 --unit warship --count 1
+    order 300 survey --target 14
+    order 306 survey --target 8
+    order 312 survey --target 12
+    order 318 survey --target 5
+    order 324 survey --target 6
+    order 330 assault --target 10
+    order 336 survey --target 7
+    order 342 survey --target 11
+    order 348 survey --target 13
+    order 354 survey --target 15
+    order 372 build-unit --body 1 --unit ground_force --count 1
+    order 402 build-unit --body 1 --unit ground_force --count 1
+    order 432 build-unit --body 1 --unit ground_force --count 1
+    order 462 build-unit --body 1 --unit ground_force --count 1
+    order 474 assault --target 8
     order 492 build-unit --body 1 --unit ground_force --count 1
-    order 516 build-unit --body 1 --unit ground_force --count 1
-    order 546 assault --target 6
-    order 552 build-unit --body 1 --unit ground_force --count 1
-    order 576 build-unit --body 1 --unit ground_force --count 1
-    order 606 upgrade --body 1 --infra military_works
-    order 636 assault --target 2
-    order 660 upgrade --body 1 --infra mining_site
-    order 684 assault --target 5
-    order 702 build-unit --body 1 --unit ground_force --count 1
-    order 774 build-unit --body 1 --unit warship --count 1
-    order 804 assault --target 7
-    order 810 assault --target 15
-    order 858 build-unit --body 1 --unit warship --count 1
-    order 930 build-unit --body 1 --unit warship --count 1
-    order 936 build-unit --body 1 --unit warship --count 1
-    order 942 send-fleet --origin 1 --target 7 --ships 1 --troops 0
-    order 954 build-unit --body 1 --unit warship --count 1
-    order 990 build-unit --body 1 --unit warship --count 1
-    order 1032 build-unit --body 1 --unit warship --count 1
-    order 1044 send-fleet --origin 7 --target 1 --ships 2 --troops 1
-    order 1092 start-research --track military
-    order 1146 send-fleet --origin 15 --target 1 --ships 1 --troops 5
-    order 1248 assault --target 2
-    finish=1438
+    order 522 upgrade --body 1 --infra military_works
+    order 576 upgrade --body 1 --infra mining_site
+    order 594 assault --target 6
+    order 660 build-unit --body 1 --unit warship --count 1
+    order 690 assault --target 2
+    order 738 assault --target 5
+    order 744 build-unit --body 1 --unit warship --count 1
+    order 798 build-unit --body 1 --unit ground_force --count 1
+    order 804 build-unit --body 1 --unit ground_force --count 1
+    order 822 assault --target 15
+    order 834 build-unit --body 1 --unit ground_force --count 1
+    order 864 build-unit --body 1 --unit ground_force --count 1
+    order 894 build-unit --body 1 --unit ground_force --count 1
+    order 978 build-unit --body 1 --unit warship --count 1
+    order 1002 send-fleet --origin 15 --target 5 --ships 1 --troops 1
+    order 1062 build-unit --body 1 --unit warship --count 1
+    order 1068 send-fleet --origin 1 --target 5 --ships 1 --troops 4
+    order 1146 build-unit --body 1 --unit warship --count 1
+    order 1170 send-fleet --origin 1 --target 5 --ships 1 --troops 0
+    order 1236 build-unit --body 1 --unit warship --count 1
+    order 1272 send-fleet --origin 1 --target 5 --ships 2 --troops 0
+    order 1320 build-unit --body 1 --unit warship --count 1
+    order 1374 assault --target 2
+    order 1404 build-unit --body 1 --unit warship --count 1
+    finish=1504
 else
     order 54 survey --target 9
     order 60 upgrade --body 3 --infra datacenter
@@ -81,45 +84,45 @@ else
     order 84 upgrade --body 3 --infra energy_producer
     order 90 upgrade --body 4 --infra energy_producer
     order 108 start-training
-    order 348 upgrade --body 1 --infra shipyard_ring
-    order 354 upgrade --body 1 --infra military_works
+    order 270 upgrade --body 1 --infra shipyard_ring
+    order 276 upgrade --body 1 --infra military_works
+    order 282 build-unit --body 1 --unit ground_force --count 1
+    order 288 survey --target 8
+    order 294 build-unit --body 1 --unit warship --count 1
+    order 300 survey --target 10
+    order 306 survey --target 12
+    order 312 survey --target 5
+    order 318 survey --target 6
+    order 324 survey --target 7
+    order 330 assault --target 8
+    order 336 survey --target 11
+    order 342 survey --target 13
     order 360 build-unit --body 1 --unit ground_force --count 1
-    order 366 survey --target 8
-    order 372 build-unit --body 1 --unit warship --count 1
-    order 378 survey --target 10
-    order 384 survey --target 12
-    order 390 survey --target 5
-    order 396 survey --target 6
-    order 402 survey --target 7
-    order 408 assault --target 8
-    order 414 survey --target 11
-    order 420 survey --target 13
-    order 426 build-unit --body 1 --unit warship --count 1
-    order 444 build-unit --body 1 --unit ground_force --count 1
+    order 390 build-unit --body 1 --unit ground_force --count 1
+    order 420 build-unit --body 1 --unit ground_force --count 1
+    order 450 build-unit --body 1 --unit ground_force --count 1
     order 474 assault --target 10
     order 480 build-unit --body 1 --unit ground_force --count 1
-    order 504 build-unit --body 1 --unit ground_force --count 1
-    order 534 build-unit --body 1 --unit ground_force --count 1
-    order 552 assault --target 6
-    order 564 build-unit --body 1 --unit ground_force --count 1
-    order 594 upgrade --body 1 --infra military_works
-    order 618 assault --target 2
-    order 648 upgrade --body 1 --infra mining_site
-    order 690 assault --target 5
-    order 696 build-unit --body 1 --unit ground_force --count 1
-    order 762 build-unit --body 1 --unit warship --count 1
-    order 792 assault --target 7
-    order 810 assault --target 13
-    order 846 build-unit --body 1 --unit warship --count 1
-    order 936 build-unit --body 1 --unit warship --count 1
-    order 960 build-unit --body 1 --unit warship --count 1
+    order 510 upgrade --body 1 --infra military_works
+    order 564 upgrade --body 1 --infra mining_site
+    order 594 assault --target 6
+    order 648 build-unit --body 1 --unit warship --count 1
+    order 678 assault --target 2
+    order 732 build-unit --body 1 --unit warship --count 1
+    order 738 assault --target 5
+    order 786 build-unit --body 1 --unit ground_force --count 1
+    order 792 build-unit --body 1 --unit ground_force --count 1
+    order 822 build-unit --body 1 --unit ground_force --count 1
+    order 852 build-unit --body 1 --unit ground_force --count 1
+    order 858 send-fleet --origin 5 --target 1 --ships 1 --troops 1
+    order 882 build-unit --body 1 --unit ground_force --count 1
     order 966 build-unit --body 1 --unit warship --count 1
-    order 972 build-unit --body 1 --unit warship --count 1
-    order 978 build-unit --body 1 --unit warship --count 1
-    order 984 send-fleet --origin 7 --target 1 --ships 1 --troops 5
-    order 1062 start-research --track military
-    order 1086 assault --target 2
-    finish=1276
+    order 1056 build-unit --body 1 --unit warship --count 1
+    order 1140 build-unit --body 1 --unit warship --count 1
+    order 1170 assault --target 2
+    order 1224 build-unit --body 1 --unit warship --count 1
+    order 1308 build-unit --body 1 --unit warship --count 1
+    finish=1360
 fi
 "$cli" step -s "$session" --ticks "$((finish-tick))"
 "$cli" frame -s "$session" -p 1

@@ -121,8 +121,8 @@ export function hosted() {
         if (guest && guest !== page) forceConnection(guest.seat, name !== 'hs-disconnected');
         if (!lobby) {
             control(host.token, 'start');
-            if (name === 'hs-defeated') play(host.token, defeatOrders, 816);
-            else if (name === 'hs-result') play(host.token, victoryOrders, 824);
+            if (name === 'hs-defeated') play(host.token, defeatOrders, 720);
+            else if (name === 'hs-result') play(host.token, victoryOrders, 739);
             else ticks(name === 'hs-paused' ? 210 : name === 'hs-full' ? 45 : 40);
             if (name === 'hs-paused') control(host.token, 'pause');
             if (name === 'hs-lost') call({ op: 'table_dev_outage', ms: 8000, after_ms: 1500 });

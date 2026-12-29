@@ -55,7 +55,8 @@ mod tests {
         InfrastructureKind, InfrastructureSeed, LocationConnection, LocationKind,
         LocationVisibility, MatchSeed, PlayerId, RelayStatus, ResearchBranch, ResourceRichness,
         ResourceStockpiles, ScenarioConfig, SessionId, StartingLocation, StrategicPosition,
-        TerritoryState, ThreatLevel, TickId, TransitKind, VictoryState,
+        TerritoryState, ThreatLevel, TickId, TransitKind, VictoryState, research_preview,
+        training_preview,
     };
 
     fn infrastructure_seed(kind: InfrastructureKind) -> InfrastructureSeed {
@@ -2899,14 +2900,10 @@ mod tests {
                 )
                 .expect("training run should be accepted");
 
-            let duration = match target_tier {
-                2 => 32,
-                3 => 48,
-                4 => 72,
-                5 => 96,
-                _ => unreachable!(),
-            };
-            session.advance_ticks(duration);
+            let duration = training_preview(target_tier, 0).required_ticks;
+            session.advance_ticks(duration - 1);
+            assert_eq!(session.state().players[0].model_tier, target_tier - 1);
+            session.advance_tick();
         }
 
         let player = session
@@ -2958,7 +2955,7 @@ mod tests {
             )
             .expect("research project should be accepted");
 
-        session.advance_ticks(8);
+        session.advance_ticks(research_preview(1).required_ticks);
 
         let player = session
             .player_view(PlayerId::new(1))
@@ -3027,9 +3024,7 @@ mod tests {
             ascension_fixture_scenario(),
         );
 
-        for (target_tier, reserved_for_training, duration) in
-            [(2, 20, 32), (3, 35, 48), (4, 50, 72)]
-        {
+        for (target_tier, reserved_for_training) in [(2, 20), (3, 35), (4, 50)] {
             session
                 .issue_command_now(
                     PlayerId::new(1),
@@ -3047,7 +3042,7 @@ mod tests {
                     CommandKind::StartTrainingRun { target_tier },
                 )
                 .expect("training run should be accepted");
-            session.advance_ticks(duration);
+            session.advance_ticks(training_preview(target_tier, 0).required_ticks);
         }
 
         session

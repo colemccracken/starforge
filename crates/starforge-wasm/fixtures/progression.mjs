@@ -263,11 +263,11 @@ export function progression() {
     record(
         'full-rival-asc',
         frame().rival.training.site,
-        'The rival has announced its 365-tick ascension and its site.',
+        `The rival has announced its ${frame().rival.training.required_ticks}-tick ascension and its site.`,
         (f) =>
             f.rival.training.kind === 'ascension' &&
             f.rival.training.site !== null &&
-            f.rival.training.required_ticks === 365,
+            f.rival.training.required_ticks === 245,
     );
     step(500);
     outcome('full-lost', 2, 'model');

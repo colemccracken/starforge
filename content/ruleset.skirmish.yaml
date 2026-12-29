@@ -73,10 +73,10 @@ balance:
             - { id: escort_drives, name: Escort Drives, bonuses: { escort_drives: 15 } }
             - { id: troop_drills, name: Simulator Drills, bonuses: { troop_drills: 4 } }
     levels:
-      - { tier: 1, ticks: 45, throughput: 20, cost: { common_materials: 80, volatiles: 20, rare_materials: 25 } }
-      - { tier: 2, ticks: 75, throughput: 55, cost: { common_materials: 200, volatiles: 120, rare_materials: 175 } }
-      - { tier: 3, ticks: 135, throughput: 105, cost: { common_materials: 420, volatiles: 300, rare_materials: 340 } }
-      - { tier: 4, ticks: 195, throughput: 165, cost: { common_materials: 780, volatiles: 500, rare_materials: 620 } }
+      - { tier: 1, ticks: 30, throughput: 20, cost: { common_materials: 80, volatiles: 20, rare_materials: 25 } }
+      - { tier: 2, ticks: 50, throughput: 55, cost: { common_materials: 200, volatiles: 120, rare_materials: 175 } }
+      - { tier: 3, ticks: 90, throughput: 105, cost: { common_materials: 420, volatiles: 300, rare_materials: 340 } }
+      - { tier: 4, ticks: 130, throughput: 165, cost: { common_materials: 780, volatiles: 500, rare_materials: 620 } }
     training_costs:
       2: { common_materials: 220, volatiles: 75, rare_materials: 80 }
       3: { common_materials: 750, volatiles: 480, rare_materials: 560 }
@@ -122,8 +122,8 @@ balance:
   upkeep_by_tier: [10, 20, 42, 70, 90]
   final_tier: 3
   training_tiers:
-    2: { required_throughput: 90, required_ticks: 240, minimum_worlds: 3 }
-    3: { required_throughput: 340, required_ticks: 260, minimum_worlds: 4 }
+    2: { required_throughput: 90, required_ticks: 160, minimum_worlds: 3 }
+    3: { required_throughput: 340, required_ticks: 175, minimum_worlds: 4 }
   recycle_refund_percent: 50
   recycle_ticks: 5
   retool_ticks: 10

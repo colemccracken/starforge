@@ -212,7 +212,7 @@ fn pooled_compute_automatic_priority_stalls_and_resumes_once() {
         f.opening.unwrap().current.as_deref(),
         Some("complete_training")
     );
-    s.advance_ticks(113);
+    s.advance_ticks(run.required_ticks - run.progress_ticks);
     let f = frame(&s);
     assert_eq!(f.model.tier, 2);
     assert!(f.training_option.is_none());
@@ -514,7 +514,7 @@ fn all_ops_errors_and_save_load_continue_are_deterministic() {
     let snapshot = ok(&mut b, json!({"op":"save"}))["snapshot"].clone();
     ok(&mut b, json!({"op":"load","snapshot":snapshot}));
     for sim in [&mut a, &mut b] {
-        assert_eq!(ok(sim, json!({"op":"step","ticks":120}))["tick"], 198);
+        assert_eq!(ok(sim, json!({"op":"step","ticks":80}))["tick"], 158);
     }
     assert_eq!(
         ok(&mut a, json!({"op":"frame","events_from":0})),
@@ -687,7 +687,7 @@ fn opening_pacing_keeps_the_player_busy() {
     );
     let floor =
         balance.travel.probe_min + balance.travel.min + balance.training(2, 0).required_ticks;
-    assert!(floor >= 138, "opening floor is {floor} ticks");
+    assert!(floor >= 98, "opening floor is {floor} ticks");
 }
 
 #[test]
@@ -964,13 +964,15 @@ fn skirmish_dispatch_save_load_and_terminal_step_match_uninterrupted_run() {
 fn explicit_opening_keeps_stepping_after_analytical_with_neutral_fields() {
     let mut session = ready();
     issue(&mut session, Command::StartTraining);
-    session.advance_ticks(120);
+    session.advance_ticks(79);
+    assert_eq!(frame(&session).model.tier, 1);
+    session.advance_tick();
     let f = frame(&session);
-    assert_eq!(f.tick, 198);
+    assert_eq!(f.tick, 158);
     assert!(f.opening.unwrap().finished && f.r#match.outcome.is_none());
     assert!(f.events.iter().all(|e| e.actor.is_none()));
     session.advance_tick();
-    assert_eq!(frame(&session).tick, 199);
+    assert_eq!(frame(&session).tick, 159);
     // The launch that led to this colony carries the same neutral opening fields.
     let mut start = new_game(42, MatchMode::Opening).unwrap();
     issue(&mut start, Command::Survey { target: 4 });

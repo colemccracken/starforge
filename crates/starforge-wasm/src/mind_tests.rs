@@ -518,7 +518,9 @@ fn same_track_projects_share_throughput_and_complete_together_after_reload() {
     let mut game = GameSession::from_snapshot_json(&game.snapshot_json().unwrap()).unwrap();
     assert_eq!(frame(&game).research.as_ref(), Some(&research));
 
-    game.advance_ticks(38 - 7);
+    let short = research.projects[2].required_ticks;
+    let long = research.projects[0].required_ticks;
+    game.advance_ticks(short - 7);
     assert_eq!(
         track_row(&game, Training).completed,
         ["batch_packing", "sample_reuse"]
@@ -526,12 +528,12 @@ fn same_track_projects_share_throughput_and_complete_together_after_reload() {
     assert_eq!(frame(&game).compute.research, 110);
     assert!(game.preview(PLAYER, next.clone()).unwrap().enabled);
     issue(&mut game, next);
-    game.advance_ticks(75 - 38);
+    game.advance_ticks(long - short);
     let after = frame(&game);
     let projects = after.research.unwrap().projects;
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].technology, "training_3");
-    assert_eq!(projects[0].progress_ticks, 37);
+    assert_eq!(projects[0].progress_ticks, long - short);
     assert_eq!(
         track_row(&game, Training).completed,
         [
@@ -692,12 +694,12 @@ fn director_accelerates_each_served_project_and_newest_resumes_with_its_progress
             ("research_resumed", Some(tracks[2]))
         ]
     );
-    game.advance_ticks(40);
+    game.advance_ticks(24);
     let f = frame(&game);
     let research = f.research.unwrap();
     assert_eq!(research.projects.len(), 1);
     assert_eq!(research.active.as_ref().unwrap().track, tracks[2]);
-    assert_eq!(research.projects[0].progress_ticks, 66);
+    assert_eq!(research.projects[0].progress_ticks, 42);
     assert_eq!(
         f.events
             .iter()
@@ -1060,7 +1062,7 @@ fn research_allows_backfill_and_concurrent_final_age_tracks() {
     assert!(game.preview(PLAYER, alt.clone()).unwrap().enabled);
     issue(&mut game, standard);
     issue(&mut game, opposite);
-    game.advance_ticks(195);
+    game.advance_ticks(130);
     assert_eq!(track_row(&game, Training).level, 4);
     assert_eq!(track_row(&game, Military).level, 4);
     finish_project(&mut game, alt);
@@ -1101,7 +1103,7 @@ fn research_extras_pay_half_rounded_up_and_open_the_next_age_without_free_bonuse
     let before = frame(&game);
     let extra = choose(Training, "batch_packing");
     let preview = game.preview(PLAYER, extra.clone()).unwrap();
-    assert_eq!(preview.ticks, Some(38));
+    assert_eq!(preview.ticks, Some(25));
     issue(&mut game, extra.clone());
     let running = frame(&game);
     let active = running.research.unwrap().active.unwrap();
@@ -1113,7 +1115,7 @@ fn research_extras_pay_half_rounded_up_and_open_the_next_age_without_free_bonuse
         60
     );
     assert_eq!(before.stockpiles.rare - running.stockpiles.rare, 88);
-    game.advance_ticks(38);
+    game.advance_ticks(active.required_ticks);
     let mut game = GameSession::from_snapshot(
         starforge_core::Snapshot::from_json(&game.snapshot().to_json().unwrap()).unwrap(),
     );
@@ -1157,11 +1159,9 @@ fn research_legacy_alternate_in_flight_is_preserved_when_backfilling() {
     let mut game = GameSession::from_snapshot(
         starforge_core::Snapshot::from_json(&old.to_json().unwrap()).unwrap(),
     );
-    assert_eq!(
-        frame(&game).research.unwrap().active.unwrap().technology,
-        "training_3_alt"
-    );
-    game.advance_ticks(135);
+    let resumed = frame(&game).research.unwrap().active.unwrap();
+    assert_eq!(resumed.technology, "training_3_alt");
+    game.advance_ticks(resumed.required_ticks);
     assert_eq!(
         track_row(&game, Training).completed,
         ["training_2_alt", "training_3_alt"]
@@ -1226,7 +1226,7 @@ fn embodied_intelligence_accelerates_connected_construction_at_the_quoted_rate()
     };
     let mut game = GameSession::from_snapshot(snap);
     let mut previous = mine(&game).upgrade.unwrap().ticks;
-    for duration in [135, 195] {
+    for duration in [90, 130] {
         issue(
             &mut game,
             Command::StartResearch {

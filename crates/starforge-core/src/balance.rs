@@ -115,10 +115,10 @@ fn training_throughput_requirement(target_tier: u8) -> u32 {
 
 fn training_duration_ticks(target_tier: u8, models_level: u8) -> u32 {
     let base_ticks = match target_tier {
-        2 => 32,
-        3 => 48,
-        4 => 72,
-        5 => 96,
+        2 => 21,
+        3 => 32,
+        4 => 48,
+        5 => 64,
         _ => u32::MAX,
     };
     let modifier_percent = match models_level {
@@ -145,9 +145,9 @@ fn research_throughput_requirement(target_level: u8) -> u32 {
 
 fn research_duration_ticks(target_level: u8) -> u32 {
     match target_level {
-        1 => 8,
-        2 => 12,
-        3 => 16,
+        1 => 5,
+        2 => 8,
+        3 => 11,
         _ => u32::MAX,
     }
 }
@@ -544,7 +544,7 @@ mod tests {
             research_preview(2),
             ResearchPreview {
                 required_throughput: 24,
-                required_ticks: 12,
+                required_ticks: 8,
             }
         );
     }
@@ -555,7 +555,7 @@ mod tests {
             training_preview(4, 2),
             TrainingPreview {
                 required_throughput: 50,
-                required_ticks: 57,
+                required_ticks: 38,
                 minimum_worlds: 3,
             }
         );

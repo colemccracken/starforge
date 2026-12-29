@@ -70,10 +70,10 @@ export function opening() {
     record(
         'training',
         1,
-        'Training has completed 38 ticks of its 120-tick run.',
+        `Training has completed 38 ticks of its ${frame().training.required_ticks}-tick run.`,
         (f) => f.training.progress_ticks === 38 && !f.training.stalled,
     );
-    step(79);
+    step(frame().training.required_ticks - frame().training.progress_ticks - 3);
     record(
         'complete',
         1,
@@ -84,12 +84,11 @@ export function opening() {
     record(
         'endcard',
         null,
-        'The opening ends at Analytical on tick 198.',
-        (f) => f.opening.finished && f.tick === 198,
+        `The opening ends at Analytical on tick ${frame().tick}.`,
+        (f) => f.opening.finished && f.tick === 158,
     );
     restore(ready);
-    // Wait for natural wear, repair the datacenter late enough for the generators
-    // to degrade during the next training run.
+    // Repair both datacenters, then time the run so generator wear stalls it.
     step(950 - frame().tick);
     record('damaged', 1, 'The degraded level-one datacenter offers a repair.', (_, b) => {
         const dc = row(b, 'datacenter');
@@ -97,16 +96,16 @@ export function opening() {
     });
     command({ type: 'repair', body: 1, infra: 'datacenter' });
     command({ type: 'repair', body: 4, infra: 'datacenter' });
-    step(24);
+    step(64);
     command({ type: 'start_training' });
-    until((f) => f.training?.stalled, 120, 4);
+    until((f) => f.training?.stalled, frame().training.required_ticks, 4);
     record(
         'stalled',
         4,
-        'Both generators have degraded. Training stalls at 102 ticks with 50 energy and 60 throughput required.',
+        'Both generators have degraded. Training stalls at 62 ticks with 50 energy and 60 throughput required.',
         (f) =>
             f.training.stalled &&
-            f.training.progress_ticks === 102 &&
+            f.training.progress_ticks === 62 &&
             f.training.required_throughput === 60 &&
             f.compute.energy === 50 &&
             f.bodies

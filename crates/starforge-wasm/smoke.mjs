@@ -45,20 +45,20 @@ step(6);
 assert.deepEqual(frame().compute, {energy:100,capacity:70,limiter:'capacity',throughput:70,upkeep:10,training:0,agents:0,research:0,free:60});
 command({type:'start_training'});
 assert.equal(frame().compute.training, 60);
-step(60);
+step(40);
 const {snapshot} = call({op:'save'});
 const cursor = frame().next_event_index;
-step(60);
+step(40);
 const final = frame(cursor);
 assert.equal(final.opening.finished, true);
-assert.equal(final.tick, 198);
+assert.equal(final.tick, 158);
 assert.equal(final.model.tier_name, 'Analytical');
 assert.deepEqual(final.events.map(e => e.kind), ['training_completed']);
 call({op:'load', snapshot});
-step(60);
+step(40);
 assert.deepEqual(frame(cursor), final);
 for (const e of frame().events) console.log(`t=${e.tick}  ${e.text}`);
-console.log('ABI, save/load continuation and opening complete at tick 198.');
+console.log(`ABI, save/load continuation and opening complete at tick ${final.tick}.`);
 
 // Keep an offline match alive while driving both sides of a separate hosted game.
 {
@@ -270,7 +270,9 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
         else if (expanding && pacify) command({type:'pacify',target:pacify.id});
         else if (mode === 'skirmish' && f.training_option?.enabled) command({type:'start_training'});
         else if (mining) command(mining);
-        else if (mode === 'skirmish' && buy > 80) command({type:'exchange',give:surplus.give,get:'common',amount:buy});
+        // Trade surplus for common to fund Military IV before the rival finishes ascension.
+        else if ((mode === 'skirmish' || counterAscension && f.model.tier === 4) && buy > 80)
+            command({type:'exchange',give:surplus.give,get:'common',amount:buy});
         else if (multiRival && homeMine?.level<4 && homeMine.upgrade?.enabled && (owned.length>=3 || f.training)) command({type:'upgrade',body:home.id,infra:'mining_site'});
         else if (fort && f.model.tier>=1 && f.transits.some(t=>t.kind==="fleet" && t.destination===home.id)) command({type:'upgrade',body:home.id,infra:fort.kind});
         else if (weapon) {
@@ -326,7 +328,7 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
         }
         assert.ok(launched && crippled && frame().events.some(e=>e.kind==='rival_ascension_interrupted'), 'cripple the announced ascension site');
         const impact = frame().events.find(e=>e.kind==='world_crippled');
-        assert.equal(impact.tick, 2626);
+        assert.equal(impact.tick, 2394);
         console.log(`ABI crippled the rival ascension site at tick ${impact.tick}.`);
     }
     if (multiRival) {
@@ -339,11 +341,11 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     assert.equal(result.winner, 'you');
     assert.equal(result.path, 'model');
     if (solo) assert.ok(parallelResearch, 'both research tracks must progress together');
-    if (multiRival) assert.equal(result.tick, 962);
-    else if (counterAscension) assert.equal(result.tick, 3025);
-    else if (solo) assert.equal(result.tick, 2320);
-    else if (mode === 'full') assert.equal(result.tick, 3461);
-    else assert.equal(result.tick, mind ? 655 : 662);
+    if (multiRival) assert.equal(result.tick, 883);
+    else if (counterAscension) assert.equal(result.tick, 2845);
+    else if (solo) assert.equal(result.tick, 2077);
+    else if (mode === 'full') assert.equal(result.tick, 3389);
+    else assert.equal(result.tick, mind ? 590 : 571);
     assert.equal(step(100), result.tick);
     if (mind) assert.ok(deployed && researched, 'the human must deploy and complete research');
     if (mode === 'full') assert.ok(ascended && frame().model.tier === 5);
@@ -419,10 +421,10 @@ for (const b of nearby) {
 }
 step(20);
 command({type:'start_training'});
-step(120);
+step(80);
 const rivalMoon = district.find(b => b.kind === 'moon' && b.orbit.parent !== homeId).id;
 command({type:'survey', target:rivalMoon});
-step(120);
+step(80);
 const raidFrame = frame();
 const raidTarget = raidFrame.bodies.find(b => b.id === rivalMoon);
 assert.ok(raidFrame.rival.training && raidTarget.raid.enabled);
@@ -443,7 +445,7 @@ const disrupted = finishRun();
 call({op:'load',snapshot:control});
 const uninterrupted = finishRun();
 assert.ok(cutTick < uninterrupted && uninterrupted < disrupted);
-assert.deepEqual([cutTick, disrupted, uninterrupted], [389, 456, 402]);
+assert.deepEqual([cutTick, disrupted, uninterrupted], [309, 376, 322]);
 console.log(`ABI raid cut ${raidTarget.name} at tick ${cutTick}. Easy reached Analytical at ${disrupted}, compared with ${uninterrupted} without the raid.`);
 
 // The conquest campaign pays for its forces from a fresh human seat. Its
@@ -563,7 +565,7 @@ function militaryCampaign(mode = 'skirmish') {
             assert.equal(f.players.find(p=>p.defeated).worlds, 0);
             for (const stage of stages) assert.ok(events.includes(stage), stage);
             assert.equal(capture.body, f.players.find(p => p.defeated).home);
-            assert.equal(f.tick, mode === 'full' ? 1438 : 1276);
+            assert.equal(f.tick, mode === 'full' ? 1504 : 1360);
             console.log(`ABI staged conquest at tick ${f.tick}, throughput ${f.compute.throughput}.`);
             if (process.env.STARFORGE_TRACE_CAMPAIGN) console.log(JSON.stringify(orders));
             return throughput;
@@ -577,14 +579,14 @@ function militaryCampaign(mode = 'skirmish') {
         step(6);
     }
 }
-const comparisonTick = 600;
+const comparisonTick = 480;
 const warThroughput = militaryCampaign();
 militaryCampaign('full');
 
 call({op:'new_game',seed:42,mode:'skirmish',rival:'aggressor'});
 step(3600);
 assert.deepEqual([frame().match.outcome?.winner,frame().match.outcome?.path],['rival','conquest']);
-assert.equal(frame().tick, 765);
+assert.equal(frame().tick, 705);
 console.log(`ABI passive human lost to Aggressor at tick ${frame().tick}.`);
 
 modelMatch('skirmish', false);
@@ -598,7 +600,7 @@ call({op:'new_game', seed:42, mode:'skirmish', rival:'standard'});
 command({type:'survey', target:3});
 step(18);
 command({type:'claim', target:3});
-step(719 - frame().tick);
+step(674 - frame().tick);
 const defended = frame();
 assert.equal(defended.match.outcome, null);
 assert.equal(defended.bodies.find(b => b.id === 3).owner, 'you');
@@ -607,7 +609,7 @@ step(1);
 const fallen = frame();
 assert.deepEqual([fallen.match.outcome.path, fallen.match.outcome.winner], ['conquest', 'rival']);
 assert.equal(fallen.bodies.find(b => b.id === 3).owner, null);
-assert.equal(fallen.events.find(e => e.kind === 'world_lost' && e.body === 1).tick, 720);
+assert.equal(fallen.events.find(e => e.kind === 'world_lost' && e.body === 1).tick, 675);
 console.log(`ABI Standard took the homeworld at tick ${fallen.tick}. The surviving colony became neutral.`);
 
 modelMatch("full", true, true, undefined, 4);
@@ -627,7 +629,7 @@ function exerciseSalvos(f, order) {
     step(transit.arrive_tick-f.tick);
     const events=frame(f.next_event_index).events;
     assert.ok(events.some(e=>e.kind==='strike_intercepted'), 'defender must intercept a previously penetrating salvo');
-    assert.equal(transit.arrive_tick, 2626);
+    assert.equal(transit.arrive_tick, 2394);
     console.log(`ABI announced salvo against ${target.name}: ${defence} intercepts at launch, all ${defence+1} stopped at tick ${transit.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
     const soft=f.bodies.filter(b=>b.id!==target.id && b.owner==='rival' && b.strike?.destroy.enabled)
@@ -638,7 +640,7 @@ function exerciseSalvos(f, order) {
     step(flight.arrive_tick-f.tick);
     const dead=frame().bodies.find(b=>b.id===soft.id);
     assert.ok(dead.destroyed && !dead.claim && !dead.infrastructure);
-    assert.equal(flight.arrive_tick, 2622);
+    assert.equal(flight.arrive_tick, 2396);
     console.log(`ABI destroyed ${soft.name} at tick ${flight.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
 }
@@ -815,7 +817,7 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
     }
 }
 // Standard picks Gradient Accumulation to close its training throughput gap.
-watchRivals('skirmish', ['easy', 'standard'], 1233);
+watchRivals('skirmish', ['easy', 'standard'], 910);
 assert.deepEqual(JSON.parse(call({op:'save'}).snapshot).state.players[2].research.completed.training, ['training_2_alt']);
-watchRivals('full', ['easy', 'aggressor', 'easy'], 886, 15);
+watchRivals('full', ['easy', 'aggressor', 'easy'], 935, 20);
 modelMatch('skirmish', true, false, ['aggressor', 'aggressor', 'aggressor'], 3);
