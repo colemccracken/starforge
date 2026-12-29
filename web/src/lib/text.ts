@@ -303,25 +303,6 @@ export function yieldMeaning(m: Material, level: Level3): string {
   return YIELD_MEANING[m][level];
 }
 
-/** The three yields in one line, richest first: "Rich in rare; common and volatiles workable." */
-export function yieldsLine(y: Record<Material, Level3>): string {
-  const mats: readonly Material[] = ["common", "volatiles", "rare"];
-  const at = (l: Level3) => mats.filter((m) => y[m] === l);
-  const and = (ms: Material[]) => (ms.length < 2 ? ms.join("") : `${ms.slice(0, -1).join(", ")} and ${ms[ms.length - 1]}`);
-  const parts: string[] = [];
-  const high = at("high");
-  const medium = at("medium");
-  const low = at("low");
-  if (high.length === 3) return "Rich in all three.";
-  if (low.length === 3) return "Thin in all three.";
-  if (medium.length === 3) return "Workable in all three.";
-  if (high.length) parts.push(`rich in ${and(high)}`);
-  if (medium.length) parts.push(`${and(medium)} workable`);
-  if (low.length) parts.push(`${and(low)} thin`);
-  const line = parts.join("; ");
-  return `${line.charAt(0).toUpperCase()}${line.slice(1)}.`;
-}
-
 const TRAIT_MEANING: Record<TraitKey, Record<Level3, string>> = {
   energy_potential: {
     low: "Poor for power. Each producer level yields less.",
@@ -629,7 +610,7 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
     case "survey_launched":
       return name ? `Probe launched toward ${name}.` : fallback;
     case "survey_arrived":
-      return name ? `Probe arrived at ${name}. Traits revealed.` : fallback;
+      return name ? `Survey data received from ${name}.` : fallback;
     case "claim_launched":
       return name ? `Colony package launched toward ${name}.` : fallback;
     case "claim_arrived":

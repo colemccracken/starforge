@@ -45,7 +45,7 @@ export function TableStrip({ game, f }: { game: Game; f: Frame }) {
         ))}
         <button
           class={`table-strip__open${open ? " is-on" : ""}`}
-          onClick={() => (game.table.value = !open)}
+          onClick={() => open ? (game.table.value = false) : game.openTable()}
           aria-pressed={open}
           aria-label="The table: every player"
           data-tip="The table: every player, their worlds and what they are doing"
@@ -68,7 +68,7 @@ function SeatChip({ game, f, p }: { game: Game; f: Frame; p: Player }) {
   return (
     <button
       class={`seat-chip pl-${slot}${p.defeated ? " is-out" : ""}${away ? " is-away" : ""}${run?.kind === "ascension" ? " is-ascending" : ""}`}
-      onClick={() => (game.table.value = true)}
+      onClick={() => game.openTable()}
       data-tip={tip}
       aria-label={tip}
     >
@@ -102,7 +102,7 @@ export function TablePanel({ game }: { game: Game }) {
   const lead = f.rival?.id ?? null;
   const close = () => (game.table.value = false);
   return (
-    <section class="table-panel panel" aria-label="The table" onKeyDown={(e) => e.key === "Escape" && close()}>
+    <section class="table-panel panel" aria-label="The table">
       <header class="table-panel__head">
         <Glyph name="table" size={15} />
         <h2 class="table-panel__title">The table</h2>

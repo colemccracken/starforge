@@ -71,7 +71,7 @@ impl GameSession {
                 return vec![];
             };
             match tier {
-                1 => vec!["Level 1 industry, local defenses and Economy research.".into()],
+                1 => vec!["Level 1 industry, local defences and Economy research.".into()],
                 2 => vec![
                     "All research tracks and agents unlock.".into(),
                     "Level 2 upgrades and orbital installations unlock, including shipyards."

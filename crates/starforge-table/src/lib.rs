@@ -287,6 +287,14 @@ impl Table {
         if let Some(report) = &self.game.scenario().parity {
             if self.phase == Phase::Lobby {
                 info["parity"] = json!(report);
+            } else {
+                // The in-game directory needs the lobby's geography, without its opening checks.
+                let mut settings = json!(report.layout);
+                settings["home_moons"] = json!(report.home_moons);
+                if let Some(star) = report.star {
+                    settings["star"] = json!(star);
+                }
+                info["system_settings"] = settings;
             }
             if let Some(star) = report.star {
                 info["star_kind"] = json!(star.kind);

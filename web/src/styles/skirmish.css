@@ -15,13 +15,14 @@
 /* ---- top bar ---------------------------------------------------------------- */
 
 /* the match bar carries the rival strip too: the wordmark goes first, then the labels */
-@media (max-width: 1760px) {
+@media (max-width: 1960px) {
   .topbar--match .wordmark {
     display: none;
   }
 }
-@media (max-width: 1600px) {
+@media (max-width: 1800px) {
   .topbar--match .topbar__stock > .label,
+  .topbar--match .stock__exchange .label,
   .topbar--match .topbar__tp > .label,
   .topbar--match .topbar__bound {
     display: none;

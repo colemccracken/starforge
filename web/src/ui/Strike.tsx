@@ -7,7 +7,7 @@
  */
 import type { Body, Command, Frame, SalvoResult, StrikeForecast, StrikeOption, StrikeYield } from "../sim/contract";
 import { isHomeworld, type Composer as ComposerState, type Game } from "../game/game";
-import { KIND_NAME, MATERIALS, MATERIAL_WORD, fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
+import { KIND_NAME, MATERIALS, MATERIAL_WORD, fmtClock, fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
 import {
   YIELDS,
   YIELD_NAME,
@@ -30,7 +30,7 @@ import { Mark } from "./Mark";
 import { purseFor } from "../lib/friction";
 import { HoldConfirm } from "./PreviewButton";
 import { Glyph } from "./Glyph";
-import { Bar, Cost, Label, Term } from "./bits";
+import { Cost, Label, Term } from "./bits";
 
 /** The sim's sentence for what a yield does, from any strike option the frame carries. */
 export function yieldEffect(f: Pick<Frame, "bodies">, y: StrikeYield): string | null {
@@ -82,24 +82,17 @@ export function ArsenalBlock({ game, frame, body }: { game: Game; frame: Frame; 
           );
         })}
       </ol>
-      {building ? (
-        <div class="project arsenal__project">
-          <div class="project__head">
-            <span>Building a warhead</span>
-            <span class="num">{fmtEta(left ?? 0)}</span>
-          </div>
-          <Bar value={done} tone="alert" />
-        </div>
-      ) : null}
       {!over ? (
-        <div class="infra__action arsenal__build">
-          <span class="infra__cost">
+        <div class="arsenal__build">
+          {building ? (
+            <span>Building a warhead · <span class="num">{fmtEta(left ?? 0)}</span></span>
+          ) : <span class="infra__cost">
             <Cost cost={a.build.cost} have={purse.have} />
             <span class="infra__time">
               <Glyph name="clock" size={11} />
               <span class="num">{fmtDuration(a.build.ticks)}</span>
             </span>
-          </span>
+          </span>}
           {building ? (
             <HoldConfirm
               class="btn btn--small btn--quiet"
@@ -125,20 +118,18 @@ export function ArsenalBlock({ game, frame, body }: { game: Game; frame: Frame; 
           )}
         </div>
       ) : null}
-      {!building && !a.build.enabled && a.build.reason && !over ? (
-        <p class="reason" id={`warhead-${body.id}-reason`}>
-          {a.build.reason}
-        </p>
-      ) : building ? (
-        <p class="muted small">Cancelling refunds nothing.</p>
-      ) : null}
-      {a.warheads > 0 && !over ? (
+      {!over ? (
         <div class="arsenal__strike">
-          <button type="button" class="btn btn--small btn--hostile" onClick={() => game.openStrike({ origin: body.id })}>
+          <button type="button" class="btn btn--small btn--hostile" disabled={!a.warheads} onClick={() => game.openStrike({ origin: body.id })}>
             <Glyph name="salvo" size={13} />
             Plan a strike…
           </button>
-          <span class="muted small">{targets.length ? `${targets.length} rival ${targets.length === 1 ? "world" : "worlds"} in reach.` : "Survey a rival world to strike it."}</span>
+          <span class="muted small" id={`warhead-${body.id}-reason`}>
+            {building ? "Cancelling refunds nothing."
+              : !a.build.enabled && a.build.reason ? a.build.reason
+              : !a.warheads ? "Build a warhead to strike."
+              : targets.length ? `${targets.length} rival ${targets.length === 1 ? "world" : "worlds"} in reach.` : "Survey a rival world to strike it."}
+          </span>
         </div>
       ) : null}
     </div>
@@ -156,16 +147,22 @@ export function InterceptionLine({ frame, body, compact }: { frame: Frame; body:
   const stale = body.owner !== "you" && !body.in_sensor_range;
   const n = body.interception;
   // a salvo's arrival is public, and refreshes everyone's knowledge of what it met
-  const metBySalvo = stale && !!body.last_salvo && body.intel_tick === body.last_salvo.tick;
   return (
     <p class={`intercept${stale ? " intercept--stale" : ""}${compact ? " intercept--compact" : ""}`}>
       <Glyph name="intercept" size={13} />
       <span>
         <Term k="interception">Interception</Term> <span class="num">{fmtInt(n)}</span> {n === 1 ? "warhead" : "warheads"} per salvo
       </span>
-      {body.owner !== "you" ? <span class="muted small">{metBySalvo ? "as the last salvo met it" : stale ? "as last surveyed" : "in sensor range"}</span> : null}
+      {body.owner !== "you" ? <span class="muted small">{stale ? interceptionSource(body) : "In sensor range"}</span> : null}
     </p>
   );
+}
+
+// Public salvos can refresh interception independently of the garrison survey.
+function interceptionSource(body: Body): string {
+  if (body.intel_tick === null) return "Last known interception";
+  const source = body.last_salvo?.tick === body.intel_tick ? "Salvo" : "Data received";
+  return `${source} at ${fmtClock(body.intel_tick)}`;
 }
 
 const SALVO_RESULT: Record<SalvoResult["result"], string> = {
@@ -187,7 +184,6 @@ export function LastSalvo({ frame, body }: { frame: Frame; body: Body }) {
   const mine = s.by_id === frame.you;
   const who = mine ? null : playerOf(frame, s.by_id);
   const slot = who ? asSlot(who.colour) : 0;
-  const ago = Math.max(0, frame.tick - s.tick);
   const pips = s.launched <= 12;
   const tip = `${s.launched} sent, ${s.intercepted} intercepted, ${s.landed} landed.`;
   return (
@@ -206,9 +202,7 @@ export function LastSalvo({ frame, body }: { frame: Frame; body: Body }) {
           )}
           , {YIELD_NAME[s.yield].toLowerCase()}
         </span>
-        <span class="last-salvo__ago muted small">
-          <span class="num">{fmtDuration(ago)}</span> ago
-        </span>
+        <span class="last-salvo__time muted num">{fmtClock(s.tick)}</span>
       </div>
       <div class="last-salvo__count" aria-label={tip} data-tip={tip}>
         {pips ? (
@@ -261,7 +255,7 @@ export function StrikeBlock({ game, frame, body }: { game: Game; frame: Frame; b
       {stale ? (
         <p class="forecast__stale">
           <Glyph name="sensor" size={12} />
-          Their interception is from an old survey.
+          {interceptionSource(body)}. Interception may have changed.
         </p>
       ) : null}
       <div class="action__row">
@@ -432,7 +426,7 @@ function StrikeOutcome({ game, frame, c, target }: { game: Game; frame: Frame; c
   const id = `strike-${c.origin}-${c.target}`;
   const destroy = c.yield === "destroy";
   // permanence is said whenever a destroying yield is chosen, whether or not this salvo would get there
-  const kills = destroy && !!forecast && forecast.landing > 0 && /destroy/i.test(forecast.effect);
+  const kills = destroy && !!forecast && !forecast.stale && forecast.landing > 0 && /destroy/i.test(forecast.effect);
   return (
     <>
       {p.ticks !== null ? (
@@ -443,7 +437,7 @@ function StrikeOutcome({ game, frame, c, target }: { game: Game; frame: Frame; c
           </span>
         </div>
       ) : null}
-      {forecast ? <StrikeForecastView forecast={forecast} /> : null}
+      {forecast ? <StrikeForecastView forecast={forecast} target={target} /> : null}
       {destroy ? (
         <div class={`permanence${kills ? " permanence--certain" : ""}`} role="note">
           <Glyph name="dead" size={16} />
@@ -467,7 +461,7 @@ function StrikeOutcome({ game, frame, c, target }: { game: Game; frame: Frame; c
         <HoldConfirm
           class={`btn btn--hostile btn--strike${destroy ? " btn--destroy" : ""}`}
           onGo={() => game.sendComposer()}
-          note={destroy ? "This destroys the world for good. Salvos cannot be recalled." : "Salvos cannot be recalled."}
+          note={destroy ? "A successful strike destroys the world for good. Salvos cannot be recalled." : "Salvos cannot be recalled."}
           id={id}
           enabled={p.enabled}
           weight={destroy ? "destroy" : "strike"}
@@ -482,7 +476,7 @@ function StrikeOutcome({ game, frame, c, target }: { game: Game; frame: Frame; c
 }
 
 /** A strike forecast: launched, intercepted, landing as warheads in a row, the sim's sentence under them. */
-export function StrikeForecastView({ forecast }: { forecast: StrikeForecast }) {
+function StrikeForecastView({ forecast, target }: { forecast: StrikeForecast; target: Body }) {
   const stopped = forecast.landing === 0;
   // an old survey's figure is a guess: the warheads it counts through are drawn open, and the verdict says whose figure it is
   const stale = forecast.stale;
@@ -491,12 +485,12 @@ export function StrikeForecastView({ forecast }: { forecast: StrikeForecast }) {
     const through = i < forecast.landing;
     pips.push(<i key={i} class={through ? (stale ? "is-through is-guess" : "is-through") : "is-stopped"} />);
   }
-  const verdict = stopped ? "Stopped: none get through" : `${forecast.landing} of ${forecast.launched} get through`;
+  const verdict = stopped ? "None get through" : `${forecast.landing} of ${forecast.launched} ${forecast.landing === 1 ? "gets" : "get"} through`;
   return (
     <div class={`forecast forecast--strike${stale ? " forecast--stale" : stopped ? " forecast--loss" : " forecast--win"}`}>
       <p class="forecast__verdict">
         <Glyph name={stopped ? "intercept" : "salvo"} size={13} />
-        {stale ? `By an old survey, ${verdict.charAt(0).toLowerCase()}${verdict.slice(1)}` : verdict}
+        {stale && "Estimate · "}{verdict}
       </p>
       <div class="salvo-pips" role="img" aria-label={`${forecast.launched} launched, ${forecast.intercepted} intercepted, ${forecast.landing} landing`}>
         {pips}
@@ -518,7 +512,7 @@ export function StrikeForecastView({ forecast }: { forecast: StrikeForecast }) {
       {stale ? (
         <p class="forecast__stale">
           <Glyph name="sensor" size={12} />
-          Their interception is from an old survey and may have changed since. The count above assumes it has not.
+          {interceptionSource(target)}. Interception may have changed.
         </p>
       ) : null}
       {forecast.effect ? <p class="forecast__sim">{stale ? <>If it lands as counted: {forecast.effect}</> : forecast.effect}</p> : null}
@@ -751,7 +745,6 @@ export function DeadView({ game, frame, body }: { game: Game; frame: Frame; body
   const s = body.last_salvo?.result === "destroyed" ? body.last_salvo : null;
   const ev = s ? null : ([...game.log.value].reverse().find((e) => e.kind === "world_destroyed" && e.body === body.id) ?? null);
   const at = s?.tick ?? ev?.tick ?? null;
-  const ago = at !== null ? Math.max(0, frame.tick - at) : null;
   let by: string;
   if (s) {
     const p = playerOf(frame, s.by_id);
@@ -769,9 +762,9 @@ export function DeadView({ game, frame, body }: { game: Game; frame: Frame; body
         <Glyph name="dead" size={15} />
         <span>
           Destroyed by {by}
-          {ago !== null ? (
+          {at !== null ? (
             <>
-              , <span class="num">{fmtDuration(ago)}</span> ago
+              {" "}at <span class="num">{fmtClock(at)}</span>
             </>
           ) : null}
           . It stays on the map; nothing can be built, claimed or mined here again.

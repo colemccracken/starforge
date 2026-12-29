@@ -516,7 +516,17 @@ async fn static_root_transport_errors_and_local_cors() {
         );
         assert_eq!(&to_bytes(res.into_body(), 99).await.unwrap()[..], b"asset");
     }
+    for path in ["/tech-tree", "/tech-tree/?view=upgrades&layout=cards"] {
+        let res = r
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        assert_eq!(&to_bytes(res.into_body(), 99).await.unwrap()[..], b"asset");
+    }
     for path in [
+        "/tech-tree/unknown",
         "/../secret",
         "/%2e%2e%2fsecret",
         "/%252e%252e/secret",

@@ -11,9 +11,10 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Game, MindTab } from "../game/game";
 import type { Agent, Frame, Research, ResearchProject, ResearchTrack, TrackKind } from "../sim/contract";
 import { mindAwake, shedOf } from "../lib/allocation";
-import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
+import { fmtClock, fmtDuration, fmtEta, fmtInt, fmtRulesText } from "../lib/format";
 import { findMindAction } from "../lib/previewMath";
 import { tierName } from "../lib/text";
+import { treeLink } from "../lib/treeRoute";
 import { researchBenefits } from "../lib/researchBenefits";
 import { ResearchBenefits } from "./ResearchBenefits";
 import { ResearchIcon } from "./ResearchIcon";
@@ -22,7 +23,7 @@ import { Glyph } from "./Glyph";
 import { ActionReason, HoldConfirm, PreviewButton } from "./PreviewButton";
 import { QueueButton } from "./OrderQueue";
 import { Sigil } from "./Sigil";
-import { Bar, Cost, Label, Term } from "./bits";
+import { Bar, Cost, Term } from "./bits";
 
 export function MindDrawer({ game }: { game: Game }) {
   const tab = game.mind.value;
@@ -76,12 +77,10 @@ export function MindDrawer({ game }: { game: Game }) {
           >
             <Glyph name="research" size={13} />
             Research
-            {projects.length ? (
-              <span class="num mind__count" aria-label={`${projects.length - paused} running${paused ? `, ${paused} paused` : ""}`}>
-                {projects.length - paused}
-                {paused ? <span class="t-alert">+{paused}</span> : null}
-              </span>
-            ) : null}
+            <span class="num mind__count" aria-label={`${projects.length - paused} running${paused ? `, ${paused} paused` : ""}`}>
+              {projects.length - paused}
+              {paused ? <span class="t-alert">+{paused}</span> : null}
+            </span>
           </button>
         </div>
         <span class="mind__free" data-tip="Unreserved throughput: what a new agent or project can take.">
@@ -110,17 +109,17 @@ function Agents({ game, f }: { game: Game; f: Frame }) {
         Each <Term k="agents">agent</Term> reserves its throughput while it runs. When throughput falls short the newest is
         suspended first.
       </p>
-      {last ? (
-        <p class="mind__voice" key={last.index}>
-          <span class="label">Latest act</span> {last.text}
-          <span class="num mind__ago"> · {fmtEta(f.tick - last.tick)} ago</span>
-        </p>
-      ) : null}
       <ul class="agents">
         {f.agents.map((a) => (
           <AgentRow key={a.kind} game={game} f={f} a={a} />
         ))}
       </ul>
+      {last && (
+        <p class="mind__voice" key={last.index}>
+          <span class="label">Latest act · <span class="num">{fmtClock(last.tick)}</span></span>
+          {last.text}
+        </p>
+      )}
     </>
   );
 }
@@ -141,17 +140,16 @@ function AgentRow({ game, f, a }: { game: Game; f: Frame; a: Agent }) {
       <div class="agent__main">
         <div class="agent__top">
           <span class="agent__name">{a.name}</span>
-          {a.active ? <span class={`agent__state${a.suspended ? " t-alert" : ""}`}>{a.suspended ? "suspended" : "running"}</span> : null}
           <span class="agent__tp num" data-tip="Throughput it reserves while it runs">
             {fmtInt(a.throughput)}
           </span>
         </div>
-        <p class="agent__effect">{a.effect}</p>
+        <p class="agent__effect">{fmtRulesText(a.effect, game.rules.value?.tick_seconds)}</p>
         {a.next_effect ? (
           <p class="agent__next">
             <Sigil tier={nextTier} size={12} />
             <span>
-              At {tierName(nextTier)}: {a.next_effect}
+              At {tierName(nextTier)}: {fmtRulesText(a.next_effect, game.rules.value?.tick_seconds)}
             </span>
           </p>
         ) : null}
@@ -169,6 +167,7 @@ function AgentRow({ game, f, a }: { game: Game; f: Frame; a: Agent }) {
             {a.active ? "Retire" : "Deploy"}
           </PreviewButton>
         ) : null}
+        {a.active && <span class="agent__state">{a.suspended ? "suspended" : "running"}</span>}
       </div>
     </li>
   );
@@ -207,11 +206,11 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
   return (
     <>
       {game.rules.value && (
-        <button class="tree-link" aria-haspopup="dialog" onClick={() => game.techTree.value = "research"}>
-          <Glyph name="research" size={14} /> Research &amp; upgrade tree <Glyph name="arrow" size={12} />
-        </button>
+        <a class="tree-link" {...treeLink(game, "research")}>
+          <Glyph name="research" size={14} /> Tech tree <Glyph name="arrow" size={12} />
+        </a>
       )}
-      {projects.length > 0 && <Projects game={game} f={f} research={research} />}
+      <Projects game={game} f={f} research={research} />
       <p class="mind__intro">
         {f.model.tier === 1 ? "Economy opens at Foundation. The other tracks open at Analytical."
           : "Finish any project to unlock the next age of its track. All other projects stay available."}
@@ -237,6 +236,11 @@ function progressOf(p: ResearchProject, f: Frame, t: number): { value: number; l
  */
 function Projects({ game, f, research }: { game: Game; f: Frame; research: Research }) {
   const projects = research.projects;
+  const [expanded, setExpanded] = useState(projects.length > 0);
+  const reveal = game.revealTechnology.value;
+  useEffect(() => {
+    if (reveal && projects.some(p => p.technology === reveal)) setExpanded(true);
+  }, [reveal, projects]);
   const paused = projects.filter((p) => p.paused).length;
   const running = projects.length - paused;
   const t = game.clock.value;
@@ -244,9 +248,9 @@ function Projects({ game, f, research }: { game: Game; f: Frame; research: Resea
   const ahead = shed.trainingStalled && shed.training > 0 ? "training" : shed.agents.length ? "suspended agents" : null;
   const name = (k: TrackKind) => research.tracks.find((x) => x.kind === k)?.name ?? k;
   return (
-    <section class="studies" aria-label="Research under way" aria-live="polite">
-      <div class="studies__head">
-        <Label>Under way</Label>
+    <section class="studies" aria-label="Research under way">
+      <button type="button" class="studies__head" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <span class="label">Under way</span>
         <span class="studies__count">
           <span class="num">{running}</span> running
           {paused ? (
@@ -258,52 +262,55 @@ function Projects({ game, f, research }: { game: Game; f: Frame; research: Resea
         <span class="studies__tp" data-tip="Throughput the running projects reserve">
           <Glyph name="throughput" size={11} /> <span class="num">{fmtInt(f.compute.research)}</span>
         </span>
-      </div>
-      <ul class="studies__list">
-        {projects.map((p, i) => {
-          const { value, left } = progressOf(p, f, t);
-          // the sim serves projects oldest first, and a younger one that fits runs past a paused one
-          const older = projects.slice(0, i).some((q) => !q.paused);
-          const younger = projects.slice(i + 1).some((q) => !q.paused);
-          let why = "";
-          if (p.paused) {
-            if (f.compute.free < p.throughput) {
-              why = `Needs ${fmtInt(p.throughput)}. Only ${fmtInt(f.compute.free)} is free.`;
-              if (younger) why += " Later projects that fit run meanwhile.";
-              else if (older) why += " Older projects are served first.";
-            } else if (ahead) why = `It waits behind ${ahead}, which come back first.`;
-            else why = "Paused until its site and compute are available.";
-          }
-          return (
-            <li key={p.technology} id={`study-${p.technology}`} tabIndex={-1} class={`study${p.paused ? " is-paused" : ""}`}>
-              <div class="study__top">
-                <span class="study__name">
-                  {p.name ?? name(p.track)} <span class="study__level">{name(p.track)} · L{p.target_level}</span>
-                </span>
-                <span class="study__pct num">{p.paused ? "paused" : `${Math.floor(value * 100)}%`}</span>
-                <HoldConfirm
-                  id={`abandon-research-${p.technology}`}
-                  class="btn btn--quiet btn--small btn--danger study__abandon"
-                  note={`Abandon ${p.name ?? name(p.track)}. Progress and materials are lost.`}
-                  onGo={() => game.command({ type: "cancel_research", track: p.track, technology: p.technology })}
-                >
-                  Abandon
-                </HoldConfirm>
-              </div>
-              <Bar value={value} tone={p.paused ? "alert" : "throughput"} />
-              {p.paused ? (
-                <p class="study__meta reason reason--alert">{why}</p>
-              ) : (
-                <p class="study__meta">
-                  <span class="num">{fmtEta(left)}</span> productive time left · reserving{" "}
-                  <span class="num t-throughput">{fmtInt(p.throughput)}</span>
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      <p class="run__abandon-note studies__note">Abandoning a project loses its progress and setup materials.</p>
+        <Glyph name="arrow" size={11} />
+      </button>
+      {expanded && (projects.length ? <>
+        <ul class="studies__list">
+          {projects.map((p, i) => {
+            const { value, left } = progressOf(p, f, t);
+            // the sim serves projects oldest first, and a younger one that fits runs past a paused one
+            const older = projects.slice(0, i).some((q) => !q.paused);
+            const younger = projects.slice(i + 1).some((q) => !q.paused);
+            let why = "";
+            if (p.paused) {
+              if (f.compute.free < p.throughput) {
+                why = `Needs ${fmtInt(p.throughput)}. Only ${fmtInt(f.compute.free)} is free.`;
+                if (younger) why += " Later projects that fit run meanwhile.";
+                else if (older) why += " Older projects are served first.";
+              } else if (ahead) why = `It waits behind ${ahead}, which come back first.`;
+              else why = "Paused until its site and compute are available.";
+            }
+            return (
+              <li key={p.technology} id={`study-${p.technology}`} tabIndex={-1} class={`study${p.paused ? " is-paused" : ""}`}>
+                <div class="study__top">
+                  <span class="study__name">
+                    {p.name ?? name(p.track)} <span class="study__level">{name(p.track)} · L{p.target_level}</span>
+                  </span>
+                  <span class="study__pct num">{p.paused ? "paused" : `${Math.floor(value * 100)}%`}</span>
+                  <HoldConfirm
+                    id={`abandon-research-${p.technology}`}
+                    class="btn btn--quiet btn--small btn--danger study__abandon"
+                    note={`Abandon ${p.name ?? name(p.track)}. Progress and materials are lost.`}
+                    onGo={() => game.command({ type: "cancel_research", track: p.track, technology: p.technology })}
+                  >
+                    Abandon
+                  </HoldConfirm>
+                </div>
+                <Bar value={value} tone={p.paused ? "alert" : "throughput"} />
+                {p.paused ? (
+                  <p class="study__meta reason reason--alert">{why}</p>
+                ) : (
+                  <p class="study__meta">
+                    <span class="num">{fmtEta(left)}</span> productive time left · reserving{" "}
+                    <span class="num t-throughput">{fmtInt(p.throughput)}</span>
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <p class="run__abandon-note studies__note">Abandoning a project loses its progress and setup materials.</p>
+      </> : <p class="muted small">No projects are running.</p>)}
     </section>
   );
 }
@@ -322,7 +329,11 @@ function TrackRow({ game, f, t, open, projects, onToggle, picked, onPick }: {
   const paused = projects.filter(p => p.paused).length;
   const running = projects.length - paused;
   const done = !projects.length && !t.options.length;
-  const pct = project ? Math.floor(progressOf(project, f, game.clock.value).value * 100) : 0;
+  const progress = project && progressOf(project, f, game.clock.value);
+  // Keep the inspected project selected when affordability or completion changes.
+  useEffect(() => {
+    if (selected && !picked) onPick(selected.id);
+  }, [selected?.id, picked]);
   const status = done ? "Complete" : t.min_level > f.model.tier ? tierName(t.min_level)
       : t.options.some(o => o.queueable) ? "Can queue" : "Locked";
   const id = `track-${t.kind}`;
@@ -363,13 +374,18 @@ function TrackRow({ game, f, t, open, projects, onToggle, picked, onPick }: {
                   </span>
                   {game.rules.value ?
                     <ResearchBenefits rows={researchBenefits(game.rules.value, f, c.id)} compact />
-                    : c.effect}
+                    : fmtRulesText(c.effect)}
                 </button>
-                {selected.id === c.id && c.status !== "Complete" && (
+                {selected.id === c.id && (
                   <div class="track-project__quote">
-                    <p>{c.effect}</p>
-                    {project ? (
-                      <div class="track__meta">{c.status} · {pct}% · {fmtInt(project.throughput)} throughput</div>
+                    <p>{fmtRulesText(c.effect, game.rules.value?.tick_seconds)}</p>
+                    {progress || c.status === "Complete" ? (
+                      <div class="track__progress">
+                        {project && progress ? (
+                          <span>{c.status} · {Math.floor(progress.value * 100)}% · {fmtInt(project.throughput)} throughput · {fmtEta(progress.left)} left</span>
+                        ) : <span class="t-success">Research complete</span>}
+                        <Bar value={progress?.value ?? 1} tone={project?.paused ? "alert" : "throughput"} />
+                      </div>
                     ) : action && <>
                       <div class="track__meta">
                         <span><Glyph name="clock" size={11} /> <span class="num">{fmtDuration(c.ticks)}</span></span>
@@ -395,7 +411,7 @@ function TrackRow({ game, f, t, open, projects, onToggle, picked, onPick }: {
           </>}
           {t.effect && <details class="track__now">
             <summary>Current {t.name} benefits</summary>
-            {t.effect}
+            {fmtRulesText(t.effect, game.rules.value?.tick_seconds)}
           </details>}
         </div>
       )}

@@ -1,7 +1,7 @@
 import { researchBenefits } from "../lib/researchBenefits";
 import { researchLore } from "../lib/researchLore";
-import { fmtInt, MATERIALS, MATERIAL_NAME } from "../lib/format";
-import { researchMarks, type TechnologyChoice, type TechnologyLevel, type TechnologyTree } from "../lib/technology";
+import { fmtDuration, fmtInt, fmtRulesText, MATERIALS, MATERIAL_NAME } from "../lib/format";
+import { researchMarks, trackTitle, type TechnologyChoice, type TechnologyLevel, type TechnologyTree } from "../lib/technology";
 import type { Frame, GuideRules, GuideTier } from "../sim/contract";
 import { Glyph, type GlyphName } from "./Glyph";
 import { ResearchIcon } from "./ResearchIcon";
@@ -39,7 +39,7 @@ export function ResearchPrice({ choice, v, labels = false }: { choice: Technolog
     <span>{MATERIALS.map(m => price(m, MATERIAL_NAME[m], fmtInt(choice.cost[m]), !!have && have.stockpiles[m] < choice.cost[m]))}</span>
     <span>
       {price("throughput", "Throughput", fmtInt(choice.throughput), !!have && have.compute.free < choice.throughput)}
-      {price("clock", "Time", `${choice.ticks * v.rules.tick_seconds}s`)}
+      {price("clock", "Time", fmtDuration(choice.ticks * v.rules.tick_seconds))}
     </span>
   </span>;
 }
@@ -104,14 +104,14 @@ export function ResearchBoard({ v, cards }: { v: BoardView; cards: boolean }) {
               <div class="rd-track" role="rowheader">
                 <h3>
                   <Glyph name={researchMarks[track.kind]} size={21} />
-                  <span>{track.kind}</span>
+                  <span>{trackTitle(track.kind)}</span>
                   {track.live && <small class="num">{track.live.completed.length}/{track.total}</small>}
                 </h3>
               </div>
               {ages.map(age => {
                 const level = track.levels.find(l => l.level === age.tier);
                 return (
-                  <div class="rd-lane" role="cell" key={age.tier} aria-label={`${track.kind} · ${age.name}`}>
+                  <div class="rd-lane" role="cell" key={age.tier} aria-label={`${trackTitle(track.kind)} · ${age.name}`}>
                     {level ? level.choices.map(choice => (
                       <Project key={choice.id} v={v} choice={choice} cards={cards} />
                     )) : <span class="rd-empty"><span class="sr-only">No projects</span></span>}
@@ -138,7 +138,7 @@ export function ResearchSummary({ v, choice, node }: { v: BoardView; choice: Tec
   return (
     <div class="rd-summary" data-track={node.track}>
       <div class="rd-eyebrow">
-        <Glyph name={researchMarks[node.track]} /><span class="label">{node.track} · {age?.name}</span>
+        <Glyph name={researchMarks[node.track]} /><span class="label">{trackTitle(node.track)} · {age?.name}</span>
         <ProjectState status={choice.status} label />
       </div>
       <div class="rd-art" aria-hidden="true">
@@ -154,7 +154,7 @@ export function ResearchSummary({ v, choice, node }: { v: BoardView; choice: Tec
         <ResearchIcon id={choice.id} size={54} />
       </div>
       <h3>{choice.name}</h3>
-      <p class="rd-lore">{researchLore[choice.id] ?? choice.effect}</p>
+      <p class="rd-lore">{researchLore[choice.id] ?? fmtRulesText(choice.effect, v.rules.tick_seconds)}</p>
       <h4 class="label">Benefits</h4>
       <ResearchBenefits rows={researchBenefits(v.rules, v.frame, choice.id)} />
       <h4 class="label">Research cost</h4>

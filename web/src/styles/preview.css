@@ -69,7 +69,8 @@
 
 .gauge-preview-verdict {
   margin-block-start: var(--sp-1);
-  min-block-size: calc(var(--preview-verdict-lines) * 1lh);
+  block-size: calc(var(--preview-verdict-lines) * 1lh);
+  overflow-y: auto;
   font: 400 var(--fs-small) / var(--lh-body) var(--font-sans);
   color: var(--ivory-2);
   text-align: center;

@@ -125,6 +125,10 @@ drawn "in the rival's colour" wears the right player's colour inside it.
   column on the left (`--col-left`), the world column on the right
   (`--col-right`), and a 16px gutter. The map frames the system in the gap
   between the columns (`freeRect`); its outer orbits may run under the glass.
+- At 980px wide and below, the top bar uses two rows. **Model** and
+  **System** open one panel at a time over the full-width map. Select the
+  active button again or press Escape to return to the map. Choosing a
+  world or following a repair opens its card in place of the panel.
 - Panels: `--veil` glass, 1px `--line-2` border, 2px radius, and corner
   registration ticks (`--tick`) like an instrument's engraved plate.
 
@@ -254,13 +258,15 @@ guessed.
   attacker's colour around the world; during a hold, an outer arc fills as
   the hold runs out. A tag names it
   (`BLOCKADE`, `HOLDING  0:33`, or for the rival at yours `BLOCKADED`,
-  `OCCUPIED  1:10`). A world you just took and that is still settling wears
-  a dotted ring and `SETTLING · 1:23`. A homeworld keeps the second ring
+  `OCCUPIED  1:10`). A world in recovery after capture wears
+  a dotted ring and `RECOVERY · 1:23`. A homeworld keeps the second ring
   that marks the conquest target.
-- **Repairs needed** lists world, installation and damage above the selected
-  world. Offline comes first. Selecting a row opens the right tab and
-  highlights the order. Queuing the repair clears that row. Map labels show
-  damage when there is no more urgent warning.
+- **Notifications** opens from the bell beside the menu. Its badge counts
+  outstanding repairs and waiting orders. The tray floats over the game so
+  changing either list leaves the sidebars in place. **Repairs needed** lists
+  the world, installation and damage, with offline installations first.
+  Selecting a row closes the tray and highlights the order on the right tab.
+  Starting a repair clears that row. Map labels still show damage.
 - **A battle** (stage 12) is not a cordon: two solid arcs meet round the
   world, the attacker's centred on the left and the defender's on the right,
   each as long as its share of the strength this round, so the line moves
@@ -386,7 +392,7 @@ is the one being deployed, or the running agent with the highest
 
 When a build, upgrade or research option offers `queueable`, a dashed Queue
 button keeps the live cost, expected wait and preview in place. A waiting
-order shows its position and a cross to remove it. The model panel lists
+order shows its position and a cross to remove it. The notification tray lists
 all waiting orders with the reason each is blocked. Ready orders start
 oldest first, paying only at the start. Removing a waiting order is immediate.
 Abandoning research in progress still takes a hold.
@@ -404,11 +410,11 @@ between its two tabs. Plates and toasts move into the space beside it.
   its throughput reservation, its effect in the sim's sentence, and, faint,
   what it would do at the next tier ("At Strategic: …") beside that tier's
   sigil. A suspended agent says why. Deploy and Retire preview the split.
-  The latest act any agent took is quoted at the top, in its own words.
+  The latest act follows the agent list with its fixed game time.
 - **Research** can run several projects in a single track and age, limited
   by free throughput. Identify each running or paused project by its
   technology ID so that status, previews and cancellation stay independent.
-  List projects under way first, oldest first. Each compact row shows the
+  **Under way** expands to show projects oldest first. Each compact row shows the
   name, track, level, progress and its own hold-to-abandon control. Give
   running projects a time estimate and reservation. For paused projects
   explain the shortfall. One note under the list explains the loss of
@@ -426,22 +432,26 @@ between its two tabs. Plates and toasts move into the space beside it.
   the stakes, what the tier adds (`next_benefits`), its requirements, its
   material cost with shortfall and wait, and Begin training. A run under way
   shows progress, why it is stalled, and Abandon.
+- **Short screens** keep the log visible below the model. At laptop heights,
+  focus or hover the dotted tier names to read their benefits. Unusually
+  long lists of requirements can scroll inside the panel.
 - **Deliberate cancels.** Abandoning a run, the ascension or a research
   project is a hold-to-confirm control (`HoldConfirm`, `--hold-ms`), with
   "Progress is lost; materials are not refunded." beside it.
 
 ## Technology tree (`src/ui/TechTree.tsx`)
 
-Open **Research & upgrades** on the start screen, press **T** while playing,
-or follow **Tech tree** from the model panel. A building name on a world
-opens that installation at its next level. The Research drawer links back to
-the whole tree. The addresses `?tree=research` and `?tree=upgrades` open the
-same views before play.
+Open **Tech tree** from setup, the model panel or the Research drawer.
+Press **T** while playing. A building name on a world opens that installation
+at its next level. Open `/tech-tree` for Research and `/tech-tree?view=upgrades`
+for Upgrades. Older `?tree=research` and `?tree=upgrades` links still work.
 
-The dialog fills the viewport. **Overview** and **Cards** share the same
-selection. Open cards directly with `?tree=research&layout=cards` or
-`?tree=upgrades&layout=cards`. The inspector sits on the right. On narrow
-screens it fills the dialog below the header, with a link back to the board.
+The catalog has its own page. **Overview** and **Cards** share the same
+selection. The URL includes the selected item and upgrade level, plus
+`layout=cards` in Cards. Browsing updates the current history entry so
+Back returns to the game in one step. Restore focus to the link or control
+that opened the tree when it still exists. The inspector sits on the right.
+On narrow screens it fills the page below the header, with a link back to the board.
 
 Show the research tracks as rows and model tiers as columns in both layouts.
 Keep the tier headings and track names visible while scrolling. Foundation
@@ -463,14 +473,14 @@ use the selected colony’s quote for the next upgrade. Label production
 comparisons that include other installations as world totals.
 
 Browsing never places an order. A local clock pauses and returns to its
-previous speed on close. A hosted clock stays under the host's control.
+previous speed on return. A hosted clock stays under the host's control.
 
 ## The start screen (`src/ui/StartScreen.tsx`)
 
 There is one game, and the start screen sets it up. Nothing on it names a
 mode: no mode cards, no "skirmish", no "full match".
 
-- **Order.** The mark and Research & upgrades link, the title, one
+- **Order.** The mark and Tech tree link, the title, one
   italic serif line ("One star, 21 worlds, and two minds racing to
   ascend.", the worlds counted from the system behind it), one plain
   paragraph that says what the game is: the model runs on throughput, the
@@ -515,11 +525,14 @@ mode: no mode cards, no "skirmish", no "full match".
   focus, moons per home, spacing and orbital speed underneath. The hosted
   lobby uses the same summary. Keep route timings and pass/fail in the
   developer tools. Repeat the name on the map, Continue and result cards.
+  The system directory pairs the star name and exact seed above the body
+  count, followed by the same star and orbit details shown at setup.
 - **Continue** offers the most recent save, whatever its rules. One kept
   under rules the game no longer starts (an opening or a skirmish from
   before there was one game) loads and plays as it was and says "earlier
-  rules" (its tip says which). Each ruleset keeps its own slot, so a new
-  game never overwrites an old save. A save from before the current rules
+  rules" (its tip says which). Each ruleset keeps its own slot. Before
+  replacing an unfinished game, show its star name and elapsed game time.
+  Focus **Keep save** by default. A save from before the current rules
   (stage 10: no capital, overdrive or relay families) cannot be continued:
   the engine refuses it (`invalid_snapshot`), and one with no rules mark is
   never tried. It shows in a dashed group, "From an earlier version of the
@@ -563,10 +576,9 @@ saves made under them.
   at Analytical. A world lists later installations under **Later**, with
   the engine's reason for each lock.
 
-- **Top bar.** Your model is its sigil and tier name (no label). In a game,
-  the wordmark goes at 1760px wide and below, and the Stock, Throughput and
-  limiter labels at 1600px and below: the limiter lives on the gauge, and so
-  does the allocation. The bar fits 1280 with a cost preview showing.
+- **Top bar.** As space narrows, the wordmark, explanatory labels and
+  duplicate tier name give way to the stockpiles, exchange, clock, bell and
+  menu. The model panel always carries the tier, limiter and allocation.
 - **Rival strip** (top bar, after your model). The rival's sigil, its next
   tier's strokes filling with its run (faint and breathing when progress is
   hidden, grey when stalled, iris-white when it ascends). Then the rival's
@@ -605,20 +617,15 @@ saves made under them.
     show. Each tab carries a dot: alert for something damaged, iris for
     work under way. The tab is kept from world to world. A lit installation
     (a "Show" link, a log line) opens the tab it sits on.
-  - **An installation is two lines.** First its glyph, name (purpose on
-    hover), condition chip, effect in its stat's colour (`⚡ 15 → 30`, the
-    stat named on hover), level pips or "not built", and the recycle
-    control. Then its order: cost against what you hold, time, the wait
-    when short ("· in 12 s", "· no income"), and Build, Upgrade or Repair.
-    A compact comparison shows changes in support and defences.
-    Mines show the world's income per tick before
-    and after construction, including all materials whose yields change.
-    Warnings, an outage clock, the ascension channel and work in progress
-    sit under it.
+  - **Installation rows** keep the name, condition, level and recycle
+    control in the header. A compact comparison shows changes in support,
+    defences or income. Costs, time and the action share a fixed space
+    with progress, outages and completion. A repair or affordability change
+    leaves the next order in place. Explicit recycle confirmation can expand.
   - **Refusals are said once.** The same sentence on two or more rows
-    goes once at the head of the tab ("The blockade stops work in orbit.").
-    A row short of a material keeps its marked cost and wait, and the head
-    says "Not enough rare for 2 builds here." with the fix under it. Each
+    goes once below the orders ("The blockade stops work in orbit.").
+    A row short of a material keeps its marked cost and wait. The shared
+    shortfall and a suggested fix follow the orders. Each
     button stays described by its own reason.
 - **Expeditions.** Survey, claim, pacify, raid and assault share one card:
   the kind, travel time now, the origin, the launch window when the sim
@@ -639,10 +646,9 @@ saves made under them.
   conquest, and teal for any loss, never red. A model or ascension result
   wears the winner's sigil. The card states the time, worlds (yours ·
   theirs), both tiers with their sigils and peak throughput, then offers
-  **New game** (the game, against the remembered table), Look at the
-  system and Title. A save under the opening's earlier rules ends at
-  Analytical with its own card: "Earlier rules: the end of this game",
-  Keep playing and New game. Losing is said plainly and briefly ("Sovereign 2 reached Strategic
+  **View [star name]**, **Play another random system** with the remembered
+  table and **Return to setup**. Under the opening's earlier rules the card
+  offers **Keep playing** at Analytical. Losing is said plainly and briefly ("Sovereign 2 reached Strategic
   first. Yours stands at Analytical."). Once the match is decided nothing
   steps, no action is offered, and the top bar's speed controls become a
   way back to the result.
@@ -680,18 +686,17 @@ are drawn as unknowns, and anything hostile is held to send.
   underline in its colour. One click switches (`set_mining`). A switch
   retools the mine: each option says what it costs before you press it
   ("⏱ 10 s idle" from `retool_ticks`, omitted with Rapid Retooling), and while it retools the lit option
-  reads "retooling 0:07" and one line under the row says why the income is
-  zero ("The mine makes nothing meanwhile… Switching again starts the
-  retool over.").
+  shows zero income and the remaining retool time in place. Hover or focus
+  the option for details about restarting the timer.
 - **Where to get a material.** An order refused for want of a material
   points at the fix in the sim's terms (`src/ui/MaterialFix.tsx`, from
   `src/lib/mining.ts`). Best is a mine of yours that could work it: "No mine
   of yours works rare. Cinder's would bring in +4/s." with **Switch ⏱ 10 s
   idle**, one click that says its retool. Next is the exchange ("…or trade for it at the exchange." with
   **Exchange…**), then the known world that yields it best. A cut-off world
-  can only switch its own mine. The system list shows three small yield
-  bars per known world (the worked one underlined) and orders each group by
-  one material with **Richest in** Common, Volatiles or Rare.
+  can only switch its own mine. Keep yields and mining output on world cards.
+  The system list keeps each group in map order and shows the body type or
+  its current status, with inbound threats taking priority.
 - **Recycling.** A built installation of yours has the recycle glyph on its
   row. Pressing it opens one confirming step in the row (no modal): "Recycle
   all 2 levels: ⬡ 90 ◈ 19 ◆ 24 back in 6 s, and its berth frees when it
@@ -728,10 +733,13 @@ are drawn as unknowns, and anything hostile is held to send.
   or "…still loses". Sending units away from a world you are defending
   says that they take one parting volley. A stage the fleet never
   reaches says "Not reached"; no troops aboard says "No ground forces
-  aboard"; the Hold row gives the time to capture. A **stale** forecast
-  (from an old survey) is marked as such under the stages, and a zero
-  defence from an old survey reads "No defence known", never 0. The sim's
-  summary sentence closes it.
+  aboard". A successful landing on a colony reads "Captures the colony
+  on landing" and skips the Hold row. On the defender's original homeworld
+  the Hold row gives the time to capture. A **stale** forecast dates
+  the survey under the stages. Show a surveyed zero as "0 defence at 26:57"
+  and reserve "Defence unknown" for forces never observed. Use the same
+  observation in the action preview. Show durations in game seconds and
+  minutes, including in the simulation's summary.
 - **Contest, both directions.** A fought-over world gets one contest block
   above everything else in its panel, the same frame for a battle and a
   siege so it never grows when a fight starts. The head is one line: the
@@ -776,9 +784,10 @@ are drawn as unknowns, and anything hostile is held to send.
   battle that begins at your world with no plate up gets the same plate.
   Once the plate closes, an active battle keeps a short forecast and
   a link to the world.
-- **After capture** a world is damaged (orbital defences offline, the rest
-  degraded) and settling: a dotted ring on the map and `SETTLING · 1:23` in
-  its header (what settling means on hover).
+- **Recovery** begins at capture. Military works and defence lattices go
+  offline and other working installations are degraded. A dotted ring marks
+  the world on the map. Its header shows `Recovery · 1:23`. Hovering explains
+  the temporary penalties to output and defence.
 - **Homeworld loss.** Capture or destruction of the original homeworld
   immediately eliminates that player. Their other colonies become neutral.
   The last player holding their homeworld wins by conquest. Threats to your
@@ -998,9 +1007,9 @@ A duel looks exactly as it did. Everything below appears only when
   kept inside the most you can buy now, "max", what you pay out of what you
   have, the sim's reason when it is closed, and a small brass Trade button:
   trades take one press.
-- **Dated knowledge.** Defence on your own worlds is exact; on anyone
-  else's it is dated: "Defence orbit 30 surface 2 · seen 2:10 ago", "in
-  view", or "Defence unknown". A forecast against unknown defence draws its
+- **Dated knowledge.** Defence on your own worlds is exact. On other worlds,
+  show the last observation time ("Defence orbit 30 surface 2 · seen at 2:10"),
+  "in view", or "Defence unknown". A forecast against unknown defence draws its
   stages as "against unknown" with a faded track and "Losses unknown", and
   steers to a survey (with its time, cost and a button) unless the sim's own
   summary already does.
@@ -1159,7 +1168,7 @@ Terse, concrete, a little dry, like an engineer's log.
 | Check a cut-off world's costs against its own stock | Show a cut-off world's costs against the empire's pool |
 | Give every player a mark and a name as well as a colour | Tell players apart by colour alone |
 | Name players by id at a table ("Sovereign 3") | Say "the rival" when there are three |
-| Date what you know of others' defence ("seen 2:10 ago") | Show a rival's defence as if it were current |
+| Date what you know of others' defence ("seen at 2:10") | Show a rival's defence as if it were current |
 | Keep the exchange quiet, and point to it only for a material with no income | Advertise the exchange whenever a cost is short |
 | Keep the camera where the player put it; centre a world only when asked | Fly or zoom the map because something was selected |
 | Show the planet in its card, from one shared portrait | Open a new WebGL context for every card |

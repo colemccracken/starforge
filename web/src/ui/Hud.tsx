@@ -14,7 +14,6 @@ import { TopBar } from "./TopBar";
 import { TablePanel } from "./Table";
 import { ExchangePanel } from "./Exchange";
 import { LinkBanner } from "./Hosted";
-import { Repairs } from "./Repairs";
 import { WorldPanel } from "./WorldPanel";
 import { freeRect, rectOf, sameRect } from "./layout";
 
@@ -35,7 +34,8 @@ export function Hud({ game }: { game: Game }) {
   }, []);
 
   return (
-    <div class={`hud${skirmish ? " hud--skirmish" : ""}${game.over ? " hud--over" : ""}`}>
+    <div class={`hud${skirmish ? " hud--skirmish" : ""}${game.over ? " hud--over" : ""}`}
+      data-panel={game.selected.value !== null ? "world" : game.compactPanel.value ?? "map"}>
       <TopBar game={game} />
       <aside class="col col--left" aria-label="Sovereign model and log">
         <ModelPanel game={game} />
@@ -70,8 +70,7 @@ export function Hud({ game }: { game: Game }) {
           </button>
         </div>
       </div>
-      <aside class="col col--right" aria-label="Selected world">
-        <Repairs game={game} />
+      <aside class="col col--right" aria-label={game.selected.value === null ? "System directory" : "Selected world"}>
         <WorldPanel game={game} />
       </aside>
     </div>

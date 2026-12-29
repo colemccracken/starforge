@@ -308,16 +308,20 @@ button.tseat__drop:focus-visible {
 .start__actions {
   display: flex;
   align-items: center;
-  gap: var(--sp-5);
+  gap: var(--sp-2) var(--sp-4);
   flex-wrap: wrap;
 }
 .seed {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--sp-2);
+  column-gap: var(--sp-2);
 }
+.seed > label { grid-column: 1 / -1; }
 .seed__input {
-  width: 12ch;
+  width: 28ch;
+  max-width: 100%;
+  min-width: 0;
   height: 30px;
   padding: 0 6px;
   border: none;
@@ -698,6 +702,32 @@ button.tseat__drop:focus-visible {
   }
 }
 
+.replace-save {
+  width: min(390px, calc(100vw - 32px));
+  padding: var(--sp-5);
+  background: var(--ink-1);
+  border: var(--hair) solid var(--line-2);
+  border-top: 2px solid var(--alert);
+  border-radius: var(--radius);
+  color: var(--ivory-1);
+}
+.replace-save::backdrop {
+  background: var(--veil);
+}
+.replace-save h2 {
+  font: 500 var(--fs-h1) / 1.1 var(--font-serif);
+}
+.replace-save p {
+  color: var(--ivory-2);
+  margin: var(--sp-3) 0 var(--sp-5);
+}
+.replace-save__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
 /* ---- end card --------------------------------------------------------------------- */
 
 .endcard-wrap {
@@ -711,6 +741,8 @@ button.tseat__drop:focus-visible {
 }
 .endcard {
   position: relative;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   width: min(520px, calc(100vw - 32px));
   padding: var(--sp-6) var(--sp-6) var(--sp-5);
   background: var(--ink-1);
@@ -768,8 +800,25 @@ button.tseat__drop:focus-visible {
 }
 .endcard__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
+}
+.endcard__actions .btn {
+  padding-inline: var(--sp-3);
+}
+@media (max-width: 560px) {
+  .endcard {
+    padding: var(--sp-4);
+  }
+  .endcard__actions {
+    display: grid;
+  }
+  .endcard__stats dt {
+    font-size: 9px;
+    letter-spacing: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* ---- fault ------------------------------------------------------------------------------ */

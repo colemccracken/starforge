@@ -104,7 +104,7 @@ impl Track {
             Self::Economy => "Economy",
             Self::Training => "Training",
             Self::Inference => "Inference",
-            Self::Defense => "Defense",
+            Self::Defense => "Defence",
             Self::Military => "Military",
         }
     }
@@ -464,7 +464,7 @@ impl Bonus {
             Self::GeothermalRouting => format!("Working surface energy producers on connected volcanic worlds add {n} energy each."),
             Self::HomeWatch => format!("The connected homeworld gains {n} sensor range."),
             Self::HardenedBunkers => format!("Military works on connected worlds accumulate {n}% less wear."),
-            Self::LatticeSensors => format!("Connected worlds with a working defense lattice gain {n} sensor range."),
+            Self::LatticeSensors => format!("Connected worlds with a working defence lattice gain {n} sensor range."),
             Self::HotStandby => format!("Controlled shutdowns during incidents take {n} fewer ticks."),
             Self::IncidentBuffer => format!("Gain {n} extra ticks to respond to new incidents before the default action."),
             Self::SpareParts => format!("Controlled shutdowns during incidents cost {n}% fewer materials."),

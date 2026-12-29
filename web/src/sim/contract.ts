@@ -330,22 +330,24 @@ export interface SystemStar {
   habitable_outer: number;
 }
 
-/** Static opening assessment. Each seat shares the same independently drawn
- * spacing, planet focus, moon count and orbital speed. Solo compares both potential starts.
+/** Public map settings shared by all seats. Older saves may have just an archetype.
  * Orbit speed is a percentage of the normal rate around the star. The engine
- * already applies it to period_ticks. Moons keep their local orbital periods.
- * Timings cover survey, any required pacification and claim from home at base speed.
- * Older saves may have just an archetype or no assessment at all. */
-export type MapParity = (
+ * already applies it to period_ticks. Moons keep their local orbital periods. */
+export type SystemSettings = (
   | { spacing: number; planet_focus: PlanetFocus; orbit_speed_percent: number }
   | { archetype: string }
 ) & {
   /** Saves generated before stellar zones retain their original orbits. */
   star?: SystemStar;
+  home_moons: number;
+};
+
+/** Static opening assessment. Solo compares both potential starts.
+ * Timings cover survey, any required pacification and claim from home at base speed. */
+export type MapParity = SystemSettings & {
   attempts: number;
   fallback: boolean;
   passed: boolean;
-  home_moons: number;
   window_ticks: number;
   sample_step: number;
   matched_starts: boolean;
@@ -950,11 +952,16 @@ export interface Body {
    * What an attacker would have to beat here, after every bonus: the player's
    * own worlds exactly; a rival's as last known. Null when unknown.
    */
-  defence: { orbital: number; surface: number } | null;
+  defence: {
+    orbital: number;
+    surface: number;
+    /** Last defence observation when a newer salvo updated only interception. Otherwise use intel_tick. */
+    observed_tick?: number;
+  } | null;
   /**
-   * Tick at which the player last had a current view of this world's forces
-   * and defences (sensor cover or a survey). Null when never seen; equal to
-   * the frame tick while in view.
+   * Latest sensor reading, survey or public salvo impact. Null without a
+   * reading and equal to the frame tick while in view. For forces and
+   * defences, use defence.observed_tick when present.
    */
   intel_tick: number | null;
 

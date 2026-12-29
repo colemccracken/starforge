@@ -9,7 +9,7 @@
  * Frame the wasm module returns, and that is where its contract lives.
  */
 
-import type { MapParity, StarKind, SystemIdentity } from "../contract";
+import type { MapParity, StarKind, SystemIdentity, SystemSettings } from "../contract";
 
 export const PROTOCOL = 1;
 
@@ -19,6 +19,8 @@ export interface MatchInfo {
   system?: SystemIdentity;
   /** Only a lobby publishes its static opening assessment. */
   parity?: MapParity;
+  /** Public system details after the lobby closes, including on reconnect. */
+  system_settings?: SystemSettings;
   /** Available even when reconnecting after the lobby. */
   star_kind?: StarKind;
   protocol: 1;

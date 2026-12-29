@@ -26,6 +26,10 @@ export type Speed = 0 | 1 | 2 | 4;
 /** "lobby": a hosted match before it starts, or before this tab has a seat. */
 export type Phase = "start" | "lobby" | "playing";
 export type TreePage = "research" | "upgrades";
+export interface TreeRoute {
+  page: TreePage;
+  pick: { id: string; level?: number } | null;
+}
 /** The mind drawer's tabs. */
 export type MindTab = "agents" | "research";
 
@@ -199,6 +203,8 @@ export class Game {
   /** Which rulesets this sim build can play. The real wasm learnt skirmishes later. */
   readonly modes = signal<readonly MatchMode[]>(["opening"]);
   readonly selected = signal<number | null>(null);
+  /** Narrow windows show a single sidebar over the map. Selecting a world takes priority. */
+  readonly compactPanel = signal<"model" | "system" | null>(null);
   readonly hovered = signal<number | null>(null);
   readonly log = signal<GameEvent[]>([]);
   /** Index of the match's first rival sighting (first contact), which the log never folds away. */
@@ -210,6 +216,7 @@ export class Game {
   readonly saves = signal<Saves>({ opening: null, skirmish: null, full: null });
   /** The most recently saved game, whatever its rules: what Continue offers. */
   readonly latestSave = computed<SaveRecord | null>(() => latestSave(this.saves.value));
+  readonly pendingStart = signal<{ seed: number | string; mode: MatchMode; save: SaveRecord } | null>(null);
   readonly savedFlash = signal(0);
   /** Ask the map to bring a body into view. */
   readonly focusRequest = signal<{ id: number; at: number } | null>(null);
@@ -218,8 +225,8 @@ export class Game {
   readonly recentreRequest = signal(0);
   /** The mind drawer, open on a tab, or closed. */
   readonly mind = signal<MindTab | null>(null);
-  /** Open the technology tree on a page or a particular installation. */
-  readonly techTree = signal<TreePage | InfraKind | null>(null);
+  /** The current catalog page and selection, or null on the game screen. */
+  readonly techTree = signal<TreeRoute | null>(null);
   readonly techCards = signal(false);
   readonly revealTrack = signal<TrackKind | null>(null);
   readonly revealTechnology = signal<string | null>(null);
@@ -389,6 +396,19 @@ export class Game {
       this.phase.value = "start";
       this.refresh(false);
     });
+  }
+
+  /** Check the actual destination slot, including changes from another tab since setup opened. */
+  requestNewGame(seed: number | string, mode = this.mode.peek(), approved?: SaveRecord): void {
+    if (!this.sim.capabilities.canStart) return;
+    this.readSaves();
+    const save = this.saves.peek()[mode];
+    if (save && !save.finished && !fromEarlierVersion(save) && save.snapshot !== approved?.snapshot) {
+      this.pendingStart.value = { seed, mode, save };
+      return;
+    }
+    this.pendingStart.value = null;
+    this.newGame(seed, mode);
   }
 
   /**
@@ -709,7 +729,20 @@ export class Game {
   }
 
   select(id: number | null): void {
+    this.compactPanel.value = null;
     this.selected.value = id;
+  }
+
+  toggleCompactPanel(panel: "model" | "system" | null): void {
+    batch(() => {
+      const covered = this.mind.peek() || this.exchange.peek() || this.table.peek() || this.composer.peek();
+      this.selected.value = null;
+      this.mind.value = null;
+      this.exchange.value = null;
+      this.table.value = false;
+      this.composer.value = null;
+      this.compactPanel.value = !covered && this.compactPanel.peek() === panel ? null : panel;
+    });
   }
 
   /**
@@ -721,7 +754,7 @@ export class Game {
   focus(id: number, opts: { infra?: InfraKind | null } = {}): void {
     const now = performance.now();
     batch(() => {
-      this.selected.value = id;
+      this.select(id);
       if (opts.infra !== undefined) this.highlight.value = { body: id, infra: opts.infra, at: now };
     });
   }
@@ -764,6 +797,11 @@ export class Game {
 
   dismissAnnouncement(): void {
     this.announcement.value = null;
+  }
+
+  openTable(): void {
+    this.exchange.value = null;
+    this.table.value = true;
   }
 
   /**
@@ -931,7 +969,7 @@ export class Game {
       this.firstSighting.value = null;
       this.celebration.value = null;
       this.announcement.value = null;
-      this.selected.value = null;
+      this.select(null);
       this.hovered.value = null;
       this.error.value = null;
       this.mind.value = null;

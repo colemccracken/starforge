@@ -70,7 +70,10 @@ impl WebRoot {
         let path = percent_encoding::percent_decode_str(uri.strip_prefix('/').ok_or_else(missing)?)
             .decode_utf8()
             .map_err(|_| missing())?;
-        let path = if path.is_empty() { "index.html" } else { &path };
+        let path = match path.as_ref() {
+            "" | "tech-tree" | "tech-tree/" => "index.html",
+            other => other,
+        };
         if path.contains(['\\', '\0', ':', '%'])
             || path
                 .split('/')

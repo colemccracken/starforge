@@ -51,6 +51,16 @@ export function fmtDuration(ticks: number): string {
   return s === 0 ? `${m} min` : `${m} min ${s.toString().padStart(2, "0")} s`;
 }
 
+/** Engine prose also feeds the CLI. Convert its time phrases only at display time. */
+export function fmtRulesText(text: string, tickSeconds = 1): string {
+  return text
+    .replace(/\b(\d+|one) (?:(fewer|extra) )?ticks?\b/g, (_, count, modifier) => {
+      const duration = fmtDuration((count === "one" ? 1 : Number(count)) * tickSeconds);
+      return duration + (modifier === "fewer" ? " less" : modifier === "extra" ? " more" : "");
+    })
+    .replace(/\b(per|each) tick\b/g, tickSeconds === 1 ? "$1 second" : `every ${fmtDuration(tickSeconds)}`);
+}
+
 /** Compact duration for tight spaces: 18s, 2:05. */
 export function fmtEta(ticks: number): string {
   const t = Math.max(0, Math.ceil(ticks));

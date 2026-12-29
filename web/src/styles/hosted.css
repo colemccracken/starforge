@@ -407,8 +407,8 @@
   max-width: 48ch;
 }
 
-/* ---- the top bar's plan at 1280 with four seats and the host's clock ------------------
-   Below 1366 px a table's bar gives up, in order: the wordmark's word (the mark
+/* ---- the top bar with four seats and the host's clock ------------------
+   On smaller screens a table's bar gives up, in order, the wordmark's word (the mark
    stays), the limiter word after throughput (the gauge says it), and a guest's
    host name beside the speed (its tip keeps it). The spacer keeps a minimum
    and the menu button never shrinks. */
@@ -419,7 +419,7 @@
 .topbar__menu {
   flex: none;
 }
-@media (max-width: 1366px) {
+@media (max-width: 1480px) {
   .topbar--table .wordmark,
   .topbar--table .topbar__bound,
   .topbar--hosted .hostclock__who {
@@ -435,4 +435,9 @@
   .topbar--hosted .speed__host-tag {
     right: 2px;
   }
+}
+
+/* The table button and the leader's sigil still carry the full seat details. */
+@media (max-width: 1130px) {
+  .topbar--table .rival__who { display: none; }
 }

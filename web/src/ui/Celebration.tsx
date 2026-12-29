@@ -127,14 +127,7 @@ function EndCard({ game, c }: { game: Game; c: C }) {
             <dd class="num t-throughput">{fmtInt(Math.max(stats.peakThroughput, f.compute.throughput))}</dd>
           </div>
         </dl>
-        <div class="endcard__actions">
-          <button class="btn btn--primary btn--large" onClick={() => game.keepPlaying()} autoFocus>
-            Keep playing
-          </button>
-          <button class="btn btn--quiet btn--large" onClick={() => game.newGame(randomSeed())}>
-            New game
-          </button>
-        </div>
+        <ResultActions game={game} opening />
       </div>
     </div>
   );
@@ -215,21 +208,7 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
             <dd class="num t-throughput">{fmtInt(Math.max(stats.peakThroughput, f.compute.throughput))}</dd>
           </div>
         </dl>
-        {game.hosted ? (
-          <HostedActions game={game} />
-        ) : (
-          <div class="endcard__actions">
-            <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed())} autoFocus>
-              New game
-            </button>
-            <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
-              Look at the system
-            </button>
-            <button class="btn btn--quiet btn--large" onClick={() => game.toMenu()}>
-              Title
-            </button>
-          </div>
-        )}
+        <ResultActions game={game} />
       </div>
     </div>
   );
@@ -325,22 +304,29 @@ function TableResultCard({ game, c }: { game: Game; c: C }) {
             <dd class="num t-throughput">{fmtInt(Math.max(stats.peakThroughput, f.compute.throughput))}</dd>
           </div>
         </dl>
-        {game.hosted ? (
-          <HostedActions game={game} />
-        ) : (
-          <div class="endcard__actions">
-            <button class="btn btn--primary btn--large" onClick={() => game.newGame(randomSeed())} autoFocus>
-              New game
-            </button>
-            <button class="btn btn--quiet btn--large" onClick={() => game.keepPlaying()}>
-              Look at the system
-            </button>
-            <button class="btn btn--quiet btn--large" onClick={() => game.toMenu()}>
-              Title
-            </button>
-          </div>
-        )}
+        <ResultActions game={game} />
       </div>
+    </div>
+  );
+}
+
+function viewSystem(game: Game) {
+  return `View ${game.sim.system?.name ?? "system"}`;
+}
+
+function ResultActions({ game, opening = false }: { game: Game; opening?: boolean }) {
+  if (game.hosted) return <HostedActions game={game} />;
+  return (
+    <div class="endcard__actions">
+      <button class={`btn btn--large ${opening ? "btn--primary" : "btn--quiet"}`} onClick={() => game.keepPlaying()} autoFocus={opening}>
+        {opening ? "Keep playing" : viewSystem(game)}
+      </button>
+      <button class={`btn btn--large ${opening ? "btn--quiet" : "btn--primary"}`} onClick={() => game.requestNewGame(randomSeed())} autoFocus={!opening}>
+        Play another random system
+      </button>
+      <button class="btn btn--quiet btn--large" onClick={() => game.toMenu()}>
+        Return to setup
+      </button>
     </div>
   );
 }
@@ -365,7 +351,7 @@ function HostedActions({ game }: { game: Game }) {
       </p>
       <div class="endcard__actions">
         <button class="btn btn--primary btn--large" onClick={() => game.keepPlaying()} autoFocus>
-          {goingOn && out ? "Keep watching" : "Look at the system"}
+          {goingOn && out ? "Keep watching" : viewSystem(game)}
         </button>
         <button class="btn btn--quiet btn--large" onClick={() => game.leaveHosted()}>
           Leave

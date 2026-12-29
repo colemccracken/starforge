@@ -37,6 +37,15 @@ export interface LogEntry {
 /** Sightings this close together (ticks) fold into one entry. */
 export const FOLD_WINDOW = 120;
 
+/** Speak the actor once, including possessives and folded sightings. */
+export function spokenPrefix(name: string, sentence: string): string {
+  const text = sentence.trimStart().toLowerCase();
+  const actor = name.toLowerCase();
+  const startsWithActor = (s: string) => s.startsWith(actor) && !/[\p{L}\p{N}_]/u.test(s.charAt(actor.length));
+  if (startsWithActor(text) || (actor === "rival" && startsWithActor(text.replace(/^the /, "")))) return "";
+  return `${name}: `;
+}
+
 /** May this event fold into a run of its kind? `first` is the match's first sighting. */
 export function foldable(e: GameEvent, bodies: readonly Body[], first: number | null): boolean {
   if (e.kind !== "rival_sighted") return false;

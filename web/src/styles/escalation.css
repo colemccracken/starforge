@@ -77,12 +77,16 @@
   border-top: 1px solid var(--strike-glow);
   transition: transform 1s linear;
 }
+.arsenal__build,
 .arsenal__strike {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: var(--sp-2);
+  min-height: 36px;
+  font-size: var(--fs-small);
 }
+.arsenal .btn--small { flex: none; }
 
 /* ---- interception: what one salvo loses to a world's defences ------------------ */
 
@@ -142,7 +146,7 @@
   align-items: center;
   gap: 4px;
 }
-.last-salvo__ago {
+.last-salvo__time {
   margin-left: auto;
 }
 .last-salvo__count {

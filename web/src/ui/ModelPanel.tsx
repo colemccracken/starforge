@@ -4,11 +4,11 @@ import { Mark } from "./Mark";
 import type { Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, fmtPercent } from "../lib/format";
 import { isMatch } from "../lib/mode";
+import { treeLink } from "../lib/treeRoute";
 import { TIER_LINE, tierName } from "../lib/text";
 import { costBlocked, findMindAction, largestPreviewRail, payment, type ActionPreview } from "../lib/previewMath";
 import { currentPreview } from "./preview";
 import { CouplingGauge } from "./CouplingGauge";
-import { OrderQueue } from "./OrderQueue";
 import { Glyph } from "./Glyph";
 import { HoldConfirm, PreviewButton } from "./PreviewButton";
 import { Sigil } from "./Sigil";
@@ -26,6 +26,7 @@ export function ModelPanel({ game }: { game: Game }) {
   const preview = currentPreview(f);
   const target = training?.target_name ?? opt?.target_name ?? null;
   const match = isMatch(f.match.mode);
+  const grants = match ? f.model.benefits.join(" ") : "";
   // the last tier, as the engine states it (the opening's is Analytical)
   const top = f.match.winning_tier;
   const t = game.clock.value;
@@ -37,11 +38,11 @@ export function ModelPanel({ game }: { game: Game }) {
     <section class={`panel model${match ? " model--match" : ""}`} aria-labelledby="model-title">
       <header class="panel__head">
         <div class="model__heading">
-          <Label>Model · <Term k="tier">tier</Term> {f.model.tier} of {top}</Label>
+          <Label><span class="model__prefix">Model · </span><Term k="tier">tier</Term> {f.model.tier} of {top}</Label>
           {game.rules.value && (
-            <button class="tree-link" aria-haspopup="dialog" data-tip="Research and upgrades (T)" onClick={() => game.techTree.value = f.research ? "research" : "upgrades"}>
+            <a class="tree-link" {...treeLink(game, f.research ? "research" : "upgrades")}>
               <Glyph name="research" size={13} /> Tech tree
-            </button>
+            </a>
           )}
         </div>
         <div class="model__title">
@@ -54,16 +55,21 @@ export function ModelPanel({ game }: { game: Game }) {
               title={`${f.model.tier_name} sigil`}
             />
           ) : null}
-          <h2 id="model-title" class="model__tier">{f.model.tier_name}</h2>
+          <h2 id="model-title" class="model__tier"
+            tabIndex={grants ? 0 : undefined}
+            data-tip={grants || undefined}
+            data-tip-title={`${f.model.tier_name} grants`}
+            aria-description={grants || undefined}>
+            {f.model.tier_name}
+          </h2>
           {match ? null : <TierRings tier={f.model.tier} top={top} training={!!training} />}
         </div>
-        {match && f.model.benefits.length ? (
-          <p class="model__grants" data-tip={f.model.benefits.join(" ")} data-tip-title={`${f.model.tier_name} grants`}>
-            {f.model.benefits.join(" ")}
+        {grants ? (
+          <p class="model__grants" data-tip={grants} data-tip-title={`${f.model.tier_name} grants`}>
+            {grants}
           </p>
         ) : null}
       </header>
-      <OrderQueue game={game} frame={f} />
       {match ? <RacePath game={game} f={f} /> : null}
       <CouplingGauge
         frame={f}
@@ -139,7 +145,11 @@ function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; p
       <div class="training__target">
         <span class="training__line">
           {match ? <Sigil tier={opt.target_tier} size={20} class="training__sigil" /> : null}
-          <span class="training__name" data-tip={match ? undefined : TIER_LINE[opt.target_tier] ?? undefined}>
+          <span class="training__name"
+            data-tip={match ? adds.join(" ") : TIER_LINE[opt.target_tier] ?? undefined}
+            data-tip-title={match ? `What ${opt.target_name} adds` : undefined}
+            tabIndex={match && adds.length ? 0 : undefined}
+            aria-description={match && adds.length ? adds.join(" ") : undefined}>
             {opt.target_name}
           </span>
         </span>
@@ -194,10 +204,13 @@ function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; p
         {match ? (
           <li class={`reqs__cost${costOk ? " ok" : ""}`}>
             <Glyph name={costOk ? "check" : "common"} size={13} />
-            <span>Setup</span>
+            <span>
+              <span class={costOk ? "" : "sr-only"}>Setup</span>
+              {paid.wait === null ? <span class="action-wait">No income</span>
+                : paid.wait > 0 ? <span class="action-wait num">In {fmtEta(paid.wait)}</span> : null}
+            </span>
             <span class="reqs__price">
               <Cost cost={opt.cost} have={frame.stockpiles} />
-              {paid.wait === null ? <span class="action-wait"> · no income to cover</span> : paid.wait > 0 ? <span class="action-wait num"> · in {fmtInt(paid.wait)} s</span> : null}
             </span>
           </li>
         ) : null}
@@ -219,7 +232,7 @@ function TrainingSection({ game, frame, preview }: { game: Game; frame: Frame; p
           {opt.blockers.map((b, i) => (
             <li key={i}>
               {b}
-              {costBlocked({ enabled: false, reason: b }) && paid.wait ? <span class="action-wait num"> · in {fmtInt(paid.wait)} s</span> : null}
+              {costBlocked({ enabled: false, reason: b }) && paid.wait ? <span class="action-wait num"> · in {fmtDuration(paid.wait)}</span> : null}
             </li>
           ))}
         </ul>
@@ -434,8 +447,8 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
           <i class="path__dot path__dot--rival" style={{ left: pct(them) }} />
         ) : null}
       </div>
-      {later[0] ? (
-        <p class="path__ahead">
+      <p class="path__ahead">
+        {later[0] && <>
           Then <span class="path__ahead-name">{later[0].kind === "ascension" ? "the ascension" : later[0].name}</span>:{" "}
           <span class="num">{fmtInt(later[0].required_throughput)}</span> for <span class="num">{fmtDuration(later[0].required_ticks)}</span>
           {later[0].required_worlds > 0 ? (
@@ -444,8 +457,8 @@ function RacePath({ game, f }: { game: Game; f: Frame }) {
             </>
           ) : null}
           {later.length > 1 ? <span class="muted"> · {later.length - 1} more after</span> : null}
-        </p>
-      ) : null}
+        </>}
+      </p>
     </div>
   );
 }

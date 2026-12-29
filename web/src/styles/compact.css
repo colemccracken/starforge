@@ -1,0 +1,79 @@
+/* Narrow windows keep the map full width. Both panel switches always occupy
+   the same place, even with no world selected or an empty notification tray. */
+.topbar .topbar__panels { display: none; }
+
+@media (max-width: 980px) {
+  :root { --bar-h: 80px; --gutter: var(--sp-2); }
+  .hud { grid-template-columns: minmax(0, 1fr); }
+  .hud .topbar {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto auto;
+    grid-template-rows: 40px 1fr;
+    gap: 0 var(--sp-2);
+  }
+  .hud .topbar > * + *:not(.topbar__spacer):not(.speed):not(.topbar__menu) {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .hud .topbar__brand { display: none; }
+  :where(.topbar) > * { grid-row: 2; }
+  .hud .topbar__stock { grid-area: 1 / 1 / 2 / 4; }
+  .topbar > :is(.rival, .table-strip) { grid-area: 1 / 4; justify-self: end; }
+  .topbar__tp { grid-area: 1 / 5; justify-self: end; }
+  .topbar > :is(.speed, .hostclock, .over, .watching, .topbar__menu) { justify-self: end; }
+  .topbar .topbar__panels {
+    display: flex;
+    gap: 0;
+    border: var(--hair) solid var(--line-2);
+    border-radius: var(--radius);
+  }
+  .topbar__panels button {
+    padding: 0 10px;
+    height: 26px;
+    border: 0;
+    color: var(--ivory-2);
+    background: transparent;
+    font-size: var(--fs-small);
+  }
+  .topbar__panels button + button { border-left: var(--hair) solid var(--line-2); }
+  .topbar__panels button:is(:hover, [aria-expanded=true]) {
+    background: var(--empire-soft);
+    color: var(--empire);
+  }
+  .topbar .saved { display: none; }
+  .col {
+    position: absolute;
+    inset: var(--bar-h) var(--gutter) var(--gutter) auto;
+    width: min(328px, 100% - 2 * var(--gutter));
+    pointer-events: none;
+    padding-top: var(--sp-2);
+  }
+  .col > * { pointer-events: auto; }
+  .col--left { left: var(--gutter); right: auto; }
+  .hud:not([data-panel="model"]) .col--left,
+  .hud:is([data-panel="model"], [data-panel="map"]) .col--right,
+  .hud:has(.mind, .composer, .table-panel, .exchange) .col {
+    display: none;
+  }
+  .match-alert { width: auto; max-width: none; }
+  .hud:has(.match-alert) .col { top: calc(var(--bar-h) + 72px); }
+  .hud:not([data-panel="model"]) .map-controls { right: auto; left: 0; }
+}
+
+@media (max-width: 570px) {
+  .hud .topbar { column-gap: var(--sp-1); }
+  .topbar .rival__who, .topbar .seat-chip, .topbar__clock > .glyph { display: none; }
+  .hud .topbar__stock {
+    --preview-stock-width: 8ch;
+    --preview-price-width: 0;
+    gap: var(--sp-1);
+  }
+  .stock { gap: 3px; }
+  .stock__price { display: none; }
+  .stock__after { inset-inline-start: -6ch; }
+  .topbar .speed__btn { min-width: 24px; padding: 0 var(--sp-1); }
+  .topbar__panels button { padding: 0 6px; }
+  .topbar__spacer { min-width: 0; }
+  .topbar__menu { gap: var(--sp-1); }
+  .topbar__tp { gap: var(--sp-1); }
+}

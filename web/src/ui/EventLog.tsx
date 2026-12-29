@@ -2,7 +2,7 @@ import type { Game } from "../game/game";
 import type { GameEvent } from "../sim/contract";
 import { fmtClock } from "../lib/format";
 import { eventLine, eventTone, roundsLine } from "../lib/text";
-import { agentOf, foldedLine, logEntries } from "../lib/log";
+import { agentOf, foldedLine, logEntries, spokenPrefix } from "../lib/log";
 import { actorOf, asSlot, isTable } from "../lib/players";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
@@ -69,8 +69,7 @@ export function EventLog({ game }: { game: Game }) {
                       data-tip={aboutThem(e) ? `About ${whoName}.` : `${whoName.charAt(0).toUpperCase()}${whoName.slice(1)} did this.`}
                     >
                       {who && table ? <Mark slot={asSlot(who.colour)} size={9} /> : <Glyph name="rival" size={11} />}
-                      {/* read aloud as "Ada: …" unless the sentence already starts with the name */}
-                      {who && table && (folded ?? line).startsWith(who.name) ? null : <span class="sr-only">{who && table ? who.name : "Rival"}: </span>}
+                      <span class="sr-only">{spokenPrefix(who && table ? who.name : "Rival", folded ?? line)}</span>
                     </span>
                   ) : null}
                   {by && e.kind === "agent_acted" ? (

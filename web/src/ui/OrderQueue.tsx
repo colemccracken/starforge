@@ -48,12 +48,9 @@ export function QueueButton({ game, frame, order, action, children }: {
 }
 
 export function OrderQueue({ game, frame }: { game: Game; frame: Frame }) {
-  if (!frame.queue.length || frame.match.outcome) return null;
   return (
-    <details class="order-queue">
-      <summary><Glyph name="clock" size={14} /><span class="label">Queued orders</span>
-        <span class="num">{frame.queue.length}</span><Glyph name="arrow" size={12} />
-      </summary>
+    <section class="order-queue" aria-label="Queued orders">
+      <h3 class="label"><Glyph name="clock" size={13} /> Queued orders · {frame.queue.length}</h3>
       <p>Ready orders start oldest first. Blocked orders wait. You pay when work starts.</p>
       <ol>
         {frame.queue.map((order, i) => {
@@ -68,6 +65,6 @@ export function OrderQueue({ game, frame }: { game: Game; frame: Frame }) {
           );
         })}
       </ol>
-    </details>
+    </section>
   );
 }

@@ -1,4 +1,5 @@
 import type { AgentKind, Frame, GuideRules, InfraKind } from "../sim/contract";
+import { fmtDuration } from "./format";
 import type { GlyphName } from "../ui/Glyph";
 
 export interface ResearchBenefit {
@@ -47,7 +48,7 @@ export function researchBenefits(rules: GuideRules, frame: Frame | null, id: str
   };
   const multiplier = (icon: GlyphName, label: string, base: number, change: number, note?: string) =>
     row(icon, label, percent(base), percent(base + change), note);
-  const seconds = (ticks: number) => `${ticks * rules.tick_seconds}s`;
+  const seconds = (ticks: number) => fmtDuration(ticks * rules.tick_seconds);
   const timer = (icon: GlyphName, label: string, before: number, after: number, note?: string) =>
     row(icon, label, seconds(before), seconds(after), note);
 
@@ -74,13 +75,13 @@ export function researchBenefits(rules: GuideRules, frame: Frame | null, id: str
     row("recycle", "Refund", percent(recycle.refund_percent), percent(Math.min(100, Math.max(recycle.refund_percent, gain.closed_loop))));
     timer("clock", "Teardown time", recycle.ticks, 1);
   }
-  if (gain.salvage_crews) multiplier("repair", "Repair time", 100, -gain.salvage_crews, "New repairs, rounded down to a minimum of one tick.");
+  if (gain.salvage_crews) multiplier("repair", "Repair time", 100, -gain.salvage_crews, `New repairs, rounded down to a minimum of ${seconds(1)}.`);
   for (const [key, icon, label] of [
     ["common_sorting", "common", "Common / mine"],
     ["volatile_sorting", "volatiles", "Volatiles / mine"],
     ["rare_sorting", "rare", "Rare / mine"],
   ] as const) {
-    if (gain[key]) row(icon, label, undefined, `+${gain[key]}/tick`, "Per connected mine focused on this material.");
+    if (gain[key]) row(icon, label, undefined, `+${gain[key]}/s`, "Per connected mine focused on this material.");
   }
   for (const [key, icon, label, note] of [
     ["fast_surveys", "probe", "Survey time", "Minimum probe time still applies."],
@@ -190,7 +191,7 @@ export function researchBenefits(rules: GuideRules, frame: Frame | null, id: str
     }
   }
   if (gain.patch_synthesis) multiplier("repair", "Repair cost", 100, -100, "No materials needed for installation repairs.");
-  if (gain.self_healing) row("repair", "Wear / tick", "Buildup", `−${gain.self_healing}`, "All connected installations, even offline.");
+  if (gain.self_healing) row("repair", "Wear / s", "Buildup", `−${gain.self_healing}`, "All connected installations, even offline.");
   if (rules.raid && frame?.match.players !== 1 && (gain.relay_failover || gain.reliability_systems)) {
     const base = rules.raid.cut_ticks;
     const cut = (reduction: number, cap: number) => Math.min(cap || base, Math.max(1,
@@ -215,10 +216,10 @@ export function researchBenefits(rules: GuideRules, frame: Frame | null, id: str
 
   if (gain.swarm_tactics && rules.battle) timer("hold", "Homeworld hold", rules.battle.hold_ticks, reduced(rules.battle.hold_ticks, gain.swarm_tactics));
   if (gain.orbital_warfare) {
-    multiplier("warship", "Orbit strength", 100 + prior("orbital_warfare") + agent("battle_coordinator"), gain.orbital_warfare, "Warships and connected defense lattices.");
+    multiplier("warship", "Orbit strength", 100 + prior("orbital_warfare") + agent("battle_coordinator"), gain.orbital_warfare, "Warships and connected defence lattices.");
   }
   if (gain.planetary_warfare) {
-    multiplier("ground_force", "Ground strength", 100 + prior("planetary_warfare") + agent("battle_coordinator"), gain.planetary_warfare, "Troops and connected surface defenses.");
+    multiplier("ground_force", "Ground strength", 100 + prior("planetary_warfare") + agent("battle_coordinator"), gain.planetary_warfare, "Troops and connected surface defences.");
   }
   for (const [kind, specialist, label] of [
     ["warship", "ship_assembly", "Warship build"],

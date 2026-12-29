@@ -414,7 +414,7 @@ function DefeatPlate({ game, f, a }: { game: Game; f: Frame; a: A }) {
         <button
           class="btn btn--quiet btn--small"
           onClick={() => {
-            game.table.value = true;
+            game.openTable();
             game.dismissAnnouncement();
           }}
         >

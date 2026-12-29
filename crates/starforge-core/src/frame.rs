@@ -85,6 +85,9 @@ pub struct WorldCount {
 pub struct Defence {
     pub orbital: u32,
     pub surface: u32,
+    /// Original observation when a later salvo advanced the body's intel_tick.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_tick: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rival {
@@ -1033,6 +1036,7 @@ impl GameSession {
                 defence: observed.map(|i| Defence {
                     orbital: i.orbital_defence_against(id),
                     surface: i.surface_defence(),
+                    observed_tick: observed_tick.filter(|&tick| Some(tick) != intel_tick),
                 }),
                 owner_id,
                 destroyed: intel.as_ref().is_some_and(|i| i.destroyed),

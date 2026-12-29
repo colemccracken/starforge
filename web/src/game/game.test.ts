@@ -33,6 +33,65 @@ function saved(mode: MatchMode, savedAt: number): SaveRecord {
 }
 
 describe("one game", () => {
+  it("protects the destination slot even when Continue shows a newer game", () => {
+    const st = stores();
+    const prior = saved("full", 100);
+    st.full.write(prior);
+    st.opening.write(saved("opening", 200));
+    const game = new Game(engine(), st);
+    game.requestNewGame("482913", "full");
+    expect(game.save?.mode).toBe("opening");
+    expect(game.pendingStart.value?.save).toEqual(prior);
+    expect(st.full.read()).toEqual(prior);
+    game.pendingStart.value = null;
+    expect(game.continueGame("full")).toBe(true);
+    expect(game.frame.value?.tick).toBe(5);
+  });
+
+  it("rechecks the save before replacing it and skips confirmation for finished games", () => {
+    const st = stores();
+    const game = new Game(engine(), st);
+    game.requestNewGame(7, "full");
+    const prior = st.full.read()!;
+    st.full.write(saved("full", 200));
+    game.requestNewGame(9, "full", prior);
+    const pending = game.pendingStart.value!;
+    expect(pending.save.tick).toBe(5);
+    game.requestNewGame(pending.seed, pending.mode, pending.save);
+    expect(st.full.read()?.seed).toBe(9);
+    st.full.write({ ...prior, finished: true });
+    game.requestNewGame(10, "full");
+    expect(game.pendingStart.value).toBeNull();
+    expect(st.full.read()?.seed).toBe(10);
+  });
+
+  it("switches compact panels and opens the selected world when following a repair", () => {
+    const game = new Game(engine(), stores());
+    game.newGame(12);
+    game.toggleCompactPanel("system");
+    expect(game.selected.value).toBeNull();
+    game.toggleCompactPanel("model");
+    expect(game.compactPanel.value).toBe("model");
+    game.focus(1, { infra: "datacenter" });
+    expect(game.compactPanel.value).toBeNull();
+    expect(game.selected.value).toBe(1);
+    game.toggleCompactPanel("model");
+    game.select(null);
+    expect(game.compactPanel.value).toBeNull();
+  });
+
+  it("keeps the table and exchange mutually exclusive", () => {
+    const game = new Game(engine(), stores());
+    game.newGame(12, "full", ["easy", "standard"]);
+    game.openExchange();
+    expect(game.exchange.value).not.toBeNull();
+    game.openTable();
+    expect(game.table.value).toBe(true);
+    expect(game.exchange.value).toBeNull();
+    game.openExchange();
+    expect(game.table.value).toBe(false);
+  });
+
   it("starts every new game under the game's own rules, against the remembered table", () => {
     const game = new Game(engine(), stores());
     expect(game.mode.value).toBe("full");

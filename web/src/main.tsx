@@ -18,9 +18,11 @@ import "./styles/war.css";
 import "./styles/escalation.css";
 import "./styles/table.css";
 import "./styles/hosted.css";
+import "./styles/compact.css";
 
 import { render } from "preact";
 import { Game } from "./game/game";
+import { bindTreeNavigation } from "./lib/treeRoute";
 import { randomSeed, type RulesSource, type SimClient } from "./sim/client";
 import { hostOrigin, probeHost } from "./sim/remote/api";
 import { RemoteSim, browserDeps } from "./sim/remote/remote";
@@ -110,11 +112,7 @@ async function boot(): Promise<void> {
   }
   const note = fixture ? `Fixture “${fixture}”: a saved game from web/fixtures, played in memory. Nothing here is saved.` : simNote;
 
-  const tree = params.get("tree");
-  if ((tree === "research" || tree === "upgrades") && game.rules.peek()) {
-    game.techCards.value = params.get("layout") === "cards";
-    game.techTree.value = tree;
-  }
+  bindTreeNavigation(game);
   game.run();
   render(<App game={game} seed={seed} note={note} fixture={fixture} pageHost={import.meta.env.DEV ? (pageHost ?? null) : null} />, root);
   document.documentElement.dataset.sim = sim.kind;

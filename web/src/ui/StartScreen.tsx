@@ -5,13 +5,14 @@
  * New game, Continue for the latest save, and the quiet way into a hosted
  * match. The system behind it is the one this seed and this table will make.
  */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MAX_RIVALS, type Game } from "../game/game";
 import { earlierRules, fromEarlierVersion, recordMode, type SaveRecord } from "../game/save";
 import type { MatchMode, Personality } from "../sim/contract";
 import { randomSeed } from "../sim/client";
 import { countWord, fmtAgo, fmtClock, fmtSeed } from "../lib/format";
 import { lastTier, leftOut } from "../lib/rules";
+import { treeLink } from "../lib/treeRoute";
 import type { Slot } from "../lib/players";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
@@ -74,7 +75,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
   };
   const start = () => {
     const next = commitDraft();
-    if (next !== undefined) game.newGame(next, mode);
+    if (next !== undefined) game.requestNewGame(next, mode);
   };
 
   const shown = f && f.match.mode === mode ? f : null;
@@ -87,9 +88,9 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
         <div class="start__mark">
           <Glyph name="mark" size={30} />
           {game.rules.value && (
-            <button type="button" class="tree-link" aria-haspopup="dialog" onClick={() => game.techTree.value = mode === "opening" ? "upgrades" : "research"}>
-              <Glyph name="research" size={15} /> Research &amp; upgrades <Glyph name="arrow" size={12} />
-            </button>
+            <a class="tree-link" {...treeLink(game, mode === "opening" ? "upgrades" : "research")}>
+              <Glyph name="research" size={15} /> Tech tree <Glyph name="arrow" size={12} />
+            </a>
           )}
         </div>
         <h1 class="start__title">Starforge</h1>
@@ -187,6 +188,42 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
   );
 }
 
+function savedSystem(game: Game, save: SaveRecord) {
+  return save.system ?? (Number.isSafeInteger(save.seed) ? game.sim.resolveSeed?.(String(save.seed)) : null);
+}
+
+export function ReplaceSaveDialog({ game }: { game: Game }) {
+  const pending = game.pendingStart.value;
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (!pending) return;
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, [pending]);
+  if (!pending) return null;
+  const { save, seed, mode } = pending;
+  const system = savedSystem(game, save);
+  const cancel = () => {
+    // Close while still mounted so the browser can focus the original button.
+    dialog.current?.close();
+    game.pendingStart.value = null;
+  };
+  return (
+    <dialog ref={dialog} class="replace-save" aria-labelledby="replace-title" aria-describedby="replace-note" onCancel={cancel}>
+      <h2 id="replace-title">Replace unfinished game?</h2>
+      <p id="replace-note">
+        Starting a new game will replace your save for <strong>{system?.name ?? `seed ${fmtSeed(save.seed)}`}</strong>{" "}
+        at <span class="num">{fmtClock(save.tick)}</span>. You won’t be able to continue it.
+      </p>
+      <div class="replace-save__actions">
+        <button class="btn btn--quiet" autoFocus onClick={cancel}>Keep save</button>
+        <button class="btn btn--alert" onClick={() => game.requestNewGame(seed, mode, save)}>Replace save</button>
+      </div>
+    </dialog>
+  );
+}
+
 /**
  * The latest save, whatever its rules. One kept under rules the game no
  * longer starts says so ("earlier rules"); it loads and plays as it was.
@@ -195,7 +232,7 @@ function Continue({ game, save }: { game: Game; save: SaveRecord }) {
   const rivals = save.rivals ?? 1;
   const older = earlierRules(save);
   if (fromEarlierVersion(save)) return <EarlierSave game={game} save={save} />;
-  const system = save.system ?? (Number.isSafeInteger(save.seed) ? game.sim.resolveSeed?.(String(save.seed)) : null);
+  const system = savedSystem(game, save);
   return (
     <button class="continue" onClick={() => game.continueGame(recordMode(save))}>
       <span class="continue__label label">Continue</span>

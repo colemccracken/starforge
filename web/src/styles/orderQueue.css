@@ -7,30 +7,15 @@
   color: var(--empire);
 }
 .queue-btn.is-queued:hover { color: var(--ivory-1); }
-.order-queue {
-  border-top: var(--hair) solid var(--line-2);
-  padding: 0 var(--sp-4);
-  color: var(--ivory-1);
-  font-size: var(--fs-small);
-}
-.order-queue summary, .order-queue li {
+.order-queue li {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-2) 0;
+  border-top: var(--hair) solid var(--line-1);
 }
-.order-queue summary {
-  color: var(--empire);
-  cursor: pointer;
-  list-style: none;
-}
-.order-queue summary::-webkit-details-marker { display: none; }
-.order-queue summary svg:last-child { margin-left: auto; }
-.order-queue[open] summary svg:last-child { transform: rotate(90deg); }
-.order-queue summary .label { color: inherit; }
 .order-queue p { color: var(--ivory-2); line-height: 1.4; }
 .order-queue ol { padding: 0; margin: var(--sp-2) 0 0; }
-.order-queue li { border-top: var(--hair) solid var(--line-1); }
 .order-queue li .num { color: var(--ivory-3); }
 .order-queue .icon-btn { margin-left: auto; flex: none; }
 .rd-state[data-state="Queued"], .track-project[data-state="Queued"] small { color: var(--empire); }

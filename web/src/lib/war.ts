@@ -6,7 +6,7 @@
  * Unknown stays unknown: NaN (normalize's "not stated") and null read as
  * nothing to say, never as zero.
  */
-import { fmtDuration } from "./format";
+import { fmtClock, fmtDuration, fmtRulesText } from "./format";
 import type { BattleForecast, Body, Contest, Engagement, EngagementSide, Forces, Frame, GuideRules, StageForecast, StrikeForecast, Transit } from "../sim/contract";
 import { pressEffect, rulesOnScreen } from "./rules";
 
@@ -35,7 +35,7 @@ export function isStrikeForecast(f: BattleForecast | StrikeForecast | null | und
 /** A battle forecast with something in it. An old engine's assault carries an empty placeholder (no stages, no summary): that is none, and so is a strike's. */
 export function forecastOf(f: BattleForecast | StrikeForecast | null | undefined): BattleForecast | null {
   if (!f || isStrikeForecast(f)) return null;
-  if (!f.orbit && !f.surface && !f.summary) return null;
+  if (!f.orbit && !f.surface && !f.summary && f.result !== "unknown") return null;
   return f;
 }
 
@@ -76,7 +76,7 @@ export interface Verdict {
  * send them.
  */
 export function verdictOf(f: BattleForecast, purpose: Purpose | "raid"): Verdict {
-  switch (f.result) {
+  switch (unknownDefence(f) ? "unknown" : f.result) {
     case "relay_cut":
       return { tone: "win", title: "The raid lands; the relay is cut" };
     case "relieved":
@@ -96,7 +96,7 @@ export function verdictOf(f: BattleForecast, purpose: Purpose | "raid"): Verdict
     case "repelled_on_surface":
       return purpose === "relief" ? { tone: "partial", title: "Wins back orbit; they keep the surface" } : { tone: "partial", title: "Takes orbit; the landing fails" };
     case "unknown":
-      return { tone: "partial", title: "Unknown: their defences have never been seen" };
+      return { tone: "partial", title: "Defence unknown" };
   }
 }
 
@@ -123,6 +123,21 @@ export function unknownDefence(f: BattleForecast): boolean {
   return f.result === "unknown" || f.orbit?.defence_known === false || f.surface?.defence_known === false;
 }
 
+export function observationTime(tick: number | null): string {
+  return known(tick) ? `at ${fmtClock(tick)}` : "at last survey";
+}
+
+/** A missing orbit stage means no orbital defenders in the observation used by the engine. */
+export function undefendedStage(f: BattleForecast, observedTick: number | null): string {
+  if (unknownDefence(f)) return "Defence unknown";
+  return f.stale ? `0 defence ${observationTime(observedTick)}` : "Unopposed";
+}
+
+export function forecastSummary(f: BattleForecast): string {
+  if (unknownDefence(f)) return "";
+  return fmtRulesText(f.summary);
+}
+
 export interface StageRow {
   key: "orbit" | "landing";
   /** The sim's stage, or null when nothing defends it (orbit) or nothing lands (landing). */
@@ -137,7 +152,7 @@ export interface StageRow {
 export function stagesOf(f: BattleForecast, troops: number): StageRow[] {
   const orbitLost = f.result === "repelled_in_orbit";
   return [
-    { key: "orbit", stage: f.orbit, unopposed: !f.orbit && !orbitLost, reached: true },
+    { key: "orbit", stage: f.orbit, unopposed: !f.orbit && !orbitLost && !unknownDefence(f), reached: true },
     { key: "landing", stage: f.surface, unopposed: false, reached: !orbitLost && troops > 0 && !!f.surface },
   ];
 }
@@ -249,17 +264,22 @@ export function holdLength(c: Contest, seen: number | undefined): number | null 
 /**
  * What the player knows of a world's defence, and how fresh it is:
  *  - "own": your world, exact;
- *  - "live": someone else's, in view now (`intel_tick` is the frame tick);
- *  - "seen": as last observed, `ago` ticks before the frame;
+ *  - "live": someone else's, in view now;
+ *  - "seen": as last observed at the fixed game time `observedTick`;
  *  - "unknown": held by someone, never observed (a survey would show it);
  *  - "legacy": an older engine without dated defences (the garrison stands in);
  *  - null: nothing to say (an unheld world that is not a remnant).
  */
 export type DefenceIntel =
   | { kind: "own" | "live"; defence: { orbital: number; surface: number } }
-  | { kind: "seen"; defence: { orbital: number; surface: number }; ago: number }
+  | { kind: "seen"; defence: { orbital: number; surface: number }; observedTick: number }
   | { kind: "unknown" }
   | { kind: "legacy"; garrison: number };
+
+/** A strike can refresh interception without revealing the world's forces. */
+export function defenceTick(b: Pick<Body, "defence" | "intel_tick">): number | null {
+  return b.defence?.observed_tick ?? b.intel_tick;
+}
 
 export function defenceIntel(
   b: Pick<Body, "owner" | "defence" | "intel_tick" | "garrison"> & { traits?: { remnant?: boolean } | null },
@@ -274,8 +294,9 @@ export function defenceIntel(
   if (b.owner === "you") return b.defence ? { kind: "own", defence: b.defence } : null;
   if (!held && !b.defence) return null;
   if (!b.defence) return { kind: "unknown" };
-  if (b.intel_tick === null || b.intel_tick >= tick) return { kind: "live", defence: b.defence };
-  return { kind: "seen", defence: b.defence, ago: tick - b.intel_tick };
+  const observed = defenceTick(b);
+  if (observed === null || observed >= tick) return { kind: "live", defence: b.defence };
+  return { kind: "seen", defence: b.defence, observedTick: observed };
 }
 
 // ------------------------------------------------------------------ units

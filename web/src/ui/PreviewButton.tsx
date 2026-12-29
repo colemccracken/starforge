@@ -2,7 +2,7 @@ import { purseFor } from "../lib/friction";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { Frame } from "../sim/contract";
-import { INFRA_NAME, fmtInt } from "../lib/format";
+import { INFRA_NAME, fmtDuration } from "../lib/format";
 import { costBlocked, payment, previewAction, type PreviewAction } from "../lib/previewMath";
 import { actionName, enterPreview, leavePreview } from "./preview";
 import { shortOf } from "../lib/mining";
@@ -279,7 +279,7 @@ export function ActionReason({ game, frame, action, fix = true }: { game?: Game;
       <p class="reason" id={`${descriptionId(action)}-reason`}>
         {option.reason}
         {wait === null || wait > 0 ? (
-          <span class="action-wait num"> · {wait === null ? "no income to cover shortfall" : `in ${fmtInt(wait)} s`}</span>
+          <span class="action-wait num"> · {wait === null ? "no income to cover shortfall" : `in ${fmtDuration(wait)}`}</span>
         ) : null}
       </p>
       {short ? <MaterialFix game={game} frame={frame} m={short} /> : null}

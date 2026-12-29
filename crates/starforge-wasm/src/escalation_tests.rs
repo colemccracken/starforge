@@ -895,6 +895,10 @@ fn stopped_salvo_updates_interception_for_all_seats_without_revealing_other_defe
         );
         if viewer == PLAYER {
             assert_eq!(b.forces, before.bodies[1].forces);
+            assert_eq!(
+                b.defence.as_ref().unwrap().observed_tick,
+                before.bodies[1].intel_tick
+            );
             let options = b.strike.as_ref().unwrap();
             assert_eq!(
                 (

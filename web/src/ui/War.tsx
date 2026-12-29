@@ -13,18 +13,22 @@ import type {
   UnitOption,
 } from "../sim/contract";
 import type { Game } from "../game/game";
-import { fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
+import { MATERIAL_WORD, fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
+import { shortOf } from "../lib/mining";
 import {
   pressWords,
   STEADY_WORDS,
   aboutTime,
   battleOutlook,
+  defenceIntel,
+  defenceTick,
   fixedShare,
   forecastOf,
   forecastSides,
   hasForces,
   isRelief,
   known,
+  observationTime,
   origins,
   roleIn,
   stageOutcome,
@@ -726,6 +730,8 @@ function UnitRow({ game, frame, body, u, over }: { game: Game; frame: Frame; bod
   const cost = p ? p.cost : u.cost;
   const ticks = p?.ticks ?? u.ticks * n;
   const glyph = u.unit === "warship" ? "warship" : "ground_force";
+  const short = shortOf(reason);
+  const blocked = short ? `Short ${MATERIAL_WORD[short]}` : room === 0 ? "Support full" : reason;
   return (
     <li class={`unit${building ? " unit--building" : ""}`}>
       <div class="unit__head">
@@ -773,6 +779,16 @@ function UnitRow({ game, frame, body, u, over }: { game: Game; frame: Frame; bod
             </button>
           ) : null}
         </div>
+      ) : !over ? (
+        <div class="unit__queue">
+          {!enabled && reason ? (
+            <span class="muted">{reason}</span>
+          ) : n > 1 ? (
+            <span class="unit__each muted">
+              Each <Cost cost={u.cost} /> · <span class="num">{fmtDuration(u.ticks)}</span>
+            </span>
+          ) : <span class="muted">None queued</span>}
+        </div>
       ) : null}
       {!over ? (
         <div class="unit__order">
@@ -785,17 +801,20 @@ function UnitRow({ game, frame, body, u, over }: { game: Game; frame: Frame; bod
               <Glyph name="plus" size={11} />
             </button>
           </span>
-          <span class="unit__total">
+          <span class="infra__cost unit__total">
             {!isFree(cost) ? <Cost cost={cost} have={purseFor(frame, body.id).have} /> : null}
             <span class="infra__time">
               <Glyph name="clock" size={11} />
-              <span class="num">{fmtDuration(ticks)}</span>
+              <span class="num">{fmtEta(ticks)}</span>
+              {u.queued > 0 && !enabled && blocked ? <span data-tip={reason ?? undefined}>· {blocked}</span> : null}
             </span>
           </span>
           <button
             type="button"
             class="btn btn--small"
             aria-disabled={!enabled}
+            aria-description={!enabled && reason ? reason : undefined}
+            data-tip={!enabled && reason ? reason : undefined}
             onClick={() => {
               if (enabled) game.command({ type: "build_unit", body: body.id, unit: u.unit, count: n });
             }}
@@ -804,12 +823,6 @@ function UnitRow({ game, frame, body, u, over }: { game: Game; frame: Frame; bod
           </button>
         </div>
       ) : null}
-      {n > 1 ? (
-        <p class="unit__each muted small">
-          each <Cost cost={u.cost} /> · <span class="num">{fmtDuration(u.ticks)}</span>
-        </p>
-      ) : null}
-      {!over && !enabled && reason ? <p class="reason">{reason}</p> : null}
     </li>
   );
 }
@@ -817,7 +830,9 @@ function UnitRow({ game, frame, body, u, over }: { game: Game; frame: Frame; bod
 // ------------------------------------------------------------------ hostile cards
 
 /** A raid: its strength against the target's orbital defence, and how long the relay stays cut if it lands. */
-export function RaidVersus({ option }: { option: RaidOption }) {
+export function RaidVersus({ option, body, tick }: { option: RaidOption; body: Body; tick: number }) {
+  const intel = defenceIntel(body, tick);
+  if (intel?.kind === "unknown") return <p class="versus__verdict">Orbital defence unknown. Survey before raiding.</p>;
   if (!known(option.strength) || !known(option.defence)) return null;
   const top = Math.max(1, option.strength, option.defence) * 1.12;
   const lands = option.strength > option.defence;
@@ -829,6 +844,7 @@ export function RaidVersus({ option }: { option: RaidOption }) {
         </span>
         <span>
           <span class="label">Orbital defence</span> <span class="num versus__them">{fmtInt(option.defence)}</span>
+          {intel?.kind === "seen" && ` ${observationTime(intel.observedTick)}`}
         </span>
       </div>
       <div class="versus__track">
@@ -866,7 +882,7 @@ export function AssaultPlan({ game, body, option }: { game: Game; body: Body; op
       <p class="assault-plan__fleet small">
         Sends <ForcesInline forces={fleet} class="forces--you" />
       </p>
-      <ForecastView forecast={forecast} purpose="attack" fleet={fleet} compact sides={sides} />
+      <ForecastView forecast={forecast} observedTick={defenceTick(body)} purpose="attack" fleet={fleet} compact sides={sides} />
       {!game.over ? (
         <button class="btn btn--small btn--quiet assault-plan__adjust" onClick={() => game.openComposer({ target: body.id, origin: option.origin, forces: fleet })}>
           <Glyph name="fleet" size={13} />

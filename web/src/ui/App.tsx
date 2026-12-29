@@ -1,4 +1,4 @@
-import { useEffect } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { Game } from "../game/game";
 import { MapView } from "../map/MapView";
 import { Celebration } from "./Celebration";
@@ -6,31 +6,55 @@ import { DevPanel } from "./DevPanel";
 import type { PageHost } from "../dev/pageHost";
 import { Hud } from "./Hud";
 import { Lobby } from "./Lobby";
-import { StartScreen } from "./StartScreen";
+import { ReplaceSaveDialog, StartScreen } from "./StartScreen";
 import { TooltipLayer } from "./bits";
 import { TechTree } from "./TechTree";
 import { mindAwake } from "../lib/allocation";
+import { leaveTree, openTree, restoreTreeFocus } from "../lib/treeRoute";
 
 export function App({ game, seed, note, fixture = null, pageHost = null }: { game: Game; seed: number | string; note: string | null; fixture?: string | null; pageHost?: PageHost | null }) {
   const phase = game.phase.value;
   const error = game.error.value;
+  const route = game.techTree.value;
+  const rules = game.rules.value;
+  // A direct visit needs only the catalog. Keep a previously opened game
+  // mounted so returning restores the same camera, drawer and setup choices.
+  const visitedGame = useRef(false);
+  if (!route || !rules) visitedGame.current = true;
+
+  useLayoutEffect(() => {
+    if (!route) restoreTreeFocus(game);
+  }, [game, route]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (game.techTree.peek()) return;
+      if (game.pendingStart.peek()) return;
+      if (game.techTree.peek()) {
+        if (e.key === "Escape" && !e.defaultPrevented) leaveTree(game);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key !== "Escape" && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT")) return;
       if (game.phase.peek() !== "playing") return;
       if (e.key.toLowerCase() === "t" && !game.celebration.peek() && game.rules.peek()) {
-        game.techTree.value = game.frame.peek()?.research ? "research" : "upgrades";
+        openTree(game, game.frame.peek()?.research ? "research" : "upgrades");
       } else if (e.key === " ") {
+        if (tag === "BUTTON" || tag === "SUMMARY") return;
         e.preventDefault();
         game.togglePause();
       } else if (e.key === "1" || e.key === "2" || e.key === "4") {
         game.setSpeed(Number(e.key) as 1 | 2 | 4);
       } else if (e.key === "Escape") {
         if (game.celebration.peek()) return;
+        if (game.exchange.peek()) {
+          game.exchange.value = null;
+          return;
+        }
+        if (game.table.peek()) {
+          game.table.value = false;
+          return;
+        }
         if (game.mind.peek()) {
           game.openMind(null);
           return;
@@ -54,24 +78,27 @@ export function App({ game, seed, note, fixture = null, pageHost = null }: { gam
   }, [game]);
 
   return (
-    <div class={`app app--${phase}`}>
-      <MapView game={game} />
-      {phase === "playing" ? <Hud game={game} /> : phase === "lobby" ? <Lobby game={game} /> : <StartScreen game={game} initialSeed={seed} />}
-      {game.techTree.value && game.rules.value && (
-        <TechTree game={game} initial={game.techTree.value} rules={game.rules.value} />
-      )}
-      <Celebration game={game} />
-      {error ? (
-        <div class="fault" role="alert">
-          <span class="label">Simulation fault</span>
-          <p>{error}</p>
-          <button class="btn btn--quiet btn--small" onClick={() => location.reload()}>
-            Reload
-          </button>
+    <>
+      {visitedGame.current && (
+        <div class={`app app--${phase}`} hidden={!!route && !!rules}>
+          <MapView game={game} />
+          {phase === "playing" ? <Hud game={game} /> : phase === "lobby" ? <Lobby game={game} /> : <StartScreen game={game} initialSeed={seed} />}
+          <Celebration game={game} />
+          <ReplaceSaveDialog game={game} />
+          {error ? (
+            <div class="fault" role="alert">
+              <span class="label">Simulation fault</span>
+              <p>{error}</p>
+              <button class="btn btn--quiet btn--small" onClick={() => location.reload()}>
+                Reload
+              </button>
+            </div>
+          ) : null}
+          <DevPanel game={game} note={note} fixture={fixture} pageHost={pageHost} />
         </div>
-      ) : null}
-      <DevPanel game={game} note={note} fixture={fixture} pageHost={pageHost} />
+      )}
+      {route && rules && <TechTree game={game} route={route} rules={rules} />}
       <TooltipLayer />
-    </div>
+    </>
   );
 }

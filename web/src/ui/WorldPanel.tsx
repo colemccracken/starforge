@@ -12,22 +12,25 @@ import {
   MATERIAL_NAME,
   MATERIAL_WORD,
   STAT_NAME,
+  fmtClock,
   fmtDuration,
   fmtEta,
   fmtInt,
   fmtRate,
+  fmtSeed,
   fmtWindow,
 } from "../lib/format";
-import { HAZARD_LINE, REMNANT_LINE, REMNANT_LINE_SKIRMISH, SITE_LINE, SITE_NAME, TRAIT_NAME, traitMeaning, verdict, yieldMeaning, yieldsLine, POTENTIAL_NAME } from "../lib/text";
-import { HOSTILE, assaultVerdict, costBlocked, payment, projectAction, type ExpeditionKind, type PreviewAction } from "../lib/previewMath";
+import { HAZARD_LINE, REMNANT_LINE, REMNANT_LINE_SKIRMISH, SITE_LINE, SITE_NAME, TRAIT_NAME, traitMeaning, verdict, yieldMeaning, POTENTIAL_NAME } from "../lib/text";
+import { HOSTILE, assaultVerdict, payment, projectAction, type ExpeditionKind, type PreviewAction } from "../lib/previewMath";
 import { INFRA_PURPOSE, ROLE, capsLine, familyCaps } from "../lib/roles";
+import { treeLink } from "../lib/treeRoute";
 import { ActionReason, PreviewButton, reasonId } from "./PreviewButton";
 import { QueueButton, upgradeOrder } from "./OrderQueue";
 import { Glyph } from "./Glyph";
 import { Bar, Cost, Label, LevelPips, Pips, Term } from "./bits";
 import { isMatch } from "../lib/mode";
 import { ascensionOf } from "../lib/ascension";
-import { defenceIntel, hasForces, known, purposeOf, type Purpose } from "../lib/war";
+import { defenceIntel, defenceTick, forecastOf, hasForces, isAttack, known, purposeOf, type Purpose } from "../lib/war";
 import { asSlot, holderOf, isSolo, isTable, opponents, playerOf } from "../lib/players";
 import { Mark } from "./Mark";
 import { ForcesInline } from "./Forecast";
@@ -36,9 +39,10 @@ import { ArsenalBlock, DeadView, InterceptionLine, LastSalvo, StrikeBlock } from
 import { LocalStockBlock, RivalCutLine } from "./Friction";
 import { isOutage, purseFor } from "../lib/friction";
 import { YIELD_NAME, strikesExist } from "../lib/strike";
-import { activeMaterial, shortOf, yieldRank } from "../lib/mining";
+import { activeMaterial, shortOf } from "../lib/mining";
 import { MaterialFix } from "./MaterialFix";
 import { Portrait } from "./Portrait";
+import { SystemSummary } from "./SystemSummary";
 import { UpgradeImpact } from "./UpgradeImpact";
 
 export function WorldPanel({ game }: { game: Game }) {
@@ -151,7 +155,7 @@ function BodyHeader({ game, frame, body }: { game: Game; frame: Frame; body: Bod
   ) : null;
   const dark = skirmish && !owned && !body.in_sensor_range;
   // your own world's defence reads with its forces (the Forces tab); anyone else's stays in sight
-  const defence = owned ? null : <DefenceChip game={game} frame={frame} body={body} />;
+  const defence = owned ? null : <DefenceChip frame={frame} body={body} />;
   return (
     <header class={`panel__head world__head world__head--${body.intel}`}>
       <div class="world__top">
@@ -265,10 +269,10 @@ function Output({ body }: { body: Body }) {
 
 /**
  * What an attacker would have to beat here: your own worlds exactly, anyone
- * else's as last seen and dated ("seen 2:10 ago"), or unknown until surveyed.
+ * else's as last seen and dated ("seen at 2:10"), or unknown until surveyed.
  * Older engines that do not date it keep the garrison figure.
  */
-function DefenceChip({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
+function DefenceChip({ frame, body }: { frame: Frame; body: Body }) {
   const d = defenceIntel(body, frame.tick);
   if (!d) return null;
   // alone nothing attacks your worlds; elsewhere a defence matters only where a remnant holds out (pacification beats it)
@@ -287,8 +291,6 @@ function DefenceChip({ game, frame, body }: { game: Game; frame: Frame; body: Bo
         Defence unknown
       </span>
     );
-  // a dated reading ages with the clock between frames
-  const ago = d.kind === "seen" ? d.ago + Math.max(0, game.clock.value - frame.tick) : 0;
   const tip =
     d.kind === "own"
       ? "What an attacker must beat here: orbital defence against a fleet, surface defence against a landing."
@@ -302,7 +304,7 @@ function DefenceChip({ game, frame, body }: { game: Game; frame: Frame; body: Bo
       <span class="world__defence-n">surface <span class="num">{fmtInt(d.defence.surface)}</span></span>
       {d.kind === "seen" ? (
         <span class="world__defence-age">
-          seen <span class="num">{fmtEta(ago)}</span> ago
+          seen at <span class="num">{fmtClock(d.observedTick)}</span>
         </span>
       ) : d.kind === "live" ? (
         <span class="world__defence-age">in view</span>
@@ -392,6 +394,7 @@ function Traits({ body, compact, skirmish }: { body: Body; compact?: boolean; sk
 
 function SurveyedView({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const skirmish = isMatch(frame.match.mode);
+  const observed = defenceTick(body);
   return (
     <>
       {body.traits ? <p class="verdict-line">{verdict(body.traits)}</p> : null}
@@ -400,7 +403,7 @@ function SurveyedView({ game, frame, body }: { game: Game; frame: Frame; body: B
         <p class={`seen-forces${body.in_sensor_range ? "" : " seen-forces--stale"}`}>
           <span class="label">Forces here</span>
           <ForcesInline forces={body.forces} class="forces--rival" />
-          <span class="muted small">{body.in_sensor_range ? "in sensor range" : "as last seen"}</span>
+          <span class="muted small">{body.in_sensor_range ? "in sensor range" : observed === null ? "last seen" : `seen at ${fmtClock(observed)}`}</span>
         </p>
       ) : null}
       {body.owner === "rival" ? <InterceptionLine frame={frame} body={body} /> : null}
@@ -430,8 +433,8 @@ interface ExpCopy {
 const EXP: Record<ExpeditionKind, ExpCopy> = {
   survey: {
     title: "Survey probe",
-    note: () => "Reveals this world's traits on arrival. Permanent.",
-    action: () => "Send survey probe",
+    note: b => b.intel === "surveyed" ? "Updates this world’s forces and defences on arrival." : "Reveals this world’s traits permanently on arrival.",
+    action: b => b.intel === "surveyed" ? "Update survey" : "Send survey probe",
     glyph: "probe",
     btn: "btn--primary",
   },
@@ -530,7 +533,7 @@ function ExpeditionCard(props: { game: Game; frame: Frame; body: Body; option: E
   const hostile = HOSTILE.has(kind);
   const assault = kind === "assault" && "strength" in option ? (option as AssaultOption) : null;
   const raid = kind === "raid" && "cut_ticks" in option ? (option as RaidOption) : null;
-  const planned = assault && "forecast" in assault && !!assault.forecast && (!!assault.forecast.orbit || !!assault.forecast.surface || !!assault.forecast.summary);
+  const planned = forecastOf(assault?.forecast);
   return (
     <div class={`action action--${kind}${hostile ? " action--hostile" : ""}`} id={`action-${kind}`}>
       <div class="action__head">
@@ -554,8 +557,8 @@ function ExpeditionCard(props: { game: Game; frame: Frame; body: Body; option: E
         ) : null}
       </p>
       <p class="action__note">{copy.note(body)}</p>
-      {raid ? <RaidVersus option={raid} /> : null}
-      {assault && planned ? <AssaultPlan game={props.game} body={body} option={assault} /> : assault ? <Versus option={assault} /> : null}
+      {raid ? <RaidVersus option={raid} body={body} tick={frame.tick} /> : null}
+      {assault && planned ? <AssaultPlan game={props.game} body={body} option={assault} /> : assault ? <Versus option={assault} body={body} tick={frame.tick} /> : null}
       <div class="action__row">
         <Cost cost={option.cost} have={frame.stockpiles} />
         <PreviewButton frame={frame} action={action} class={`btn ${copy.btn}`} onGo={props.onGo} hold={hostile}>
@@ -569,11 +572,13 @@ function ExpeditionCard(props: { game: Game; frame: Frame; body: Body; option: E
 }
 
 /** Strength against defence on one track: exact numbers, the comparison drawn. */
-function Versus({ option }: { option: AssaultOption }) {
+function Versus({ option, body, tick }: { option: AssaultOption; body: Body; tick: number }) {
+  const verdict = assaultVerdict(option, body, tick);
+  if (defenceIntel(body, tick)?.kind === "unknown" || !known(option.defence)) return <p class="versus__verdict">{verdict}</p>;
   const top = Math.max(1, option.strength, option.defence) * 1.12;
   const enough = option.strength > option.defence;
   return (
-    <div class={`versus${enough ? " versus--enough" : ""}`} role="img" aria-label={assaultVerdict(option)}>
+    <div class={`versus${enough ? " versus--enough" : ""}`} role="img" aria-label={verdict}>
       <div class="versus__nums">
         <span>
           <span class="label">Strength</span> <span class="num versus__you">{fmtInt(option.strength)}</span>
@@ -589,7 +594,7 @@ function Versus({ option }: { option: AssaultOption }) {
         <i class="versus__fill" style={{ width: `${(option.strength / top) * 100}%` }} />
         <b class="versus__mark" style={{ left: `${(option.defence / top) * 100}%` }} />
       </div>
-      <p class="versus__verdict">{assaultVerdict(option)}</p>
+      <p class="versus__verdict">{verdict}</p>
     </div>
   );
 }
@@ -605,7 +610,7 @@ const TRANSIT_TITLE: Record<Transit["kind"], string> = {
 };
 
 const TRANSIT_NOTE: Record<Transit["kind"], string> = {
-  survey: "Traits will be revealed on arrival.",
+  survey: "Survey data will be available on arrival.",
   claim: "The world is yours when it lands.",
   pacify: "The remnant is cleared when it lands.",
   raid: "The relay is cut when it lands.",
@@ -722,7 +727,7 @@ function OwnedView({ game, frame, body }: { game: Game; frame: Frame; body: Body
         {tab === "orbit" ? <BuildList game={game} frame={frame} body={body} rows={orbit} orbit /> : null}
         {tab === "forces" ? (
           <>
-            <DefenceChip game={game} frame={frame} body={body} />
+            <DefenceChip frame={frame} body={body} />
             {/* alone there is nothing to strike and nothing that strikes: the arsenal and interception stay folded away */}
             {solo ? null : <InterceptionLine frame={frame} body={body} />}
             <LastSalvo frame={frame} body={body} />
@@ -793,9 +798,8 @@ function CardTabs({ tabs, tab, split, body, frame }: { tabs: CardTab[]; tab: Car
 }
 
 /**
- * One tab's installations. Orbit leads with its berths. A refusal several
- * rows share is said once at the head; a row short of a material keeps its
- * marked cost and wait, and the head says where to get it.
+ * Keep changing material advice below the orders so an income change
+ * cannot move the button under the pointer. Each order keeps its reason.
  */
 function BuildList({ game, frame, body, rows, orbit }: { game: Game; frame: Frame; body: Body; rows: Infra[]; orbit: boolean }) {
   const over = !!frame.match.outcome;
@@ -817,7 +821,7 @@ function BuildList({ game, frame, body, rows, orbit }: { game: Game; frame: Fram
   const quiet = alone ? passive.filter(foldsAlone) : [];
   const still = quiet.length ? passive.filter((r) => !quiet.includes(r)) : passive;
 
-  // refusals said once: the same sentence on two or more rows, and shortages by material
+  // Repeated refusals and material suggestions need only one explanation.
   const counts = new Map<string, number>();
   const short = new Map<Material, number>();
   for (const r of [...now, ...guard]) {
@@ -829,19 +833,21 @@ function BuildList({ game, frame, body, rows, orbit }: { game: Game; frame: Fram
     else counts.set(why, (counts.get(why) ?? 0) + 1);
   }
   const shared = new Set([...counts].filter(([, n]) => n >= 2).map(([w]) => w));
-  const said = (why: string | null) => !!why && (shared.has(why) || shortOf(why) !== null);
 
   const list = (items: Infra[], cls: string) =>
     items.length ? (
       <ul class={cls}>
         {items.map((inf) => (
-          <InfraRow key={inf.kind} game={game} frame={frame} body={body} infra={inf} said={said} />
+          <InfraRow key={inf.kind} game={game} frame={frame} body={body} infra={inf} />
         ))}
       </ul>
     ) : null;
   return (
     <>
       {orbit ? <BerthStrip game={game} body={body} rows={rows} /> : null}
+      {!rows.length ? <p class="muted small">Nothing to build {orbit ? "in orbit" : "here"}.</p> : null}
+      {list(now, "infra-list")}
+      {list(still, "infra-list infra-list--passive")}
       {shared.size || short.size ? (
         <div class="infra-notes">
           {[...shared].map((w) => (
@@ -859,16 +865,13 @@ function BuildList({ game, frame, body, rows, orbit }: { game: Game; frame: Fram
           {[...short].map(([m, n]) => (
             <div key={m} class="infra-note infra-note--short">
               <p class="reason">
-                Not enough {MATERIAL_WORD[m]} for {n === 1 ? "one build" : `${n} builds`} here.
+                Not enough {MATERIAL_WORD[m]} for {n === 1 ? "one order" : `${n} orders`} here.
               </p>
               <MaterialFix game={game} frame={frame} m={m} body={body} />
             </div>
           ))}
         </div>
       ) : null}
-      {!rows.length ? <p class="muted small">Nothing to build {orbit ? "in orbit" : "here"}.</p> : null}
-      {list(now, "infra-list")}
-      {list(still, "infra-list infra-list--passive")}
       {later.length ? (
         <ul class="infra-later">
           {later.map((inf) => (
@@ -877,7 +880,9 @@ function BuildList({ game, frame, body, rows, orbit }: { game: Game; frame: Fram
                 <Glyph name={inf.kind} size={13} />
               </span>
               <InstallationName game={game} frame={frame} kind={inf.kind} later />
-              <span class="infra-later__why">{inf.upgrade?.reason}</span>
+              <span class="infra-later__why" data-tip={inf.upgrade?.reason ?? undefined}>
+                {inf.upgrade?.reason && briefRequirement(inf.upgrade.reason)}
+              </span>
             </li>
           ))}
         </ul>
@@ -919,11 +924,11 @@ function BerthStrip({ game, body, rows }: { game: Game; body: Body; rows: Infra[
   };
   return (
     <div class={`berths${free === 0 ? " berths--full" : ""}`}>
-      <span class="berths__tiles" role="img" aria-label={`${say(s.total)} berths, ${say(free)} free`}>
+      <span class="berths__tiles" role="group" aria-label={`${say(s.total)} ${s.total === 1 ? "berth" : "berths"}, ${say(free)} free`}>
         {tiles.map((t, i) =>
           t === undefined ? (
             invite ? (
-              <button key={i} type="button" class="berth berth--free berth--invite" onClick={light} data-tip={`Free berth: build ${INFRA_NAME[invite.kind].toLowerCase()} or another below`}>
+              <button key={i} type="button" class="berth berth--free berth--invite" aria-label={`Show ${INFRA_NAME[invite.kind]} for free berth ${i + 1}`} onClick={light} data-tip={`Free berth: build ${INFRA_NAME[invite.kind].toLowerCase()} or another below`}>
                 <Glyph name="plus" size={12} />
               </button>
             ) : (
@@ -945,7 +950,7 @@ function BerthStrip({ game, body, rows }: { game: Game; body: Body; rows: Infra[
         {freeing.length ? (
           <span class="muted">
             {" "}
-            · {freeing.length === 1 ? "one freeing" : `${freeing.length} freeing`}
+            · <span class="num">{freeing.length}</span> freeing
           </span>
         ) : null}
       </span>
@@ -976,15 +981,21 @@ function featured(r: Infra): boolean {
   return r.kind === "ascension_complex" && r.level > 0;
 }
 
+/** The name and level already appear on the row. Keep unfamiliar requirements intact. */
+function briefRequirement(reason: string) {
+  if (reason === "Every orbital slot is occupied or reserved.") return "No free berth";
+  return reason.replace(/^(Reach .+) to build level \d+ .+\.$/, "$1");
+}
+
 function InstallationName({ game, frame, kind, later, purpose }: { game: Game; frame: Frame; kind: InfraKind; later?: boolean; purpose?: string }) {
   const cls = later ? "infra-later__name" : "infra__name";
   const name = INFRA_NAME[kind];
   const available = game.rules.value?.unlocks.some((u) => u.kind === "installation" && u.id === kind && (u.solo || !isSolo(frame)));
   if (!available) return <span class={cls} data-tip={purpose}>{name}</span>;
   return (
-    <button class={cls} aria-haspopup="dialog" aria-label={`${name} upgrade tree`}
-      data-tip={purpose ? `${purpose} Click for upgrade levels.` : "View upgrade levels and prerequisites"}
-      onClick={() => game.techTree.value = kind}>{name}</button>
+    <a class={cls} {...treeLink(game, "upgrades", kind)} aria-label={`${name} · Tech tree`}
+      data-tip={`${purpose ? purpose + " " : ""}View upgrade levels and prerequisites in the tech tree.`}
+    >{name}</a>
   );
 }
 
@@ -994,7 +1005,7 @@ function InstallationName({ game, frame, kind, later, purpose }: { game: Game; f
  * built installation can be recycled from here, after one confirming step
  * that says what comes back.
  */
-function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame; body: Body; infra: Infra; said: (why: string | null) => boolean }) {
+function InfraRow({ game, frame, body, infra }: { game: Game; frame: Frame; body: Body; infra: Infra }) {
   const ref = useRef<HTMLLIElement>(null);
   const [confirming, setConfirming] = useState(false);
   const hl = game.highlight.value;
@@ -1015,13 +1026,17 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
   const built = infra.level > 0;
   const action = projectAction(body, infra);
   const isRepair = !!infra.repair;
-  const compare = !over && !confirming && !infra.project && !isRepair && !!infra.upgrade &&
-    (!eff || !!eff.next_income);
+  const outage = cond === "offline" && (isOutage(infra.description) || infra.outage_ticks != null);
+  const warning = outage ? infra.description || "An incident took this installation offline."
+    : cond === "offline" ? "No output until repaired."
+    : cond === "degraded" ? "Output reduced until repaired." : null;
+  const detailed = !eff || infra.kind === "mining_site";
+  const compare = detailed && !over && !confirming && !warning && !!infra.upgrade && infra.project?.kind !== "recycle";
   const purpose = infra.description && !isOutage(infra.description) ? infra.description : INFRA_PURPOSE[infra.kind];
   const why = action && !action.option.enabled ? action.option.reason : null;
-  const quietWhy = said(why);
+  const short = shortOf(why);
   const purse = purseFor(frame, body.id);
-  const wait = action && quietWhy && costBlocked(action.option) ? payment(purse.have, purse.income, action.option.cost).wait : 0;
+  const wait = action && short ? payment(purse.have, purse.income, action.option.cost).wait : 0;
   const recycle = infra.recycle && !over && !infra.project ? infra.recycle : null;
   const mining = infra.kind === "mining_site" && built && body.mining && !over ? body.mining : null;
   return (
@@ -1035,8 +1050,14 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
           <Glyph name={infra.kind} size={14} />
         </span>
         <InstallationName game={game} frame={frame} kind={infra.kind} purpose={purpose} />
-        {cond && cond !== "operational" ? <span class={`chip chip--${cond}`}>{CONDITION_NAME[cond]}</span> : null}
-        {eff && !compare && (built || eff.next !== eff.current) ? (
+        {warning && cond ? (
+          <span class={`infra__warn infra__warn--${cond}`} data-tip={warning}>
+            {CONDITION_NAME[cond]}
+            {outage && infra.outage_ticks != null && (
+              <span class="num"> · {fmtEta(infra.outage_ticks - (game.clock.value - frame.tick))}</span>
+            )}
+          </span>
+        ) : eff && !compare && (built || eff.next !== eff.current) ? (
           <span
             class={`infra__effect t-${eff.stat}`}
             data-tip={`${STAT_NAME[eff.stat]} ${fmtInt(eff.current)}${eff.next !== eff.current ? `, ${fmtInt(eff.next)} at level ${Math.max(infra.level + 1, infra.min_level)}` : ""}`}
@@ -1065,8 +1086,21 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
           </button>
         ) : null}
       </div>
-      {compare && <UpgradeImpact body={body} infra={infra} rules={game.rules.value} strikes={strikesExist(frame)} research={frame.research} />}
-      {here ? (
+      {detailed && !passive && !over && !confirming && (
+        <div class="infra__comparison">
+          {compare ? (
+            <UpgradeImpact body={body} infra={infra} rules={game.rules.value} strikes={strikesExist(frame)} research={frame.research} compact />
+          ) : warning && !outage ? (
+            <span class={`infra__warn infra__warn--${cond}`}>{warning}</span>
+          ) : infra.project?.kind === "recycle" ? "All levels will be removed." : null}
+        </div>
+      )}
+      {mining ? <MiningChoice game={game} body={body} options={mining} /> : null}
+      {confirming && recycle ? (
+        <RecycleConfirm game={game} body={body} infra={infra} option={recycle} onDone={() => setConfirming(false)} />
+      ) : infra.project ? (
+        <ProjectProgress game={game} frame={frame} infra={infra} />
+      ) : here ? (
         <div class={`infra__channel${here.stalled ? " is-stalled" : ""}`}>
           <Bar value={here.progress ?? 0} tone="throughput" />
           <span>
@@ -1079,36 +1113,18 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
             ) : null}
           </span>
         </div>
-      ) : null}
-      {cond === "offline" && (isOutage(infra.description) || (infra.outage_ticks ?? null) !== null) ? (
-        <div class="infra__warn infra__warn--offline infra__warn--outage">
-          <Glyph name="incident" size={12} /> {infra.description || "An incident took this installation offline."}
-          {/* the sim's sentence leaves the time to the field: the clock runs here */}
-          {infra.outage_ticks !== null && infra.outage_ticks !== undefined ? (
-            <>
-              {" "}
-              Back in <span class="num">{fmtEta(Math.max(0, infra.outage_ticks - (game.clock.value - frame.tick)))}</span>.
-            </>
-          ) : null}
-        </div>
-      ) : cond === "degraded" || cond === "offline" ? (
-        <div class={`infra__warn infra__warn--${cond}`}>
-          {cond === "offline" ? "Offline: producing nothing until repaired." : "Degraded: output reduced until repaired."}
-        </div>
-      ) : null}
-      {mining ? <MiningChoice game={game} body={body} options={mining} /> : null}
-      {confirming && recycle ? (
-        <RecycleConfirm game={game} body={body} infra={infra} option={recycle} onDone={() => setConfirming(false)} />
-      ) : infra.project ? (
-        <ProjectProgress game={game} frame={frame} infra={infra} />
       ) : action && !over ? (
         <div class="infra__action">
           <span class="infra__cost">
             <Cost cost={action.option.cost} have={purse.have} />
             <span class="infra__time">
               <Glyph name="clock" size={11} />
-              <span class="num">{fmtDuration(action.option.ticks)}</span>
-              {wait === null || wait > 0 ? <span class="action-wait">{wait === null ? "· no income" : `· in ${fmtInt(wait)} s`}</span> : null}
+              <span class="num">{fmtEta(action.option.ticks)}</span>
+              {short ? (
+                <span class="action-wait" data-tip={why ?? undefined}>
+                  · {wait === null ? "Insufficient income" : `Affordable in ${fmtEta(wait)}`}
+                </span>
+              ) : why ? <span data-tip={why}>· {briefRequirement(why)}</span> : null}
             </span>
           </span>
           {isRepair ? (
@@ -1123,16 +1139,12 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
             </QueueButton>
           )}
         </div>
+      ) : outage ? (
+        <div class="infra__status infra__warn--offline"><Glyph name="incident" size={12} /> Temporary incident outage</div>
+      ) : !over && !passive && built && infra.level >= infra.max_level ? (
+        <div class="infra__status"><Glyph name="check" size={12} /> Maximum level</div>
       ) : null}
-      {action && !over && !confirming ? (
-        quietWhy ? (
-          <span class="sr-only" id={reasonId(action)}>
-            {why}
-          </span>
-        ) : (
-          <ActionReason game={game} frame={frame} action={action} />
-        )
-      ) : null}
+      {action && why && !over && !confirming && <span class="sr-only" id={reasonId(action)}>{why}</span>}
     </li>
   );
 }
@@ -1148,7 +1160,6 @@ function MiningChoice({ game, body, options }: { game: Game; body: Body; options
   const y = body.traits?.yields ?? null;
   const f = game.frame.value;
   const retool = body.retooling_ticks !== null && f ? Math.max(0, body.retooling_ticks - (game.clock.value - f.tick)) : null;
-  const working = options.find((o) => o.active)?.material ?? null;
   return (
     <>
       <div class="mine" role="radiogroup" aria-label={`What ${body.name}'s mine works`}>
@@ -1156,8 +1167,11 @@ function MiningChoice({ game, body, options }: { game: Game; body: Body; options
           const m = o.material;
           const rest = MATERIALS.filter((k) => k !== m && o.income[k] > 0).map((k) => `${MATERIAL_WORD[k]} +${fmtInt(o.income[k])}`);
           const cost = !o.active && o.retool_ticks > 0 ? o.retool_ticks : null;
+          const busy = o.active && retool !== null;
           const tip =
-            o.reason && !o.active
+            busy
+              ? `Retooling for ${MATERIAL_WORD[m]}. Output stops until it finishes. Switching again restarts the timer.`
+              : o.reason && !o.active
               ? o.reason
               : `${o.active ? "Working" : "Work"} ${MATERIAL_WORD[m]}: +${fmtInt(o.income[m])}/s${rest.length ? `, with ${rest.join(" and ")}` : ""}.${
                   cost !== null ? ` Switching retools the mine: ${fmtDuration(cost)} without output.` : ""
@@ -1177,31 +1191,21 @@ function MiningChoice({ game, body, options }: { game: Game; body: Body; options
             >
               <Glyph name={m} size={12} />
               <span class="mine__name">{MATERIAL_NAME[m]}</span>
-              <span class="num mine__rate">+{fmtInt(o.income[m])}/s</span>
+              <span class="num mine__rate">+{fmtInt(busy ? 0 : o.income[m])}/s</span>
               {cost !== null ? (
                 <span class="mine__cost" aria-label={`${fmtDuration(cost)} without output`}>
                   <Glyph name="clock" size={9} />
                   <span class="num">{fmtDuration(cost)}</span> idle
                 </span>
-              ) : o.active && retool !== null ? (
+              ) : busy ? (
                 <span class="mine__cost mine__cost--now">
-                  retooling <span class="num">{fmtEta(retool)}</span>
+                  Retooling <span class="num">{fmtEta(retool)}</span>
                 </span>
-              ) : null}
+              ) : <span class="mine__cost">{o.active ? "Selected" : o.enabled ? "Instant" : "Unavailable"}</span>}
             </button>
           );
         })}
       </div>
-      {retool !== null ? (
-        <p class="mine__retool" role="status">
-          <Glyph name="clock" size={11} />
-          <span>
-            <Term k="retool">Retooling</Term>
-            {working ? ` for ${MATERIAL_WORD[working]}` : ""}: <span class="num">{fmtEta(retool)}</span> left. The mine makes nothing meanwhile, so its income
-            reads zero. Switching again starts the retool over.
-          </span>
-        </p>
-      ) : null}
     </>
   );
 }
@@ -1263,8 +1267,8 @@ function ProjectProgress({ game, frame, infra }: { game: Game; frame: Frame; inf
           ? `Building level ${infra.min_level}`
           : `Upgrading to level ${Math.max(infra.level + 1, infra.min_level)}`;
   return (
-    <div class={`project project--${p.kind}`}>
-      <div class="project__head">
+    <div class={`infra-progress infra-progress--${p.kind}`}>
+      <div class="infra-progress__head">
         <span>{label}</span>
         <span class="num">{fmtEta(remaining)}</span>
       </div>
@@ -1285,28 +1289,11 @@ const CRAFT: Record<Transit["kind"], string> = {
   strike: "salvo",
 };
 
-/** The directory's order: by what a world yields of one material, richest first (stage 10: "where can I get rare?"). */
-const dirSort = signal<Material | null>(null);
-
-/** Three small bars, one per material, as tall as the world yields it; the worked one underlined. */
-function YieldMarks({ body, focus }: { body: Body; focus: Material | null }) {
-  const y = body.traits?.yields;
-  if (!y) return <span class="ymarks ymarks--unknown" aria-hidden="true" />;
-  const mined = activeMaterial(body);
-  return (
-    <span class={`ymarks${focus ? " ymarks--focus" : ""}`} role="img" aria-label={`Yields: ${yieldsLine(y)}`} data-tip={yieldsLine(y)}>
-      {MATERIALS.map((m) => (
-        <i key={m} class={`ymarks__bar ymarks__bar--${m} ymarks__bar--${y[m]}${focus === m ? " is-focus" : ""}${mined === m ? " is-mined" : ""}`} />
-      ))}
-    </span>
-  );
-}
-
 function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
-  const skirmish = isMatch(frame.match.mode);
-  const sort = dirSort.value;
+  const system = game.sim.system;
+  const seed = system?.seed ?? (Number.isSafeInteger(frame.seed) ? frame.seed : null);
+  const settings = game.sim.parity ?? game.hosted?.info.value?.system_settings;
   const unheld = (b: Body) => b.owner !== "rival" && b.intel !== "owned";
-  const order = (bodies: Body[]) => (sort ? [...bodies].sort((a, b) => yieldRank(b, sort) - yieldRank(a, sort)) : bodies);
   // at a table, one group per opponent, in seat order, with their mark
   const rivals: Array<{ key: string; title: ComponentChildren; bodies: Body[]; cls?: string }> = isTable(frame)
     ? opponents(frame).map((p) => ({
@@ -1329,30 +1316,23 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
   ];
   const mine = new Map<number, Transit>();
   const theirs = new Map<number, Transit>();
-  for (const t of frame.transits) (t.owner === "rival" ? theirs : mine).set(t.destination, t);
+  for (const t of frame.transits) {
+    if (t.owner === "you") mine.set(t.destination, t);
+    else if (t.kind === "strike" || (isAttack(t, frame) && theirs.get(t.destination)?.kind !== "strike")) {
+      theirs.set(t.destination, t);
+    }
+  }
   return (
-    <section class="panel world world--directory" aria-labelledby="dir-title">
+    <section class="panel world world--directory" aria-labelledby="dir-system dir-title">
       <header class="panel__head">
-        <Label>The system</Label>
+        <Label class="dir__identity">
+          <span id="dir-system">{system?.name ?? "System directory"}</span>
+          {seed !== null && <span>Seed <span class="num">{fmtSeed(seed)}</span></span>}
+        </Label>
         <h2 id="dir-title" class="world__name">
-          {frame.bodies.length} bodies
+          {frame.bodies.length} {frame.bodies.length === 1 ? "body" : "bodies"}
         </h2>
-        <div class="dir__sort" role="group" aria-label="Order by yield">
-          <span class="muted small">Richest in</span>
-          {MATERIALS.map((m) => (
-            <button
-              key={m}
-              type="button"
-              class={`dir__sortbtn t-${m}${sort === m ? " is-on" : ""}`}
-              aria-pressed={sort === m}
-              onClick={() => (dirSort.value = sort === m ? null : m)}
-              data-tip={sort === m ? "Back to the usual order" : `Worlds that yield the most ${MATERIAL_WORD[m]} first`}
-            >
-              <Glyph name={m} size={12} />
-              {MATERIAL_NAME[m]}
-            </button>
-          ))}
-        </div>
+        {system && <SystemSummary system={system} report={settings} showName={false} />}
       </header>
       <div class="panel__body">
         {groups.map((g) =>
@@ -1362,7 +1342,7 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                 {g.title} <span class="num muted">{g.bodies.length}</span>
               </Label>
               <ul>
-                {order(g.bodies).map((b) => {
+                {g.bodies.map((b) => {
                   const tr = mine.get(b.id);
                   const inbound = theirs.get(b.id);
                   return (
@@ -1373,13 +1353,12 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                           <span class="dir__text">{b.name}</span>
                           {b.site ? <Glyph name="site" size={11} class="dir__site" /> : null}
                         </span>
-                        <YieldMarks body={b} focus={sort} />
                         <span class="dir__meta">
                           {b.destroyed ? (
                             <span class="t-dead">destroyed</span>
                           ) : inbound && b.owner === "you" && inbound.kind === "strike" ? (
                             <span class="t-alert">salvo inbound</span>
-                          ) : inbound && b.owner === "you" && HOSTILE.has(inbound.kind) ? (
+                          ) : inbound && b.owner === "you" ? (
                             <span class="t-alert">rival {CRAFT[inbound.kind]} inbound</span>
                           ) : b.owner === "you" && b.disconnected ? (
                             <span class="t-alert">cut off</span>
@@ -1393,8 +1372,6 @@ function SystemDirectory({ game, frame }: { game: Game; frame: Frame }) {
                             b.owner === "you" ? "taken" : "their home"
                           ) : b.traits?.remnant ? (
                             "remnant"
-                          ) : skirmish ? (
-                            ROLE[b.kind].name.toLowerCase()
                           ) : (
                             KIND_NAME[b.kind].toLowerCase()
                           )}

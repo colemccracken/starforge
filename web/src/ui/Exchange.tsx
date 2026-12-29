@@ -45,7 +45,7 @@ export function ExchangePanel({ game }: { game: Game }) {
     if (game.command(cmd)) setAmount(1);
   };
   return (
-    <section class="exchange panel" aria-label="Exchange" onKeyDown={(e) => e.key === "Escape" && close()}>
+    <section class="exchange panel" aria-label="Exchange">
       <header class="exchange__head">
         <Glyph name="exchange" size={13} />
         <span class="label exchange__title">Exchange</span>
@@ -92,7 +92,7 @@ export function ExchangePanel({ game }: { game: Game }) {
         </span>
         , get <Glyph name={at.get} size={12} class={`t-${at.get}`} /> <span class="num">{fmtInt(n)}</span>
       </p>
-      {reason ? <p class="exchange__reason">{reason}</p> : null}
+      <p class="exchange__reason">{reason}</p>
       <button class="btn btn--empire btn--small exchange__go" aria-disabled={!offer?.enabled || n <= 0} onClick={trade}>
         <Glyph name="exchange" size={12} />
         Trade
@@ -122,6 +122,18 @@ function Side({
           key={m}
           role="radio"
           aria-checked={m === on}
+          aria-label={`${MATERIAL_LONG[m]}, ${fmtInt(have[m])}, ${fmtRate(income[m])} per second`}
+          tabIndex={m === on ? 0 : -1}
+          onKeyDown={e => {
+            const step = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1
+              : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
+            if (!step) return;
+            e.preventDefault();
+            const count = MATERIAL_ORDER.length;
+            const index = (MATERIAL_ORDER.indexOf(m) + step + count) % count;
+            pick(MATERIAL_ORDER[index]!);
+            e.currentTarget.parentElement?.querySelectorAll("button")[index]?.focus();
+          }}
           class={`exchange__mat${m === on ? " is-on" : ""}`}
           onClick={() => pick(m)}
           data-tip={`${MATERIAL_LONG[m]}: ${fmtInt(have[m])}, ${fmtRate(income[m])} per second`}

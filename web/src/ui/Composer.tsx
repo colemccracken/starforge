@@ -2,7 +2,7 @@ import { useEffect, useRef } from "preact/hooks";
 import type { Body, Command, Frame } from "../sim/contract";
 import type { Composer as ComposerState, Game } from "../game/game";
 import { fmtDuration, fmtEta, fmtInt, isFree } from "../lib/format";
-import { availableAt, forecastOf, forecastSides, incoming, leavesUnderFire, origins, partyToBattle, purposeOf, type Purpose } from "../lib/war";
+import { availableAt, defenceTick, forecastOf, forecastSides, incoming, leavesUnderFire, origins, partyToBattle, purposeOf, type Purpose } from "../lib/war";
 import { asSlot, isTable, ownerName, playerOf } from "../lib/players";
 import { HoldConfirm } from "./PreviewButton";
 import { ForcesInline, ForecastView } from "./Forecast";
@@ -160,17 +160,18 @@ function Steppers({ game, frame, c }: { game: Game; frame: Frame; c: ComposerSta
   const row = (key: "ships" | "troops", name: string, glyph: "warship" | "ground_force") => {
     const n = c[key];
     const max = have[key];
+    const unit = key === "ships" ? "warship" : "ground force";
     return (
       <div class="stepper" role="group" aria-label={name}>
         <Glyph name={glyph} size={14} class="stepper__glyph" />
         <span class="stepper__name">{name}</span>
-        <button class="icon-btn stepper__btn" aria-label={`One fewer ${name.toLowerCase()}`} disabled={n <= 0} onClick={() => game.setComposer({ [key]: n - 1 })}>
+        <button class="icon-btn stepper__btn" aria-label={`One fewer ${unit}`} disabled={n <= 0} onClick={() => game.setComposer({ [key]: n - 1 })}>
           <Glyph name="minus" size={12} />
         </button>
         <span class="num stepper__n" aria-live="polite">
           {fmtInt(n)}
         </span>
-        <button class="icon-btn stepper__btn" aria-label={`One more ${name.toLowerCase()}`} disabled={n >= max} onClick={() => game.setComposer({ [key]: n + 1 })}>
+        <button class="icon-btn stepper__btn" aria-label={`One more ${unit}`} disabled={n >= max} onClick={() => game.setComposer({ [key]: n + 1 })}>
           <Glyph name="plus" size={12} />
         </button>
         <button class="stepper__all" disabled={n === max} onClick={() => game.setComposer({ [key]: max })}>
@@ -196,10 +197,10 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
   const p = res.preview;
   const forecast = p.enabled ? forecastOf(p.forecast) : null;
   const fights = !!purpose && FIGHTS.has(purpose);
-  const target0 = frame.bodies.find((b) => b.id === c.target) ?? null;
+  const target = frame.bodies.find((b) => b.id === c.target) ?? null;
   const origin0 = frame.bodies.find((b) => b.id === c.origin) ?? null;
   // joining a battle the viewer fights in (stage 12): the engine forecasts that stage from the next round
-  const joining = !!target0 && partyToBattle(target0, frame.you);
+  const joining = !!target && partyToBattle(target, frame.you);
   // a fight has a forecast, and the sim's sentence under it says the rest; a plain move has the sim's detail
   const shown = forecast && (fights || joining) ? forecast : null;
   // leaving a battle you defend: the attackers fire one parting volley at what leaves
@@ -211,7 +212,6 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
   const theirs = purpose === "reinforce" || purpose === "relief" ? incoming(frame).find((i) => i.body.id === c.target) ?? null : null;
   const race = theirs ? theirs.transit.arrive_tick - frame.tick : null;
   const whose = theirs ? ownerName(frame, "rival", theirs.transit.owner_id) : "the rival";
-  const target = frame.bodies.find((b) => b.id === c.target) ?? null;
   // at a table, name whom each stage is fought against (a three-party siege has two)
   const sideIds = target && purpose && isTable(frame) ? forecastSides(target, purpose) : null;
   const sides = sideIds ? { orbit: playerOf(frame, sideIds.orbit), surface: playerOf(frame, sideIds.surface) } : null;
@@ -247,11 +247,12 @@ function Outcome({ game, frame, c, purpose }: { game: Game; frame: Frame; c: Com
       {shown ? (
         <ForecastView
           forecast={shown}
+          observedTick={target && defenceTick(target)}
           joining={joining}
           purpose={purpose!}
           fleet={c}
           sides={sides}
-          steer={target ? <SurveyFirst game={game} frame={frame} target={target} said={shown.summary} /> : null}
+          steer={target ? <SurveyFirst game={game} frame={frame} target={target} /> : null}
         />
       ) : null}
       {p.detail && !shown ? <p class="composer__detail">{p.detail}</p> : null}
@@ -324,11 +325,9 @@ function TargetNote({ frame, target }: { frame: Frame; target: Body }) {
 /**
  * A defence never seen: the forecast cannot be trusted, so the composer says
  * how to learn it. A survey probe when the frame offers one (a plain order),
- * or the probe already on its way. The words are the sim's when its sentence
- * already says to survey (`said`); otherwise the contract's rule: a survey,
- * or sensor cover, shows a world's defences.
+ * or the probe already on its way.
  */
-function SurveyFirst({ game, frame, target, said }: { game: Game; frame: Frame; target: Body; said: string }) {
+function SurveyFirst({ game, frame, target }: { game: Game; frame: Frame; target: Body }) {
   const flying = frame.transits.some((t) => t.owner === "you" && t.kind === "survey" && t.destination === target.id);
   const s = target.survey;
   if (flying)
@@ -337,15 +336,12 @@ function SurveyFirst({ game, frame, target, said }: { game: Game; frame: Frame; 
         <Glyph name="probe" size={12} /> A probe is on its way to {target.name}; this forecast fills in when it arrives.
       </p>
     );
-  const told = /survey/i.test(said);
   return (
     <>
-      {!told || !s ? (
-        <p class="steer__line">
-          <Glyph name="sensor" size={12} />
-          {s ? `Survey ${target.name} to see what defends it before you commit.` : `A survey, or a world of yours with ${target.name} in sensor range, shows what defends it.`}
-        </p>
-      ) : null}
+      <p class="steer__line">
+        <Glyph name="sensor" size={12} />
+        {s ? `Survey ${target.name} to see what defends it before you commit.` : `A survey, or a world of yours with ${target.name} in sensor range, shows what defends it.`}
+      </p>
       {s ? (
         <div class="steer__act">
           <button
@@ -357,7 +353,7 @@ function SurveyFirst({ game, frame, target, said }: { game: Game; frame: Frame; 
             }}
           >
             <Glyph name="probe" size={12} />
-            Send a survey probe
+            {target.intel === "surveyed" ? "Update survey" : "Send survey probe"}
           </button>
           <span class="muted small">
             <span class="num">{fmtDuration(s.ticks)}</span>

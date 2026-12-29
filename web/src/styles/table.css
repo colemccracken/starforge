@@ -384,6 +384,7 @@
   color: var(--ivory-4);
 }
 .exchange__rate {
+  min-height: 2lh;
   margin: var(--sp-3) 0 var(--sp-2);
   font-size: var(--fs-small);
   line-height: 1.4;
@@ -438,6 +439,8 @@
   border-left: 2px solid var(--line-3);
   padding-left: var(--sp-2);
 }
+.exchange__reason:empty { border-color: transparent; }
+.exchange__reason { min-height: 2lh; }
 .exchange__go {
   margin-top: var(--sp-3);
   margin-left: auto;

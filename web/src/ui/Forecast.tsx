@@ -1,8 +1,8 @@
 import type { ComponentChildren } from "preact";
 import type { BattleForecast, Forces, Player, StageForecast } from "../sim/contract";
-import { fmtDuration, fmtInt } from "../lib/format";
+import { fmtClock, fmtDuration, fmtInt } from "../lib/format";
 import { asSlot } from "../lib/players";
-import { aboutTime, known, lossLine, stagesOf, unknownDefence, verdictOf, type Purpose, type StageRow } from "../lib/war";
+import { aboutTime, forecastSummary, known, lossLine, stagesOf, undefendedStage, unknownDefence, verdictOf, type Purpose, type StageRow } from "../lib/war";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
 
@@ -24,6 +24,7 @@ export interface ForecastSides {
  */
 export function ForecastView({
   forecast,
+  observedTick,
   purpose,
   fleet,
   compact,
@@ -32,6 +33,7 @@ export function ForecastView({
   joining,
 }: {
   forecast: BattleForecast;
+  observedTick: number | null;
   purpose: Purpose | "raid";
   /** What is sent, so a landing with nobody aboard reads as such. */
   fleet: Forces;
@@ -42,9 +44,10 @@ export function ForecastView({
   /** Joining a battle in progress (stage 12): the engine forecasts only the stage being fought, from the next round. */
   joining?: boolean;
 }) {
-  const v = joining ? joinVerdict(forecast) : verdictOf(forecast, purpose);
-  const rows = joining ? stagesOf(forecast, fleet.troops).filter((r) => !!r.stage) : stagesOf(forecast, fleet.troops);
   const unknown = unknownDefence(forecast);
+  const v = joining && !unknown ? joinVerdict(forecast) : verdictOf(forecast, purpose);
+  const rows = joining ? stagesOf(forecast, fleet.troops).filter((r) => !!r.stage) : stagesOf(forecast, fleet.troops);
+  const summary = compact ? "" : forecastSummary(forecast);
   const hold = purpose === "attack" && forecast.result === "occupation" ? forecast.hold_ticks : null;
   return (
     <div class={`forecast forecast--${v.tone}${compact ? " forecast--compact" : ""}`}>
@@ -54,9 +57,9 @@ export function ForecastView({
       </p>
       <ol class="forecast__stages" aria-label="Forecast by stage">
         {rows.map((r) => (
-          <Stage key={r.key} row={r} stale={forecast.stale} fleet={fleet} against={sides ? (r.key === "orbit" ? sides.orbit : sides.surface) : null} />
+          <Stage key={r.key} row={r} forecast={forecast} observedTick={observedTick} fleet={fleet} against={sides ? (r.key === "orbit" ? sides.orbit : sides.surface) : null} />
         ))}
-        {joining || forecast.result === "capture" ? null : purpose !== "raid" ? (
+        {unknown || joining || forecast.result === "capture" ? null : purpose !== "raid" ? (
           <li class={`stage stage--hold${hold === null ? " stage--off" : ""}`}>
             <span class="stage__name">Hold</span>
             <span class="stage__nums">
@@ -91,10 +94,15 @@ export function ForecastView({
       {forecast.stale && !unknown ? (
         <p class="forecast__stale">
           <Glyph name="sensor" size={12} />
-          From an old survey: their numbers may have changed.
+          <span>
+            {known(observedTick) ? (
+              <>Defence data received at <span class="num">{fmtClock(observedTick)}</span>. </>
+            ) : "From an earlier survey. "}
+            Their numbers may have changed.
+          </span>
         </p>
       ) : null}
-      {forecast.summary && !compact ? <p class="forecast__sim">{forecast.summary}</p> : null}
+      {summary && <p class="forecast__sim">{summary}</p>}
       {unknown && steer ? <div class="forecast__steer">{steer}</div> : null}
     </div>
   );
@@ -108,7 +116,9 @@ function joinVerdict(f: BattleForecast): { tone: "win" | "partial" | "loss"; tit
   return s.attacker_wins ? { tone: "win", title: `Joins the battle: your side wins ${where}` } : { tone: "loss", title: `Joins the battle: your side still loses ${where}` };
 }
 
-function Stage({ row, stale, fleet, against }: { row: StageRow; stale: boolean; fleet: Forces; against: Player | null }) {
+function Stage({ row, forecast, observedTick, fleet, against }: {
+  row: StageRow; forecast: BattleForecast; observedTick: number | null; fleet: Forces; against: Player | null;
+}) {
   const name = row.key === "orbit" ? "Orbit" : "Landing";
   const s = row.stage;
   if (!row.reached) {
@@ -124,7 +134,7 @@ function Stage({ row, stale, fleet, against }: { row: StageRow; stale: boolean; 
     return (
       <li class="stage stage--free">
         <span class="stage__name">{name}</span>
-        <span class="stage__nums">{stale ? "No defence known" : "Unopposed"}</span>
+        <span class="stage__nums">{undefendedStage(forecast, observedTick)}</span>
       </li>
     );
   }
@@ -135,7 +145,7 @@ function Stage({ row, stale, fleet, against }: { row: StageRow; stale: boolean; 
       {against.name}
     </span>
   ) : null;
-  if (s.defence_known === false) {
+  if (forecast.result === "unknown" || s.defence_known === false) {
     return (
       <li class="stage stage--unknown">
         <span class="stage__name">{name}</span>

@@ -44,6 +44,7 @@ writeFileSync(
       routes: [
         // hashed by Vite, so safe to keep forever; everything else revalidates
         { src: "/assets/(.*)", headers: { "cache-control": "public, max-age=31536000, immutable" }, continue: true },
+        { src: "/tech-tree/?$", dest: "/index.html" },
         { handle: "filesystem" },
       ],
     },

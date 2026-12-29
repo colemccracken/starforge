@@ -835,6 +835,7 @@
 }
 .unit__head {
   display: grid;
+  min-height: 26px; /* progress ring */
   grid-template-columns: 26px 1fr auto auto;
   align-items: center;
   gap: var(--sp-2);
@@ -859,9 +860,6 @@
 .unit__support.is-full {
   color: var(--alert);
 }
-.unit__each {
-  margin: 4px 0 0;
-}
 .unit__each .cost {
   font-size: var(--fs-small);
   gap: 2px 8px;
@@ -871,15 +869,17 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  margin: 4px 0 0;
+  min-height: 26px; /* Cancel waiting, the per-unit price or a refusal */
   font-size: var(--fs-small);
+  line-height: 13px;
   color: var(--empire);
 }
 .unit__order {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  margin: 6px 0 0;
+  gap: var(--sp-1);
+  min-height: var(--sp-6);
+  margin-top: var(--sp-1);
 }
 .unit__count {
   display: inline-flex;
@@ -898,13 +898,11 @@
 .unit__total {
   flex: 1;
   min-width: 0;
-  display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px 8px;
 }
 .unit__total .cost {
-  gap: 2px 8px;
+  font-size: var(--fs-num-s);
+  gap: var(--sp-1);
 }
 
 /* ---- orbit: berths as objects ---------------------------------------------------- */
@@ -943,7 +941,7 @@
 .berths__tiles {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-1);
 }
 /* a free berth invites a build: it lights the first family that can go there */
 .berth--invite {

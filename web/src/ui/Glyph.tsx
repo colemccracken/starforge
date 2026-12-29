@@ -38,6 +38,7 @@ export type GlyphName =
   | "mark"
   | "reroll"
   | "arrow"
+  | "bell"
   | "menu"
   | "eye"
   | "rival"
@@ -349,6 +350,7 @@ const P: Record<GlyphName, JSX.Element> = {
     </g>
   ),
   arrow: <path d="M3 8h9.5M9 4.5 12.5 8 9 11.5" />,
+  bell: <path d="M8 1.5v1M3.5 7a4.5 4.5 0 0 1 9 0c0 2.4.5 3.4 1.3 4.5H2.2C3 10.4 3.5 9.4 3.5 7ZM6.5 13.5a1.7 1.7 0 0 0 3 0" />,
   menu: <path d="M3 4.5h10M3 8h10M3 11.5h10" />,
   eye: (
     <g>

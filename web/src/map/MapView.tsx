@@ -44,12 +44,14 @@ export function MapView({ game }: { game: Game }) {
     let star = stellarProfile();
     let lastPhase = game.phase.peek();
     const stopFrame = game.onFrame((now) => {
+      if (game.techTree.peek() && game.rules.peek()) return;
       const f = game.frame.peek();
       if (!f) return;
       const phase = game.phase.peek();
       const seed = game.sim.system?.seed ?? String(f.seed);
       if (seed !== lastSeed) {
         lastSeed = seed;
+        canvas.setAttribute("aria-label", game.sim.system ? `Map of ${game.sim.system.name}` : "System map");
         const kind = game.sim.parity?.star?.kind ?? game.hosted?.info.peek()?.star_kind;
         star = stellarProfile(game.sim.system?.spectral_class, kind);
         r.resetEffects();
@@ -211,7 +213,7 @@ export function MapView({ game }: { game: Game }) {
     };
 
     const onKey = (e: KeyboardEvent) => {
-      if (game.phase.peek() !== "playing") return;
+      if (game.phase.peek() !== "playing" || game.techTree.peek()) return;
       if (e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
       if (e.key === "+" || e.key === "=") zoomStep(1.25);
       else if (e.key === "-" || e.key === "_") zoomStep(0.8);
@@ -249,7 +251,7 @@ export function MapView({ game }: { game: Game }) {
 
   return (
     <>
-      <canvas ref={ref} class="map" aria-label="Map of the solar system" />
+      <canvas ref={ref} class="map" aria-label="System map" />
       <canvas ref={globeRef} class="world-layer world-layer--gl" aria-hidden="true" />
       <canvas ref={fxRef} class="world-layer world-layer--fx" aria-hidden="true" />
       <div ref={captionRef} class="world-caption" aria-live="polite" />

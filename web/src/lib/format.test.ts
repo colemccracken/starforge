@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costEntries, fmtAgo, fmtClock, fmtCompact, fmtDuration, fmtEta, fmtInt, fmtPercent, fmtRate, fmtSeed, fmtWindow, isFree } from "./format";
+import { costEntries, fmtAgo, fmtClock, fmtCompact, fmtDuration, fmtEta, fmtInt, fmtPercent, fmtRate, fmtRulesText, fmtSeed, fmtWindow, isFree } from "./format";
 import { verdict } from "./text";
 
 describe("numbers", () => {
@@ -71,6 +71,13 @@ describe("time", () => {
     expect(fmtDuration(17.2)).toBe("18 s");
     expect(fmtDuration(120)).toBe("2 min");
     expect(fmtDuration(125)).toBe("2 min 05 s");
+  });
+
+  it("uses game time for engine descriptions and preserves unrelated numbers", () => {
+    expect(fmtRulesText("Orbit 40 against 0. Expected fighting time 65 ticks.")).toBe("Orbit 40 against 0. Expected fighting time 1 min 05 s.");
+    expect(fmtRulesText("Recycle in one tick.", 2)).toBe("Recycle in 2 s.");
+    expect(fmtRulesText("Gain 12 extra ticks. Ships take 3 fewer ticks.")).toBe("Gain 12 s more. Ships take 3 s less.");
+    expect(fmtRulesText("Removes 1 wear each tick.")).toBe("Removes 1 wear each second.");
   });
 
   it("keeps ETAs compact", () => {

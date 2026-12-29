@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { Game, TreePage } from "../game/game";
-import { fmtDuration, fmtInt, fmtRate, INFRA_NAME, KIND_NAME, MATERIAL_NAME, MATERIALS } from "../lib/format";
+import type { Game, TreePage, TreeRoute } from "../game/game";
+import { leaveTree, treeLink, updateTree } from "../lib/treeRoute";
+import { fmtDuration, fmtInt, fmtRate, fmtRulesText, INFRA_NAME, KIND_NAME, MATERIAL_NAME, MATERIALS } from "../lib/format";
 import { mindAwake } from "../lib/allocation";
 import { tierName } from "../lib/text";
 import { isSolo } from "../lib/players";
-import { installationEffect, installationStats, levelChange, productionChanges, technologyTree, type TechnologyLevel, type TechnologyTree } from "../lib/technology";
+import { installationEffect, installationStats, levelChange, productionChanges, technologyTree, trackTitle, type TechnologyLevel, type TechnologyTree } from "../lib/technology";
 import type { Body, BodyKind, Frame, GuideInstallation, GuideRules, GuideTier, InfraKind, Resources, TrackKind } from "../sim/contract";
 import { Glyph, type GlyphName } from "./Glyph";
 import { ResearchBenefits } from "./ResearchBenefits";
@@ -29,10 +30,9 @@ type View = {
 
 const tierId = (tier: number) => `train_${tier}`;
 const buildingName = (b: GuideInstallation) => INFRA_NAME[b.id as InfraKind];
-const trackTitle = (track: string) => track.charAt(0).toUpperCase() + track.slice(1);
 
-export function TechTree({ game, initial, rules }: { game: Game; initial: TreePage | InfraKind; rules: GuideRules }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+export function TechTree({ game, route, rules }: { game: Game; route: TreeRoute; rules: GuideRules }) {
+  const page = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLElement>(null);
   const playing = game.phase.value === "playing";
@@ -44,11 +44,11 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   const tree = technologyTree(rules, solo, frame?.research, frame?.queue);
   const firstPath = tree.tracks.find(t => t.preferred.project) ?? tree.tracks.find(t => t.ready) ?? tree.tracks[0];
   const firstBuilding = tree.buildings.find((b) => b.id === "datacenter") ?? tree.buildings[0]!;
-  const [page, setPage] = useState<TreePage>(initial === "research" ? "research" : "upgrades");
-  const tab = firstPath ? page : "upgrades";
-  const [pick, setPick] = useState<{ id: string; level?: number } | null>(() =>
-    tree.buildings.some((b) => b.id === initial) ? { id: initial } : null,
-  );
+  const tab = firstPath ? route.page : "upgrades";
+  const requested = route.pick?.id;
+  const valid = requested && (rules.tiers.some(t => tierId(t.tier) === requested) ||
+    (tab === "research" ? tree.byChoice.has(requested) : tree.buildings.some(b => b.id === requested)));
+  const pick = valid ? route.pick : null;
   const selection = pick?.id ?? (tab === "research" ? firstPath!.preferred.id : firstBuilding.id);
   const tier = rules.tiers.find((t) => tierId(t.tier) === selection);
   const tech = tree.byChoice.get(selection);
@@ -56,33 +56,35 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   const research = tab === "research";
   const building = tree.buildings.find((b) => b.id === selection);
   const [expanded, setExpanded] = useState(!!pick);
-  const close = () => dialog.current?.close();
 
   useLayoutEffect(() => {
-    const el = dialog.current!;
-    el.showModal();
+    page.current?.focus({ preventScroll: true });
+    const title = document.title;
+    document.title = "Tech tree · Starforge";
+    return () => { document.title = title; };
+  }, []);
+
+  useLayoutEffect(() => {
     const speed = game.speed.peek();
     const pause = playing && !game.hosted && speed !== 0;
     if (pause) game.setSpeed(0);
     return () => {
       if (pause && game.phase.peek() === "playing" && !game.speed.peek()) game.setSpeed(speed);
-      el.close();
     };
   }, [game, playing]);
 
   const celebration = game.celebration.value;
   useLayoutEffect(() => {
-    if (celebration) dialog.current?.close();
-  }, [celebration]);
+    if (celebration) leaveTree(game);
+  }, [celebration, game]);
 
   function setCards(next: boolean) {
-    game.techCards.value = next;
+    updateTree(game, route, next);
     setExpanded(false);
   }
 
   function switchPage(next: TreePage) {
-    setPage(next);
-    setPick(null);
+    updateTree(game, { page: next, pick: null });
     setExpanded(false);
     list.current?.scrollTo(0, 0);
     detail.current?.scrollTo(0, 0);
@@ -91,20 +93,19 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   function inspect(id: string, level?: number) {
     const target = tree.buildings.some((b) => b.id === id) ? "upgrades"
       : tree.byChoice.has(id) ? "research" : tab;
-    setPage(target);
-    setPick({ id, level });
+    updateTree(game, { page: target, pick: { id, level } });
     setExpanded(true);
     detail.current?.scrollTo(0, 0);
   }
 
   useLayoutEffect(() => {
     if (!pick) return;
-    dialog.current?.querySelector<HTMLElement>('.tech__tiers [aria-pressed="true"], .tech__scroll [aria-pressed="true"]')
+    page.current?.querySelector<HTMLElement>('.tech__tiers [aria-pressed="true"], .tech__scroll [aria-pressed="true"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [pick, expanded, tab, cards]);
 
   function goTo(id: TrackKind | InfraKind, technology?: string) {
-    close();
+    leaveTree(game, false);
     if (id in INFRA_NAME && world) {
       game.closeComposer();
       game.openMind(null);
@@ -117,26 +118,16 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   }
 
   const installed = world?.infrastructure?.find((i) => i.kind === building?.id);
-  const level = pick?.level ?? tech?.level ??
+  const level = building?.levels.find(l => l.level === pick?.level)?.level ?? tech?.level ??
     Math.max(building?.tier ?? 1, Math.min((installed?.level ?? 0) + 1, installed?.max_level || building?.max_level || 1));
   const view: View = { game, rules, tree, frame, world, selection, level, inspect, goTo };
   return (
-    <dialog ref={dialog} class={`tech${research ? " tech--research" : ""}${expanded ? " tech--detail" : ""}`} aria-labelledby="tech-title"
-      onClose={() => {
-        game.techTree.value = null;
-        const url = new URL(location.href);
-        if (url.searchParams.has("tree")) {
-          url.searchParams.delete("tree");
-          if (url.searchParams.get("layout") === "cards") url.searchParams.delete("layout");
-          history.replaceState(history.state, "", url);
-        }
-      }}
-      onKeyDown={(e) => e.stopPropagation()}
-      onClick={(e) => { if (e.target === e.currentTarget) close(); }}
-    >
+    <main ref={page} tabIndex={-1} class={`tech${research ? " tech--research" : ""}${expanded ? " tech--detail" : ""}`} aria-labelledby="tech-title">
       <header class="tech__head">
-        <Glyph name="mark" size={25} />
-        <h2 id="tech-title">{research ? "Research" : "Upgrades"}</h2>
+        <a class="tree-link tech-return" {...treeLink(game, null)} aria-label={playing ? "Back to game" : "Back to Starforge"}>
+          <Glyph name="arrow" size={16} /><span>{playing ? "Game" : "Starforge"}</span>
+        </a>
+        <h1 id="tech-title">{research ? "Research" : "Upgrades"}</h1>
         {firstPath && <button class="tech-switch" onClick={() => switchPage(research ? "upgrades" : "research")}>
           <Glyph name={research ? "site" : "research"} size={16} />
           {research ? "Upgrades" : "Research"} <Glyph name="arrow" size={13} />
@@ -161,7 +152,6 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
             <Glyph name="cards" size={15} /><span>Cards</span>
           </button>
         </div>
-        <button class="icon-btn" autoFocus aria-label="Close technology tree" onClick={close}><Glyph name="close" size={18} /></button>
       </header>
       {!research && <nav class="tech__tiers" aria-label="Model tiers">
         {rules.tiers.map((t) => (
@@ -192,7 +182,7 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
             building && <BuildingDetail u={building} v={view} />}
         </aside>
       </div>
-    </dialog>
+    </main>
   );
 }
 
@@ -237,7 +227,7 @@ function UpgradeCards({ v }: { v: View }) {
                 </span>
                 {capped ? <span class="muted">Above world limit</span> : <>
                   <ResearchBenefits compact rows={changes.map(c => {
-                    const unit = "percent" in c && c.percent ? "%" : production.length && u.id === "mining_site" ? "/tick" : "";
+                    const unit = "percent" in c && c.percent ? "%" : production.length && u.id === "mining_site" ? "/s" : "";
                     return {
                       icon: statMarks[c.name] ?? u.id as InfraKind, label: c.name,
                       before: fmtInt(c.before) + unit, after: fmtInt(c.after) + unit,
@@ -355,7 +345,7 @@ function ResearchDetail({ v, node }: { v: View; node: TechnologyLevel }) {
       <ResearchSummary v={v} choice={choice} node={node} />
       {canPlay && live && <section class="rd-action">
         {project ? <>
-          <p><Glyph name={project.paused ? "pause" : "clock"} size={14} /> {choice.status} · {project.progress_ticks} / {project.required_ticks} ticks</p>
+          <p><Glyph name={project.paused ? "pause" : "clock"} size={14} /> {choice.status} · {fmtDuration(project.progress_ticks * v.rules.tick_seconds)} of {fmtDuration(project.required_ticks * v.rules.tick_seconds)}</p>
           <button class="tech-jump" onClick={() => v.goTo(live.kind, choice.id)}>Manage project →</button>
         </> : <>
           {choice.option?.reason && <p>{choice.option.reason}</p>}
@@ -377,11 +367,11 @@ function ResearchDetail({ v, node }: { v: View; node: TechnologyLevel }) {
         <button class="tech-jump" onClick={() => v.goTo(live.kind, choice.id)}>View in Research →</button>}
       <details class="rd-total" key={choice.id}>
         <summary>Project rules</summary>
-        <p>{choice.effect}</p>
+        <p>{fmtRulesText(choice.effect, v.rules.tick_seconds)}</p>
       </details>
       {live?.effect && <details class="rd-total">
         <summary>{name} benefits in effect</summary>
-        <p>{live.effect}</p>
+        <p>{fmtRulesText(live.effect, v.rules.tick_seconds)}</p>
       </details>}
     </>
   );

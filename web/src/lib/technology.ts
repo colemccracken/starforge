@@ -2,6 +2,10 @@ import { MATERIALS, STAT_NAME } from "./format";
 import type { Body, BodyKind, Infra, Frame, GuideInstallation, GuideResearch, GuideRules, InfraKind, ResearchChoice, ResearchOption, ResearchProject, ResearchTrack, TrackKind } from "../sim/contract";
 import type { GlyphName } from "../ui/Glyph";
 
+export function trackTitle(track: TrackKind): string {
+  return track === "defense" ? "Defence" : track.charAt(0).toUpperCase() + track.slice(1);
+}
+
 export const researchMarks: Record<TrackKind, GlyphName> = {
   economy: "mining_site",
   training: "throughput",

@@ -3,6 +3,7 @@ import type { Frame } from "../sim/contract";
 import { MATERIALS, MATERIAL_LONG, fmtClock, fmtCompact, fmtEta, fmtInt, fmtRate } from "../lib/format";
 import { tierName } from "../lib/text";
 import { currentPreview } from "./preview";
+import { NotificationTray } from "./NotificationTray";
 import { Glyph } from "./Glyph";
 import { Term } from "./bits";
 import { Sigil } from "./Sigil";
@@ -47,22 +48,20 @@ export function TopBar({ game }: { game: Game }) {
       {match ? isTable(f) ? <TableStrip game={game} f={f} /> : <RivalStrip game={game} f={f} /> : null}
 
       <div class="topbar__stock" aria-label="Stockpiles">
-        <span class="label">
-          {f.exchange ? (
-            <button
-              class={`stock__exchange${game.exchange.value ? " is-on" : ""}`}
-              onClick={() => (game.exchange.peek() ? (game.exchange.value = null) : game.openExchange())}
-              data-tip="Trade materials at your exchange"
-              aria-label="Open the exchange"
-              aria-pressed={!!game.exchange.value}
-            >
-              <Term k="stockpiles">Stock</Term>
-              <Glyph name="exchange" size={11} />
-            </button>
-          ) : (
-            <Term k="stockpiles">Stock</Term>
-          )}
-        </span>
+        {f.exchange ? (
+          <button
+            class={`stock__exchange${game.exchange.value ? " is-on" : ""}`}
+            onClick={() => (game.exchange.peek() ? (game.exchange.value = null) : game.openExchange())}
+            data-tip="Trade materials at your exchange"
+            aria-label="Open the exchange"
+            aria-pressed={!!game.exchange.value}
+          >
+            <span class="label">Stock</span>
+            <Glyph name="exchange" size={15} />
+          </button>
+        ) : (
+          <span class="label"><Term k="stockpiles">Stock</Term></span>
+        )}
         {MATERIALS.map(m => {
           const price = preview?.cost[m] ?? 0;
           const after = preview?.payment.after[m] ?? 0;
@@ -82,7 +81,7 @@ export function TopBar({ game }: { game: Game }) {
                   → {fmtCompact(after)}
                   {after < 0 && (wait == null
                     ? <span> · <span aria-hidden="true">∞</span><span class="sr-only">no income to cover shortfall</span></span>
-                    : ` · ${fmtInt(wait)} s`)}
+                    : ` · ${fmtEta(wait)}`)}
                 </span>
               ) : null}
             </span>
@@ -101,6 +100,14 @@ export function TopBar({ game }: { game: Game }) {
         </span>
       </div>
 
+      <div class="topbar__panels">
+        <button type="button" aria-expanded={game.compactPanel.value === "model"} onClick={() => game.toggleCompactPanel("model")}>
+          Model
+        </button>
+        <button type="button" aria-expanded={game.compactPanel.value === "system"} onClick={() => game.toggleCompactPanel("system")}>
+          System
+        </button>
+      </div>
       <div class="topbar__spacer" />
 
       <div class="topbar__clock" aria-label="Game clock">
@@ -152,20 +159,23 @@ export function TopBar({ game }: { game: Game }) {
       </div>
       )}
 
-      {game.hosted ? (
-        <button
-          class="icon-btn topbar__menu"
-          onClick={() => game.leaveHosted()}
-          data-tip="Leave the match. Your seat is kept: open the address again to rejoin."
-          aria-label="Leave the match (your seat is kept)"
-        >
-          <Glyph name="menu" size={16} />
-        </button>
-      ) : (
-        <button class="icon-btn topbar__menu" onClick={() => game.toMenu()} data-tip="Save and return to title" aria-label="Save and return to title">
-          <Glyph name="menu" size={16} />
-        </button>
-      )}
+      <div class="topbar__menu">
+        {!outcome && <NotificationTray game={game} frame={f} />}
+        {game.hosted ? (
+          <button
+            class="icon-btn"
+            onClick={() => game.leaveHosted()}
+            data-tip="Leave the match. Your seat is kept: open the address again to rejoin."
+            aria-label="Leave the match (your seat is kept)"
+          >
+            <Glyph name="menu" size={16} />
+          </button>
+        ) : (
+          <button class="icon-btn" onClick={() => game.toMenu()} data-tip="Save and return to title" aria-label="Save and return to title">
+            <Glyph name="menu" size={16} />
+          </button>
+        )}
+      </div>
     </header>
   );
 }

@@ -4,7 +4,7 @@ export const researchLore: Record<string, string> = {
   economy_1: "Every drill sends back a record of the rock it meets. The model learns where the richest seams bend and steers the next cut.",
   economy_2: "The same route planner follows ore carts through winding galleries and ships through moving orbits. Mines clear their loading bays sooner and expeditions arrive earlier.",
   economy_2_alt: "The next set of cutters spins up while the old set is still working. A mine can change materials without missing a shipment.",
-  fast_surveys: "A close pass by a moon gives a survey probe a burst of speed. The fleet gets an earlier look at distant defenses.",
+  fast_surveys: "A close pass by a moon gives a survey probe a burst of speed. The fleet gets an earlier look at distant defences.",
   common_sorting: "Cameras above the belts pick out useful fragments in the tailings. Connected mines share the images that teach each sorter what to keep.",
   economy_3: "Dispatchers share a live schedule across the relay network. Ore moves off the mine floor, expeditions take shorter routes and construction crews spend less time waiting.",
   economy_3_alt: "The exchange matches surplus cargo with demand across the system. Each trade leaves more material in reserve for the next construction order.",
@@ -43,14 +43,14 @@ export const researchLore: Record<string, string> = {
   flagship_clusters: "The largest datacenters have enough racks to dedicate an entire hall to coordinating the others. More of their capacity reaches the network.",
   geothermal_routing: "Pipes beneath volcanic worlds follow the hottest fractures in the crust. Surface producers draw on that heat to feed extra energy into the grid.",
 
-  // Defense
+  // Defence
   defense_2: "The model compares faint signals across worlds. A distant ship stands out sooner, and small changes in machinery reveal wear before a relay fails.",
   defense_2_alt: "Repair stations scan the damaged part and reshape material already on site. Even a colony with empty stores can restore an installation.",
   home_watch: "Radar stations on opposite sides of the homeworld compare echoes through the relay network. The longer reach reveals incoming fleets farther from home.",
   hardened_bunkers: "Armored galleries shelter the machinery that trains and equips ground forces. Military works on connected worlds wear more slowly under sustained use.",
   defense_3: "The model hears a bearing fail in the first change of pitch. Early maintenance brings relays back sooner and keeps distant signals clear.",
   defense_3_alt: "A spare transmitter takes over when a raid or local failure cuts the relay. A fleet holding orbit can still silence both.",
-  lattice_sensors: "The defense lattice compares the arrival time of a signal across its whole span. A fortified world can watch a wider stretch of space.",
+  lattice_sensors: "The defence lattice compares the arrival time of a signal across its whole span. A fortified world can watch a wider stretch of space.",
   hot_standby: "Backup controllers stay synchronized with the machinery they protect. After a controlled shutdown, the installation spends less time rebuilding its operating state.",
   defense_4: "The model predicts where a faint contact will reappear and when a stressed component will fail. Sensors reach farther and relay outages end sooner.",
   defense_4_alt: "Maintenance machines draw instructions through the relay even when the installation is offline. They steadily reverse wear while the world remains connected.",
@@ -58,14 +58,14 @@ export const researchLore: Record<string, string> = {
   spare_parts: "Depots keep serviceable parts beside the machines that need them. Controlled shutdowns draw fewer materials from the colony’s stores.",
 
   // Military
-  military_2: "The model commands both sides of simulated invasions. Every weakness it discovers becomes a new firing solution for ships, troops and fixed defenses.",
+  military_2: "The model commands both sides of simulated invasions. Every weakness it discovers becomes a new firing solution for ships, troops and fixed defences.",
   military_2_alt: "Shipyards and military works keep their own stocks of replacement parts. Each working site can sustain a larger force across the empire.",
   escort_drives: "Escorts share a burn schedule that keeps the formation together under acceleration. Fleets cover long transfers faster, even with troops aboard.",
   troop_drills: "Ground units rehearse landings in simulation while their bodies take shape in the works. They finish training sooner and reach the garrison ready to deploy.",
   military_3: "The model studies how armor fails under concentrated fire. Ships and ground batteries learn to land successive hits on the same weak point.",
   military_3_alt: "Assembly machines fit weapons and guidance systems in parallel. Ships clear the yard sooner and new ground units leave the works faster.",
   ship_assembly: "Shipyards build hull sections in separate bays and join them in orbit. The final seam closes sooner on every warship in the queue.",
-  raid_drives: "Raid craft carry engines built for a brief, intense burn. They reach the relay sooner, narrowing the time available to bring up defenses.",
+  raid_drives: "Raid craft carry engines built for a brief, intense burn. They reach the relay sooner, narrowing the time available to bring up defences.",
   military_4: "Ships, troops and fixed batteries share targets as the battle unfolds. After a successful landing, the same coordination shortens the hold on a rival’s homeworld.",
   military_4_alt: "Arsenals cast compact warheads in reusable molds. Each takes less time to finish and leaves more room in the magazine for a larger salvo.",
   siege_drives: "The warning goes out on schedule. A sustained engine burn brings the salvo to its target sooner, leaving less time for reinforcements.",

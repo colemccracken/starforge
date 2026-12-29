@@ -174,11 +174,16 @@ describe("war at a table", () => {
     expect(unknownDefence({ ...base, orbit: stage })).toBe(true);
   });
 
-  it("dates a defence: exact on yours, in view, seen some time ago, or unknown", () => {
+  it("keeps the last defence observation time fixed as the clock advances", () => {
     const d = { orbital: 22, surface: 14 };
     expect(defenceIntel({ owner: "you", defence: d, intel_tick: 500, garrison: null }, 500)).toEqual({ kind: "own", defence: d });
     expect(defenceIntel({ owner: "rival", defence: d, intel_tick: 500, garrison: null }, 500)).toEqual({ kind: "live", defence: d });
-    expect(defenceIntel({ owner: "rival", defence: d, intel_tick: 370, garrison: null }, 500)).toEqual({ kind: "seen", defence: d, ago: 130 });
+    const rival = { owner: "rival" as const, defence: d, intel_tick: 370, garrison: null };
+    expect(defenceIntel(rival, 500)).toEqual({ kind: "seen", defence: d, observedTick: 370 });
+    expect(defenceIntel(rival, 900)).toEqual(defenceIntel(rival, 500));
+    // A salvo at 500 refreshed only interception. The last defence reading was at the start.
+    const surveyed = { ...d, observed_tick: 0 };
+    expect(defenceIntel({ owner: "rival", defence: surveyed, intel_tick: 500, garrison: null }, 500)).toEqual({ kind: "seen", defence: surveyed, observedTick: 0 });
     expect(defenceIntel({ owner: "rival", defence: null, intel_tick: null, garrison: null }, 500)).toEqual({ kind: "unknown" });
     // an engine that does not date what it saw keeps the garrison figure
     expect(defenceIntel({ owner: "rival", defence: null, intel_tick: null, garrison: 9 }, 500)).toEqual({ kind: "legacy", garrison: 9 });

@@ -367,8 +367,7 @@
 .linkish:hover {
   border-bottom-color: var(--ivory-1);
 }
-.run__abandon,
-.project__abandon {
+.run__abandon {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -535,11 +534,6 @@
   font-style: normal;
   margin-bottom: 2px;
 }
-.mind__ago {
-  font: 400 var(--fs-num-s) var(--font-mono);
-  font-style: normal;
-  color: var(--ivory-4);
-}
 
 /* agents */
 .agents {
@@ -639,8 +633,13 @@
   margin-top: 3px;
 }
 .agent__act {
-  padding-top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 80px;
 }
+.agent--suspended .agent__state { color: var(--alert); }
 .btn--mind {
   border-color: var(--throughput);
   color: var(--throughput);
@@ -659,47 +658,6 @@
   cursor: not-allowed;
 }
 
-/* research */
-.project {
-  margin-bottom: var(--sp-3);
-  padding: var(--sp-3);
-  border: var(--hair) solid var(--throughput);
-  border-radius: var(--radius);
-  background: var(--ink-1);
-}
-.project--paused {
-  border-color: var(--alert);
-  background: linear-gradient(var(--alert-soft), var(--alert-soft)), var(--ink-1);
-}
-.project__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-}
-.project__pct {
-  color: var(--throughput);
-}
-.project--paused .project__pct {
-  color: var(--alert);
-}
-.project__name {
-  margin: 2px 0 6px;
-  font: 500 var(--fs-h2) / 1.1 var(--font-serif);
-  color: var(--ivory-1);
-}
-.project__level {
-  font: 400 var(--fs-small) var(--font-sans);
-  color: var(--ivory-3);
-}
-.project__meta,
-.project__effect {
-  margin: 6px 0 0;
-  font-size: var(--fs-small);
-  color: var(--ivory-2);
-}
-.project__effect {
-  color: var(--ivory-1);
-}
 /* stage 11: every project under way, oldest first, one compact row each */
 .studies {
   margin-bottom: var(--sp-3);
@@ -710,10 +668,16 @@
 }
 .studies__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--sp-2);
-  margin-bottom: 4px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
 }
+.studies__head:hover .label { color: var(--ivory-1); }
+.studies__head[aria-expanded=true] > .glyph { transform: rotate(90deg); }
 .studies__count {
   font-size: var(--fs-small);
   color: var(--ivory-2);
@@ -727,7 +691,7 @@
   color: var(--throughput);
 }
 .studies__list {
-  margin: 0;
+  margin: 4px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -795,7 +759,7 @@
 }
 .track__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 6em var(--sp-3);
+  grid-template-columns: auto auto 1fr var(--sp-3);
   align-items: center;
   gap: var(--sp-2);
   width: 100%;
@@ -827,13 +791,16 @@
 .track.is-open .track__name { color: var(--empire); }
 .track__count { color: var(--ivory-3); font-size: var(--fs-num-s); }
 .track__status {
-  display: grid;
-  justify-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 0 var(--sp-2);
   padding-block: var(--sp-1);
   justify-self: end;
   font-size: var(--fs-num-s);
   color: var(--ivory-3);
 }
+.track__status span { white-space: nowrap; }
 .track__status.is-ready {
   color: var(--throughput);
 }
@@ -928,6 +895,14 @@
   padding-block: var(--sp-2);
   line-height: 1.25;
   white-space: normal;
+}
+.track__progress {
+  display: grid;
+  align-content: center;
+  gap: var(--sp-2);
+  min-height: 60px;
+  color: var(--ivory-2);
+  font-size: var(--fs-small);
 }
 .track__now {
   color: var(--ivory-2);
@@ -1233,7 +1208,7 @@
 /* ---- path to win, long (full match): stations wear their sigils ------------------------ */
 
 .path--long .path__track {
-  height: 40px;
+  height: 50px;
 }
 .path__sigil {
   margin-top: 7px;
@@ -1277,6 +1252,66 @@
 }
 .training--run .training__name {
   overflow-wrap: anywhere;
+}
+
+/* Anchor the gauge and training controls as tiers and reservations change. */
+.model--match .model__grants { block-size: 2lh; }
+.model--match .path__head { white-space: nowrap; }
+.path__legend, .path__key { min-width: 0; }
+.path__key { overflow: hidden; text-overflow: ellipsis; }
+.path__key--you, .path__key--rest { flex: none; }
+.model--match .path__ahead { min-height: 1lh; }
+.model--match .training__target { min-height: 34px; }
+.model--match .training > .reason { min-height: 2lh; }
+.model--match .run { min-height: 112px; }
+
+/* At laptop heights, keep the dial, allocations, requirements and order visible.
+   Both tier names expose the full benefits on focus and hover. */
+@media (max-height: 1120px) {
+  .model .panel__head { padding-block: var(--sp-1); }
+  .model .model__title { align-items: center; margin-top: 0; }
+  .model .model__tier { font-size: var(--fs-h2); }
+  .model .model__sigil { width: var(--sp-5); height: var(--sp-5); }
+  .model .path { margin-bottom: 0; padding-block: var(--sp-1) 0; }
+  .model .path__head { margin-bottom: 3px; }
+  .model .path__ahead { margin-top: 0; }
+  .model .gauge { padding-bottom: var(--sp-1); }
+  .model .gauge__dialwrap { max-width: 236px; margin-inline: auto; padding-top: 0; }
+  .model .side__value { font-size: 20px; }
+  .model .ledger { margin-top: var(--sp-1); }
+  .model .ledger__label { margin-top: 2px; }
+  .model .training { margin: 0 var(--sp-2) var(--sp-2); padding: var(--sp-2); }
+  .model .training__target { margin-block: 2px var(--sp-1); }
+  .model .reqs { gap: 2px; margin-bottom: var(--sp-1); }
+  .model .training > .reason { margin-top: var(--sp-1); }
+}
+@media (max-height: 880px) {
+  .model .adds, .model .path__ahead { display: none; }
+  .model .training__name[data-tip]:not([data-tip=""]) { border-bottom: 1px dotted var(--ivory-4); cursor: help; }
+}
+@media (max-height: 805px) {
+  .model--match .panel__head {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 6px;
+    padding-inline: var(--sp-2);
+  }
+  .model--match .model__heading { display: contents; }
+  .model--match .model__heading .label { white-space: nowrap; letter-spacing: 0.06em; }
+  .model--match .model__title { grid-area: 1 / 1; gap: var(--sp-1); }
+  .model--match .model__sigil { width: 20px; height: 20px; }
+  .model--match .model__prefix { display: none; }
+  .model .model__grants { display: none; }
+  .model .model__tier[data-tip] { border-bottom: 1px dotted var(--ivory-4); cursor: help; }
+  .model .gauge__dialwrap { max-width: 212px; }
+  .model .side--energy { left: -20px; }
+  .model .side--capacity { right: -20px; }
+  .model .side__head { letter-spacing: .07em; }
+  .model .ledger__value { line-height: 1.2; }
+  .model--match .training__head { float: right; }
+  .model--match .training__head .label { display: none; }
+  .model .training__target { margin-top: 0; }
 }
 
 /* ---- the last beat: the ascension complete ------------------------------------------------ */

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Body, Frame, Level3, Material, MiningOption, Resources } from "../sim/contract";
 import { activeMaterial, bestSwitch, materialFix, richestIn, shortOf, yieldRank } from "./mining";
-import { yieldsLine } from "./text";
 
 const none: Resources = { common: 0, volatiles: 0, rare: 0 };
 
@@ -64,11 +63,5 @@ describe("mining focus", () => {
     const g = { ...f, exchange: null } as unknown as Frame;
     expect(materialFix(g, "rare")).toBe("The Shoals yields rare well: claim it and mine there.");
     expect(richestIn(g, "rare").map((b) => b.name)).toEqual(["The Shoals"]);
-  });
-
-  it("sums up the three yields in one line", () => {
-    expect(yieldsLine({ common: "low", volatiles: "medium", rare: "high" })).toBe("Rich in rare; volatiles workable; common thin.");
-    expect(yieldsLine({ common: "high", volatiles: "high", rare: "high" })).toBe("Rich in all three.");
-    expect(yieldsLine({ common: "medium", volatiles: "low", rare: "low" })).toBe("Common workable; volatiles and rare thin.");
   });
 });

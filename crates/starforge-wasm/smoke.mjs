@@ -95,6 +95,8 @@ console.log(`ABI, save/load continuation and opening complete at tick ${final.ti
     control(host.token, 'start');
     assert.equal(match('table_info').parity, undefined);
     assert.equal(match('table_info').star_kind, parity.star.kind);
+    const {star, home_moons, spacing, planet_focus, orbit_speed_percent} = parity;
+    assert.deepEqual(match('table_info').system_settings, {star, home_moons, spacing, planet_focus, orbit_speed_percent});
     assert.deepEqual(request({ op: 'table_control', body: { token: guest.token, action: 'pause' } }), {
         status: 403, body: { ok: false, code: 'not_host', message: 'Only the host seat can control the clock.' },
     });

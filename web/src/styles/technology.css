@@ -13,6 +13,7 @@
   color: inherit;
 }
 .tree-link {
+  text-decoration: none;
   white-space: nowrap;
   font-size: var(--fs-small);
   color: var(--empire);
@@ -21,6 +22,8 @@
 .tree-link:is(:hover, :focus-visible) { color: var(--ivory-0); text-decoration: underline; }
 .mind__body .tree-link { margin-bottom: var(--sp-3); }
 .tech {
+  display: flex;
+  flex-direction: column;
   width: 100vw;
   height: 100dvh;
   max-width: none;
@@ -31,8 +34,8 @@
   color: var(--ivory-1);
   overflow: hidden;
 }
-.tech[open] { display: flex; flex-direction: column; }
-.tech::backdrop { background: var(--veil-deep); }
+.tech-return .glyph { transform: rotate(180deg); }
+.tech-return { min-height: var(--sp-6); }
 .tech__head, .tech-world, .tech__tiers, .tech__tiers button, .tech-title,
 .tech__key, .tech__key span, .tech-build__row > button, .tech-quote, .tech-quote > span {
   display: flex;
@@ -46,8 +49,7 @@
   padding: 0 var(--sp-4);
   color: var(--empire);
 }
-.tech__head h2 { font: 500 var(--fs-h1)/var(--lh-tight) var(--font-serif); color: var(--ivory-1); }
-.tech__head .icon-btn { width: var(--sp-6); height: var(--sp-6); }
+.tech__head h1 { font: 500 var(--fs-h1)/var(--lh-tight) var(--font-serif); color: var(--ivory-1); }
 .tech__key { margin-inline: auto; color: var(--ivory-2); font-size: var(--fs-small); }
 .tech__key span { gap: var(--sp-1); }
 .tech__mode { text-align: right; }
@@ -301,7 +303,7 @@
   .tech--detail .tech__detail { display: block; }
   .tech .tech__back { display: inline-flex; }
   .tech__mode { font-size: var(--fs-label); }
-  .tech__head h2 { font-size: var(--fs-h2); }
+  .tech__head h1 { font-size: var(--fs-h2); }
   .tech__head { gap: var(--sp-2); flex-wrap: wrap; height: auto; padding-block: var(--sp-2); }
   .tech .tech-layout { margin-left: auto; }
   .tech__mode { margin-left: auto; }
@@ -311,7 +313,8 @@
   .tech .tech-switch { padding-inline: var(--sp-2); }
   .tech__head { padding-inline: var(--sp-2); gap: var(--sp-1); }
   .tech .tech-layout button { padding-inline: var(--sp-2); }
-  .tech__head > .glyph { display: none; }
+  .tech-return span { display: none; }
+  .tech-return { justify-content: center; width: var(--sp-6); }
   .tech-build h3, .tech-build__row { grid-template-columns: 47% 53%; }
   .tech-build h3 > span:nth-child(2), .tech-build__row > span { display: none; }
   .tech .tech-build__row > button { font-size: var(--fs-small); }

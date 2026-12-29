@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { BattleForecast, Frame, GameEvent, Transit } from "../sim/contract";
 import { idleUntil } from "../test/engine";
-import { fixtureFrame } from "../test/fixtures";
+import { fixtureFrame, fixtureSim } from "../test/fixtures";
 import { EMPTY_FORECAST } from "../sim/normalize";
 import {
   availableAt,
   clampFleet,
   defaultOrigin,
+  defenceTick,
   forecastOf,
+  forecastSummary,
   hasForces,
   holdLength,
   holdProgress,
@@ -20,12 +22,14 @@ import {
   stagesOf,
   supportRoom,
   totalForces,
+  undefendedStage,
   verdictOf,
 } from "./war";
-import { foldKey, foldedLine, logEntries } from "./log";
+import { foldKey, foldedLine, logEntries, spokenPrefix } from "./log";
 import { fmtClock } from "./format";
 import { homeworldLoss, resultCopy } from "./outcome";
 import { eventTone } from "./text";
+import { findAction, previewAction } from "./previewMath";
 
 /** A state from the engine's saved games (web/fixtures). */
 function preset(name: string): { f: Frame } {
@@ -130,6 +134,35 @@ describe("what an order is for", () => {
     expect(verdictOf(forecast({ result: "blockade_broken" }), "relief").tone).toBe("partial");
   });
 
+  it("dates a surveyed zero in the stage and attack preview and uses game time in the summary", () => {
+    const f = fixtureFrame("war-compose-stale");
+    const target = f.bodies.find(b => b.id === 2)!;
+    const plan = target.assault!.forecast;
+    const at = defenceTick(target)!;
+    expect(plan.stale).toBe(true);
+    expect(plan.orbit).toBeNull();
+    expect(undefendedStage(plan, at)).toBe(`0 defence at ${fmtClock(at)}`);
+    expect(forecastSummary(plan)).toContain("against 0");
+    expect(forecastSummary(plan)).not.toMatch(/\bticks?\b/);
+    expect(previewAction(f, findAction(f, target.id, "assault")!).verdict).toContain(`against 0 at ${fmtClock(at)}`);
+  });
+
+  it("never treats an unseen defence as a surveyed zero", () => {
+    const f = fixtureFrame("tb-unknown");
+    const target = f.bodies.find(b => b.id === 5)!;
+    const result = fixtureSim("tb-unknown").preview({ type: "send_fleet", origin: home(f).id, target: target.id, ships: 4, troops: 6 });
+    if (!result.ok) throw new Error(result.message);
+    const plan = forecastOf(result.preview.forecast)!;
+    expect(verdictOf(plan, "attack").title).toBe("Defence unknown");
+    expect(undefendedStage(plan, null)).toBe("Defence unknown");
+    expect(forecastSummary({ ...plan, summary: "Orbit 40 against 0." })).toBe("");
+    // The current engine offers only the composer here. A shorthand carrying
+    // the same forecast must also ignore its numeric placeholder.
+    const shorthand = fixtureFrame("war-compose-stale").bodies.find(b => b.id === 2)!.assault!;
+    target.assault = { ...shorthand, forecast: plan };
+    expect(previewAction(f, findAction(f, target.id, "assault")!).verdict).toBe("Defence unknown. Survey before attacking.");
+  });
+
   it("lays a forecast out by stage", () => {
     const won = forecast({
       orbit: null,
@@ -214,6 +247,14 @@ describe("the war in the log", () => {
     strike: null,
     track: null,
     data: null,
+  });
+
+  it("speaks the actor once in duel and table entries", () => {
+    expect(spokenPrefix("Rival", "Rival fleet approaching Spark.")).toBe("");
+    expect(spokenPrefix("Rival", "The rival's relay was cut.")).toBe("");
+    expect(spokenPrefix("Ada", "Ada’s ships won orbit.")).toBe("");
+    expect(spokenPrefix("Ada", "Adam took Spark.")).toBe("Ada: ");
+    expect(spokenPrefix("Ada", "Rival expeditions sighted ×3.")).toBe("Ada: ");
   });
 
   it("folds the same craft reported again, and a queue's units at one world", () => {

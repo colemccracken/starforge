@@ -1,4 +1,5 @@
 import { purseFor } from "./friction";
+import { defenceIntel, defenceTick, forecastOf, known, observationTime, unknownDefence, verdictOf } from "./war";
 import type {
   AgentKind,
   AssaultOption,
@@ -200,7 +201,7 @@ function mindPreview(frame: Frame, action: MindAction): ActionPreview {
   } else {
     verdict = `Free ${fmtInt(c.free)} → ${fmtInt(free)}.`;
     if (paid.wait === null) verdict += " Current income cannot cover the cost.";
-    else if (paid.wait > 0) verdict += ` Affordable in ${fmtInt(paid.wait)} s.`;
+    else if (paid.wait > 0) verdict += ` Affordable in ${fmtDuration(paid.wait)}.`;
     else {
       const running = frame.agents.filter((a) => a.active && !a.suspended).length;
       // a project just started is the newest, so it is the first research paused
@@ -259,7 +260,7 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
   const paid = payment(purse.have, purse.income, action.option.cost);
   let verdict: string;
   if (action.kind === "assault" && "strength" in action.option) {
-    verdict = assaultVerdict(action.option);
+    verdict = assaultVerdict(action.option, frame.bodies.find(b => b.id === action.bodyId), frame.tick);
   } else if (!action.option.enabled && action.option.reason && !costBlocked(action.option)) {
     verdict = action.option.reason;
   } else if (change.throughput !== 0) {
@@ -275,16 +276,23 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
   } else if (paid.wait === null) {
     verdict = "Current income cannot cover the cost.";
   } else if (paid.wait > 0) {
-    verdict = `Affordable in ${fmtInt(paid.wait)} s.`;
+    verdict = `Affordable in ${fmtDuration(paid.wait)}.`;
   } else if (action.kind === "survey") {
-    verdict = `Traits revealed in ${fmtDuration(action.option.ticks)}.`;
+    const refresh = frame.bodies.find(b => b.id === action.bodyId)?.intel === "surveyed";
+    verdict = `${refresh ? "Defences updated" : "Traits revealed"} in ${fmtDuration(action.option.ticks)}.`;
   } else if (action.kind === "pacify") {
     verdict = `Remnant cleared in ${fmtDuration(action.option.ticks)}.`;
   } else if (action.kind === "raid") {
-    const name = frame.bodies.find(b => b.id === action.bodyId)?.name ?? "its";
-    verdict = `Cuts ${name}'s relay in ${fmtDuration(action.option.ticks)}.`;
+    const body = frame.bodies.find(b => b.id === action.bodyId);
+    const intel = body && defenceIntel(body, frame.tick);
+    const raid = body?.raid;
+    if (intel?.kind === "unknown") verdict = "Orbital defence unknown. Survey before raiding.";
+    else if (raid && known(raid.strength) && known(raid.defence)) {
+      const date = intel?.kind === "seen" ? ` ${observationTime(intel.observedTick)}` : "";
+      verdict = `Orbital defence ${fmtInt(raid.defence)}${date}. ${raid.strength > raid.defence ? "The raid lands" : "The raid is repelled"}.`;
+    } else verdict = `Raid arrives in ${fmtDuration(action.option.ticks)}.`;
   } else if (action.kind === "assault") {
-    verdict = assaultVerdict(action.option);
+    verdict = `Lands in ${fmtDuration(action.option.ticks)}.`;
   } else if (action.kind === "repair") {
     verdict = "Repair cost covered.";
   } else {
@@ -304,11 +312,16 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
   };
 }
 
-/** Strength against defence decides an assault; say it plainly, with the frame's two numbers. */
-export function assaultVerdict(option: ExpeditionOption | AssaultOption): string {
+/** The orbital comparison alone cannot predict whether the landing succeeds. */
+export function assaultVerdict(option: ExpeditionOption | AssaultOption, body: Body | undefined, tick: number): string {
   if (!("strength" in option)) return `Lands in ${fmtDuration(option.ticks)}.`;
-  const { strength, defence } = option;
-  return strength > defence
-    ? `Strength ${fmtInt(strength)} against defence ${fmtInt(defence)}, as last seen.`
-    : `Strength ${fmtInt(strength)} against defence ${fmtInt(defence)}: not enough.`;
+  const forecast = forecastOf(option.forecast);
+  const intel = body && defenceIntel(body, tick);
+  if (forecast ? unknownDefence(forecast) : intel?.kind === "unknown" || !known(option.defence)) {
+    return "Defence unknown. Survey before attacking.";
+  }
+  const stale = forecast?.stale ?? (intel?.kind === "seen");
+  const date = stale ? ` ${observationTime(body ? defenceTick(body) : null)}` : "";
+  const outcome = forecast ? verdictOf(forecast, "attack").title : option.strength > option.defence ? "Wins orbit" : "Lost in orbit";
+  return `Orbit ${fmtInt(option.strength)} against ${fmtInt(option.defence)}${date}. ${outcome}.`;
 }

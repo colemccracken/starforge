@@ -41,6 +41,12 @@
   padding-top: var(--sp-3);
 }
 
+.col--left {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) clamp(76px, 100vh - 980px, 26vh);
+  gap: var(--sp-2);
+}
+
 .centre {
   position: relative;
   display: flex;
@@ -255,8 +261,7 @@
 /* ---- the model panel ------------------------------------------------------------ */
 
 .model {
-  flex: none;
-  max-height: 100%;
+  min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--ink-4) transparent;
@@ -680,13 +685,12 @@
 /* ---- log ------------------------------------------------------------------------------ */
 
 .log {
-  flex: 1 1 auto;
-  min-height: 96px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 .log .panel__head {
-  padding-bottom: 6px;
+  padding-block: var(--sp-2) var(--sp-1);
 }
 .log__empty {
   padding: 0 var(--sp-4) var(--sp-3);
@@ -757,8 +761,8 @@ button.log__row:focus-visible .log__go {
 .world {
   display: flex;
   flex-direction: column;
+  min-height: 0;
   max-height: 100%;
-  margin-top: var(--sp-3);
   animation: panel-in var(--dur-2) var(--ease-out);
 }
 @keyframes panel-in {
@@ -1051,7 +1055,7 @@ button.log__row:focus-visible .log__go {
   container-type: inline-size;
 }
 .infra {
-  padding: 5px 0 6px;
+  padding: var(--sp-1) 0;
   border-top: var(--hair) solid var(--line-1);
   transition: background var(--dur-2) var(--ease-out);
 }
@@ -1062,7 +1066,7 @@ button.log__row:focus-visible .log__go {
 .infra__head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 .infra__glyph {
   display: inline-grid;
@@ -1085,26 +1089,20 @@ button.log__row:focus-visible .log__go {
   font-weight: 500;
   color: var(--ivory-1);
 }
-/* The warning below the title already names the condition. Leave room
-   for the installation name and the repair order on narrow world cards. */
-@container (max-width: 370px) {
-  .infra__head .chip {
-    display: none;
-  }
-  .infra__name {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
+@container (max-width: 290px) {
+  .infra__head { gap: var(--sp-1); }
+  .infra__name { font-size: var(--fs-small); }
 }
 .infra__name[data-tip] { cursor: help; }
-button.infra__name, button.infra-later__name {
+a.infra__name, a.infra-later__name {
+  text-decoration: none;
   cursor: pointer;
   text-align: left;
   background: none;
   border: 0;
   padding: 0;
 }
-button.infra__name:hover, button.infra-later__name:hover {
+a.infra__name:hover, a.infra-later__name:hover {
   color: var(--empire);
   text-decoration: underline;
 }
@@ -1135,6 +1133,23 @@ button.infra__name:hover, button.infra-later__name:hover {
 .upgrade-impact > span { white-space: nowrap; }
 .upgrade-impact .num { font-size: var(--fs-num-s); }
 .upgrade-impact strong { font-weight: 500; }
+.infra__comparison {
+  min-height: var(--sp-4);
+  margin-left: var(--sp-5);
+  font-size: var(--fs-small);
+  line-height: var(--sp-4);
+  color: var(--ivory-3);
+}
+.infra .upgrade-impact {
+  align-items: center;
+  margin: 0;
+  gap: 0 var(--sp-2);
+}
+.infra .upgrade-impact > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
 .infra__unbuilt {
   flex: none;
   font: italic 500 12px / 1 var(--font-serif);
@@ -1151,9 +1166,12 @@ button.infra__name:hover, button.infra-later__name:hover {
   border-color: var(--alert-line);
 }
 .infra__warn {
-  margin: 3px 0 0 28px;
   font-size: var(--fs-small);
   color: var(--energy);
+  white-space: nowrap;
+}
+.infra__head .infra__warn {
+  font-size: var(--fs-num-s);
 }
 .infra__warn--offline {
   color: var(--alert);
@@ -1161,31 +1179,57 @@ button.infra__name:hover, button.infra-later__name:hover {
 .infra__arrow {
   color: var(--ivory-4);
 }
-.infra__action {
+/* A quote, progress and the completed state share one two-line slot.
+   Keep even a three-material quote separate from the changing wait. */
+.infra__action,
+.infra__status,
+.infra-progress,
+.infra .infra__channel {
+  min-height: var(--sp-6);
+  margin: 2px 0 0 27px;
+}
+.infra__action,
+.infra__status {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
-  margin: 3px 0 0 28px;
 }
+.infra__action { justify-content: space-between; }
 .infra__action .btn--small {
-  padding: 0 9px;
+  min-width: 80px;
+  padding: 0 5px;
 }
 .infra__cost {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  line-height: var(--sp-4);
 }
 .infra__cost .cost {
-  gap: 3px 7px;
+  font-size: var(--fs-small);
+  gap: 0 6px;
 }
+.infra__cost .amount { gap: 3px; }
+.infra__cost .num { white-space: nowrap; }
 .infra__time {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: var(--ivory-3);
   font-size: var(--fs-num-s);
+}
+.infra__status {
+  font-size: var(--fs-small);
+  color: var(--ivory-3);
+}
+.infra__status.infra__warn--offline { color: var(--incident); }
+@container (max-width: 290px) {
+  .infra__action,
+  .infra__status,
+  .infra__comparison,
+  .infra-progress,
+  .infra .infra__channel { margin-left: 0; }
+  .infra .upgrade-impact { gap: 0 var(--sp-1); }
+  .infra__cost .cost { font-size: var(--fs-num-s); }
 }
 .infra .reason,
 .infra .fix {
@@ -1259,33 +1303,53 @@ button.infra__name:hover, button.infra-later__name:hover {
   white-space: nowrap;
 }
 
-.project {
-  margin: 4px 0 0 28px;
+.infra-progress,
+.infra .infra__channel {
+  display: grid;
+  align-content: center;
+  gap: var(--sp-1);
 }
-.project__head {
+.infra-progress__head {
   display: flex;
   justify-content: space-between;
-  margin-bottom: 5px;
   font-size: var(--fs-small);
   color: var(--ivory-2);
 }
-.project__head .num {
+.infra-progress__head .num {
   color: var(--ivory-1);
 }
 
 /* directory */
-.world--directory .world__name {
-  font-size: var(--fs-h1);
+.dir__identity {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  overflow-wrap: anywhere;
+}
+.dir__identity .num {
+  color: var(--ivory-2);
+  user-select: all;
+  white-space: nowrap;
+}
+.world--directory .system-summary {
+  margin-top: var(--sp-2);
+}
+.world--directory .system-summary__speed {
+  display: block;
+}
+.world--directory .system-summary__separator {
+  display: none;
 }
 .dir ul {
   display: grid;
 }
 .dir__row {
   display: grid;
-  grid-template-columns: 16px 1fr auto auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  width: 100%;
   padding: 6px 8px;
   margin: 0 -8px;
   width: calc(100% + 16px);
@@ -1350,6 +1414,9 @@ button.infra__name:hover, button.infra-later__name:hover {
   color: var(--ivory-3);
 }
 .card-tabs__dot {
+  position: absolute;
+  top: 3px;
+  right: 1px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -1361,7 +1428,7 @@ button.infra__name:hover, button.infra-later__name:hover {
 
 /* refusals said once for the rows below them */
 .infra-notes {
-  margin-bottom: var(--sp-2);
+  margin: var(--sp-2) 0;
 }
 .infra-notes .reason {
   margin-top: 0;
@@ -1483,20 +1550,6 @@ button.infra__name:hover, button.infra-later__name:hover {
   box-shadow: inset 0 -2px 0 var(--ink-3);
   border-style: dashed;
 }
-.mine__retool {
-  display: flex;
-  gap: 6px;
-  align-items: baseline;
-  margin: 4px 0 0;
-  font-size: var(--fs-small);
-  line-height: 1.4;
-  color: var(--ivory-2);
-}
-.mine__retool .glyph {
-  flex: none;
-  transform: translateY(1px);
-  color: var(--ivory-3);
-}
 
 /* the one confirming step before a teardown */
 .recycle {
@@ -1524,97 +1577,28 @@ button.infra__name:hover, button.infra-later__name:hover {
   gap: var(--sp-2);
   margin-top: 6px;
 }
-.project--recycle .project__head {
+.infra-progress--recycle .infra-progress__head {
   color: var(--ivory-3);
 }
 
-/* the directory: what each world yields, and an order by one material */
-.dir__sort {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-}
-.dir__sort .muted {
-  margin-right: 2px;
-}
-.dir__sortbtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border: var(--hair) solid var(--line-2);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--ivory-3);
-  font-size: 11px;
-  cursor: pointer;
-}
-.dir__sortbtn:hover {
-  color: var(--ivory-1);
-}
-.dir__sortbtn.is-on {
-  border-color: currentColor;
-  background: var(--ink-3);
-}
-.dir__sortbtn.t-common.is-on {
-  color: var(--common);
-}
-.dir__sortbtn.t-volatiles.is-on {
-  color: var(--volatiles);
-}
-.dir__sortbtn.t-rare.is-on {
-  color: var(--rare);
-}
-.dir__sortbtn .glyph {
-  color: inherit;
-}
-.dir__sortbtn.t-common .glyph {
-  color: var(--common);
-}
-.dir__sortbtn.t-volatiles .glyph {
-  color: var(--volatiles);
-}
-.dir__sortbtn.t-rare .glyph {
-  color: var(--rare);
-}
-.ymarks {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  width: 13px;
-  height: 12px;
-}
-.ymarks__bar {
-  width: 3px;
-  border-radius: 1px;
-  opacity: 0.85;
-}
-.ymarks__bar--low {
-  height: 4px;
-}
-.ymarks__bar--medium {
-  height: 8px;
-}
-.ymarks__bar--high {
-  height: 12px;
-}
-.ymarks__bar--common {
-  background: var(--common);
-}
-.ymarks__bar--volatiles {
-  background: var(--volatiles);
-}
-.ymarks__bar--rare {
-  background: var(--rare);
-}
-.ymarks__bar.is-mined {
-  box-shadow: 0 2px 0 0 var(--ivory-1);
-}
-.ymarks--focus .ymarks__bar:not(.is-focus) {
-  opacity: 0.25;
+/* At laptop heights fit four opening orders below the portrait and traits.
+   Keep the buttons and progress targets the same height across states. */
+@media (max-height: 800px) {
+  .traits--compact { padding-block: 1px; }
+  .traits--compact .trait:not(.trait--flag) {
+    line-height: var(--sp-4);
+    padding-block: 0;
+  }
+  .card-tabs { margin-block: var(--sp-1); }
+  .infra { padding-block: 2px; }
+  .infra__action,
+  .infra__status,
+  .infra-progress,
+  .infra .infra__channel {
+    min-height: calc(var(--sp-5) + var(--sp-1));
+    margin-top: 0;
+  }
+  .infra .infra__cost { line-height: 14px; }
 }
 
 /* ---- current match event ------------------------------------------------------- */
@@ -1716,7 +1700,10 @@ button.infra__name:hover, button.infra-later__name:hover {
   .topbar > * + *:not(.topbar__spacer):not(.speed):not(.topbar__menu) {
     padding-left: var(--sp-4);
   }
-  .topbar__model .label,
+  .topbar__model,
+  .topbar .wordmark,
+  .topbar__tp .label,
+  .stock__exchange .label,
   .topbar__stock > .label {
     display: none;
   }
@@ -1728,58 +1715,13 @@ button.infra__name:hover, button.infra-later__name:hover {
     --col-right: 304px;
   }
   .stock__rate,
+  .topbar .rival__run,
   .topbar__bound {
     display: none;
   }
-}
-
-@media (max-width: 980px) {
-  .topbar__model,
-  .topbar__tp .label {
-    display: none;
-  }
-  .hud {
-    grid-template-columns: var(--col-left) minmax(0, 1fr);
-  }
-  .col--right {
-    position: absolute;
-    top: var(--bar-h);
-    right: var(--gutter);
-    bottom: var(--gutter);
-    width: var(--col-right);
-    pointer-events: none;
-  }
-  .col--right > * {
-    pointer-events: auto;
-  }
-  .col--right .world--directory {
-    display: none;
-  }
-  /* Make room above the world panel only when there is an alert. */
-  .match-alert {
-    width: auto;
-    max-width: none;
-  }
-  .centre:has(.match-alert) + .col--right {
-    top: calc(var(--bar-h) + 84px);
-  }
-  .map-controls {
-    right: auto;
-    left: 0;
-  }
-}
-
-@media (max-height: 760px) {
-  /* a shorter dial: shrink its frame too, so the corner readouts stay clear of the arc */
-  .gauge__dialwrap {
-    max-width: 236px;
-    margin: 0 auto;
-  }
-  .side__value {
-    font-size: 20px;
-  }
-  .model__tier {
-    font-size: var(--fs-h2);
+  .topbar__stock {
+    --preview-stock-width: 10ch;
+    gap: var(--sp-2);
   }
 }
 
@@ -1821,35 +1763,10 @@ button.infra__name:hover, button.infra-later__name:hover {
   cursor: help;
 }
 
-/* Empire repairs stay visible above the selected world. */
-.repairs {
-  flex: none;
-  min-width: 0;
-  padding: var(--sp-2) var(--sp-3);
-  font-size: var(--fs-small);
-}
-.repairs + .world {
-  min-height: 0;
-  margin-top: 0;
-}
-.repairs__head,
 .repairs__row {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-}
-.repairs__head {
-  margin-bottom: var(--sp-1);
-}
-.repairs__head .label {
-  flex: 1;
-  color: var(--ivory-2);
-}
-.repairs__list {
-  max-height: min(22vh, calc(6 * var(--sp-6)));
-  overflow-y: auto;
-}
-.repairs__row {
   width: 100%;
   min-height: var(--sp-5);
   text-align: left;

@@ -135,6 +135,8 @@ describe("action previews", () => {
     expect(p.change).toEqual({ energy: 0, capacity: 0, throughput: 0 });
     expect(p.payment.after.common).toBe(frame.stockpiles.common - survey.option.cost.common);
     expect(p.verdict).toContain("Traits revealed");
+    target.intel = "surveyed";
+    expect(previewAction(frame, survey).verdict).toContain("Defences updated");
   });
 
   it("uses the repair option and never treats an upgrade's next level as restored output", () => {
@@ -149,7 +151,7 @@ describe("action previews", () => {
     expect(p.change).toEqual({ energy: 0, capacity: 0, throughput: 0 });
     expect(p.cost).toEqual(dc.repair!.cost);
     expect(p.income).toBeNull();
-    expect(p.verdict).toBe("Affordable in 6 s.");
+    expect(p.verdict).toBe("Affordable in 6 s.");
   });
 
   it("resolves only options that still have buttons", () => {
