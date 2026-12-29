@@ -178,6 +178,7 @@ impl GameSession {
                 total_ticks: option.ticks,
                 started_at: None,
             });
+        self.remove_queued_upgrade(id, body, &infra);
         Ok(vec![EventKind::RecycleStarted {
             location_id: body,
             kind: infra,

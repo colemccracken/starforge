@@ -97,6 +97,7 @@ impl GameSession {
             warheads: l.friction.warheads,
             remaining_ticks: l.friction.warhead_work,
             build: ProjectOption {
+                queueable: false,
                 cost: (&r.cost).into(),
                 ticks: r.fabrication_ticks(saved),
                 enabled: reason.is_none(),

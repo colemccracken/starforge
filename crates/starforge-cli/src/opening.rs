@@ -12,12 +12,28 @@ fn command_message(order: &Command) -> &'static str {
         Command::Recycle { .. } => "teardown started",
         Command::StartTraining => "training run started",
         Command::StartResearch { .. } => "research started",
+        Command::CancelQueued { .. } => "waiting order removed",
         Command::CancelTraining => "run cancelled",
         Command::CancelResearch { .. } => "research cancelled",
         Command::DeployAgent { .. } => "agent deployed",
         Command::RetireAgent { .. } => "agent retired",
         _ => "order accepted",
     }
+}
+
+pub(super) fn queue(
+    base: Option<&str>,
+    args: SessionPlayerArgs,
+    json: &str,
+    cancel: bool,
+) -> Result<(), DynError> {
+    let order = serde_json::from_str(json)?;
+    let cmd = if cancel {
+        Command::CancelQueued { order }
+    } else {
+        Command::Queue { order }
+    };
+    command(base, args, cmd)
 }
 
 pub(super) fn command(
@@ -121,6 +137,9 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
         f.stockpiles.rare,
         f.income.rare
     );
+    for (i, order) in f.queue.iter().enumerate() {
+        println!("Waiting #{}  {}", i + 1, serde_json::to_string(order)?);
+    }
     for seat in &f.players {
         println!(
             "P{} {} · {} · {} known worlds{}",

@@ -260,7 +260,9 @@ export type RawFrame = Omit<
   | "you"
   | "players"
   | "exchange"
+  | "queue"
 > & {
+  queue?: Frame["queue"];
   bodies: RawBody[];
   transits: RawTransit[];
   events: RawEvent[];
@@ -631,5 +633,6 @@ export function normalizeFrame(raw: RawFrame | Frame): Frame {
     you,
     players: f.players ? f.players.map((p) => ({ ...p, training: rivalTraining(p.training) })) : rosterOf(f, bodies, r, seats),
     exchange: f.exchange ?? null,
+    queue: f.queue ?? [],
   };
 }

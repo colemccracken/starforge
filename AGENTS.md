@@ -266,6 +266,24 @@ Harness comparisons also
 accept `training-only`, `no-agents`, `no-research` and `agents-first`. Use `make wasm-smoke` to test the
 packaged module under `target/` without publishing the live browser asset.
 
+## Waiting orders
+
+An upgrade or research option with `queueable: true` can wait for its
+materials or free throughput. Queue the exact
+next installation level or an unlocked project ID. The engine spends nothing
+until work starts. Each tick checks your orders oldest first and skips orders
+that still cannot start. A ready order submitted to the queue starts immediately.
+The private `frame.queue` list is omitted when empty and survives save/load.
+
+```bash
+"$cli" queue -s full.json -p 1 --order '{"type":"upgrade","body":4,"infra":"datacenter","level":2}'
+"$cli" queue -s full.json -p 1 --order '{"type":"research","track":"economy","technology":"economy_1"}'
+```
+
+Repeat with `--cancel` to remove a waiting order. Browser commands use
+`{"type":"queue","order":...}` and `{"type":"cancel_queued","order":...}`
+with the same order object. Cancellation never affects work already in progress.
+
 ## Mining and recycling
 
 Every mine starts on its best material, with common winning a tie. Use `set-mining --body ID --material rare`

@@ -17,7 +17,7 @@ export interface TechnologyChoice extends ResearchChoice {
   throughput: number;
   option?: ResearchOption;
   project?: ResearchProject;
-  status: "Complete" | "Running" | "Paused" | "Ready" | "Locked" | null;
+  status: "Complete" | "Running" | "Paused" | "Ready" | "Queued" | "Can queue" | "Locked" | null;
 }
 
 export interface TechnologyLevel {
@@ -43,7 +43,9 @@ export interface Technology {
  * latest playable age while keeping every earlier project accessible. */
 function preferredProject(items: TechnologyChoice[]): TechnologyChoice {
   return items.find(c => c.status === "Running" || c.status === "Paused")
+    ?? items.find(c => c.status === "Queued")
     ?? items.filter(c => c.status === "Ready").sort((a, b) => b.level - a.level)[0]
+    ?? items.find(c => c.status === "Can queue")
     ?? items.find(c => c.status !== "Complete")
     ?? items[0]!;
 }
@@ -53,6 +55,7 @@ export function technologyTrack(
   catalog: GuideRules["unlocks"],
   live?: ResearchTrack,
   projects: readonly ResearchProject[] = [],
+  queue: Frame["queue"] = [],
 ): Technology | null {
   const entries = catalog.filter((u): u is GuideResearch => u.kind === "research" && u.track === kind);
   const items = new Map<string, TechnologyChoice>();
@@ -71,7 +74,9 @@ export function technologyTrack(
     });
   }
   for (const option of live?.options ?? []) {
-    items.set(option.id, { ...option, option, status: option.enabled ? "Ready" : "Locked" });
+    const queued = queue.some(o => o.type === "research" && o.track === kind && o.technology === option.id);
+    const status = queued ? "Queued" : option.enabled ? "Ready" : option.queueable ? "Can queue" : "Locked";
+    items.set(option.id, { ...option, option, status });
   }
   for (const [id, project] of active) {
     const choice = items.get(id);
@@ -98,7 +103,7 @@ export function technologyTrack(
 
 // The catalog contains the final tier too. Reaching it ends the match, so
 // research at that tier is never playable.
-export function technologyTree(rules: GuideRules, solo: boolean, live?: Frame["research"]) {
+export function technologyTree(rules: GuideRules, solo: boolean, live?: Frame["research"], queue?: Frame["queue"]) {
   const last = rules.tiers.at(-1)!.tier;
   const available = rules.unlocks.filter((u) => u.tier < last && (!solo || u.solo));
   const buildings = available.filter((u): u is GuideInstallation => u.kind === "installation");
@@ -108,7 +113,7 @@ export function technologyTree(rules: GuideRules, solo: boolean, live?: Frame["r
   for (const kind of Object.keys(researchMarks) as TrackKind[]) {
     const track = live?.tracks.find(t => t.kind === kind);
     if ((live && !track) || !research.some(u => u.track === kind)) continue;
-    const path = technologyTrack(kind, research, track, live?.projects.filter(p => p.track === kind));
+    const path = technologyTrack(kind, research, track, live?.projects.filter(p => p.track === kind), queue);
     if (!path) continue;
     tracks.push(path);
     for (const node of path.levels) {

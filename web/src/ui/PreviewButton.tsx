@@ -19,6 +19,8 @@ interface ButtonProps {
   class: string;
   onGo: () => void;
   children: ComponentChildren;
+  /** A waiting order can be added or removed while its immediate action is blocked. */
+  queueControl?: { label: string; tip: string };
   /** Hostile orders: held to send, so they cannot go by a stray click. */
   hold?: boolean;
 }
@@ -27,7 +29,7 @@ export function PreviewButton(props: ButtonProps) {
   return props.hold ? <HoldButton {...props} /> : <PlainButton {...props} />;
 }
 
-function PlainButton({ frame, action, class: cls, children, onGo }: ButtonProps) {
+function PlainButton({ frame, action, class: cls, children, onGo, queueControl }: ButtonProps) {
   const id = descriptionId(action);
   const { enabled, reason } = action.option;
   const verdict = previewAction(frame, action).verdict;
@@ -44,8 +46,9 @@ function PlainButton({ frame, action, class: cls, children, onGo }: ButtonProps)
       <button
         type="button"
         class={cls}
-        aria-disabled={!enabled}
-        aria-label={"infra" in action ? `${children} ${INFRA_NAME[action.infra]}` : undefined}
+        aria-disabled={!enabled && !queueControl}
+        data-tip={queueControl?.tip}
+        aria-label={queueControl?.label ?? ("infra" in action ? `${children} ${INFRA_NAME[action.infra]}` : undefined)}
         aria-describedby={descriptions.join(" ")}
         onPointerEnter={e => { if (e.pointerType !== "touch") enterPreview(action, "pointer"); }}
         onPointerLeave={() => leavePreview(action, "pointer")}
@@ -53,7 +56,7 @@ function PlainButton({ frame, action, class: cls, children, onGo }: ButtonProps)
         onFocus={e => { if (e.currentTarget.matches(":focus-visible")) enterPreview(action, "focus"); }}
         onBlur={() => leavePreview(action, "focus")}
         onKeyDown={e => { if (e.key === " ") e.stopPropagation(); }}
-        onClick={() => { if (enabled) onGo(); }}
+        onClick={() => { if (enabled || queueControl) onGo(); }}
       >
         {children}
       </button>

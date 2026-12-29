@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frame {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<QueuedOrder>,
     pub you: PlayerId,
     pub players: Vec<Player>,
     pub exchange: Option<Vec<crate::session::exchange::ExchangeOffer>>,
@@ -319,6 +321,8 @@ pub struct RecycleOption {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectOption {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queueable: bool,
     pub cost: Resources,
     pub ticks: u32,
     pub enabled: bool,
@@ -400,9 +404,31 @@ pub struct Opening {
     pub finished: bool,
 }
 
+/// The target is fixed when the player chooses it, including across save/load.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum QueuedOrder {
+    Upgrade {
+        body: u32,
+        #[serde(with = "wire_infra")]
+        infra: InfrastructureKind,
+        level: u8,
+    },
+    Research {
+        track: crate::mind::Track,
+        technology: String,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
+    Queue {
+        order: QueuedOrder,
+    },
+    CancelQueued {
+        order: QueuedOrder,
+    },
     Exchange {
         give: crate::session::exchange::Material,
         get: crate::session::exchange::Material,
@@ -637,6 +663,8 @@ impl GameSession {
         command: Command,
     ) -> Result<CommandKind, ValidationError> {
         Ok(match command {
+            Command::Queue { order } => CommandKind::Queue { order },
+            Command::CancelQueued { order } => CommandKind::CancelQueued { order },
             Command::Exchange { give, get, amount } => CommandKind::Exchange { give, get, amount },
             Command::BuildWarhead { body } => CommandKind::BuildWarhead { body },
             Command::CancelWarhead { body } => CommandKind::CancelWarhead { body },
@@ -1468,6 +1496,7 @@ impl GameSession {
             })
         });
         Ok(Frame {
+            queue: p.queue.clone(),
             you: id,
             players,
             exchange: self.exchange_offers(p),
@@ -1737,6 +1766,7 @@ impl GameSession {
                 available.shortfall(&preview.cost).map(|e| e.message)
             };
             ProjectOption {
+                queueable: false,
                 cost: (&preview.cost).into(),
                 ticks: preview.duration_ticks,
                 enabled: reason.is_none(),
@@ -1758,6 +1788,12 @@ impl GameSession {
             {
                 upgrade.enabled = false;
                 upgrade.reason = Some(error.message);
+            } else if !self.skirmish_finished() && project.is_none() && !upgrade.enabled {
+                // With no gate or work in flight the only remaining blocker is the price.
+                upgrade.queueable = !p
+                    .queue
+                    .iter()
+                    .any(|order| order.is_upgrade(l.location_id, kind));
             }
             upgrade
         });

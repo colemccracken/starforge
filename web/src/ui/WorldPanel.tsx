@@ -22,6 +22,7 @@ import { HAZARD_LINE, REMNANT_LINE, REMNANT_LINE_SKIRMISH, SITE_LINE, SITE_NAME,
 import { HOSTILE, assaultVerdict, costBlocked, payment, projectAction, type ExpeditionKind, type PreviewAction } from "../lib/previewMath";
 import { INFRA_PURPOSE, ROLE, capsLine, familyCaps } from "../lib/roles";
 import { ActionReason, PreviewButton, reasonId } from "./PreviewButton";
+import { QueueButton, upgradeOrder } from "./OrderQueue";
 import { Glyph } from "./Glyph";
 import { Bar, Cost, Label, LevelPips, Pips, Term } from "./bits";
 import { isMatch } from "../lib/mode";
@@ -1110,14 +1111,17 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
               {wait === null || wait > 0 ? <span class="action-wait">{wait === null ? "· no income" : `· in ${fmtInt(wait)} s`}</span> : null}
             </span>
           </span>
-          <PreviewButton
-            frame={frame}
-            action={action}
-            class={`btn btn--small${isRepair ? " btn--alert" : ""}`}
-            onGo={() => game.command({ type: isRepair ? "repair" : "upgrade", body: body.id, infra: infra.kind })}
-          >
-            {isRepair ? "Repair" : built ? "Upgrade" : "Build"}
-          </PreviewButton>
+          {isRepair ? (
+            <PreviewButton frame={frame} action={action} class="btn btn--small btn--alert"
+              onGo={() => game.command({ type: "repair", body: body.id, infra: infra.kind })}>Repair</PreviewButton>
+          ) : (
+            <QueueButton game={game} frame={frame} order={upgradeOrder(body.id, infra)} action={action}>
+              <PreviewButton frame={frame} action={action} class="btn btn--small"
+                onGo={() => game.command({ type: "upgrade", body: body.id, infra: infra.kind })}>
+                {built ? "Upgrade" : "Build"}
+              </PreviewButton>
+            </QueueButton>
+          )}
         </div>
       ) : null}
       {action && !over && !confirming ? (

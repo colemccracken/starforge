@@ -8,6 +8,7 @@ import { TIER_LINE, tierName } from "../lib/text";
 import { costBlocked, findMindAction, largestPreviewRail, payment, type ActionPreview } from "../lib/previewMath";
 import { currentPreview } from "./preview";
 import { CouplingGauge } from "./CouplingGauge";
+import { OrderQueue } from "./OrderQueue";
 import { Glyph } from "./Glyph";
 import { HoldConfirm, PreviewButton } from "./PreviewButton";
 import { Sigil } from "./Sigil";
@@ -62,6 +63,7 @@ export function ModelPanel({ game }: { game: Game }) {
           </p>
         ) : null}
       </header>
+      <OrderQueue game={game} frame={f} />
       {match ? <RacePath game={game} f={f} /> : null}
       <CouplingGauge
         frame={f}

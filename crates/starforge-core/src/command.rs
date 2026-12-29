@@ -16,6 +16,12 @@ pub struct CommandEnvelope {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CommandKind {
+    Queue {
+        order: crate::frame::QueuedOrder,
+    },
+    CancelQueued {
+        order: crate::frame::QueuedOrder,
+    },
     Exchange {
         give: crate::session::exchange::Material,
         get: crate::session::exchange::Material,
@@ -168,6 +174,8 @@ pub enum CommandKind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum CommandDiscriminant {
+    Queue,
+    CancelQueued,
     Exchange,
     BuildWarhead,
     CancelWarhead,
@@ -216,6 +224,8 @@ impl CommandDiscriminant {
 impl From<&CommandKind> for CommandDiscriminant {
     fn from(value: &CommandKind) -> Self {
         match value {
+            CommandKind::Queue { .. } => Self::Queue,
+            CommandKind::CancelQueued { .. } => Self::CancelQueued,
             CommandKind::Exchange { .. } => Self::Exchange,
             CommandKind::BuildWarhead { .. } => Self::BuildWarhead,
             CommandKind::CancelWarhead { .. } => Self::CancelWarhead,

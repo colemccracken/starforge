@@ -146,6 +146,9 @@ const PERSONALITIES: readonly Personality[] = ["easy", "standard", "aggressor"];
 export const MAX_RIVALS = 3;
 /** The table a first visit is set with: one rival that defends, relieves its sieges and takes weak colonies. */
 export const DEFAULT_TABLE: readonly Personality[] = ["standard"];
+const SAVE_ORDERS: ReadonlySet<Command["type"]> = new Set([
+  "start_training", "claim", "send_fleet", "recycle", "launch_strike", "queue", "cancel_queued",
+]);
 const SAVE_ON: ReadonlySet<GameEvent["kind"]> = new Set([
   "survey_arrived",
   "claim_arrived",
@@ -562,7 +565,7 @@ export class Game {
         if (cmd.type === "claim") this.bumpStat("colonies");
       }
       this.refresh(true);
-      if (ok && (cmd.type === "start_training" || cmd.type === "claim" || cmd.type === "send_fleet" || cmd.type === "recycle" || cmd.type === "launch_strike")) this.autosave(true);
+      if (ok && SAVE_ORDERS.has(cmd.type)) this.autosave(true);
     });
     return ok;
   }

@@ -20,6 +20,7 @@ import { ResearchIcon } from "./ResearchIcon";
 import { researchMarks, technologyTrack } from "../lib/technology";
 import { Glyph } from "./Glyph";
 import { ActionReason, HoldConfirm, PreviewButton } from "./PreviewButton";
+import { QueueButton } from "./OrderQueue";
 import { Sigil } from "./Sigil";
 import { Bar, Cost, Label, Term } from "./bits";
 
@@ -311,17 +312,19 @@ function TrackRow({ game, f, t, open, projects, onToggle, picked, onPick }: {
   game: Game; f: Frame; t: ResearchTrack; open: boolean; projects: ResearchProject[];
   onToggle: () => void; picked?: string; onPick: (id: string) => void;
 }) {
-  const path = open ? technologyTrack(t.kind, game.rules.value?.unlocks ?? [], t, projects) : null;
+  const path = open ? technologyTrack(t.kind, game.rules.value?.unlocks ?? [], t, projects, f.queue) : null;
   const selected = path?.levels.flatMap(l => l.choices).find(c => c.id === picked) ?? path?.preferred;
   const age = path?.levels.find(l => l.level === selected?.level);
   const project = selected?.project;
   const action = selected?.option && !project ? findMindAction(f, "research", selected.id) : null;
   const ready = t.options.filter(o => o.enabled).length;
+  const queued = f.queue.filter(o => o.type === "research" && o.track === t.kind).length;
   const paused = projects.filter(p => p.paused).length;
   const running = projects.length - paused;
   const done = !projects.length && !t.options.length;
   const pct = project ? Math.floor(progressOf(project, f, game.clock.value).value * 100) : 0;
-  const status = done ? "Complete" : t.min_level > f.model.tier ? tierName(t.min_level) : "Locked";
+  const status = done ? "Complete" : t.min_level > f.model.tier ? tierName(t.min_level)
+      : t.options.some(o => o.queueable) ? "Can queue" : "Locked";
   const id = `track-${t.kind}`;
   return (
     <li class={`track${open ? " is-open" : ""}${projects.length ? " is-active" : ""}${done ? " is-done" : ""}`}>
@@ -332,7 +335,8 @@ function TrackRow({ game, f, t, open, projects, onToggle, picked, onPick }: {
           {running > 0 && <span>{running} running</span>}
           {paused > 0 && <span class="t-alert">{paused} paused</span>}
           {ready > 0 && <span>{ready} ready</span>}
-          {!projects.length && !ready && status}
+          {queued > 0 && <span>{queued} queued</span>}
+          {!projects.length && !ready && !queued && status}
         </span>
         <Glyph name="arrow" size={11} class="track__chev" />
       </button>
@@ -375,10 +379,12 @@ function TrackRow({ game, f, t, open, projects, onToggle, picked, onPick }: {
                         <Cost cost={c.cost} have={f.stockpiles} />
                       </div>
                       <div class="track__go">
-                        <PreviewButton frame={f} action={action} class="btn btn--small btn--mind"
-                          onGo={() => game.command({ type: "start_research", track: t.kind, technology: c.id })}>
-                          Research · {c.name}
-                        </PreviewButton>
+                        <QueueButton game={game} frame={f} action={action} order={{ type: "research", track: t.kind, technology: c.id }}>
+                          <PreviewButton frame={f} action={action} class="btn btn--small btn--mind"
+                            onGo={() => game.command({ type: "start_research", track: t.kind, technology: c.id })}>
+                            Research · {c.name}
+                          </PreviewButton>
+                        </QueueButton>
                         <ActionReason game={game} frame={f} action={action} />
                       </div>
                     </>}

@@ -97,6 +97,18 @@ pub(crate) enum Command {
     Frame(FrameArgs),
     #[command(alias = "start_training")]
     StartTraining(SessionPlayerArgs),
+    /// Queue an upgrade or research project until it can start, or remove a waiting order.
+    Queue {
+        #[command(flatten)]
+        args: SessionPlayerArgs,
+        #[arg(
+            long,
+            help = "Order as JSON, e.g. {\"type\":\"research\",\"track\":\"economy\",\"technology\":\"economy_1\"}"
+        )]
+        order: String,
+        #[arg(long, help = "Remove this exact order from the waiting list")]
+        cancel: bool,
+    },
     Preview {
         #[command(flatten)]
         args: SessionPlayerArgs,

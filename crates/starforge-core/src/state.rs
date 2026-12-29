@@ -428,6 +428,8 @@ impl GameState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<crate::frame::QueuedOrder>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elimination_worlds: Vec<usize>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_incident_tick: u64,
@@ -470,6 +472,7 @@ impl PlayerState {
         Self {
             player_id,
             next_incident_tick: 0,
+            queue: Vec::new(),
             elimination_worlds: Vec::new(),
             treasury: Default::default(),
             opening_steps: 0,

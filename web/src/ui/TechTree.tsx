@@ -12,6 +12,7 @@ import { ResearchBoard, ResearchSummary } from "./ResearchBoard";
 import { Sigil } from "./Sigil";
 import { Cost } from "./bits";
 import { UpgradeImpact } from "./UpgradeImpact";
+import { QueueButton, upgradeOrder } from "./OrderQueue";
 import "../styles/technology.css";
 
 type View = {
@@ -40,7 +41,7 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   const [worldId, setWorldId] = useState(game.selected.peek());
   const world = worlds.find((b) => b.id === worldId) ?? worlds.find((b) => b.is_home) ?? worlds[0];
   const solo = frame ? isSolo(frame) : !game.hosted && game.rivals.value.length === 0;
-  const tree = technologyTree(rules, solo, frame?.research);
+  const tree = technologyTree(rules, solo, frame?.research, frame?.queue);
   const firstPath = tree.tracks.find(t => t.preferred.project) ?? tree.tracks.find(t => t.ready) ?? tree.tracks[0];
   const firstBuilding = tree.buildings.find((b) => b.id === "datacenter") ?? tree.buildings[0]!;
   const [page, setPage] = useState<TreePage>(initial === "research" ? "research" : "upgrades");
@@ -356,10 +357,15 @@ function ResearchDetail({ v, node }: { v: View; node: TechnologyLevel }) {
         {project ? <>
           <p><Glyph name={project.paused ? "pause" : "clock"} size={14} /> {choice.status} · {project.progress_ticks} / {project.required_ticks} ticks</p>
           <button class="tech-jump" onClick={() => v.goTo(live.kind, choice.id)}>Manage project →</button>
-        </> : choice.option?.enabled ?
-          <button class="btn btn--commit btn--block" onClick={() => v.game.command({ type: "start_research", track: node.track, technology: choice.id })}>
-            <Glyph name="research" size={17} /> Start research
-          </button> : choice.option?.reason && <p>{choice.option.reason}</p>}
+        </> : <>
+          {choice.option?.reason && <p>{choice.option.reason}</p>}
+          <QueueButton game={v.game} frame={frame} order={{ type: "research", track: node.track, technology: choice.id }}>
+            {choice.option?.enabled &&
+              <button class="btn btn--commit btn--block" onClick={() => v.game.command({ type: "start_research", track: node.track, technology: choice.id })}>
+                <Glyph name="research" size={17} /> Start research
+              </button>}
+          </QueueButton>
+        </>}
       </section>}
       <h4 class="label">Requires</h4>
       <div class="tech-links"><TierLink v={v} tier={node.level} /><Links v={v} ids={node.requires} required /></div>
@@ -454,6 +460,7 @@ function BuildingDetail({ v, u }: { v: View; u: GuideInstallation }) {
             {local.effect && <UpgradeImpact body={world} infra={local} rules={rules} strikes={!!tree.strike} research={v.frame?.research} />}
             <Quote rules={rules} cost={next.cost} ticks={next.ticks} />
             <p>{next.reason ?? "Ready to build."}</p>
+            {v.frame && <QueueButton game={v.game} frame={v.frame} order={upgradeOrder(world.id, local)} />}
           </> : null}
         {local && <button class="tech-jump" onClick={() => v.goTo(local.kind)}>View on {world.name} <span aria-hidden="true">→</span></button>}
       </section>}

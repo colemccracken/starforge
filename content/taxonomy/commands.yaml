@@ -30,6 +30,15 @@ entries:
       - command_kind.set_throughput_budget
     related_ids:
       - economy.throughput
+  - id: commands.queue
+    title: Waiting orders
+    kind: command
+    parent_id: commands
+    summary: Queue or remove an upgrade or research project that will be paid for when it starts.
+    status: implemented
+    implementation_keys:
+      - command_kind.queue
+      - command_kind.cancel_queued
   - id: commands.start_research_project
     title: StartResearchProject
     kind: command

@@ -97,6 +97,11 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             println!("{}", cmd_new(args)?);
             Ok(())
         }
+        CliCommand::Queue {
+            args,
+            order,
+            cancel,
+        } => opening::queue(None, args, &order, cancel),
         CliCommand::Preview { args, command } => {
             let s = load_session(&args.session.session)?;
             println!(
@@ -370,6 +375,11 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
 fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
     match command {
         CliCommand::New(args) => cmd_new_api(api_base, args.session),
+        CliCommand::Queue {
+            args,
+            order,
+            cancel,
+        } => opening::queue(Some(api_base), args, &order, cancel),
         CliCommand::Preview { args, command } => {
             let id = parse_session_id_arg(&args.session.session)?;
             let cmd: starforge_core::frame::Command = serde_json::from_str(&command)?;

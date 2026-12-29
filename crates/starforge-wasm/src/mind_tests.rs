@@ -3,7 +3,7 @@ use super::*;
 use starforge_core::{
     CommandKind, InfrastructureCondition as Condition, InfrastructureKind as Kind,
     InfrastructureState as Building, RelayStatus, ResourceStockpiles as Stock, TerritoryState,
-    frame::{Command, Frame, Owner},
+    frame::{Command, Frame, Owner, QueuedOrder},
     mind::{AgentKind as Agent, Track},
 };
 
@@ -96,6 +96,87 @@ fn wire(sim: &mut Simulator, c: Value) -> Value {
     let result = sim.dispatch(&serde_json::to_vec(&c).unwrap());
     assert_eq!(result["ok"], true, "{result}");
     result
+}
+
+#[test]
+fn waiting_upgrades_use_local_stores_and_do_not_follow_a_captured_world() {
+    let mut snap = fixture(2).snapshot();
+    let colony = &mut snap.state.locations[3];
+    let body = colony.location_id;
+    colony.relay_status = RelayStatus::Disconnected;
+    colony.stockpiles = Stock::default();
+    let mut game = GameSession::from_snapshot(snap);
+    let order = QueuedOrder::Upgrade {
+        body,
+        infra: Kind::MiningSite,
+        level: 2,
+    };
+    let queue = Command::Queue {
+        order: order.clone(),
+    };
+    let before = frame(&game);
+    assert!(game.preview(PLAYER, queue.clone()).unwrap().enabled);
+    assert_eq!(frame(&game), before);
+    issue(&mut game, queue);
+    game.advance_tick();
+    assert_eq!(frame(&game).queue, std::slice::from_ref(&order));
+    assert!(game.frame(PlayerId(2), 0).unwrap().queue.is_empty());
+    assert!(
+        game.issue_frame_command(PlayerId(2), Command::CancelQueued { order })
+            .is_err()
+    );
+    let mut lost = game.snapshot();
+    lost.state.locations[3].controller = Some(PlayerId(2));
+    let mut lost = GameSession::from_snapshot(lost);
+    lost.advance_tick();
+    assert!(frame(&lost).queue.is_empty());
+    assert!(lost.state().locations[3].infrastructure_projects.is_empty());
+
+    relay(&mut game, body, RelayStatus::Connected);
+    game.advance_tick();
+    assert!(frame(&game).queue.is_empty());
+    assert_eq!(game.state().locations[3].infrastructure_projects.len(), 1);
+}
+
+#[test]
+fn replay_reproduces_automatic_starts_without_recording_retries() {
+    let initial = new_game_with_rivals(42, MatchMode::Full, &[]).unwrap();
+    let mut config = initial.config().clone();
+    config.balance.home_stockpiles = Some(Stock {
+        common_materials: 0,
+        volatiles: 100,
+        rare_materials: 100,
+    });
+    let mut game = GameSession::new(initial.session_id(), config, initial.scenario().clone());
+    let order = QueuedOrder::Research {
+        track: Track::Economy,
+        technology: "economy_1".into(),
+    };
+    issue(&mut game, Command::Queue { order });
+    for _ in 0..100 {
+        if game.state().players[0].queue.is_empty() {
+            break;
+        }
+        game.advance_tick();
+    }
+    assert_eq!(frame(&game).research.unwrap().projects[0].progress_ticks, 0);
+    assert_eq!(game.replay_log().accepted_commands.len(), 1);
+    assert!(
+        !game
+            .event_log()
+            .iter()
+            .any(|e| matches!(e.kind, starforge_core::EventKind::CommandRejected { .. }))
+    );
+    game.issue_command_now(PLAYER, CommandKind::NoOp).unwrap();
+    let replay = GameSession::replay_from_log(
+        game.session_id(),
+        game.config().clone(),
+        game.scenario().clone(),
+        game.replay_log().clone(),
+    )
+    .unwrap();
+    assert_eq!(game.state_hash(), replay.state_hash());
+    assert_eq!(game.event_log(), replay.event_log());
 }
 
 #[test]

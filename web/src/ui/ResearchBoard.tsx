@@ -20,6 +20,7 @@ export interface BoardView {
 type Status = TechnologyChoice["status"];
 const stateIcon: Record<NonNullable<Status>, GlyphName> = {
   Running: "clock", Complete: "check", Ready: "play", Paused: "pause", Locked: "lock",
+  Queued: "clock", "Can queue": "clock",
 };
 function ProjectState({ status, label = false }: { status: Status; label?: boolean }) {
   return status ? <span class="rd-state" data-state={status} title={status}>

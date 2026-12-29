@@ -50,6 +50,8 @@ pub struct ResearchTrack {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchOption {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queueable: bool,
     pub id: String,
     pub name: String,
     pub level: u8,
@@ -177,8 +179,10 @@ impl GameSession {
                     if offer.level <= level {
                         offer.bonuses.remove(&crate::mind::Bonus::StrategicOrdnance);
                     }
-                    let reason = self.research_blocker(p, kind, &offer).map(|e| e.message);
+                    let blocker = self.research_blocker(p, kind, &offer);
                     options.push(ResearchOption {
+                        queueable: blocker.as_ref().is_some_and(QueuedOrder::can_wait)
+                            && !p.queue.iter().any(|order| order.is_research(&offer.id)),
                         effect: offer.description(),
                         id: offer.id,
                         cost: (&offer.rule.cost).into(),
@@ -186,8 +190,8 @@ impl GameSession {
                         throughput: offer.rule.throughput,
                         name: offer.name.into(),
                         level: offer.level,
-                        enabled: reason.is_none(),
-                        reason,
+                        enabled: blocker.is_none(),
+                        reason: blocker.map(|e| e.message),
                     });
                 }
                 let next = options

@@ -180,7 +180,23 @@ impl GameSession {
             p.cost = cost.clone();
             p.ticks = Some(ticks);
         };
-        match &command {
+        // Quote the work itself, including its full price even when payment is deferred.
+        let quoted = match &command {
+            Command::Queue {
+                order: QueuedOrder::Upgrade { body, infra, .. },
+            } => &Command::Upgrade {
+                body: *body,
+                infra: infra.clone(),
+            },
+            Command::Queue {
+                order: QueuedOrder::Research { track, technology },
+            } => &Command::StartResearch {
+                track: *track,
+                technology: Some(technology.clone()),
+            },
+            other => other,
+        };
+        match quoted {
             Command::Exchange { give, amount, .. } => {
                 let rate = self.exchange_rate(self.player_state(id)?);
                 p.cost = (&give.stock(amount.saturating_mul(rate))).into()
@@ -396,7 +412,7 @@ impl GameSession {
                 if let Some(i) = body(*n)
                     .and_then(|b| b.infrastructure.as_ref())
                     .and_then(|v| v.iter().find(|i| i.kind == <&str>::from(infra)))
-                    && let Some(o) = if matches!(command, Command::Upgrade { .. }) {
+                    && let Some(o) = if matches!(quoted, Command::Upgrade { .. }) {
                         &i.upgrade
                     } else {
                         &i.repair
@@ -466,6 +482,9 @@ impl GameSession {
         if let Err(e) = self.clone().issue_frame_command(id, command.clone()) {
             p.enabled = false;
             p.reason = Some(e.message);
+        } else if matches!(command, Command::Queue { .. }) {
+            p.detail =
+                Some("Work starts as soon as it can. Materials are spent at the start.".into());
         } else if let Command::SendFleet { origin, target, .. } = command
             && let Some(ticks) = p.ticks
         {

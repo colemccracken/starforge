@@ -382,6 +382,15 @@ is the one being deployed, or the running agent with the highest
 `deploy_order`. Pins: `?preview=deploy:scout_director`,
 `research:inference_2`, `train:next`.
 
+## Queued orders (`src/ui/OrderQueue.tsx`)
+
+When a build, upgrade or research option offers `queueable`, a dashed Queue
+button keeps the live cost, expected wait and preview in place. A waiting
+order shows its position and a cross to remove it. The model panel lists
+all waiting orders with the reason each is blocked. Ready orders start
+oldest first, paying only at the start. Removing a waiting order is immediate.
+Abandoning research in progress still takes a hold.
+
 ## The mind (`src/ui/Mind.tsx`)
 
 The mind is a drawer, not a page. It docks inside the map column against the

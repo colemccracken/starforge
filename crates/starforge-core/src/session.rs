@@ -4,6 +4,7 @@ mod escalation;
 pub mod exchange;
 pub mod guide;
 mod industry;
+mod queue;
 mod war;
 
 use std::{
@@ -448,6 +449,7 @@ impl GameSession {
         }
         self.update_training_priority();
         self.sync_isolation();
+        self.start_waiting_orders();
         self.run_agents();
         self.refresh_contacts();
         self.refresh_frame_events();
@@ -719,6 +721,8 @@ impl GameSession {
         let command_kind = command.command;
 
         let applied = match command_kind.clone() {
+            CommandKind::Queue { order } => self.queue_order(player_id, order),
+            CommandKind::CancelQueued { order } => self.cancel_queued(player_id, order),
             CommandKind::Exchange { give, get, amount } => {
                 self.exchange(player_id, give, get, amount)
             }
@@ -1327,6 +1331,7 @@ impl GameSession {
             });
         self.state.recompute_economy(&self.config.balance);
 
+        self.remove_queued_upgrade(player_id, location_id, &infrastructure_kind);
         Ok(vec![EventKind::InfrastructureDevelopmentQueued {
             location_id,
             kind: infrastructure_kind,
@@ -1797,10 +1802,11 @@ impl GameSession {
         let name = project
             .technology_name(self.config.balance.mind.as_ref())
             .map(String::from);
-        self.player_state_mut(player_id)?
-            .research
-            .projects
-            .push(project);
+        let player = self.player_state_mut(player_id)?;
+        if let Some(id) = &project.technology {
+            player.queue.retain(|order| !order.is_research(id));
+        }
+        player.research.projects.push(project);
 
         Ok(vec![EventKind::ResearchProjectStarted {
             name,

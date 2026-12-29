@@ -202,7 +202,15 @@ export interface StageForecast {
   ticks: number;
 }
 
+/** Exact target so that a delayed order or cancellation cannot affect a different level or project. */
+export type QueuedOrder =
+  | { type: "upgrade"; body: number; infra: InfraKind; level: number }
+  | { type: "research"; track: TrackKind; technology: string };
+
 export type Command =
+  /** Wait for materials or throughput. Pay only at start. */
+  | { type: "queue"; order: QueuedOrder }
+  | { type: "cancel_queued"; order: QueuedOrder }
   /** Send a survey probe to a body. The sim picks the fastest owned origin. */
   | { type: "survey"; target: number }
   /** Send a colony package to claim a surveyed neutral body. */
@@ -371,6 +379,8 @@ export type CommandResponse = Response;
 // ---------------------------------------------------------------------------
 
 export interface Frame {
+  /** Your waiting orders, oldest first. An order that fits can pass one that still has to wait. */
+  queue: QueuedOrder[];
   /** Current simulation tick. One tick is one second of game time at 1x speed. */
   tick: number;
   /** The seed this match was generated from. */
@@ -748,6 +758,8 @@ export interface ResearchChoice {
 
 /** Live quote for an unfinished project. Disabled projects include a reason. */
 export interface ResearchOption extends ResearchChoice {
+  /** The current blocker permits queueing. Omitted otherwise. */
+  queueable?: boolean;
   level: number;
   cost: Resources;
   /** Productive ticks needed (ticks during which it holds its throughput). */
@@ -1207,6 +1219,8 @@ export interface InfraEffect {
 }
 
 export interface ProjectOption {
+  /** An unlocked build or upgrade short of materials can wait for them. */
+  queueable?: boolean;
   cost: Resources;
   ticks: number;
   enabled: boolean;
