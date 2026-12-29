@@ -22,6 +22,11 @@ const swarm = call({op:'forecast_battle',mode:'full',
     attacker:{...fleet,military:4},
     world:{...fleet,ships:0,troops:0,lattice:0,ground_site:0,cut_off:false}}).forecast;
 assert.equal(swarm.hold_ticks,40);
+for (const homeworld of [true, false]) {
+    const win = call({op:'forecast_battle',mode:'full',attacker:fleet,
+        world:{...fleet,homeworld,ships:0,troops:0,lattice:0,ground_site:0,cut_off:false}}).forecast;
+    assert.deepEqual([win.result,win.hold_ticks],homeworld ? ['occupation',80] : ['capture',null]);
+}
 assert.equal(fight.stages[0].attacker.strength,unit.strength);
 assert.equal(call({op:'forecast_strike',mode:'full',warheads:3,yield:'destroy',
     world:{lattice:2,ground_site:0,ships:0,blockaded:false}}).forecast.result,'crippled');
@@ -510,7 +515,7 @@ function campaignOrder(f) {
     if (landing) return {type:'land', body:landing.id};
     const enemy = f.bodies.filter(b => b.owner === 'rival' && b.assault?.enabled
         && (!b.contest || b.contest.attacker === 'you' && b.contest.stage === 'blockade')
-        && b.assault.forecast?.result === 'occupation'
+        && ['capture', 'occupation'].includes(b.assault.forecast?.result)
         && !f.transits.some(t => t.owner === 'you' && t.kind === 'fleet' && t.destination === b.id))
         .sort((a, b) => (b.orbital_slots?.used ?? 0) - (a.orbital_slots?.used ?? 0)
             || a.assault.ticks - b.assault.ticks)[0];
@@ -568,7 +573,7 @@ function militaryCampaign(mode = 'skirmish') {
             assert.equal(f.players.find(p=>p.defeated).worlds, 0);
             for (const stage of stages) assert.ok(events.includes(stage), stage);
             assert.equal(capture.body, f.players.find(p => p.defeated).home);
-            assert.equal(f.tick, mode === 'full' ? 1324 : 1403);
+            assert.equal(f.tick, mode === 'full' ? 1132 : 1126);
             console.log(`ABI staged conquest at tick ${f.tick}, throughput ${f.compute.throughput}.`);
             if (process.env.STARFORGE_TRACE_CAMPAIGN) console.log(JSON.stringify(orders));
             return throughput;
@@ -683,6 +688,7 @@ function breakOccupation() {
     assert.equal(frame().bodies[0].contest.stage, 'surface_battle');
     step(plan.forecast.surface.ticks);
     const f = frame();
+    assert.ok(f.events.some(e => e.kind === 'landing_won' && e.data?.relief && e.tick === f.tick));
     assert.ok(f.events.some(e => e.kind === 'occupation_broken' && e.tick === f.tick));
     assert.equal(f.tick, 27);
     assert.ok(f.bodies[0].connected && !f.bodies[0].contest);

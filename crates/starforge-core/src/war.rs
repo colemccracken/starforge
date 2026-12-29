@@ -204,7 +204,21 @@ pub enum ResultStage {
     RepelledInOrbit,
     Blockade,
     RepelledOnSurface,
+    Capture,
     Occupation,
+}
+impl ResultStage {
+    pub(crate) fn landing_win(homeworld: bool) -> Self {
+        if homeworld {
+            Self::Occupation
+        } else {
+            Self::Capture
+        }
+    }
+
+    pub(crate) fn wins_landing(self) -> bool {
+        matches!(self, Self::Capture | Self::Occupation)
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BattleForecast {
@@ -251,7 +265,14 @@ pub fn forecast_with_round_ticks(
     stale: bool,
     round_ticks: u32,
 ) -> BattleForecast {
-    let (orbit, surface, result) = invasion(f, strength, intel, round_ticks, [Stance::Steady; 2]);
+    let (orbit, surface, result) = invasion(
+        f,
+        strength,
+        intel,
+        round_ticks,
+        [Stance::Steady; 2],
+        hold > 0,
+    );
     let mut summary = format!("Orbit {} against {}. ", orbit.attack, orbit.defence);
     if let Some(s) = &surface {
         summary += &format!("Landing {} against {}. ", s.attack, s.defence);
@@ -263,7 +284,8 @@ pub fn forecast_with_round_ticks(
         | ResultStage::BlockadeBroken => {
             unreachable!("ordinary invasion")
         }
-        ResultStage::Occupation => "Hold orbit and surface to capture.",
+        ResultStage::Capture => "The colony changes hands as soon as the landing succeeds.",
+        ResultStage::Occupation => "Hold orbit and surface to capture the homeworld.",
         ResultStage::RepelledInOrbit => "The fleet will be lost with all embarked troops.",
         ResultStage::Blockade => "The fleet will blockade the relay.",
         ResultStage::RepelledOnSurface => "The landing will fail. Surviving ships will blockade.",
@@ -291,6 +313,7 @@ pub(crate) fn invasion(
     intel: &Intel,
     round_ticks: u32,
     stances: [Stance; 2],
+    homeworld: bool,
 ) -> (StageForecast, Option<StageForecast>, ResultStage) {
     let resolve = |unit, stance: [Stance; 2]| {
         stage(
@@ -330,7 +353,7 @@ pub(crate) fn invasion(
         )
     });
     let result = match &surface {
-        Some(s) if s.attacker_wins => ResultStage::Occupation,
+        Some(s) if s.attacker_wins => ResultStage::landing_win(homeworld),
         Some(_) => ResultStage::RepelledOnSurface,
         None if orbit.attacker_wins => ResultStage::Blockade,
         None => ResultStage::RepelledInOrbit,

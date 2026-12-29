@@ -48,7 +48,7 @@ function left(game: Game, frame: Frame, ticks: number): number {
 
 // ------------------------------------------------------------------ chips
 
-/** Header chips: a world settling after capture, a battle or a siege. */
+/** Header chips: a world in recovery after capture, a battle or a siege. */
 export function WarChips({ game, frame, body }: { game: Game; frame: Frame; body: Body }) {
   const c = body.contest;
   const role = c ? roleIn(c, body, frame.you) : "observer";
@@ -70,9 +70,9 @@ export function WarChips({ game, frame, body }: { game: Game; frame: Frame; body
   return (
     <>
       {body.pacifying_ticks !== null ? (
-        <span class="chip chip--settling" data-tip="Taken recently: underproductive and vulnerable until it settles.">
+        <span class="chip chip--recovery" data-tip="During recovery, output and unit strength are halved. Military works provide no fixed defence.">
           <Glyph name="pacify" size={12} />
-          Settling · <span class="num">{fmtEta(left(game, frame, body.pacifying_ticks))}</span>
+          Recovery · <span class="num">{fmtEta(left(game, frame, body.pacifying_ticks))}</span>
         </span>
       ) : null}
       {c ? (
@@ -561,7 +561,9 @@ function SiegeView({ game, frame, body, c, role }: { game: Game; frame: Frame; b
               ? holderName
                 ? `The world is yours when the hold runs out, unless ${holderName} wins back orbit and then the surface.`
                 : "The world is yours when the hold runs out, unless another fleet takes orbit from you."
-              : "The relay below is cut while you hold orbit. Land ground forces to begin a hold."
+              : holder?.home === body.id
+                ? "Win the landing to begin the homeworld hold."
+                : "Win the landing to capture this colony immediately."
             : underYou
               ? hold
                 ? "Win back orbit, then the surface, before the hold runs out, or the world changes hands."

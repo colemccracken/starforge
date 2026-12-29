@@ -499,7 +499,7 @@ impl Bonus {
                 format!("Connected worlds gain {n}% more construction work per tick.")
             }
             Self::SwarmTactics => {
-                format!("Your new occupations take {n}% less time to capture a world.")
+                format!("New homeworld occupations take {n}% less time.")
             }
             Self::PowerSystems => format!("Surface energy production increases by {n}%."),
             Self::DatacenterSystems => format!("Datacenter capacity increases by {n}%."),

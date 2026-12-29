@@ -66,7 +66,7 @@ export const researchLore: Record<string, string> = {
   military_3_alt: "Assembly machines fit weapons and guidance systems in parallel. Ships clear the yard sooner and new ground units leave the works faster.",
   ship_assembly: "Shipyards build hull sections in separate bays and join them in orbit. The final seam closes sooner on every warship in the queue.",
   raid_drives: "Raid craft carry engines built for a brief, intense burn. They reach the relay sooner, narrowing the time available to bring up defenses.",
-  military_4: "Ships, troops and fixed batteries share targets as the battle unfolds. Once the landing succeeds, the same coordination secures the world sooner.",
+  military_4: "Ships, troops and fixed batteries share targets as the battle unfolds. After a successful landing, the same coordination shortens the hold on a rival’s homeworld.",
   military_4_alt: "Arsenals cast compact warheads in reusable molds. Each takes less time to finish and leaves more room in the magazine for a larger salvo.",
   siege_drives: "The warning goes out on schedule. A sustained engine burn brings the salvo to its target sooner, leaving less time for reinforcements.",
   forward_bases: "Military works distribute supplies to outlying depots. Each site can keep more ground forces equipped, including troops already serving far from home.",

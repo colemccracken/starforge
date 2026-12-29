@@ -143,7 +143,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   assault: {
     term: "Assault",
-    text: "Takes a rival world in stages: a battle for orbit, then one for the surface, then a hold the defender can break. A player who loses their homeworld is out.",
+    text: "Win orbit, then the landing. Colonies change hands immediately. On a homeworld, hold both until capture eliminates its owner.",
   },
   battle: {
     term: "Battle",
@@ -510,7 +510,7 @@ function unitsWord(stage: "orbit" | "surface" | null, n: number): string {
  * where, what a round cost, who withdrew where. `null` falls back to the
  * sim's sentence.
  */
-function battleLine(e: GameEvent, name: string, body: Pick<Body, "owner_id">, frame: (Named & Partial<Pick<Frame, "rival">>) | null | undefined): string | null {
+function battleLine(e: GameEvent, name: string, frame: (Named & Partial<Pick<Frame, "rival">>) | null | undefined): string | null {
   const who = (id: number | null | undefined, fallback: string) => named(frame, id) ?? fallback;
   const A = who(e.actor_id, e.actor === "you" ? "you" : "the rival");
   const B = who(e.target_id, e.actor === "you" ? "the rival" : "you");
@@ -519,7 +519,7 @@ function battleLine(e: GameEvent, name: string, body: Pick<Body, "owner_id">, fr
   const detail = battleDetail(e.text, name, rawA, rawB);
   const stage = stageOf(e);
   const where = stage === "surface" ? "ground" : "orbit";
-  const relief = e.actor_id !== null && e.actor_id !== undefined && body.owner_id === e.actor_id;
+  const relief = e.data && "stage" in e.data && e.data.relief;
   const youA = A === "you";
   const poss = (x: string) => (x === "you" ? "your" : `${x}'s`);
   switch (e.kind) {
@@ -622,7 +622,7 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
   const dur = e.duration_ticks !== null && e.duration_ticks !== undefined ? fmtDuration(e.duration_ticks) : null;
   // stage 12: the engine's battle notices ("{A} facing {B}. {detail}") are rewritten from the viewer's side
   if (name && body && (BATTLE_KINDS.has(e.kind) || (STAGE_KINDS.has(e.kind) && / facing /.test(e.text)))) {
-    const line = battleLine(e, name, body, frame);
+    const line = battleLine(e, name, frame);
     if (line) return line;
   }
   switch (e.kind) {
@@ -674,7 +674,7 @@ export function eventLine(e: GameEvent, bodies: readonly Body[], frame?: (Pick<F
       if (!name) return fallback;
       // at a table one opponent can take a world from another
       if (actor) return `${actor} took ${name}${target && target !== "you" ? ` from ${target}` : ""}.`;
-      return `${name} taken.`;
+      return e.actor === "you" ? `You captured ${name}. Recovery has begun.` : `${name} taken.`;
     case "world_lost":
       return name ? `${name} lost to ${theRival}.` : fallback;
     case "rival_sighted":

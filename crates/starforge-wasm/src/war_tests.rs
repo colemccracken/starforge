@@ -18,7 +18,10 @@ fn forces(ships: u32, troops: u32) -> Forces {
     Forces { ships, troops }
 }
 fn game() -> GameSession {
-    let mut s = new_game(42, MatchMode::Skirmish).unwrap().snapshot();
+    game_in(MatchMode::Skirmish)
+}
+fn game_in(mode: MatchMode) -> GameSession {
+    let mut s = new_game(42, mode).unwrap().snapshot();
     s.config
         .balance
         .skirmish
@@ -244,6 +247,44 @@ fn arm(g: GameSession, world: usize, f: Forces) -> GameSession {
     s.state.locations[world].military.forces = f;
     GameSession::from_snapshot(s)
 }
+#[test]
+fn colony_landing_transfers_control_and_starts_recovery_on_the_winning_tick() {
+    for mode in [MatchMode::Skirmish, MatchMode::Full] {
+        let mut g = arm(arm(game_in(mode), 0, forces(6, 6)), 4, forces(1, 1));
+        let command = fleet(1, 5, 6, 6);
+        let plan = g
+            .preview(PLAYER, command.clone())
+            .unwrap()
+            .forecast
+            .unwrap()
+            .battle()
+            .unwrap();
+        assert_eq!(plan.result, ResultStage::Capture);
+        assert_eq!(plan.hold_ticks, None);
+        arrival(&mut g, PLAYER, command);
+        let f = g.frame(PLAYER, 0).unwrap();
+        let b = &f.bodies[4];
+        assert_eq!(g.state().locations[4].controller, Some(PLAYER));
+        assert!(b.contest.is_none());
+        assert_eq!(b.connected, Some(true));
+        assert_eq!(b.pacifying_ticks, Some(90));
+        assert!(b.forces.unwrap().troops > 0);
+        assert!(!f.players[1].defeated);
+        assert!(!f.events.iter().any(|e| e.kind == "occupation_started"));
+        for kind in ["landing_won", "world_captured"] {
+            assert!(f.events.iter().any(|e| e.kind == kind && e.tick == f.tick));
+        }
+        roundtrip(&g, 89);
+        g.advance_ticks(89);
+        assert_eq!(
+            g.frame(PLAYER, 0).unwrap().bodies[4].pacifying_ticks,
+            Some(1)
+        );
+        g.advance_ticks(1);
+        assert_eq!(g.frame(PLAYER, 0).unwrap().bodies[4].pacifying_ticks, None);
+    }
+}
+
 #[test]
 fn swarm_tactics_shortens_the_forecast_and_actual_occupation() {
     use starforge_core::mind::Track;

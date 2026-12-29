@@ -579,6 +579,15 @@ impl GameSession {
         crate::mind::reduced_ticks(self.rules().unwrap().hold, bonus)
     }
 
+    // A captured homeworld held by the victor is an ordinary colony from then on.
+    fn landing_hold(&self, attacker: PlayerId, l: &LocationState, owner: Option<PlayerId>) -> u32 {
+        if owner.is_some() && l.homeworld_of == owner {
+            self.occupation_ticks(attacker)
+        } else {
+            0
+        }
+    }
+
     pub(crate) fn battle(
         &self,
         id: PlayerId,
@@ -622,7 +631,7 @@ impl GameSession {
             .filter(|s| s.attacker == id)
             .and_then(|s| s.capture_at);
         let hold = continuing_hold.map_or_else(
-            || self.occupation_ticks(id),
+            || self.landing_hold(id, l, intel.owner),
             |t| t.0.saturating_sub(self.current_tick().0) as u32,
         );
         let mut plan = forecast_with_round_ticks(
@@ -647,7 +656,9 @@ impl GameSession {
                     ResultStage::RepelledOnSurface => {
                         "Orbit reopens. Surviving occupiers remain isolated."
                     }
-                    ResultStage::Occupation => "Relief wins orbit and surface.",
+                    ResultStage::Occupation | ResultStage::Capture => {
+                        "Relief wins orbit and surface."
+                    }
                     ResultStage::Blockade => {
                         "Relief reopens orbit. Any surviving occupiers remain isolated."
                     }
@@ -861,54 +872,68 @@ impl GameSession {
             if s.capture_at.is_none_or(|t| t > now) {
                 continue;
             }
-            let s = l.military.siege.take().unwrap();
-            l.friction.incident = None;
-            l.friction.warhead_work = None;
-            l.controller = Some(s.attacker);
-            l.military.forces = s.forces;
-            l.military.queue.clear();
-            l.military.work = 0;
-            l.infrastructure_projects.clear();
-            l.relay_restore_at = None;
-            l.relay_status = RelayStatus::Connected;
-            l.pacification_ticks_remaining = w.pacification;
-            for i in &mut l.infrastructure {
-                if i.condition == InfrastructureCondition::Offline {
-                    continue;
-                }
-                if matches!(
-                    i.kind,
-                    InfrastructureKind::MilitaryWorks | InfrastructureKind::DefenseLattice
-                ) {
-                    i.condition = InfrastructureCondition::Offline;
-                    i.wear = self.config.balance.wear.offline;
-                } else {
-                    i.condition = InfrastructureCondition::Degraded;
-                    i.wear = i.wear.max(self.config.balance.wear.degraded);
-                }
-            }
-            let attacker = s.attacker;
-            self.state.recompute_economy(&self.config.balance);
-            for seat in [attacker, owner] {
-                self.player_state_mut(seat)
-                    .unwrap()
-                    .visibility
-                    .mark_surveyed(body);
-                self.record_survey(seat, body);
-            }
-            self.log_war(
-                attacker,
-                EventKind::LocationCaptured {
-                    location_id: body,
-                    attacker_id: attacker,
-                    defender_id: owner,
-                    pacification_ticks: w.pacification,
-                },
-            );
-            self.check_defeat(owner, Some(attacker));
+            self.complete_capture(body, owner);
             if self.skirmish_finished() {
                 break;
             }
         }
+    }
+
+    // New colony landings and completed holds (including those in old saves)
+    // transfer the same surviving forces, damage and recovery period.
+    fn complete_capture(&mut self, body: u32, owner: PlayerId) {
+        let recovery = self.rules().unwrap().pacification;
+        let wear = &self.config.balance.wear;
+        let l = self
+            .state
+            .locations
+            .iter_mut()
+            .find(|l| l.location_id == body)
+            .unwrap();
+        let s = l.military.siege.take().unwrap();
+        l.friction.incident = None;
+        l.friction.warhead_work = None;
+        l.controller = Some(s.attacker);
+        l.military.forces = s.forces;
+        l.military.queue.clear();
+        l.military.work = 0;
+        l.infrastructure_projects.clear();
+        l.relay_restore_at = None;
+        l.relay_status = RelayStatus::Connected;
+        l.pacification_ticks_remaining = recovery;
+        for i in &mut l.infrastructure {
+            if i.condition == InfrastructureCondition::Offline {
+                continue;
+            }
+            if matches!(
+                i.kind,
+                InfrastructureKind::MilitaryWorks | InfrastructureKind::DefenseLattice
+            ) {
+                i.condition = InfrastructureCondition::Offline;
+                i.wear = wear.offline;
+            } else {
+                i.condition = InfrastructureCondition::Degraded;
+                i.wear = i.wear.max(wear.degraded);
+            }
+        }
+        let attacker = s.attacker;
+        self.state.recompute_economy(&self.config.balance);
+        for seat in [attacker, owner] {
+            self.player_state_mut(seat)
+                .unwrap()
+                .visibility
+                .mark_surveyed(body);
+            self.record_survey(seat, body);
+        }
+        self.log_war(
+            attacker,
+            EventKind::LocationCaptured {
+                location_id: body,
+                attacker_id: attacker,
+                defender_id: owner,
+                pacification_ticks: recovery,
+            },
+        );
+        self.check_defeat(owner, Some(attacker));
     }
 }

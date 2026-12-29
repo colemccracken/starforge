@@ -150,8 +150,8 @@ export interface BattleForecast {
   surface: StageForecast | null;
   /**
    * Where it ends: "repelled_in_orbit", "blockade" (orbit won, no landing or
-   * landing not attempted), "repelled_on_surface", or "occupation" (landing
-   * won; the hold begins).
+   * landing not attempted), "repelled_on_surface", "capture" (a colony changes
+   * hands on landing), or "occupation" (the homeworld hold begins).
    *
    * Two more values so the UI need not infer them (replaces behaviour: a raid
    * that lands no longer reports "blockade", and a relief that succeeds no
@@ -164,6 +164,7 @@ export interface BattleForecast {
     | "repelled_in_orbit"
     | "blockade"
     | "repelled_on_surface"
+    | "capture"
     | "occupation"
     | "relay_cut"
     | "relieved"
@@ -908,7 +909,7 @@ export interface Body {
   units: UnitOption[] | null;
   /** An unresolved blockade or invasion at this world, when the player can see it. */
   contest: Contest | null;
-  /** True while this world is in the pacification period after capture: underproductive and vulnerable. */
+  /** Ticks left in Recovery after capture. The saved field name is retained for compatibility. */
   pacifying_ticks: number | null;
 
   // --- Escalation and friction ---
@@ -1512,7 +1513,7 @@ export type EventKind =
  * `mining_changed`; the stage, and the round's losses on `battle_round`, on
  * battle events.
  */
-export type EventData = { material: Material } | { stage: "orbit" | "surface"; attacker_lost?: number; defender_lost?: number };
+export type EventData = { material: Material } | { stage: "orbit" | "surface"; relief?: boolean; attacker_lost?: number; defender_lost?: number };
 
 /**
  * Event hygiene (replaces behaviour):
@@ -1603,8 +1604,11 @@ export type BattleForecastRequest = {
   op: "forecast_battle";
   mode: MatchMode;
   attacker: Combatant;
-  /** `cut_off`: a prior raid disconnected the world before the fleet arrived. */
-  world: Combatant & { lattice: number; ground_site: number; cut_off: boolean };
+  /**
+   * `cut_off` means a prior raid disconnected the world before the fleet arrived.
+   * Omitted `homeworld` defaults to true for older calculator requests.
+   */
+  world: Combatant & { homeworld?: boolean; lattice: number; ground_site: number; cut_off: boolean };
 };
 
 export type StrikeForecastRequest = {
@@ -1628,10 +1632,10 @@ export interface ForecastStageSide {
 export interface BattleForecastResult {
   /** Chronological; undefended stages are left out. */
   stages: { stage: "orbit" | "surface"; winner: "attacker" | "defender"; attacker: ForecastStageSide; defender: ForecastStageSide; rounds: number; ticks: number }[];
-  result: "repelled_in_orbit" | "blockade" | "landing_repelled" | "occupation";
+  result: "repelled_in_orbit" | "blockade" | "landing_repelled" | "capture" | "occupation";
   attacker_left: Forces;
   defender_left: Forces;
-  /** Starts after a successful landing. */
+  /** Only a homeworld has a hold after a successful landing. */
   hold_ticks: number | null;
   /** The serial production bill and the empire-wide support levels it needs. */
   build: { cost: Resources; ticks: number; shipyard_levels: number; works_levels: number };
@@ -1748,6 +1752,7 @@ export interface GuideRules {
     tie_winner: "defender";
     stances: { id: Stance; fire_percent: number; exposure_percent: number }[];
     hold_ticks: number;
+    /** Recovery after capture. The engine retains its original wire names. */
     pacification_ticks: number;
     pacification_output_percent: number;
     pacification_strength_divisor: number;

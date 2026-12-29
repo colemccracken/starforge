@@ -58,6 +58,9 @@ impl Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BattleData {
     pub stage: Stage,
+    // Ownership may change on the same tick as the battle report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relief: bool,
     #[serde(flatten)]
     pub losses: Option<Losses>,
 }

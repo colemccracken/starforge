@@ -205,7 +205,7 @@ entries:
     title: Conquest Rules
     kind: concept
     parent_id: conflict
-    summary: Military conquest now supports assault-driven contested worlds, deterministic takeover, pacification, and strategic destruction with defensive interception.
+    summary: Military conquest now supports assault-driven contested worlds, immediate colony capture, homeworld occupation, recovery, and strategic destruction with defensive interception.
     status: draft
     reference_sections:
       - Conquest Rules

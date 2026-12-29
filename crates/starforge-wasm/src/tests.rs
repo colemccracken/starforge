@@ -1073,7 +1073,7 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
         "relay_cut",
         "fleet_launched",
         "fleet_arrived",
-        "occupation_started",
+        "landing_won",
         "world_captured",
     ] {
         assert!(

@@ -641,7 +641,7 @@ Any level 3 Military project unlocks strategic arsenals and crippling salvos. An
 | 3 | **Rapid Assembly** | Warships and ground forces take 6 fewer ticks to build, including units already queued. | 90 | 105 | 420 / 300 / 340 |
 | 3 | **Modular Hulls** | Warships take 4 fewer ticks to build, including ships already queued. | 45 | 53 | 210 / 150 / 170 |
 | 3 | **Ghost Burners** | Raid flights take 20% less time. | 45 | 53 | 210 / 150 / 170 |
-| 4 | **Swarm Tactics** | Units and fixed defenses gain 15% strength. New occupations take half as long. | 130 | 165 | 780 / 500 / 620 |
+| 4 | **Swarm Tactics** | Units and fixed defenses gain 15% strength. New homeworld occupations take half as long. | 130 | 165 | 780 / 500 / 620 |
 | 4 | **Payload Fabrication** | New warheads take 30 fewer ticks each. Each arsenal stores 4 extra warheads. | 130 | 165 | 780 / 500 / 620 |
 | 4 | **Siege Drives** | Strategic strikes spend 15% less time in flight. The warning period stays the same. | 65 | 83 | 390 / 250 / 310 |
 | 4 | **Forward Bases** | Each operational military works site supports 2 extra troops. | 65 | 83 | 390 / 250 / 310 |
@@ -736,15 +736,12 @@ An attacker cannot capture a developed planet through orbital presence alone. Su
 
 ### Conquest Rules
 
-To conquer a developed planetary body, the attacker must:
+Win orbit, then win the landing. Ships alone can blockade a world.
 
-1. Reach the target with a fleet and survive transit
-2. Defeat or suppress defending orbital forces
-3. Land invasion forces
-4. Break the defender's command nexus and planetary defense network
-5. Hold the location long enough to complete pacification
+- **Colony** — A successful landing transfers ownership immediately.
+- **Original homeworld** — If the original owner still controls it, hold orbit and the surface for 80 ticks after landing (40 with Swarm Tactics). Relief can interrupt the hold. Losing the homeworld eliminates its owner. In a continuing match, that world counts as a colony for future invasions.
 
-Pacification is a short stabilization period during which the world remains vulnerable and underproductive.
+**Recovery** begins when ownership changes and lasts 90 ticks. The new owner can use the world immediately. During recovery it produces half its usual output, stationed units fight at half strength and military works provide no fixed defense.
 
 ### Takeover Outcome
 
@@ -752,8 +749,7 @@ When a location is captured:
 
 - Command sovereignty changes hands
 - Surviving structures transfer in damaged condition
-- Production is reduced until pacification ends
-- Local defenses may remain partially disabled
+- Military works and defense lattices go offline and need repairs
 - The new owner gains access to the location's future economic and military output
 
 Capture is usually the more efficient military outcome because the winner preserves productive value.
@@ -842,7 +838,7 @@ Capturing or destroying a player's original homeworld eliminates them even if th
 
 ### Edge Cases
 
-Ownership changes at the end of occupation. A blockade or a cut uplink interrupts the world's contribution to the shared stockpile while its owner retains the world. Combat and model victories resolve in simulation order. The first victory ends the match.
+Ownership changes on a successful landing for a colony or at the end of the hold for an original homeworld. A blockade or a cut uplink interrupts the world's contribution to the shared stockpile while its owner retains the world. Combat and model victories resolve in simulation order. The first victory ends the match.
 
 ### Comeback Paths
 

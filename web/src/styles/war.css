@@ -392,7 +392,7 @@
 
 /* ---- chips --------------------------------------------------------------------- */
 
-.chip--settling {
+.chip--recovery {
   border-style: dotted;
   color: var(--ivory-2);
 }
@@ -962,7 +962,7 @@
   color: var(--ivory-3);
 }
 
-/* ---- seen forces, settling, aboard ---------------------------------------------- */
+/* ---- seen forces, recovery, aboard ---------------------------------------------- */
 
 .seen-forces {
   display: flex;
@@ -975,7 +975,7 @@
   text-decoration: underline dashed;
   text-underline-offset: 4px;
 }
-.settling {
+.recovery {
   display: flex;
   gap: 8px;
   margin: var(--sp-2) 0;
@@ -985,7 +985,7 @@
   font-size: var(--fs-small);
   color: var(--ivory-1);
 }
-.settling .glyph {
+.recovery .glyph {
   flex: none;
   margin-top: 2px;
   color: var(--ivory-2);

@@ -213,7 +213,7 @@ export function researchBenefits(rules: GuideRules, frame: Frame | null, id: str
     }
   }
 
-  if (gain.swarm_tactics && rules.battle) timer("hold", "Occupation", rules.battle.hold_ticks, reduced(rules.battle.hold_ticks, gain.swarm_tactics));
+  if (gain.swarm_tactics && rules.battle) timer("hold", "Homeworld hold", rules.battle.hold_ticks, reduced(rules.battle.hold_ticks, gain.swarm_tactics));
   if (gain.orbital_warfare) {
     multiplier("warship", "Orbit strength", 100 + prior("orbital_warfare") + agent("battle_coordinator"), gain.orbital_warfare, "Warships and connected defense lattices.");
   }

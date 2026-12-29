@@ -191,7 +191,7 @@ pub(crate) fn render_location(location: &LocationView) -> String {
     if let Some(pacification_ticks_remaining) = location.pacification_ticks_remaining
         && pacification_ticks_remaining > 0
     {
-        summary.push_str(&format!(" pacification={pacification_ticks_remaining}"));
+        summary.push_str(&format!(" recovery={pacification_ticks_remaining}"));
     }
     if let Some(relay_status) = &location.relay_status {
         summary.push_str(&format!(" relay={relay_status:?}"));
@@ -458,14 +458,14 @@ pub(crate) fn render_event(event: &EventKind) -> String {
             defender_id,
             pacification_ticks,
         } => format!(
-            "location #{} captured by P{} from P{}; pacification={}",
+            "location #{} captured by P{} from P{} (recovery={} ticks)",
             location_id, attacker_id.0, defender_id.0, pacification_ticks
         ),
         EventKind::PacificationCompleted {
             location_id,
             player_id,
         } => format!(
-            "pacification completed at #{} for P{}",
+            "recovery completed at #{} for P{}",
             location_id, player_id.0
         ),
         EventKind::StrategicStrikeIntercepted {

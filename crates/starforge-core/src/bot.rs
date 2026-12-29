@@ -790,10 +790,7 @@ fn campaign_target(f: &Frame, aggressive: bool) -> Option<Command> {
         })
         .filter_map(|b| Some((b, b.assault.as_ref()?)))
         .filter(|(_, a)| {
-            a.expedition.enabled
-                && a.forecast
-                    .as_ref()
-                    .is_some_and(|q| q.result == crate::war::ResultStage::Occupation)
+            a.expedition.enabled && a.forecast.as_ref().is_some_and(|q| q.result.wins_landing())
         })
         .min_by_key(|(b, a)| {
             (
@@ -1776,8 +1773,8 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                             && a.strength >= a.defence.saturating_add(15)
                     })
                     && home.contest.is_none();
-                let invades = plan.result == ResultStage::Occupation
-                    && (aggressive || counterattack || !threat);
+                let invades =
+                    plan.result.wins_landing() && (aggressive || counterattack || !threat);
                 let blockade = aggressive
                     && f.rival.as_ref()?.training.is_some()
                     && plan.result == ResultStage::Blockade;
@@ -1813,7 +1810,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                     && let Some(g) = a.forces
                     && let Some(plan) = &a.forecast
                     && let Some(s) = &plan.surface
-                    && plan.result == ResultStage::Occupation
+                    && plan.result.wins_landing()
                 {
                     let ships = (a.defence / (a.strength / g.ships.max(1)).max(1)
                         + 1
@@ -1926,7 +1923,7 @@ fn military_order(f: &Frame, t: BotTuning) -> Option<Command> {
                 && b.assault.as_ref().is_some_and(|a| {
                     a.forecast
                         .as_ref()
-                        .is_some_and(|p| p.result != ResultStage::Occupation)
+                        .is_some_and(|p| !p.result.wins_landing())
                 })
         })
     {
@@ -2084,9 +2081,7 @@ fn emergency_order(f: &Frame, t: BotTuning) -> Option<Command> {
                 || t.aggressive && fortified && b.feeds_rival_compute == Some(true)
                 || b.assault.as_ref().is_none_or(|a| {
                     !a.expedition.enabled
-                        || a.forecast
-                            .as_ref()
-                            .is_none_or(|p| p.result != crate::war::ResultStage::Occupation)
+                        || a.forecast.as_ref().is_none_or(|p| !p.result.wins_landing())
                         || site == Some(b.id)
                             && f.rival
                                 .as_ref()

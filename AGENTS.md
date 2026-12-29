@@ -102,7 +102,10 @@ Set each side’s `military_projects` to the IDs of completed Military projects,
 such as `["military_2", "troop_drills", "ship_assembly"]`. Include at least one
 project per level from Analytical through the highest purchased level.
 The legacy `military` and `military_alternatives` fields still work when
-`military_projects` is absent. Only Swarm Tactics shortens occupations. For strikes use
+`military_projects` is absent. Set `world.homeworld` to false for a colony or true for the
+defender’s original homeworld. Omission preserves older forecasts with a hold.
+A winning landing returns `capture` for a colony and `occupation` for a homeworld.
+Only Swarm Tactics shortens homeworld occupations. For strikes use
 `"payload_fabrication":true` for the extra storage and faster production. `ground_site` is the military works level.
 A lattice is absent at 0 and starts at 2.
 A battle forecast reports defended stages in order, with starting strengths,
@@ -213,7 +216,10 @@ Rounds are five ticks apart. The owner keeps the relay until orbit falls. Troops
 automatically after winning orbit. After a repelled landing, bring reinforcements and
 use `land --body ID` to send the next wave. `assault --target ID` selects a fleet.
 Use `preview --command '{"type":"assault","target":2}'` with the session and player flags
-to inspect the forecast. Capture follows an occupation. Losing the original homeworld by capture or destruction immediately eliminates its owner.
+to inspect the forecast. A successful landing captures a colony immediately.
+On the defender’s original homeworld it starts an 80-tick occupation (40 with
+Swarm Tactics). Recovery lasts 90 ticks after capture. Losing the original
+homeworld by capture or destruction immediately eliminates its owner.
 Their other colonies become neutral. The last player holding their homeworld wins by conquest.
 Start a game with `skirmish --rival aggressor` or the ABI's `rival` field. For a complete
 seed-42 conquest replay, build the release CLI and run `bash crates/starforge-cli/conquest.sh`. Pass a fresh save path and `full` to replay it in full mode.

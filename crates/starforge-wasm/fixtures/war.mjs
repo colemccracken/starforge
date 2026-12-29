@@ -40,40 +40,43 @@ export function warBase(mode = 'skirmish', owner = 2) {
     });
     step(1);
 }
-function engage(owner, ships, troops, defShips, defTroops, defence, relief = false) {
+function engage(owner, ships, troops, defShips, defTroops, defence, target = 3, relief = false) {
     warBase('skirmish', owner);
     edit((s) => {
-        const l = loc(s, 3);
+        const l = loc(s, target);
         // Start just after a bot decision so the first two volleys use the opening stances.
         const cadence = s.config.balance.skirmish.reaction_ticks;
         s.state.tick_id += cadence - (s.state.tick_id % cadence);
+        see(s, 1, target);
+        level(l, 'MilitaryWorks', 0);
         level(l, 'MiningSite', 1);
         l.military.forces = forces(defShips, defTroops);
         for (const k of defence) level(l, k, k === 'DefenseLattice' ? 2 : 1);
         const attacker = relief ? 1 : 3 - owner;
         if (relief) siege(s, l, 2, 4, 3, 70);
-        home(s, attacker).military.forces = forces(0, 0);
-        transit(s, 'Fleet', home(s, attacker), l, 1, { forces: forces(ships, troops) });
+        const origin = relief ? loc(s, 3) : home(s, attacker);
+        origin.military.forces = forces(0, 0);
+        transit(s, 'Fleet', origin, l, 1, { forces: forces(ships, troops) });
     });
     step(1);
 }
-function battle(name, stage, attacker, rounds) {
-    until((f) => body(3, f).contest?.stage === stage && body(3, f).contest.engagement.rounds === rounds, 60);
-    const e = body(3).contest.engagement;
+function battle(name, stage, attacker, rounds, target = 3) {
+    until((f) => body(target, f).contest?.stage === stage && body(target, f).contest.engagement.rounds === rounds, 60);
+    const e = body(target).contest.engagement;
     const winner = name === 'war-battle-relief' ? 'attacker' : 'defender';
     const units = e.stage === 'orbit' ? 'ships' : 'troops';
     let note = `After ${rounds} ${e.stage} ${rounds === 1 ? 'round' : 'rounds'}, ${e.attacker.units} ${units} face ${e.defender.units} with ${e.defender.fixed} fixed defence. The ${winner} wins in ${e.forecast.ticks} more ticks at Steady.`;
     if (name === 'war-battle-orbit') {
         const steady = snapshot();
-        command({ type: 'set_stance', body: 3, stance: 'press' });
-        const press = body(3).contest.engagement.forecast;
+        command({ type: 'set_stance', body: target, stance: 'press' });
+        const press = body(target).contest.engagement.forecast;
         assert.equal(press.winner, 'attacker');
         note += ` Press wins in ${press.ticks} ticks.`;
         restore(steady);
     }
     record(
         name,
-        3,
+        target,
         note,
         (_, b) =>
             b.contest?.stage === stage &&
@@ -107,8 +110,11 @@ export function war() {
     record(
         'war-compose-win',
         3,
-        'Four warships and six troops can occupy the colony.',
-        (_, b) => preview(send(1, b.id, 4, 6)).forecast.result === 'occupation' && b.assault.enabled,
+        'Four warships and six troops can capture this colony on landing.',
+        (_, b) => {
+            const { result, hold_ticks } = preview(send(1, b.id, 4, 6)).forecast;
+            return result === 'capture' && hold_ticks === null && b.assault.enabled;
+        },
     );
     edit((s) => {
         loc(s, 3).military.forces = forces(5, 5);
@@ -156,21 +162,21 @@ export function war() {
         (_, b) =>
             b.contest.attacker === 'you' && b.contest.stage === 'blockade' && b.contest.forces.ships === 3,
     );
-    engage(2, 3, 4, 0, 0, []);
+    engage(2, 3, 4, 0, 0, [], 2);
     record(
         'war-holding',
-        3,
-        'Your three ships and four troops have started an 80-tick occupation.',
+        2,
+        'Your three ships and four troops have started an 80-tick occupation of the rival homeworld.',
         (_, b) =>
             b.contest.stage === 'hold' && b.contest.attacker === 'you' && b.contest.remaining_ticks === 80,
     );
-    step(body(3).contest.remaining_ticks);
+    engage(2, 3, 4, 0, 0, []);
     record(
         'war-captured',
         3,
-        'Your newly captured colony has a degraded mine and 90 pacification ticks left.',
+        'Your newly captured colony has a degraded mine and 90 ticks of recovery left.',
         (_, b) =>
-            b.owner === 'you' && b.pacifying_ticks === 90 && row(b, 'mining_site').condition === 'degraded',
+            b.owner === 'you' && !b.contest && b.pacifying_ticks === 90 && row(b, 'mining_site').condition === 'degraded',
     );
     for (const [mode, name] of [
         ['skirmish', 'war-besieged'],
@@ -178,14 +184,14 @@ export function war() {
     ]) {
         warBase(mode, 1);
         edit((s) => {
-            const l = loc(s, 3);
+            const l = home(s, 1);
             l.military.forces = forces(0, 0);
             siege(s, l, 2, 2, 3, 70);
         });
         record(
             name,
-            3,
-            'The rival holds your colony with two ships, three troops and 70 occupation ticks left.',
+            1,
+            'The rival holds your homeworld with two ships, three troops and 70 occupation ticks left.',
             (_, b) =>
                 b.owner === 'you' &&
                 b.contest?.attacker === 'rival' &&
@@ -213,8 +219,8 @@ export function war() {
     battle('war-battle-surface', 'surface_battle', 'you', 1);
     engage(1, 8, 3, 4, 2, ['DefenseLattice']);
     battle('war-battle-defend', 'orbit_battle', 'rival', 2);
-    engage(1, 5, 3, 0, 0, [], true);
-    battle('war-battle-relief', 'orbit_battle', 'you', 1);
+    engage(1, 5, 3, 0, 0, [], 1, true);
+    battle('war-battle-relief', 'orbit_battle', 'you', 1, 1);
     engage(2, 4, 2, 1, 4, []);
     until((f) => body(3, f).contest?.stage === 'blockade', 100);
     edit((s) => transit(s, 'Fleet', home(s, 1), loc(s, 3), 1, { forces: forces(1, 5) }));

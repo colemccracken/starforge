@@ -138,6 +138,13 @@ describe("battle notices in the log (the real engine's sentences)", () => {
     expect(battleDetail("Spark. A. B facing C. The Orbit battle began.", "Spark")).toBe("The Orbit battle began.");
   });
 
+  it("distinguishes a new capture from relief even when the attacker now owns the world", () => {
+    const captured = [{ ...spark, owner_id: 1 }];
+    const landing = ev("landing_won", 82, "Spark. Sovereign 1 facing Sovereign 2. The landing force secured the surface.", { stage: "surface" });
+    expect(eventLine(landing, captured, frame)).toBe("Your troops took the surface of Spark.");
+    expect(eventLine({ ...landing, data: { stage: "surface", relief: true } }, captured, frame)).toBe("Your troops drove the occupiers off Spark.");
+  });
+
   it("rewrites each from the viewer's side", () => {
     const line = (e: GameEvent) => eventLine(e, bodies, frame);
     expect(line(ev("battle_started", 47, "Spark. Sovereign 1 facing Sovereign 2. The Orbit battle began."))).toBe("Orbit battle at Spark: you attack Sovereign 2.");

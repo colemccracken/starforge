@@ -189,7 +189,7 @@ entries:
     title: LocationCaptured
     kind: event
     parent_id: events
-    summary: Emits when a contested world resolves to an attacking owner and enters pacification.
+    summary: Emits when a captured world changes owners and enters recovery.
     status: implemented
     implementation_keys:
       - event_kind.location_captured
@@ -213,7 +213,7 @@ entries:
     title: PacificationCompleted
     kind: event
     parent_id: events
-    summary: Emits when a captured world finishes pacification and returns to full productivity.
+    summary: Emits when a captured world finishes recovery and resumes normal production for its condition.
     status: implemented
     implementation_keys:
       - event_kind.pacification_completed

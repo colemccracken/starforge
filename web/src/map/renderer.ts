@@ -760,7 +760,7 @@ export class MapRenderer {
         const rr = p.r + 4.5 + gap;
         ctx.strokeStyle = rgba(ownCol, 0.85 - 0.4 * gk);
         ctx.lineWidth = 1;
-        // a cut relay breaks the holder's ring too; a world still settling after capture wears it dotted
+        // a cut relay breaks the holder's ring too; a world in recovery after capture wears it dotted
         if (relayCut(b) || (b.disconnected && owner === "you")) ctx.setLineDash([2.5, 3]);
         else if (b.pacifying_ticks !== null) ctx.setLineDash([0.8, 2.6]);
         ctx.beginPath();
@@ -1130,7 +1130,7 @@ function subline(b: Body, f: Frame): string {
   if (owner === "you") {
     if (fight) return `${fight} · ${b.contest!.remaining_ticks !== null ? "OCCUPIED · " : ""}${cls}`;
     if (b.contest) return `${b.contest.stage === "hold" ? "OCCUPIED" : "BLOCKADED"} · ${cls}`;
-    if (b.pacifying_ticks !== null) return `SETTLING · ${cls}`;
+    if (b.pacifying_ticks !== null) return `RECOVERY · ${cls}`;
     if (b.disconnected && b.local_stock) return `CUT OFF · ${cls}`;
     return relayCut(b) ? `RELAY CUT · ${cls}` : b.is_home ? `HOMEWORLD · ${cls}` : `YOURS · ${cls}`;
   }

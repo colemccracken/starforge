@@ -107,13 +107,15 @@ describe("what an order is for", () => {
     expect(purposeOf(f, siege.id, home(f).id)).toBe("withdraw");
     const besieged = preset("war-besieged").f;
     const held = sieges(besieged).find((s) => s.side === "defending")!.body;
-    expect(purposeOf(besieged, home(besieged).id, held.id)).toBe("relief");
+    const relief = besieged.bodies.find((b) => b.owner === "you" && !b.is_home)!;
+    expect(purposeOf(besieged, relief.id, held.id)).toBe("relief");
   });
 
   it("gives the engine's reused results their honest meaning", () => {
     // a raid that lands comes back as a blockade
     expect(verdictOf(forecast({ result: "blockade" }), "raid")).toEqual({ tone: "win", title: "The raid lands" });
     expect(verdictOf(forecast({ result: "repelled_in_orbit" }), "raid").tone).toBe("loss");
+    expect(verdictOf(forecast({ result: "capture", hold_ticks: null }), "attack")).toEqual({ tone: "win", title: "Captures the colony on landing" });
     // a relief that wins comes back as an occupation with no hold
     expect(verdictOf(forecast({ result: "occupation", hold_ticks: null }), "relief")).toEqual({ tone: "win", title: "Relieves the world" });
     expect(verdictOf(forecast({ result: "occupation", hold_ticks: 36 }), "attack")).toEqual({ tone: "win", title: "Lands; the hold begins" });

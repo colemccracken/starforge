@@ -275,15 +275,15 @@ export function escalation() {
     restore(base);
     command(shot(3, 3));
     edit((s) => {
-        siege(s, loc(s, 10), 2, 2, 3, 70);
+        siege(s, loc(s, 10), 2, 2, 0, null);
         incident(s, home(s, 1));
     });
     record(
         'fr-combined',
         10,
-        'A rival occupies one colony, a cooling failure needs attention elsewhere, and your three-warhead salvo is in flight.',
+        'A rival blockades one colony, a cooling failure needs attention elsewhere, and your three-warhead salvo is in flight.',
         (f, b) =>
-            b.contest?.stage === 'hold' &&
+            b.contest?.stage === 'blockade' &&
             f.incidents.some((i) => i.body !== b.id) &&
             f.transits.some((t) => t.owner === 'you' && t.strike?.warheads === 3),
     );

@@ -103,7 +103,9 @@ impl GameSession {
             (Stage::Surface, false, _) => ResultStage::RepelledOnSurface,
             (_, true, true) => ResultStage::Relieved,
             (Stage::Orbit, true, false) => ResultStage::Blockade,
-            (Stage::Surface, true, false) => ResultStage::Occupation,
+            (Stage::Surface, true, false) => {
+                ResultStage::landing_win(l.homeworld_of == l.controller)
+            }
         };
         let summary = format!(
             "If the reinforcements join the next round, your side {} the {:?} stage in {} ticks.",
@@ -120,7 +122,7 @@ impl GameSession {
             orbit,
             surface,
             result,
-            hold_ticks: None,
+            hold_ticks: (result == ResultStage::Occupation).then(|| self.occupation_ticks(id)),
             cut_ticks: None,
             summary,
             stale: false,
@@ -180,6 +182,7 @@ impl GameSession {
             detail,
             Some(BattleData {
                 stage: b.stage,
+                relief: self.location_state(body).unwrap().controller == Some(b.attacker),
                 losses,
             }),
         );
@@ -351,6 +354,7 @@ impl GameSession {
             &format!("Ordered {stance:?} for the next round."),
             Some(BattleData {
                 stage,
+                relief: false,
                 losses: None,
             }),
         )])
@@ -470,6 +474,7 @@ impl GameSession {
                     &format!("{} joined the battle.", f.manifest()),
                     Some(BattleData {
                         stage,
+                        relief: false,
                         losses: None,
                     }),
                 );
@@ -585,11 +590,12 @@ impl GameSession {
     }
     fn finish_stage(&mut self, body: u32, b: Battle, win: bool) {
         let now = self.current_tick().0;
-        let hold = self.occupation_ticks(b.attacker);
         let friction = self.config.balance.friction.is_some();
-        let l = self.location_state_mut(body).unwrap();
+        let l = self.location_state(body).unwrap();
         let owner = l.controller.unwrap();
+        let hold = self.landing_hold(b.attacker, l, l.controller);
         let relief = owner == b.attacker;
+        let l = self.location_state_mut(body).unwrap();
         if friction {
             l.friction.damaged_until = now + 120
         }
@@ -694,6 +700,9 @@ impl GameSession {
                 } else {
                     l.military.siege.as_mut().unwrap().landing_deferred = true;
                 }
+            } else if hold == 0 {
+                self.complete_capture(body, owner);
+                return;
             } else {
                 let s = l.military.siege.as_mut().unwrap();
                 s.hold_ticks = Some(hold);
@@ -776,6 +785,7 @@ impl GameSession {
                 &format!("Evacuated under fire, losing {hits} units."),
                 Some(BattleData {
                     stage,
+                    relief: false,
                     losses: Some(Losses {
                         attacker_lost: 0,
                         defender_lost: hits,

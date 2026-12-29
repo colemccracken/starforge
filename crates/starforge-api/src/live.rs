@@ -888,7 +888,7 @@ fn classify_alerts(events: &[IndexedEventRecord]) -> Vec<PlayerAlert> {
             } => Some(PlayerAlert {
                 kind: PlayerAlertKind::Capture,
                 title: format!(
-                    "location #{location_id} captured; pacification {} ticks",
+                    "location #{location_id} captured. Recovery lasts {} ticks",
                     pacification_ticks
                 ),
                 tick_id: event.record.tick_id,
@@ -896,7 +896,7 @@ fn classify_alerts(events: &[IndexedEventRecord]) -> Vec<PlayerAlert> {
             }),
             EventKind::PacificationCompleted { location_id, .. } => Some(PlayerAlert {
                 kind: PlayerAlertKind::Pacification,
-                title: format!("pacification completed at #{location_id}"),
+                title: format!("recovery completed at #{location_id}"),
                 tick_id: event.record.tick_id,
                 location_id: Some(*location_id),
             }),

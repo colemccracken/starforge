@@ -56,7 +56,7 @@ export function ForecastView({
         {rows.map((r) => (
           <Stage key={r.key} row={r} stale={forecast.stale} fleet={fleet} against={sides ? (r.key === "orbit" ? sides.orbit : sides.surface) : null} />
         ))}
-        {joining ? null : purpose !== "raid" ? (
+        {joining || forecast.result === "capture" ? null : purpose !== "raid" ? (
           <li class={`stage stage--hold${hold === null ? " stage--off" : ""}`}>
             <span class="stage__name">Hold</span>
             <span class="stage__nums">

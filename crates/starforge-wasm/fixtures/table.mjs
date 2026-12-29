@@ -31,7 +31,7 @@ export function table() {
         const moon = loc(s, target);
         settle(s, moon, 2);
         see(s, 1, target);
-        siege(s, moon, 3, 3, 4, 85);
+        siege(s, moon, 3, 3, 0, null);
         home(s, 1).military.forces = forces(6, 8);
         const colony = s.state.locations.find((l) => l.kind === 'BarrenWorld' && !l.site);
         settle(s, colony, 1);
@@ -48,7 +48,7 @@ export function table() {
         record(
             name,
             target,
-            'Four seats remain. Seat three occupies seat two’s colony, fleets are in flight, and distant worlds are obscured.',
+            'Four seats remain. Seat three blockades seat two’s colony, fleets are in flight, and distant worlds are obscured.',
             (f, b) =>
                 thirdParty(f, b) &&
                 f.transits.filter((t) => t.kind === 'fleet').length >= 2 &&
@@ -60,7 +60,7 @@ export function table() {
     record(
         'tb-three-party-compose',
         target,
-        'Five ships and six troops can challenge the three escorts of another rival’s occupation.',
+        'Five ships and six troops can challenge the three escorts of another rival’s blockade.',
         (f, b) =>
             thirdParty(f, b) && preview(assault).enabled && preview(assault).forecast.orbit.defence === 30,
     );

@@ -85,6 +85,8 @@ export function verdictOf(f: BattleForecast, purpose: Purpose | "raid"): Verdict
       return { tone: "partial", title: "Breaks the blockade; their troops stay ashore" };
     case "repelled_in_orbit":
       return purpose === "raid" ? { tone: "loss", title: "The raid is turned back" } : { tone: "loss", title: "Lost in orbit" };
+    case "capture":
+      return { tone: "win", title: "Captures the colony on landing" };
     case "occupation":
       if (purpose === "raid") return { tone: "win", title: "The raid lands" };
       return purpose === "relief" ? { tone: "win", title: "Relieves the world" } : { tone: "win", title: "Lands; the hold begins" };

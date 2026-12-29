@@ -162,7 +162,7 @@ main.failed { display: none; }
   <div class="meta">STARFORGE · FIELD MANUAL · THE FULL GAME</div>
   <h1>Conquest</h1>
   <p class="lede">Take a rival’s homeworld to eliminate them. The last player holding their own homeworld wins.</p>
-  <p>Every world is taken by the same two fights, orbit then surface, followed by a hold. Each fight runs in rounds, and both sides can act while it lasts. This page is the whole military side of the game: what unlocks when, what each thing costs, and two calculators that ask the game's own engine, so you can try an attack before you build it.</p>
+  <p>Win orbit, then the surface. Colonies change hands on landing. Only an original homeworld still held by its owner requires a hold. Each fight runs in rounds, and both sides can act while it lasts. This page is the whole military side of the game: what unlocks when, what each thing costs, and two calculators that ask the game's own engine, so you can try an attack before you build it.</p>
   <p class="meta" data-fill>One tick is {r.tick_seconds|of:second} at 1× speed. Costs are common · volatiles · rare.</p>
   <nav aria-label="Sections">
     <a href="#sequence">Taking a world</a><a href="#tree">Military tech tree</a><a href="./?tree=research">Research &amp; upgrades</a><a href="#battle">Battle calculator</a><a href="#strikes">Strike calculator</a><a href="#rules">Rules in full</a><a href="#bots">What the bots do</a>
@@ -173,14 +173,14 @@ main.failed { display: none; }
 <main id="guide" data-fill>
 <section id="sequence">
   <h2>Taking a world</h2>
-  <p class="sub">Six steps, always in this order. The two fights run in rounds of {r.battle.round_ticks|s}, and you can press, reinforce or retreat while they last.</p>
+  <p class="sub">Skip the hold for colonies. Recovery begins as soon as ownership changes. The two fights run in rounds of {r.battle.round_ticks|s}, and you can press, reinforce or retreat while they last.</p>
   <ol class="seq">
     <li><span class="k">1</span><div class="t">Survey</div><div class="d">You cannot send a fleet, raid or strike at a world you have not surveyed or do not have in sensor range.<span class="w">probe {r.unlocks.survey.cost|dots}</span></div></li>
     <li><span class="k">2</span><div class="t">Muster</div><div class="d">Send at least one warship; troops ride with it. The flight cannot be recalled, and the defender sees it coming.<span class="w">{r.navigation.attack_warning|s} warning, minimum</span></div></li>
     <li><span class="k">3</span><div class="t">Orbit</div><div class="d">Your warships against theirs plus the defence lattice, a round every {r.battle.round_ticks|s}. The world stays connected until orbit falls.<span class="w">even fights last about {v.even|s}</span></div></li>
-    <li><span class="k">4</span><div class="t">Landing</div><div class="d">Troops land by themselves once orbit is won and fight the same way. Win orbit only and you hold a blockade.<span class="w">ties go to the {r.battle.tie_winner}</span></div></li>
-    <li><span class="k">5</span><div class="t">Hold</div><div class="d">Keep ships in orbit and troops on the surface. A relief fleet can break the occupation or freeze its clock.<span class="w">Base time {r.battle.hold_ticks|s}</span></div></li>
-    <li><span class="k">6</span><div class="t">Capture</div><div class="d">The world is yours with its buildings degraded and its defences offline. It runs at {r.battle.pacification_output_percent|frac} output while it settles.<span class="w">{r.battle.pacification_ticks|s} at {r.battle.pacification_strength_divisor|per} strength</span></div></li>
+    <li><span class="k">4</span><div class="t">Landing</div><div class="d">Troops land automatically after winning orbit. A successful landing captures a colony immediately. Ships alone can blockade it.<span class="w">ties go to the {r.battle.tie_winner}</span></div></li>
+    <li><span class="k">5</span><div class="t">Homeworld hold</div><div class="d">To take a rival’s homeworld, keep ships in orbit and troops on the surface. A relief fleet can break the occupation or freeze its clock.<span class="w">Base time {r.battle.hold_ticks|s}</span></div></li>
+    <li><span class="k">6</span><div class="t">Recovery</div><div class="d">After capture, the world is yours. Its buildings are damaged and it runs at {r.battle.pacification_output_percent|frac} output during recovery.<span class="w">{r.battle.pacification_ticks|s} at {r.battle.pacification_strength_divisor|per} strength</span></div></li>
   </ol>
 </section>
 
@@ -226,6 +226,7 @@ main.failed { display: none; }
       </details>
       <div class="f"><label for="dBC">Their Battle Coordinator</label><select id="dBC"></select></div>
       <div class="f"><label for="dSt">Stance</label><select id="dSt"></select></div>
+      <label class="chk" for="dHome"><input id="dHome" type="checkbox"><span>Defending their original homeworld. A successful landing starts an occupation.</span></label>
       <label class="chk" for="dCut"><input id="dCut" type="checkbox"><span>Cut off by a raid before you arrive. Its units and defences lose every research and agent bonus in orbit too.</span></label>
     </div>
     <div class="side out" id="battleOut" aria-live="polite"></div>
@@ -291,18 +292,18 @@ main.failed { display: none; }
       <li>Its units and defences lose every research and agent bonus, so the second wave fights a weaker world.</li>
       <li>A blockade can only withdraw to a world you own.</li>
     </ul></article>
-    <article><h3>Occupation and relief</h3><ul>
-      <li>A won landing starts a <strong>{r.battle.hold_ticks|s}</strong> hold. Researching {r.unlocks.military_4.name} shortens it by {r.unlocks.military_4.bonuses.swarm_tactics|pct}. The world changes hands when it ends, if you still have ships in orbit.</li>
+    <article><h3>Homeworld occupation and relief</h3><ul>
+      <li>Winning a landing on the defender’s original homeworld starts a <strong>{r.battle.hold_ticks|s}</strong> hold. Researching {r.unlocks.military_4.name} shortens it by {r.unlocks.military_4.bonuses.swarm_tactics|pct}. The world changes hands when it ends, if you still have ships in orbit.</li>
       <li>The owner's relief fleet fights your ships in rounds with no lattice to help it, then your troops without support from military works. If it clears both, the occupation is broken. The hold clock can keep running during that fight.</li>
       <li>If relief wins orbit but your troops survive, the clock freezes until you bring ships back.</li>
       <li>Reinforcing a hold keeps the original deadline. Withdrawing all your troops cancels it.</li>
       <li>The defender can keep training units on a besieged world, but they do not fight on their own, and they are lost at capture unless flown out.</li>
       <li>At a table of three or four, a newcomer must beat the current besieger's ships; win and it takes over the siege.</li>
     </ul></article>
-    <article><h3>Capture</h3><ul>
+    <article><h3>Capture and recovery</h3><ul>
       <li>Your surviving ships and troops become the garrison. The loser's build queues and projects are cleared without refund.</li>
       <li>The defence lattice and military works go <strong>offline</strong>. Other installations are <strong>degraded</strong>. Repair them.</li>
-      <li>For <strong>{r.battle.pacification_ticks|s}</strong> the world gives {r.battle.pacification_output_percent|frac} its energy, capacity and materials, its units fight at {r.battle.pacification_strength_divisor|per} strength and its military works contribute {v.pacifiedSite}. A fresh capture is the easiest world on the map to take back.</li>
+      <li>Recovery begins at capture. For <strong>{r.battle.pacification_ticks|s}</strong> the world gives {r.battle.pacification_output_percent|frac} its energy, capacity and materials, its units fight at {r.battle.pacification_strength_divisor|per} strength and its military works contribute {v.pacifiedSite}. A fresh capture is the easiest world on the map to take back.</li>
       <li>A captured world counts toward your connected worlds at once.</li>
     </ul></article>
     <article><h3>Raids</h3><ul>
@@ -398,12 +399,12 @@ main.failed { display: none; }
     "does": "Fights in orbit, escorts troops, holds blockades.",
     "fight": "Strength {u.strength}, raised by Military research and the Battle Coordinator. Every fleet needs at least {r.battle.min_escort|of:warship}." },
   "ground_force": { "name": "Ground force", "group": "Units", "tag": "strength {u.strength}",
-    "does": "Lands once orbit is won, then holds the surface for the occupation. The base hold takes {r.battle.hold_ticks|s}.",
+    "does": "Lands once orbit is won. A win takes a colony immediately or starts a homeworld hold of {r.battle.hold_ticks|s}.",
     "fight": "Strength {u.strength}, raised by Military research and the Battle Coordinator. Dies with the fleet if orbit is lost." },
   "send_fleet": { "name": "Send a fleet", "group": "Orders", "tag": "{u.cost|price} · no recall",
     "time": "{r.travel.base|s} plus distance; {r.navigation.attack_warning|s} at least for an attack",
     "does": "Moves warships, with or without troops, from one of your worlds to any surveyed world.",
-    "fight": "Orbit, then landing, each fought in {r.battle.round_ticks|s} rounds, then a hold of {r.battle.hold_ticks|s} unless shortened by {r.unlocks.military_4.name}. While it fights you can press, reinforce or retreat. Try it in the battle calculator below." },
+    "fight": "Orbit and landing are fought in {r.battle.round_ticks|s} rounds. Colonies fall on landing. A homeworld requires a hold of {r.battle.hold_ticks|s} unless shortened by {r.unlocks.military_4.name}. While it fights you can press, reinforce or retreat. Try it in the battle calculator below." },
   "battle_coordinator": { "name": "Battle Coordinator", "group": "Agents", "tag": "holds {u.throughput} throughput",
     "does": "Adds {u.effect_by_tier.1|pct} to unit strength and to fixed defences on connected worlds. {u.effect_by_tier.2|pct} at {r.tiers.2.name}, {u.effect_by_tier.3|pct} at {r.tiers.3.name}.",
     "fight": "Stacks with Military research. Uses {u.throughput} throughput while active." },
@@ -849,7 +850,7 @@ function battleRequest() {
   return {
     op: "forecast_battle", mode: R.mode,
     attacker: { ships: val("aS"), troops: val("aT"), ...militaryFor("a"), coordinator_tier: tierPick("aBC"), stance: $("aSt").value },
-    world: { ships: val("dS"), troops: val("dT"), lattice: Number($("dL").value), ground_site: val("dG"), ...militaryFor("d"), coordinator_tier: tierPick("dBC"), stance: $("dSt").value, cut_off: $("dCut").checked },
+    world: { ships: val("dS"), troops: val("dT"), lattice: Number($("dL").value), ground_site: val("dG"), ...militaryFor("d"), coordinator_tier: tierPick("dBC"), stance: $("dSt").value, homeworld: $("dHome").checked, cut_off: $("dCut").checked },
   };
 }
 /** The fewest of `key` on the attacker's side, above what is set, for which the engine forecasts `ok`. */
@@ -890,8 +891,9 @@ function battle() {
   } else h += openRow("orbit");
   const landed = A.troops - (orbit ? orbit.attacker.losses.troops : 0);
   if (surface) h += stageRow(surface, `<span>you lose ${lost(surface.attacker.losses.troops, landed, "ground force")}</span>${theirs(surface.defender.losses.troops, W.troops, "ground force")}`);
-  else if (f.result === "occupation" && A.troops > 0) h += openRow("surface");
+  else if (["occupation", "capture"].includes(f.result) && A.troops > 0) h += openRow("surface");
   const left = f.attacker_left, ship = orbit ? orbit.attacker.strength / A.ships : null;
+  const fighting = f.stages.reduce((t, s) => t + s.ticks, 0);
   let v, cls, after;
   if (f.result === "repelled_in_orbit") {
     v = "Repelled in orbit"; cls = "lose";
@@ -902,12 +904,14 @@ function battle() {
     after = `Your ${count(left.ships, "surviving warship")} hold orbit. The world is cut from its owner's pool and its orbital installations stop, all but the shipyard. Bring ground forces to take it.`;
   } else if (f.result === "landing_repelled") {
     v = "Landing repelled, blockade holds"; cls = "part";
-    const need = fewest(req, "troops", Number($("aT").max), (g) => g.result === "occupation");
+    const need = fewest(req, "troops", Number($("aT").max), (g) => ["occupation", "capture"].includes(g.result));
     const troop = surface ? surface.attacker.strength / landed : null;
     after = `Your ${count(left.ships, "surviving warship")} keep the blockade. The surface holds <b class="num">${surface ? surface.defender.strength : "?"}</b>: ${need ? `the engine forecasts that ${need} ground forces at ${troop} each take it` : `no landing of up to ${$("aT").max} ground forces at ${troop} each takes it`}. Fresh troops wait aboard until you order them down.`;
+  } else if (f.result === "capture") {
+    v = "Colony captured"; cls = "win";
+    after = `${fighting ? `Fighting takes <b class="num">${secs(fighting)}</b>. ` : ""}The colony is yours on landing. Recovery lasts <b class="num">${secs(R.battle.pacification_ticks)}</b>.`;
   } else {
-    v = "Occupation"; cls = "win";
-    const fighting = f.stages.reduce((t, s) => t + s.ticks, 0);
+    v = "Homeworld occupation"; cls = "win";
     after = `${fighting ? `Fighting takes <b class="num">${secs(fighting)}</b>. Then hold` : "Nothing defends it. Hold"} for <b class="num">${secs(f.hold_ticks)}</b> with ${count(left.ships, "warship")} and ${count(left.troops, "ground force")} and the world is yours.${ship ? ` A relief fleet meets <b class="num">${left.ships * ship}</b> of warship strength in orbit, with no lattice to help it.` : ""}`;
   }
   $("battleOut").innerHTML = `<h3>Result</h3><div class="verdict ${cls}">${v}</div>${h}<div class="after">${after}</div>`;
@@ -933,6 +937,7 @@ function strike() {
     return r.ok ? r.forecast.needed_to_cripple - S.cripple_landed : "?";
   };
   const inter = f.needed_to_cripple - S.cripple_landed;
+  const fighting = f.stages.reduce((t, s) => t + s.ticks, 0);
   let v, cls, after;
   if (f.result === "stopped") {
     v = "Stopped"; cls = "lose";

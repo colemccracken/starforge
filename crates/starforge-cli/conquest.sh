@@ -54,18 +54,16 @@ if [[ "$mode" == full ]]; then
     order 636 survey --target 13
     order 642 survey --target 15
     order 660 build-unit --body 1 --unit warship --count 1
+    order 672 assault --target 5
+    order 732 assault --target 6
     order 744 build-unit --body 1 --unit warship --count 1
-    order 756 assault --target 5
+    order 774 send-fleet --origin 6 --target 1 --ships 1 --troops 6
     order 828 build-unit --body 1 --unit warship --count 1
-    order 912 assault --target 6
-    order 918 build-unit --body 1 --unit warship --count 1
+    order 912 build-unit --body 1 --unit warship --count 1
+    order 942 assault --target 2
     order 996 build-unit --body 1 --unit warship --count 1
-    order 1032 send-fleet --origin 6 --target 1 --ships 1 --troops 6
     order 1086 build-unit --body 1 --unit warship --count 1
-    order 1134 assault --target 2
-    order 1170 build-unit --body 1 --unit warship --count 1
-    order 1290 start-research --track military
-    finish=1324
+    finish=1132
 else
     order 582 survey --target 12
     order 588 survey --target 8
@@ -77,19 +75,17 @@ else
     order 624 survey --target 7
     order 630 survey --target 13
     order 660 build-unit --body 1 --unit warship --count 1
-    order 744 assault --target 6
-    order 750 build-unit --body 1 --unit warship --count 1
+    order 666 assault --target 6
+    order 732 assault --target 5
+    order 738 build-unit --body 1 --unit warship --count 1
+    order 774 assault --target 10
     order 816 build-unit --body 1 --unit warship --count 1
-    order 882 assault --target 5
+    order 840 send-fleet --origin 10 --target 1 --ships 1 --troops 6
     order 906 build-unit --body 1 --unit warship --count 1
+    order 936 assault --target 2
     order 990 build-unit --body 1 --unit warship --count 1
-    order 1002 assault --target 10
     order 1074 build-unit --body 1 --unit warship --count 1
-    order 1146 send-fleet --origin 10 --target 1 --ships 1 --troops 6
-    order 1158 build-unit --body 1 --unit warship --count 1
-    order 1218 assault --target 2
-    order 1278 start-research --track military
-    finish=1403
+    finish=1126
 fi
 "$cli" step -s "$session" --ticks "$((finish-tick))"
 "$cli" frame -s "$session" -p 1

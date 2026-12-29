@@ -28,6 +28,8 @@ pub struct Combatant {
 pub struct BattleWorld {
     #[serde(flatten)]
     combatant: Combatant,
+    // Earlier calculator requests always modeled a homeworld.
+    homeworld: Option<bool>,
     lattice: u8,
     ground_site: u8,
     cut_off: bool,
@@ -217,6 +219,7 @@ impl GameSession {
             &intel,
             w.round_ticks,
             [attacker.stance, world.combatant.stance],
+            world.homeworld.unwrap_or(true),
         );
         let mut left = forces;
         let mut garrison = intel.forces;
