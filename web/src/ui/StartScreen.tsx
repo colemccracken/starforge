@@ -15,17 +15,21 @@ import { lastTier, leftOut } from "../lib/rules";
 import type { Slot } from "../lib/players";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
-import { SystemParity } from "./SystemParity";
+import { SystemSummary } from "./SystemSummary";
 import { Trailer } from "./Trailer";
 import { setDevRules } from "./devRules";
 import { freeRect, rectOf, sameRect } from "./layout";
 import { HostApi, HostUnreachable, hostOrigin } from "../sim/remote/api";
 
-export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: number }) {
+export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: number | string }) {
   // the game's own rules, unless a dev escape chose a fixture
   const mode = game.mode.value;
-  const [seed, setSeed] = useState(initialSeed);
-  const [draft, setDraft] = useState(fmtSeed(initialSeed));
+  // A malformed link stays editable and cannot silently start a different game.
+  const [initial] = useState(() => typeof initialSeed === "number"
+    ? String(initialSeed) : game.sim.resolveSeed?.(initialSeed)?.seed);
+  const [seed, setSeed] = useState(() => initial ?? String(randomSeed()));
+  const [draft, setDraft] = useState(initial === undefined ? String(initialSeed) : fmtSeed(initial));
+  const [invalid, setInvalid] = useState(initial === undefined);
   const stage = useRef<HTMLDivElement>(null);
   const newGame = useRef<HTMLButtonElement>(null);
   const save = game.latestSave.value;
@@ -35,8 +39,7 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
 
   // the system behind the screen is the one this seed and this table make (more worlds at a larger table)
   useEffect(() => {
-    setDraft(fmtSeed(seed));
-    game.preview(seed, mode);
+    if (game.phase.peek() === "start") game.preview(seed, mode);
   }, [seed, mode, rivals]);
 
   useEffect(() => {
@@ -54,13 +57,25 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
     return () => ro.disconnect();
   }, []);
 
-  const reroll = () => setSeed(randomSeed());
-  const commitDraft = () => {
-    const n = parseInt(draft.replace(/\D/g, ""), 10);
-    if (Number.isFinite(n) && n > 0 && n !== seed) setSeed(n);
-    else setDraft(fmtSeed(seed));
+  const choose = (next: string) => {
+    setSeed(next);
+    setDraft(fmtSeed(next));
+    setInvalid(false);
   };
-  const start = () => game.newGame(seed, mode);
+  const reroll = () => choose(String(randomSeed()));
+  const commitDraft = () => {
+    const system = game.sim.resolveSeed?.(draft);
+    if (!system) {
+      setInvalid(true);
+      return;
+    }
+    choose(system.seed);
+    return system.seed;
+  };
+  const start = () => {
+    const next = commitDraft();
+    if (next !== undefined) game.newGame(next, mode);
+  };
 
   const shown = f && f.match.mode === mode ? f : null;
   const worlds = shown ? countWord(shown.bodies.length) : null;
@@ -112,21 +127,27 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
           </button>
           <div class="seed">
             <label class="label" for="seed-input">
-              Seed
+              Name or seed
             </label>
             <input
               id="seed-input"
               class="seed__input num"
               value={draft}
-              inputMode="numeric"
+              autoComplete="off"
               spellcheck={false}
-              onInput={(e) => setDraft((e.target as HTMLInputElement).value)}
+              aria-invalid={invalid}
+              aria-describedby={invalid ? "seed-error" : undefined}
+              onFocus={(e) => e.currentTarget.select()}
+              onInput={(e) => {
+                setDraft(e.currentTarget.value);
+                setInvalid(false);
+              }}
               onBlur={commitDraft}
               onKeyDown={(e) => {
-                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") choose(seed);
               }}
-              aria-label="Seed: the same seed and table make the same system"
-              data-tip="The same seed and table make the same system"
+              data-tip="Enter a system name or number. Use the same table to replay the map."
             />
             <button class="icon-btn" onClick={reroll} aria-label="Roll a new seed" data-tip="New seed">
               <Glyph name="reroll" size={15} />
@@ -134,8 +155,11 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
           </div>
         </div>
 
-        {shown?.seed === seed && shown.match.players === rivals + 1 && game.sim.parity && (
-          <SystemParity report={game.sim.parity} solo={rivals === 0} />
+        {invalid && (
+          <p id="seed-error" class="reason" role="alert">Enter a system name or a whole number. Try Vaelora or 482913.</p>
+        )}
+        {shown && game.sim.system?.seed === seed && shown.match.players === rivals + 1 && (
+          <SystemSummary system={game.sim.system} report={game.sim.parity} />
         )}
 
         {save ? <Continue game={game} save={save} /> : null}
@@ -171,6 +195,7 @@ function Continue({ game, save }: { game: Game; save: SaveRecord }) {
   const rivals = save.rivals ?? 1;
   const older = earlierRules(save);
   if (fromEarlierVersion(save)) return <EarlierSave game={game} save={save} />;
+  const system = save.system ?? (Number.isSafeInteger(save.seed) ? game.sim.resolveSeed?.(String(save.seed)) : null);
   return (
     <button class="continue" onClick={() => game.continueGame(recordMode(save))}>
       <span class="continue__label label">Continue</span>
@@ -194,7 +219,7 @@ function Continue({ game, save }: { game: Game; save: SaveRecord }) {
         ) : null}
         {older ? " · " : ""}
         {save.winner ? (save.winner === "you" ? "won · " : "lost · ") : ""}
-        seed {fmtSeed(save.seed)} · saved {fmtAgo(Date.now() - save.savedAt)}
+        {system && `${system.name} · `}seed {fmtSeed(system?.seed ?? save.seed)} · saved {fmtAgo(Date.now() - save.savedAt)}
       </span>
       <Glyph name="arrow" size={14} class="continue__go" />
     </button>

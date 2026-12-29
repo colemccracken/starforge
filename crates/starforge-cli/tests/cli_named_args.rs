@@ -20,6 +20,25 @@ fn cli_command() -> Command {
 
 static API_SERVER_TEST_MUTEX: Mutex<()> = Mutex::new(());
 
+#[test]
+fn system_name_and_number_select_the_same_map() {
+    let map = |seed: &str| {
+        cli_command()
+            .args(["map-parity", "--seed", seed, "--json"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone()
+    };
+    let named = map("vAeLoRa");
+    assert_eq!(named, map("482913"));
+    let data: serde_json::Value = serde_json::from_slice(&named).unwrap();
+    assert_eq!(data["system"]["name"], "Vaelora");
+    assert_eq!(data["system"]["seed"], "482913");
+    assert_eq!(data["parity"]["passed"], true);
+}
+
 struct SpawnedApiServer {
     base_url: String,
     _guard: MutexGuard<'static, ()>,

@@ -23,6 +23,10 @@ export interface Palette {
   dead: string;
   starCore: string;
   starGlow: string;
+  starRed: string;
+  starOrange: string;
+  starPeach: string;
+  starWhite: string;
   starWarm: string;
   starCool: string;
   night: string;
@@ -64,6 +68,10 @@ const FALLBACK: Palette = {
   dead: "#6d675e",
   starCore: "#fff4d6",
   starGlow: "#ffcf7a",
+  starRed: "#ff7253",
+  starOrange: "#ff9b52",
+  starPeach: "#ffb798",
+  starWhite: "#fffefd",
   starWarm: "#ffe4be",
   starCool: "#bed2ff",
   night: "#040509",
@@ -105,6 +113,10 @@ const VARS: Record<keyof Palette, string> = {
   dead: "--dead",
   starCore: "--star-core",
   starGlow: "--star-glow",
+  starRed: "--star-red",
+  starOrange: "--star-orange",
+  starPeach: "--star-peach",
+  starWhite: "--star-white",
   starWarm: "--star-warm",
   starCool: "--star-cool",
   night: "--pigment-night",
@@ -125,6 +137,10 @@ const VARS: Record<keyof Palette, string> = {
   fontSans: "--font-sans",
   fontMono: "--font-mono",
 };
+
+export function paletteToken(key: keyof Palette): string {
+  return `var(${VARS[key]})`;
+}
 
 export function readPalette(el: Element = document.documentElement): Palette {
   const cs = getComputedStyle(el);

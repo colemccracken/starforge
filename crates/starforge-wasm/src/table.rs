@@ -54,6 +54,7 @@ enum TableOperation {
     #[serde(rename = "table_create")]
     Create {
         mode: MatchMode,
+        #[serde(deserialize_with = "starforge_core::system::deserialize_seed")]
         seed: u64,
         seats: Vec<SeatKind>,
         code: Option<String>,

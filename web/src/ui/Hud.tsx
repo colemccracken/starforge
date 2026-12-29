@@ -44,6 +44,11 @@ export function Hud({ game }: { game: Game }) {
       <div class="centre" ref={centre}>
         {skirmish && <MatchAlert game={game} />}
         {game.hosted ? <LinkBanner game={game} /> : null}
+        {game.sim.system && (
+          <div class="map-system">
+            <span>{game.sim.system.name}</span> · {game.sim.system.spectral_class}
+          </div>
+        )}
         <div class={`centre__stage${game.mind.value ? " centre__stage--drawer" : ""}${game.composer.value ? " centre__stage--composer" : ""}`}>
           <MindDrawer game={game} />
           <Composer game={game} />

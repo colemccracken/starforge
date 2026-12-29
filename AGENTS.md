@@ -151,6 +151,15 @@ save and load commands.
 
 ## Headless skirmish
 
+All CLI `--seed` arguments, the start screen, `?seed=`, `new_game` and
+`table_create` accept either a numeric seed or a system name. For example,
+`Vaelora` selects seed `482913`. Resolve either without changing a session
+with `{"op":"resolve_seed","input":"Vaelora"}`. The response's `system`
+contains `name`, decimal string `seed` and `spectral_class`. Pass large seeds
+as strings to preserve all 64 bits. The same identity is available on
+`new_game`, `load` and hosted `MatchInfo`. Opening checks remain available
+in `map-parity` and stay out of player-facing screens.
+
 From the repository root, start a fresh session against player 2 or run the
 balance harness over consecutive seeds.
 

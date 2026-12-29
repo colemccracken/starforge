@@ -120,6 +120,10 @@ The core loop is:
 
 ### Solar System Structure
 
+Enter a system name or a numeric seed to replay a map with the same mode and table size. For example, **Vaelora** and **482913** both select the same F2 star. Names ignore case. The first million seeds each have a single word. Larger numbers use hyphenated words, up to four for a 64-bit seed.
+
+Each star has a spectral class from F (yellow-white), G (yellow), K (orange) or M (red), with a subclass from 0 through 9. The letter determines the habitable zone. The subclass varies the size of the disc and glow on the map without affecting orbits.
+
 Each match takes place in one procedurally generated solar system. The tutorial has 10–11 bodies. Solo and two-player maps have 12–14 in Skirmish or 14–16 in Full. Twin moons require at least 14 bodies. With three or four players, each seat contributes four planets in Skirmish or five in Full, plus its one or two moons. All maps in these modes have three shared sites.
 
 The seed first selects a star. Brighter stars move the habitable zone outward. Each seat begins on the same orbit at the center of that zone. The distances are compressed for gameplay and use the same units as the map.
@@ -158,7 +162,7 @@ For every departure tick from 0 through 240, the generator compares independent,
 | Nearest unguarded high-yield source of volatiles or rare materials, checked separately | — | 25 ticks each |
 | Deep Vein, Dormant Array and Tidal Furnace, checked separately | — | 25 ticks each |
 
-The start screen and hosted lobby show the slowest trip from each home and the largest difference at a **common** launch tick. Two players can have identical worst times and still have different launch windows. The comparison measures opening access. Later expansion, upgrades, player actions and victory odds are outside its scope.
+The developer command `starforge-cli map-parity --seed Vaelora` shows the slowest trip from each home and the largest difference at a **common** launch tick. Two players can have identical worst times and still have different launch windows. The comparison measures opening access. Later expansion, upgrades, player actions and victory odds are outside its scope.
 
 The generator tries up to eight sets of orbital phases for the same seed, terrain, star and four other settings. Its last resort spaces matching groups evenly. Even this layout must pass every check or generation fails. Existing saves retain their original maps, orbital periods and any earlier archetype label. Maps created before stellar zones omit the star. The tutorial and saves from before the assessment have no report.
 

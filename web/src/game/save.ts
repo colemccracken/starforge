@@ -1,4 +1,4 @@
-import type { MatchMode, Owner, Personality } from "../sim/contract";
+import type { MatchMode, Owner, Personality, SystemIdentity } from "../sim/contract";
 import type { SimKind } from "../sim/client";
 
 const KEY = "starforge.save.v1";
@@ -18,6 +18,7 @@ export interface SaveRecord {
   /** Absent in saves made before skirmishes existed: those are openings. */
   mode?: MatchMode;
   seed: number;
+  system?: SystemIdentity;
   tick: number;
   tierName: string;
   worlds: number;

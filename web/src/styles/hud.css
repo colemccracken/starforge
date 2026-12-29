@@ -1675,6 +1675,24 @@ button.infra__name:hover, button.infra-later__name:hover {
   color: var(--energy);
 }
 
+.centre > .map-system {
+  position: absolute;
+  left: 50%;
+  bottom: var(--sp-2);
+  transform: translateX(-50%);
+  max-width: calc(100% - 80px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ivory-2);
+  font-size: var(--fs-small);
+  text-shadow: 0 1px 4px var(--ink-0);
+  pointer-events: none;
+}
+.map-system span {
+  color: var(--ivory-1);
+  font: 500 19px / 1.2 var(--font-serif);
+}
 .map-controls {
   position: absolute;
   right: 0;

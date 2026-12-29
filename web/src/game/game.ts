@@ -378,7 +378,7 @@ export class Game {
   }
 
   /** Show a system on the start screen without starting play: the table as chosen, so the system is the size it will be. */
-  preview(seed: number, mode: MatchMode = this.mode.peek()): void {
+  preview(seed: number | string, mode: MatchMode = this.mode.peek()): void {
     if (!this.sim.capabilities.canStart) return;
     this.guard(() => {
       this.sim.newGame(seed, mode, this.rivalsFor(mode));
@@ -394,7 +394,7 @@ export class Game {
    * screen would, and is remembered. `mode` is the dev escape: a fixture
    * ruleset for this one game, leaving the start screen's rules as they are.
    */
-  newGame(seed: number, mode: MatchMode = this.mode.peek(), rivals?: readonly Personality[]): void {
+  newGame(seed: number | string, mode: MatchMode = this.mode.peek(), rivals?: readonly Personality[]): void {
     if (!this.sim.capabilities.canStart) return;
     if (rivals && mode !== "opening") this.setRivals(rivals);
     this.guard(() => {
@@ -1316,6 +1316,7 @@ export class Game {
         rules: RULES,
         mode,
         seed: f.seed,
+        system: this.sim.system,
         tick: f.tick,
         tierName: f.model.tier_name,
         worlds: f.bodies.filter((b) => b.intel === "owned").length,

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
+use starforge_core::system::parse_seed;
 use starforge_core::{InfrastructureKind, PlayerId, RelayStatus, ResearchBranch};
 
 pub(crate) const DEFAULT_BIND_ADDRESS: &str = "127.0.0.1:8080";
@@ -75,7 +76,8 @@ pub(crate) enum Command {
     Host {
         #[arg(long, default_value="full", value_parser=["skirmish","full"])]
         mode: String,
-        #[arg(long, default_value_t = 42)]
+        /// System name or numeric seed.
+        #[arg(long, default_value_t = 42, value_parser = parse_seed)]
         seed: u64,
         #[arg(long, default_value_t=2, value_parser=clap::value_parser!(u8).range(2..=4))]
         humans: u8,
@@ -252,7 +254,8 @@ pub(crate) enum Command {
         mode: String,
         #[command(flatten)]
         session: SessionArg,
-        #[arg(long, default_value_t = 42)]
+        /// System name or numeric seed.
+        #[arg(long, default_value_t = 42, value_parser = parse_seed)]
         seed: u64,
     },
     /// Check one competitive system or sweep consecutive seeds without starting a session.
@@ -261,7 +264,8 @@ pub(crate) enum Command {
         mode: String,
         #[arg(long, default_value_t=2,value_parser=clap::value_parser!(u8).range(1..=4))]
         players: u8,
-        #[arg(long, default_value_t = 42)]
+        /// System name or numeric seed.
+        #[arg(long, default_value_t = 42, value_parser = parse_seed)]
         seed: u64,
         #[arg(long, default_value = "1")]
         seeds: std::num::NonZeroU32,
@@ -275,7 +279,8 @@ pub(crate) enum Command {
         players: Option<Vec<starforge_core::config::Personality>>,
         #[arg(long, default_value="skirmish",value_parser=["skirmish","full"])]
         mode: String,
-        #[arg(long, default_value_t = 0)]
+        /// System name or numeric seed.
+        #[arg(long, default_value_t = 0, value_parser = parse_seed)]
         seed: u64,
         #[arg(long, default_value = "1")]
         seeds: std::num::NonZeroU32,

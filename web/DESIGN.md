@@ -472,7 +472,7 @@ mode: no mode cards, no "skirmish", no "full match".
   star, 21 worlds, and one mind, racing only the clock." and the paragraph
   ends "Completing its ascension wins; the clock keeps the score." Then the
   table, then **New game**
-  with the seed, Continue, the quiet "Join a hosted match", and the keys.
+  with Name or seed, the system summary, Continue, the quiet "Join a hosted match", and the keys.
 - **The table** is the centre of the screen and is drawn as the lobby draws
   one: hairline rows, each seat in the colour and mark it will wear, the
   name in serif. You first ("You", "Sovereign 1" on the right). Each rival
@@ -498,14 +498,15 @@ mode: no mode cards, no "skirmish", no "full match".
   empty table goes to the sim as `rivals: []`, never omitted (omitted means
   one rival); alone, the system is the duel's, its second home an ordinary
   unclaimed world.
-- **Parity** sits below the seed and in the hosted lobby. Show the seed's
-  star, planet focus and moon count above its spacing and orbital speed.
-  The star's core and glow reflect its type in the preview and in play. The
-  expanded comparison places spacing on a read-only scale from compact
-  to frontier. It gives the habitable zone in orbital units, explains
-  which orbits change speed and shows each player's
-  longest trip and the largest simultaneous gap for every route. Earlier
-  reports can carry a single archetype label.
+- **Name or seed** takes either form of the same address. Enter or leaving
+  the field previews the map and shows the grouped number. A typo stays
+  editable with a short explanation. Escape restores the previous seed.
+- **The system summary** pairs a glowing disc with the star's name, colour
+  and spectral class. Include the habitable zone in orbital units when
+  available. The map uses the same pigments and size. Show planet
+  focus, moons per home, spacing and orbital speed underneath. The hosted
+  lobby uses the same summary. Keep route timings and pass/fail in the
+  developer tools. Repeat the name on the map, Continue and result cards.
 - **Continue** offers the most recent save, whatever its rules. One kept
   under rules the game no longer starts (an opening or a skirmish from
   before there was one game) loads and plays as it was and says "earlier

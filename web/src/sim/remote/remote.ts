@@ -119,6 +119,9 @@ export class RemoteSim implements SimClient {
   readonly api: HostApi;
   /** The newest MatchInfo (from a frame answer, a control answer, or the lobby's own poll). */
   readonly info = signal<MatchInfo | null>(null);
+  get system() {
+    return this.info.value?.system;
+  }
   readonly link = signal<Link>("connecting");
   /** This tab's seat, once joined (or re-attached). */
   readonly seat = signal<SeatRecord | null>(null);

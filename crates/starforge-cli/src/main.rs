@@ -1345,13 +1345,16 @@ fn created_session_lines(
 ) -> Vec<String> {
     if session.config().balance.skirmish.is_some() {
         let seat = session.scenario().player_ids[0];
+        let seed = session.scenario().seed.0;
+        let system = starforge_core::system::SystemIdentity::new(seed);
         let mut lines = vec![
             format!("{headline} {}", session_path.display()),
             format!("Scenario: {scenario_name}"),
+            format!(
+                "{} · class {} · seed {seed}",
+                system.name, system.spectral_class
+            ),
         ];
-        if let Some(report) = &session.scenario().parity {
-            lines.push(parity::summary(report));
-        }
         lines.push(format!(
             "  starforge-cli frame --session {} --player {}",
             session_path.display(),

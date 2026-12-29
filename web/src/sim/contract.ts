@@ -65,6 +65,8 @@
 // ---------------------------------------------------------------------------
 
 export type Request =
+  /** Parse a system name or decimal seed without changing the current game. */
+  | { op: "resolve_seed"; input: string }
   /** Start a fresh match. Replaces any current session. `mode` defaults to "opening". */
   | NewGame
   /** Restore a session from a snapshot string produced by `save`. */
@@ -102,7 +104,8 @@ export type Request =
  */
 export type NewGame = {
   op: "new_game";
-  seed: number;
+  /** A system name, an exact decimal string, or a safe integer. */
+  seed: number | string;
   mode?: "opening" | "skirmish" | "full";
   rival?: Personality;
   rivals?: Personality[];
@@ -347,8 +350,16 @@ export type MapParity = (
   }[];
 };
 
-export type NewGameResponse = Response<{ parity?: MapParity }>;
-export type LoadResponse = Response<{ parity?: MapParity }>;
+/** Decimal text preserves all 64 bits, even when Frame.seed exceeds JS precision. */
+export interface SystemIdentity {
+  seed: string;
+  name: string;
+  /** Main-sequence spectral type, from F0 through M9. */
+  spectral_class: string;
+}
+
+export type NewGameResponse = Response<{ system?: SystemIdentity; parity?: MapParity }>;
+export type LoadResponse = Response<{ system?: SystemIdentity; parity?: MapParity }>;
 export type SaveResponse = Response<{ snapshot: string }>;
 export type StepResponse = Response<{ tick: number }>;
 export type FrameResponse = Response<{ frame: Frame }>;

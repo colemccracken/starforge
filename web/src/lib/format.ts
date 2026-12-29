@@ -152,8 +152,8 @@ export const STAT_NAME: Record<"energy" | "capacity" | Material, string> = {
 };
 
 /** Seeds are shown in groups of three for legibility: 482 913. */
-export function fmtSeed(seed: number): string {
-  return fmtInt(seed).replace(/ /g, " ");
+export function fmtSeed(seed: number | string): string {
+  return String(seed).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 }
 
 /** "3 min ago" style relative time for saves. */

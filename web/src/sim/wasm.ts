@@ -18,6 +18,7 @@ import type {
   StepResponse,
   StrikeForecastRequest,
   StrikeForecastResponse,
+  SystemIdentity,
 } from "./contract";
 import { LOCAL, SimError, type CommandResult, type PreviewResult, type SimCapabilities, type SimClient } from "./client";
 import { normalizePreview } from "./normalize";
@@ -56,6 +57,7 @@ export function looksLikeWasm(bytes: ArrayBuffer): boolean {
 export class WasmSim implements SimClient {
   readonly kind = "wasm" as const;
   parity?: MapParity;
+  system?: SystemIdentity;
   readonly capabilities: SimCapabilities = LOCAL;
   private readonly ex: StarforgeExports;
   private readonly enc = new TextEncoder();
@@ -105,11 +107,18 @@ export class WasmSim implements SimClient {
     return res;
   }
 
-  newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void {
-    this.parity = this.start(seed, mode, rivals).parity;
+  resolveSeed(input: string): SystemIdentity | null {
+    const reply = this.call<{ system: SystemIdentity }>({ op: "resolve_seed", input });
+    return reply.ok ? reply.system : null;
   }
 
-  private start(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): Extract<NewGameResponse, { ok: true }> {
+  newGame(seed: number | string, mode?: MatchMode, rivals?: readonly Personality[]): void {
+    const reply = this.start(seed, mode, rivals);
+    this.parity = reply.parity;
+    this.system = reply.system;
+  }
+
+  private start(seed: number | string, mode?: MatchMode, rivals?: readonly Personality[]): Extract<NewGameResponse, { ok: true }> {
     const base = mode ? { op: "new_game" as const, seed, mode } : { op: "new_game" as const, seed };
     const match = mode !== undefined && mode !== "opening";
     // An empty table is a solo game, and goes as an explicit `rivals: []`:
@@ -118,7 +127,7 @@ export class WasmSim implements SimClient {
     // still); it then plays its one rival, `match.players` says so, and the
     // game's solo probe keeps the start screen from offering an empty table.
     if (rivals && rivals.length === 0 && match) {
-      const res = this.call<{ parity?: MapParity }>({ ...base, rivals: [] });
+      const res = this.call<Extract<NewGameResponse, { ok: true }>>({ ...base, rivals: [] });
       if (res.ok) return res;
       if (res.code !== "invalid_request" && res.code !== "invalid_rival") throw new SimError(res.code, res.message);
       return this.expect(base);
@@ -131,14 +140,16 @@ export class WasmSim implements SimClient {
     // tables refuses the extra field; it then plays its own rival, and
     // frame.players says who.
     const many = rivals.length > 1 && mode !== undefined && mode !== "opening";
-    const res = this.call<{ parity?: MapParity }>(many ? { ...base, rivals: [...rivals] } : { ...base, rival });
+    const res = this.call<Extract<NewGameResponse, { ok: true }>>(many ? { ...base, rivals: [...rivals] } : { ...base, rival });
     if (res.ok) return res;
     if (res.code !== "invalid_request") throw new SimError(res.code, res.message);
     return this.expect(base);
   }
 
   load(snapshot: string): void {
-    this.parity = this.expect<Extract<LoadResponse, { ok: true }>>({ op: "load", snapshot }).parity;
+    const reply = this.expect<Extract<LoadResponse, { ok: true }>>({ op: "load", snapshot });
+    this.parity = reply.parity;
+    this.system = reply.system;
   }
 
   save(): string {

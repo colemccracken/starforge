@@ -11,7 +11,7 @@ import { TooltipLayer } from "./bits";
 import { TechTree } from "./TechTree";
 import { mindAwake } from "../lib/allocation";
 
-export function App({ game, seed, note, fixture = null, pageHost = null }: { game: Game; seed: number; note: string | null; fixture?: string | null; pageHost?: PageHost | null }) {
+export function App({ game, seed, note, fixture = null, pageHost = null }: { game: Game; seed: number | string; note: string | null; fixture?: string | null; pageHost?: PageHost | null }) {
   const phase = game.phase.value;
   const error = game.error.value;
 

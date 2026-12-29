@@ -149,6 +149,10 @@
   /* ---- Map pigments (canvas only) ---------------------------------------- */
   --star-core: #fff4d6;
   --star-glow: #ffcf7a;
+  --star-red: #ff7253;
+  --star-orange: #ff9b52;
+  --star-peach: #ffb798;
+  --star-white: #fffefd;
   --star-warm: #ffe4be; /* a few warm background stars */
   --star-cool: #bed2ff; /* a few cool background stars */
   --pigment-night: #040509; /* the unlit side of every body */

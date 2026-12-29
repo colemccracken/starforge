@@ -22,6 +22,36 @@ function playOn(mode: MatchMode, rivals: readonly Personality[] | undefined, lab
 }
 
 describe("real frames keep the contract", () => {
+  it("resolves the same map by system name or number without disturbing the active game", () => {
+    const { sim } = newGame("full", { seed: 482913, rivals: ["easy"] });
+    const identity = { name: "Vaelora", seed: "482913", spectral_class: "F2" };
+    const snapshot = sim.save();
+    expect(sim.system).toEqual(identity);
+    expect(sim.resolveSeed("  vAeLoRa ")).toEqual(identity);
+    expect(sim.resolveSeed("482 913")).toEqual(identity);
+    expect(sim.resolveSeed("42abc")).toBeNull();
+    expect(sim.resolveSeed("0")?.seed).toBe("0");
+    expect(sim.save()).toBe(snapshot);
+    sim.newGame("Vaelora", "full", ["easy"]);
+    expect(sim.save()).toBe(snapshot);
+    expect(sim.frame(0)).not.toHaveProperty("system");
+  });
+
+  it("preserves exact large seed addresses through new games, names and reloads", () => {
+    const { sim } = newGame("full");
+    for (const seed of ["9007199254740993", "18446744073709551615"]) {
+      sim.newGame(seed, "full", []);
+      const identity = sim.system!;
+      expect(identity.seed).toBe(seed);
+      const snapshot = sim.save();
+      sim.newGame(identity.name, "full", []);
+      expect(sim.save()).toBe(snapshot);
+      sim.newGame(0, "full", []);
+      sim.load(snapshot);
+      expect(sim.system).toEqual(identity);
+    }
+  });
+
   it("keeps the original map assessment on reload and clears it for older saves and the tutorial", () => {
     const { sim } = newGame("full", { seed: 181, rivals: ["easy"] });
     const report = sim.parity;
@@ -70,11 +100,15 @@ describe("real frames keep the contract", () => {
   });
 
   it("keeps every home and habitable planet in the star's zone across modes and table sizes", () => {
-    for (const [seed, kind, radius] of [[6, "red_dwarf", 520], [2, "orange_dwarf", 600], [0, "yellow_dwarf", 680], [1, "yellow_white", 760]] as const) {
+    for (const [seed, kind, radius, spectrum] of [
+      [6, "red_dwarf", 520, "M8"], [2, "orange_dwarf", 600, "K7"],
+      [0, "yellow_dwarf", 680, "G3"], [1, "yellow_white", 760, "F6"],
+    ] as const) {
       for (const mode of ["skirmish", "full"] as const) {
         const game = newGame(mode, { seed, rivals: mode === "full" ? ["standard", "easy", "easy"] : [] });
         const star = game.sim.parity!.star!;
         expect(star.kind).toBe(kind);
+        expect(game.sim.system?.spectral_class).toBe(spectrum);
         expect(game.home().orbit.radius).toBe(radius);
         for (const body of game.frame().bodies) {
           if (body.kind === "habitable_planet") {

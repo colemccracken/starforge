@@ -51,6 +51,17 @@ async function seatedTable() {
 }
 
 describe("PageHost: protocol v1, answered by the engine's match table", () => {
+  it("keeps a named system visible after the lobby closes and the host reloads", async () => {
+    const r = rig();
+    r.host.create("full", "Vaelora", ["human", "human"]);
+    const identity = { name: "Vaelora", seed: "482913", spectral_class: "F2" };
+    expect(r.info()).toMatchObject({ system: identity, parity: { star: { kind: "yellow_white" } } });
+    const ada = await r.send("/match/join", { name: "Ada" });
+    await r.send("/match/control", { token: ada.body.token, action: "start" });
+    r.host.load(r.host.save());
+    expect(r.info()).toMatchObject({ state: "running", seed: 482913, system: identity, star_kind: "yellow_white" });
+  });
+
   it("info, join and control answer with the table's own status and body", async () => {
     const r = rig();
     r.host.create("skirmish", 7, ["human", "human", "easy"]);

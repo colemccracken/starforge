@@ -2,7 +2,7 @@ use crate::DynError;
 use starforge_core::config::{MapParity, Personality, SystemLayout};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn summary(p: &MapParity) -> String {
+fn summary(p: &MapParity) -> String {
     let status = if p.passed { "passed" } else { "failed" };
     let fallback = if p.fallback {
         " (symmetric fallback)"
@@ -74,11 +74,16 @@ pub(super) fn audit(
             println!(
                 "{}",
                 serde_json::json!({
-                    "mode":mode, "players":players, "seed":seed, "bodies":bodies, "parity":p
+                    "mode":mode, "players":players, "seed":seed, "bodies":bodies, "parity":p,
+                    "system":starforge_core::system::SystemIdentity::new(seed)
                 })
             );
         } else if count == 1 {
-            println!("{mode} · {seats} · seed {seed} · {bodies} bodies");
+            let identity = starforge_core::system::SystemIdentity::new(seed);
+            println!(
+                "{} · class {} · {mode} · {seats} · seed {seed} · {bodies} bodies",
+                identity.name, identity.spectral_class
+            );
             println!("{}", summary(&p));
             if players == 1 {
                 println!("Solo compares the occupied and vacant home sites.");

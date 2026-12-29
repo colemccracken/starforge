@@ -3,6 +3,7 @@ import { useEffect, useRef } from "preact/hooks";
 import type { Game } from "../game/game";
 import { hitTest } from "./layout";
 import { MapRenderer } from "./renderer";
+import { stellarProfile } from "./stellar";
 import type { Rect } from "./camera";
 import { freeRect } from "../ui/layout";
 
@@ -39,14 +40,18 @@ export function MapView({ game }: { game: Game }) {
     const focusParam = new URLSearchParams(location.search).get("focus");
     let devFocus = focusParam !== null && /^\d+$/.test(focusParam) ? Number(focusParam) : null;
 
-    let lastSeed = -1;
+    let lastSeed: string | undefined;
+    let star = stellarProfile();
     let lastPhase = game.phase.peek();
     const stopFrame = game.onFrame((now) => {
       const f = game.frame.peek();
       if (!f) return;
       const phase = game.phase.peek();
-      if (f.seed !== lastSeed) {
-        lastSeed = f.seed;
+      const seed = game.sim.system?.seed ?? String(f.seed);
+      if (seed !== lastSeed) {
+        lastSeed = seed;
+        const kind = game.sim.parity?.star?.kind ?? game.hosted?.info.peek()?.star_kind;
+        star = stellarProfile(game.sim.system?.spectral_class, kind);
         r.resetEffects();
       }
       if (phase !== lastPhase) {
@@ -60,7 +65,7 @@ export function MapView({ game }: { game: Game }) {
       }
       r.render({
         frame: f,
-        starKind: game.sim.parity?.star?.kind ?? game.hosted?.info.peek()?.star_kind,
+        star,
         t: game.clock.peek(),
         now,
         selected: game.selected.peek(),

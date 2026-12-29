@@ -51,7 +51,7 @@ export class PageHost {
   }
 
   /** A new table: two to four seats, a human in seat one. */
-  create(mode: "skirmish" | "full", seed: number, seats: readonly ("human" | "easy" | "standard" | "aggressor")[], code: string | null = null): void {
+  create(mode: "skirmish" | "full", seed: number | string, seats: readonly ("human" | "easy" | "standard" | "aggressor")[], code: string | null = null): void {
     this.manage({ op: "table_create", mode, seed, seats: [...seats], code });
     this.last = Math.floor(this.deps.now());
   }

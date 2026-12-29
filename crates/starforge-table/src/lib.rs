@@ -280,6 +280,7 @@ impl Table {
             .collect();
         let mut info = json!({
             "protocol":1, "mode":self.mode, "seed":self.seed, "state":self.phase,
+            "system":starforge_core::system::SystemIdentity::new(self.seed),
             "speed":self.speed, "tick":self.game.current_tick().0,
             "code_required":self.code.is_some(), "seats":seats
         });

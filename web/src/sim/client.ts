@@ -1,4 +1,4 @@
-import type { BattleForecastRequest, BattleForecastResponse, Command, CommandPreview, Frame, GuideRules, MapParity, MatchMode, Personality, StrikeForecastRequest, StrikeForecastResponse } from "./contract";
+import type { BattleForecastRequest, BattleForecastResponse, Command, CommandPreview, Frame, GuideRules, MapParity, MatchMode, Personality, StrikeForecastRequest, StrikeForecastResponse, SystemIdentity } from "./contract";
 
 /** The engine in the page, or a match server's seat. */
 export type SimKind = "wasm" | "remote";
@@ -34,6 +34,9 @@ export const LOCAL: SimCapabilities = { ownsClock: true, canSave: true, canStart
  * hosted match (src/sim/remote). All calls are synchronous once constructed.
  */
 export interface SimClient {
+  readonly system?: SystemIdentity;
+  /** Resolve a typed address without replacing the active game. */
+  resolveSeed?(input: string): SystemIdentity | null;
   /** Assessment of the last successfully started or loaded local system. */
   readonly parity?: MapParity;
   readonly kind: SimKind;
@@ -47,7 +50,7 @@ export interface SimClient {
    * one "easy" rival); read `frame.players` to see who you got. The opening
    * ignores it.
    */
-  newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void;
+  newGame(seed: number | string, mode?: MatchMode, rivals?: readonly Personality[]): void;
   /** Restore a snapshot produced by `save`. Throws SimError on a bad snapshot. */
   load(snapshot: string): void;
   save(): string;

@@ -26,11 +26,12 @@ impl Axes {
         use PlanetFocus::*;
         // The first random word chooses the star and seeds the separate stream
         // for the other settings. Keep their existing draws stable.
-        let (kind, home) = match seed % 4 {
-            0 => (StarKind::RedDwarf, 520),
-            1 => (StarKind::YellowWhite, 760),
-            2 => (StarKind::OrangeDwarf, 600),
-            _ => (StarKind::YellowDwarf, 680),
+        let kind = starforge_core::system::star_kind(seed);
+        let home = match kind {
+            StarKind::RedDwarf => 520,
+            StarKind::OrangeDwarf => 600,
+            StarKind::YellowDwarf => 680,
+            StarKind::YellowWhite => 760,
         };
         let star = SystemStar {
             kind,

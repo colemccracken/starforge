@@ -101,7 +101,7 @@ function EndCard({ game, c }: { game: Game; c: C }) {
         <div class="endcard__mark" aria-hidden="true">
           <Glyph name="mark" size={22} />
         </div>
-        <div class="label endcard__kicker">Earlier rules: the end of this game</div>
+        <div class="label endcard__kicker">{game.sim.system?.name ?? "Earlier rules"}</div>
         <h2 id="end-title" class="endcard__title">
           The model is {c.tierName}.
         </h2>
@@ -173,7 +173,7 @@ function ResultCard({ game, c }: { game: Game; c: C }) {
             <Glyph name={copy.won ? "mark" : "rival"} size={22} />
           )}
         </div>
-        <div class="label endcard__kicker">{copy.kicker}</div>
+        <div class="label endcard__kicker">{copy.kicker}{game.sim.system && ` · ${game.sim.system.name}`}</div>
         <h2 id="end-title" class="endcard__title">
           {copy.title}
         </h2>
@@ -264,7 +264,7 @@ function TableResultCard({ game, c }: { game: Game; c: C }) {
             <Mark slot={wslot} size={22} />
           )}
         </div>
-        <div class="label endcard__kicker">{copy.kicker}</div>
+        <div class="label endcard__kicker">{copy.kicker}{game.sim.system && ` · ${game.sim.system.name}`}</div>
         <h2 id="end-title" class="endcard__title">
           {copy.title}
         </h2>

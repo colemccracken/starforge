@@ -98,8 +98,7 @@ async function boot(): Promise<void> {
       })
       .catch((err: unknown) => console.warn("[starforge] no engine for the rules; the copy goes without numbers:", err));
   }
-  const seedParam = Number(params.get("seed"));
-  const seed = Number.isFinite(seedParam) && seedParam > 0 ? Math.floor(seedParam) : randomSeed();
+  const seed = params.get("seed") ?? randomSeed();
   const root = document.getElementById("app")!;
 
   if (dev && fixture) {

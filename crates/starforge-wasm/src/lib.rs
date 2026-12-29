@@ -7,6 +7,7 @@ use starforge_content::{compile_scenario_bundle, parse_ruleset_document, parse_s
 use starforge_core::{
     GameSession, MatchSeed, PlayerId, SessionId, ValidationError,
     frame::{Command, MatchMode, SeatCall},
+    system::{SystemIdentity, parse_seed},
 };
 
 const MAX_RIVALS: usize = 3;
@@ -17,6 +18,9 @@ const SCENARIO: &str = include_str!("../../../scenarios/opening.yaml");
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
+    ResolveSeed {
+        input: String,
+    },
     Rules {
         mode: MatchMode,
     },
@@ -34,6 +38,7 @@ enum Request {
         world: starforge_core::session::guide::StrikeWorld,
     },
     NewGame {
+        #[serde(deserialize_with = "starforge_core::system::deserialize_seed")]
         seed: u64,
         #[serde(default)]
         rival: starforge_core::config::Personality,
@@ -150,7 +155,7 @@ impl Simulator {
     }
 
     fn replace_game(&mut self, game: GameSession) -> Value {
-        let mut response = json!({"ok":true});
+        let mut response = json!({"ok":true, "system":SystemIdentity::new(game.scenario().seed.0)});
         if let Some(report) = &game.scenario().parity {
             response["parity"] = json!(report);
         }
@@ -161,6 +166,11 @@ impl Simulator {
     fn handle(&mut self, seat: PlayerId, request: Request) -> Result<Value, ValidationError> {
         let standalone = |mode| new_game_with_rivals(0, mode, &[Default::default(); MAX_RIVALS]);
         match request {
+            Request::ResolveSeed { input } => {
+                let seed = parse_seed(&input)
+                    .map_err(|message| ValidationError::new("invalid_seed", message))?;
+                Ok(json!({"ok":true, "system":SystemIdentity::new(seed)}))
+            }
             Request::Rules { mode } => {
                 Ok(json!({"ok":true,"rules":standalone(mode)?.guide_rules(mode)}))
             }

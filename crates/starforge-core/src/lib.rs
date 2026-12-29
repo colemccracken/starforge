@@ -14,6 +14,7 @@ mod sensors;
 pub mod session;
 pub mod snapshot;
 pub mod state;
+pub mod system;
 pub mod war;
 mod war_rounds;
 
