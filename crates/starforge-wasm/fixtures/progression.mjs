@@ -191,6 +191,18 @@ export function mind() {
     step(3);
     outcome('sk-won-model', 1, 'model');
 
+    developed('full', ['easy'], 3);
+    edit((s) => {
+        player(s, 1).research.levels = { economy: 1 };
+    });
+    step(1);
+    record(
+        'mind-choices',
+        null,
+        'All five tracks offer both Analytical projects. Complete either to choose a Strategic project.',
+        (f) => f.research.tracks.filter((t) => t.next?.level === 2 && t.next.enabled && t.next.alternative).length === 5,
+    );
+
     developed('full', ['easy'], 4);
     edit((s) => {
         player(s, 1).research.levels = { economy: 3, training: 3, inference: 3, defense: 3, military: 3 };
@@ -199,8 +211,8 @@ export function mind() {
     record(
         'mind-paths',
         null,
-        'All five specializations are available. Completing level 4 commits you to that track.',
-        (f) => f.research.tracks.filter((t) => t.next?.level === 4 && t.next.enabled).length === 5,
+        'All ten specializations are available. Completing one closes the other nine.',
+        (f) => f.research.tracks.filter((t) => t.next?.level === 4 && t.next.enabled && t.next.alternative).length === 5,
     );
 }
 export function progression() {

@@ -796,6 +796,8 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
         step(12);
     }
 }
-watchRivals('skirmish', ['easy', 'standard'], 1244);
+// Standard picks Gradient Accumulation to close its training throughput gap.
+watchRivals('skirmish', ['easy', 'standard'], 1235);
+assert.deepEqual(JSON.parse(call({op:'save'}).snapshot).state.players[2].research.alternatives.training, [2]);
 watchRivals('full', ['easy', 'aggressor', 'easy'], 1034, 4);
 modelMatch('skirmish', true, false, ['aggressor', 'aggressor', 'aggressor'], 3);

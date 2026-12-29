@@ -83,6 +83,7 @@ export const FIXTURE_STEPS: Readonly<Record<string, FixtureSteps>> = {
   "mind-agents": { mind: "agents" },
   "mind-suspended": { mind: "agents" },
   "mind-research": { mind: "research" },
+  "mind-choices": { mind: "research" },
   "mind-paths": { mind: "research" },
   "mind-paused": { mind: "research" },
   "mind-parallel": { mind: "research" },

@@ -36,6 +36,7 @@ export const groups = {
         'mind-agents': 'Agents ready',
         'mind-suspended': 'Agent suspended',
         'mind-research': 'Researching',
+        'mind-choices': 'Mix research projects',
         'mind-paths': 'Choose a specialization',
         'mind-paused': 'Research paused',
         'mind-parallel': 'Research in parallel',

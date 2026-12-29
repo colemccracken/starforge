@@ -99,6 +99,24 @@ describe("Technology tree", () => {
     expect(pair().choices.map(c => c.status)).toEqual(["Excluded", "Complete"]);
   });
 
+  it("mixes an alternate and a primary project without awarding the skipped bonus", () => {
+    const game = fixtureGame("mind-choices"); // fixture: mind-choices
+    const before = game.frame().training_option!;
+    const pair = () => technologyTree(full, false, game.frame().research).byChoice.get("training_3")!;
+    for (const technology of ["training_2_alt", "training_3"]) {
+      const run = game.order({ type: "start_research", track: "training", technology });
+      const project = run.research!.projects[0]!;
+      expect(project.technology).toBe(technology);
+      game.step(project.required_ticks);
+      if (technology === "training_2_alt") expect(pair().choices.map(c => c.status)).toEqual(["Ready", "Ready"]);
+    }
+    const after = game.frame().training_option!;
+    expect(after.required_throughput).toBe(before.required_throughput - 50);
+    expect(after.required_ticks).toBe(Math.ceil(before.required_ticks * 0.9));
+    expect(after.cost).toEqual(before.cost);
+    expect(pair().choices.map(c => c.status)).toEqual(["Complete", "Excluded"]);
+  });
+
   it("distinguishes pending, abandoned and completed specializations in a running game", () => {
     const game = fixtureGame("mind-paths"); // fixture: mind-paths
     const tree = () => technologyTree(full, false, game.frame().research);

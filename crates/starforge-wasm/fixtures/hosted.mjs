@@ -93,9 +93,12 @@ function checkPreset(name, publicInfo, frame, page, hostToken) {
             assert.equal(frame.players.filter(p => !p.defeated).length, 2);
             assert.ok(frame.events.some(e => e.kind === 'world_lost' && e.actor_id === 1 && e.target_id === page.seat));
             break;
-        case 'hs-result':
+        case 'hs-result': {
+            const { tracks } = poll(hostToken).frame.research;
+            assert.deepEqual(tracks.find(t => t.kind === 'training').completed, ['training_2_alt']);
             assert.deepEqual([state, frame.match.outcome.path, frame.match.outcome.winner_id, page.seat], ['finished', 'model', 1, 2]);
             break;
+        }
     }
     // Start/resume a disposable copy for the 30-tick check. A finished match stays frozen.
     if (state === 'lobby') control(hostToken, 'start');

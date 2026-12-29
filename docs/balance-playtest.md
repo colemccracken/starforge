@@ -92,7 +92,9 @@ target/release/starforge-cli bot-match --mode "$mode" --seed 0 --seeds 12 --play
 target/release/starforge-cli bot-match --mode "$mode" --seed 0 --seeds 12 --players standard,easy,standard,aggressor
 ```
 
-In the development build, `?state=mind-paths` opens a full match with all
+In the development build, `?state=mind-choices&tree=research` opens a full
+match at Strategic with all five Analytical pairs available. Complete a
+project and compare the next pair. `?state=mind-paths` opens a full match with all
 ten level 4 projects available across five tracks. Reload to try a different path from the
 same position. Use `?state=stalled` to check the repair list across two
 worlds and `?state=esc-crippled` to find offline installations.
