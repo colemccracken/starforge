@@ -435,8 +435,9 @@ selection. Open cards directly with `?tree=research&layout=cards` or
 `?tree=upgrades&layout=cards`. The inspector sits on the right. On narrow
 screens it fills the dialog below the header, with a link back to the board.
 
-Show all five research tracks together, grouped by age. Foundation has
-one Economy project. Each project has its own emblem and a status icon.
+Show the research tracks as rows and model tiers as columns in both layouts.
+Keep the tier headings and track names visible while scrolling. Foundation
+has one Economy project. Each project has its own emblem and a status icon.
 Cards add the benefit, material costs, reserved throughput and time.
 Use before and after values for a fixed comparison and a signed change for
 conditional rewards. The inspector repeats the numbers with labels, a short

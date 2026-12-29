@@ -43,76 +43,84 @@ export function ResearchPrice({ choice, v, labels = false }: { choice: Technolog
   </span>;
 }
 
-function Project({ v, choice, cards, foundation = false }: {
-  v: BoardView; choice: TechnologyChoice; cards: boolean; foundation?: boolean;
+function Project({ v, choice, cards }: {
+  v: BoardView; choice: TechnologyChoice; cards: boolean;
 }) {
-  const rows = cards || foundation ? researchBenefits(v.rules, v.frame, choice.id) : [];
+  const rows = cards ? researchBenefits(v.rules, v.frame, choice.id) : [];
   return (
     <button class="rd-project" type="button" data-state={choice.status}
       aria-pressed={choice.id === v.selection} onClick={() => v.inspect(choice.id)}>
       <span class="rd-project__head">
-        <ResearchIcon id={choice.id} size={cards || foundation ? 23 : 18} />
+        <ResearchIcon id={choice.id} size={cards ? 23 : 18} />
         <span>{choice.name}</span>
         <ProjectState status={choice.status} />
       </span>
       {rows.length > 0 && <ResearchBenefits rows={rows} compact />}
-      {(cards || foundation) && <ResearchPrice choice={choice} v={v} />}
+      {cards && <ResearchPrice choice={choice} v={v} />}
     </button>
   );
 }
 
-function Age({ age, v }: { age: GuideTier; v: BoardView }) {
+function Age({ age, v, status }: { age: GuideTier; v: BoardView; status?: string }) {
   const id = `train_${age.tier}`;
   const throughput = v.frame?.path.find(t => t.tier === age.tier)?.required_throughput ?? age.training?.throughput;
   return <button type="button" class="rd-age__title" aria-pressed={id === v.selection} onClick={() => v.inspect(id)}>
-    <Sigil tier={age.tier} size={18} />
-    <span class="label">{age.name}</span>
-    {!!throughput && <span class="num" title="Training throughput"><Glyph name="throughput" size={12} />{fmtInt(throughput)}</span>}
-    {v.frame?.model.tier === age.tier && <span class="rd-now">Current</span>}
+    <span class="rd-age__name">
+      <Sigil tier={age.tier} size={18} />
+      <span class="label">{age.name}</span>
+      {!!throughput && <span class="num" title="Training throughput"><Glyph name="throughput" size={12} />{fmtInt(throughput)}</span>}
+    </span>
+    {status && <small>{v.frame?.model.tier === age.tier && <span class="rd-now">Current · </span>}{status}</small>}
   </button>;
 }
 
 export function ResearchBoard({ v, cards }: { v: BoardView; cards: boolean }) {
   const { rules, tree: { tracks }, frame } = v;
-  const foundation = tracks.find(t => t.kind === "economy")?.levels.find(l => l.level === 1);
   const last = rules.tiers.at(-1)!;
-  const ages = rules.tiers.filter(t => t.tier > 1 && t.tier < last.tier);
-  const heading = (t: typeof tracks[number]) => <h3 key={t.kind} data-track={t.kind}>
-    <Glyph name={researchMarks[t.kind]} size={18} />
-    <span>{t.kind}</span>
-    {t.live && <small class="num">{t.live.completed.length}/{t.total}</small>}
-  </h3>;
+  const ages = rules.tiers.filter(age => tracks.some(t => t.levels.some(level => level.level === age.tier)));
   return (
-    <div class="rd-board" data-view={cards ? "cards" : "overview"} style={{ "--tracks": tracks.length }}>
-      {foundation && <section class="rd-foundation" data-track="economy">
-        <Age age={rules.tiers[0]!} v={v} />
-        {foundation.choices.map(c => <Project key={c.id} choice={c} v={v} cards={cards} foundation />)}
-      </section>}
-      <div class="rd-columns">{tracks.map(heading)}</div>
-      {ages.map(age => {
-        const groups = tracks.map(t => ({ track: t, level: t.levels.find(l => l.level === age.tier) }));
-        const choices = groups.flatMap(g => g.level?.choices ?? []);
-        const ready = choices.filter(c => c.status === "Ready").length;
-        const complete = choices.filter(c => c.status === "Complete").length;
-        if (!choices.length) return null;
-        return (
-          <section class="rd-age" aria-label={age.name} key={age.tier}>
-            <div class="rd-age__bar">
-              <Age age={age} v={v} />
-              <span class="rd-rule" />
-              {frame && <small>{complete === choices.length ? "Complete" : ready ? `${ready} ready` : `${complete} of ${choices.length} complete`}</small>}
+    <div class="rd-board" data-view={cards ? "cards" : "overview"}
+      style={{ "--tracks": tracks.length, "--tiers": ages.length }}>
+      <div class="rd-matrix" role="table" aria-label="Research by track and tier">
+        <div class="rd-columns" role="row">
+          <div class="rd-corner label" role="columnheader">Track</div>
+          {ages.map(age => {
+            const choices = tracks.flatMap(t => t.levels.find(l => l.level === age.tier)?.choices ?? []);
+            const ready = choices.filter(c => c.status === "Ready").length;
+            const complete = choices.filter(c => c.status === "Complete").length;
+            const status = complete === choices.length ? "Complete" : ready ? `${ready} ready` : `${complete} of ${choices.length} complete`;
+            return (
+              <div key={age.tier} role="columnheader" class="rd-tier" data-current={frame?.model.tier === age.tier}>
+                <Age age={age} v={v} status={frame ? status : undefined} />
+              </div>
+            );
+          })}
+        </div>
+        {tracks.map(track => {
+          const projects = Math.max(...track.levels.map(level => level.choices.length));
+          return (
+            <div key={track.kind} role="row" class="rd-row" data-track={track.kind} style={{ "--projects": projects }}>
+              <div class="rd-track" role="rowheader">
+                <h3>
+                  <Glyph name={researchMarks[track.kind]} size={21} />
+                  <span>{track.kind}</span>
+                  {track.live && <small class="num">{track.live.completed.length}/{track.total}</small>}
+                </h3>
+              </div>
+              {ages.map(age => {
+                const level = track.levels.find(l => l.level === age.tier);
+                return (
+                  <div class="rd-lane" role="cell" key={age.tier} aria-label={`${track.kind} · ${age.name}`}>
+                    {level ? level.choices.map(choice => (
+                      <Project key={choice.id} v={v} choice={choice} cards={cards} />
+                    )) : <span class="rd-empty"><span class="sr-only">No projects</span></span>}
+                  </div>
+                );
+              })}
             </div>
-            <div class="rd-lanes" style={{ "--projects": Math.max(...groups.map(g => g.level?.choices.length ?? 0)) }}>
-              {groups.map(({ track, level }) => (
-                <div class="rd-lane" role="group" aria-label={`${age.name} ${track.kind}`} key={track.kind} data-track={track.kind}>
-                  {heading(track)}
-                  {level?.choices.map(c => <Project v={v} key={c.id} choice={c} cards={cards} />)}
-                </div>
-              ))}
-            </div>
-          </section>
-        );
-      })}
+          );
+        })}
+      </div>
       <div class="rd-end">
         <Age v={v} age={last} />
         <span class="rd-victory">Model victory</span>

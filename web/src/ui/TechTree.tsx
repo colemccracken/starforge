@@ -97,7 +97,7 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   }
 
   useLayoutEffect(() => {
-    if (!pick && (!tech || cards)) return;
+    if (!pick) return;
     dialog.current?.querySelector<HTMLElement>('.tech__tiers [aria-pressed="true"], .tech__scroll [aria-pressed="true"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [pick, expanded, tab, cards]);
