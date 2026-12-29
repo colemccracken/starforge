@@ -14,6 +14,7 @@ pub(super) struct Axes {
     pub spacing: u8,
     pub planet_focus: PlanetFocus,
     pub home_moons: u8,
+    pub orbit_speed_percent: u8,
 }
 
 impl Axes {
@@ -26,6 +27,9 @@ impl Axes {
             spacing: rng.roll_inclusive_u8(0, 100),
             planet_focus: roll_from_slice(&mut rng, &[Habitable, Ice, AsteroidBelt, Volcanic]),
             home_moons: rng.roll_inclusive_u8(1, 2),
+            // One third of systems keep standard motion. Split the rest
+            // evenly between two slower and two faster rates.
+            orbit_speed_percent: roll_from_slice(&mut rng, &[50, 75, 100, 100, 125, 150]),
         }
     }
 
@@ -43,14 +47,17 @@ impl Axes {
         ]
         .map(|(compact, frontier)| compact + (frontier - compact) * u32::from(self.spacing) / 100)
     }
-}
 
-fn orbit(radius: u32, phase_mdeg: u32) -> Orbit {
-    Orbit {
-        radius,
-        phase_mdeg,
-        period_ticks: 480 + radius * radius / 56,
-        parent: None,
+    /// Scale the period before spatial_body applies the ruleset multiplier.
+    /// Rounding up at both divisions is equivalent to rounding up once.
+    fn stellar_orbit(self, radius: u32, phase_mdeg: u32) -> Orbit {
+        let period = 480 + radius * radius / 56;
+        Orbit {
+            radius,
+            phase_mdeg,
+            period_ticks: (period * 100).div_ceil(u32::from(self.orbit_speed_percent)),
+            parent: None,
+        }
     }
 }
 
@@ -84,8 +91,10 @@ impl Layout<'_> {
             LocationKind::Moon,
             "Spark",
             Orbit {
+                parent: None, // assigned per home below
+                radius: 48,
+                phase_mdeg: 0,
                 period_ticks: 540,
-                ..orbit(48, 0)
             },
         );
         let names = if primary.is_some() {
@@ -134,7 +143,7 @@ impl Layout<'_> {
                 (self.angles.next_u64() % u64::from(TURN)) as u32,
             )
         };
-        let mut template = self.neutral(kind, names[0], orbit(radius, 0));
+        let mut template = self.neutral(kind, names[0], self.axes.stellar_orbit(radius, 0));
         if local {
             template.energy_potential = EnergyPotential::Low;
             template.resource_richness = ResourceRichness::Rich;
@@ -160,7 +169,7 @@ impl Layout<'_> {
 
     fn central(&mut self, kind: LocationKind, name: &str, radius: u32) -> StartingLocation {
         let phase = (self.angles.next_u64() % u64::from(TURN)) as u32;
-        self.neutral(kind, name, orbit(radius, phase))
+        self.neutral(kind, name, self.axes.stellar_orbit(radius, phase))
     }
 
     fn prizes(&mut self, ice_ring: bool) -> [StartingLocation; 3] {
@@ -318,7 +327,7 @@ pub(super) fn generate(
             i as u32 + 1,
             HabitablePlanet,
             if seat.is_some() { "Prime" } else { "Antares" },
-            orbit(760, layout.homes[i]),
+            axes.stellar_orbit(760, layout.homes[i]),
             Settlement::Home(seat),
         ));
     }
@@ -406,12 +415,13 @@ mod tests {
     }
 
     #[test]
-    fn every_spacing_focus_and_moon_count_can_coexist() {
-        let settings: BTreeSet<_> = (0..20_000)
+    fn every_spacing_focus_and_moon_count_can_coexist_at_each_orbital_speed() {
+        let settings: BTreeSet<_> = (0..100_000)
             .map(|seed| Axes::roll(SeededRng::new(seed).next_u64()))
             .collect();
-        assert_eq!(settings.len(), 101 * 4 * 2);
+        assert_eq!(settings.len(), 101 * 4 * 2 * 5);
         for axes in settings {
+            assert!([50, 75, 100, 125, 150].contains(&axes.orbit_speed_percent));
             let radii = axes.radii();
             assert!(radii.iter().all(|&r| (180..=640).contains(&r)));
             if axes.spacing > 0 {
@@ -477,10 +487,18 @@ mod tests {
                     assert_eq!(mix.iter().collect::<BTreeSet<_>>().len(), 7);
                     mixes.insert(mix);
                     check_clearance(&bodies);
-                    let (_, unscaled) = candidate(&slow);
+                    let (slow_axes, unscaled) = candidate(&slow);
+                    assert_eq!(axes, slow_axes);
                     for (fast, slow) in bodies.iter().zip(unscaled) {
                         let a = fast.orbit.unwrap();
                         let b = slow.orbit.unwrap();
+                        let expected = if a.parent.is_some() {
+                            540
+                        } else {
+                            let period = 480 + a.radius * a.radius / 56;
+                            (period * 100).div_ceil(u32::from(axes.orbit_speed_percent))
+                        };
+                        assert_eq!(b.period_ticks, expected);
                         assert_eq!(
                             a,
                             Orbit {
@@ -497,14 +515,14 @@ mod tests {
     }
 
     #[test]
-    fn symmetric_fallback_keeps_settings_for_each_focus_and_moon_count() {
+    fn symmetric_fallback_keeps_settings_at_each_orbital_speed() {
         for mode in ["skirmish", "full"] {
             let (mut rules, mut scenario) = documents(mode);
             for n in 1..=4 {
                 configure_seats(&mut rules, &mut scenario, &vec![None; n]).unwrap();
                 let ids: Vec<_> = scenario.players.iter().map(|p| p.id).collect();
                 let mut combinations = BTreeSet::new();
-                for seed in 0..128 {
+                for seed in 0..512 {
                     scenario.seed = MatchSeed(seed);
                     let (axes, _) = generate(
                         &rules,
@@ -514,7 +532,11 @@ mod tests {
                         false,
                     )
                     .unwrap();
-                    if !combinations.insert((axes.planet_focus, axes.home_moons)) {
+                    if !combinations.insert((
+                        axes.planet_focus,
+                        axes.home_moons,
+                        axes.orbit_speed_percent,
+                    )) {
                         continue;
                     }
                     let (bodies, report) = balanced_system(&rules, &scenario, &ids, 0).unwrap();
@@ -525,14 +547,15 @@ mod tests {
                         starforge_core::config::SystemLayout::Axes {
                             spacing: axes.spacing,
                             planet_focus: axes.planet_focus,
+                            orbit_speed_percent: axes.orbit_speed_percent,
                         }
                     );
                     check_clearance(&bodies);
-                    if combinations.len() == 8 {
+                    if combinations.len() == 40 {
                         break;
                     }
                 }
-                assert_eq!(combinations.len(), 8);
+                assert_eq!(combinations.len(), 40);
             }
         }
     }
@@ -556,7 +579,7 @@ mod tests {
     fn a_brief_nine_tick_advantage_triggers_a_deterministic_retry() {
         let (mut rules, mut scenario) = documents("full");
         configure_seats(&mut rules, &mut scenario, &[None, None]).unwrap();
-        scenario.seed = MatchSeed(141);
+        scenario.seed = MatchSeed(181);
         let (axes, bodies) = generate(
             &rules,
             &scenario,
@@ -584,6 +607,7 @@ mod tests {
         assert_eq!(accepted.seed, scenario.seed);
         let report = accepted.parity.unwrap();
         assert!(report.passed && !report.fallback);
+        assert_eq!(report.layout, initial.layout);
         assert_eq!(report.attempts, 2);
         assert_eq!((report.sample_step, report.window_ticks), (1, 240));
     }

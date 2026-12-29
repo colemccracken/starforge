@@ -1,6 +1,37 @@
 # Competitive balance playtest
 
-## Independent spacing, planet focus and moon count
+## Variable orbital speed
+
+Across 48,888 generated systems, all 4,040 combinations of spacing, planet
+focus, moon count and orbital speed passed the opening checks in each mode
+and table size. Each of the eight groups included seeds 0–4,749, the first
+seed for each of the 1,354 combinations missing from that range and the seven
+boundary seeds listed below. Every system passed within five attempts.
+None needed the symmetric fallback. The longest survey and claim for a
+safe rich barren world took 37 ticks. The largest simultaneous gap was eight.
+
+The table shows how often the first layout failed parity on the 4,750
+consecutive seeds. Skirmish and Full had the same counts. Each retry kept
+the original orbital speed and all three other settings.
+
+| Orbital speed | Seeds | Two players | Three players | Four players |
+| --- | ---: | ---: | ---: | ---: |
+| 0.5× | 733 | 5.05% | 12.41% | 17.19% |
+| 0.75× | 794 | 4.66% | 11.46% | 14.36% |
+| 1× | 1,636 | 4.65% | 10.70% | 16.87% |
+| 1.25× | 813 | 3.32% | 9.84% | 15.01% |
+| 1.5× | 774 | 3.62% | 10.85% | 15.50% |
+| All speeds | 4,750 | 4.32% | 10.97% | 15.96% |
+
+Use the release CLI to check the four-player sample or sweep through the
+first appearance of every combination.
+
+```bash
+target/release/starforge-cli map-parity --mode full --players 4 --seed 0 --seeds 4750
+target/release/starforge-cli map-parity --mode full --players 4 --seed 0 --seeds 46172
+```
+
+## Previous generator with independent spacing, planet focus and moon count
 
 The release audit covered 16,648 systems across both modes and all four
 table sizes. Each group included seeds 0–1,999, the seven boundary seeds
@@ -24,13 +55,6 @@ The highest observed trip time was 37 ticks and the largest gap was eight.
 The median worst gap across the consecutive seeds was three ticks in duels,
 five with three players and six with four players. The seed-42 conquest
 replays finished at tick 1,186 in Skirmish and 1,348 in Full.
-
-To see all 808 combinations in one consecutive sweep, run the following
-after building the release CLI.
-
-```bash
-target/release/starforge-cli map-parity --mode full --players 4 --seed 0 --seeds 4750
-```
 
 ## Previous generator with four exclusive archetypes
 

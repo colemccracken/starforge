@@ -360,6 +360,10 @@ button.tseat__drop:focus-visible {
 .parity__name::first-letter {
   text-transform: uppercase;
 }
+.parity__orbits {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
 .parity__spacing {
   display: flex;
   align-items: center;

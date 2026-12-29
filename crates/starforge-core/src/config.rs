@@ -50,6 +50,11 @@ pub enum PlanetFocus {
     Volcanic,
 }
 
+// Saves from before the speed draw used the ruleset's normal periods.
+fn normal_orbit_speed() -> u8 {
+    100
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SystemLayout {
@@ -57,6 +62,9 @@ pub enum SystemLayout {
         /// From compact (0) to frontier (100). Home moons are counted separately.
         spacing: u8,
         planet_focus: PlanetFocus,
+        /// Relative to the ruleset's rate around the star, already applied to periods.
+        #[serde(default = "normal_orbit_speed")]
+        orbit_speed_percent: u8,
     },
     /// Preserve earlier saves without inventing settings for their original maps.
     Legacy { archetype: String },

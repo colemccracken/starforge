@@ -310,11 +310,13 @@ export type Response<T = object> = ({ ok: true } & T) | Failure;
 export type PlanetFocus = "habitable" | "ice" | "asteroid_belt" | "volcanic";
 
 /** Static opening assessment. Each seat shares the same independently drawn
- * spacing, planet focus and moon count. Solo compares both potential starts.
+ * spacing, planet focus, moon count and orbital speed. Solo compares both potential starts.
+ * Orbit speed is a percentage of the normal rate around the star. The engine
+ * already applies it to period_ticks. Moons keep their local orbital periods.
  * Timings cover survey, any required pacification and claim from home at base speed.
  * Older saves may have just an archetype or no assessment at all. */
 export type MapParity = (
-  | { spacing: number; planet_focus: PlanetFocus }
+  | { spacing: number; planet_focus: PlanetFocus; orbit_speed_percent: number }
   | { archetype: string }
 ) & {
   attempts: number;

@@ -25,6 +25,7 @@ pub(super) fn assess(
         layout: SystemLayout::Axes {
             spacing: axes.spacing,
             planet_focus: axes.planet_focus,
+            orbit_speed_percent: axes.orbit_speed_percent,
         },
         attempts: 1,
         fallback: false,
@@ -356,6 +357,7 @@ mod tests {
         let SystemLayout::Axes {
             spacing,
             planet_focus,
+            orbit_speed_percent,
         } = report.layout
         else {
             panic!("expected a fresh system")
@@ -363,6 +365,7 @@ mod tests {
         crate::skirmish::Axes {
             spacing,
             planet_focus,
+            orbit_speed_percent,
             home_moons: report.home_moons,
         }
     }

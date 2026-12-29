@@ -15,10 +15,11 @@ pub(super) fn summary(p: &MapParity) -> String {
         SystemLayout::Axes {
             spacing,
             planet_focus,
+            orbit_speed_percent,
         } => {
             let focus: &str = (*planet_focus).into();
             format!(
-                "spacing {spacing}/100 (compact to frontier) · {} focus",
+                "spacing {spacing}/100 (compact to frontier) · orbital speed {orbit_speed_percent}% · {} focus",
                 focus.replace('_', " ")
             )
         }
@@ -47,6 +48,7 @@ pub(super) fn audit(
         format!("{players} players")
     };
     let mut combinations = BTreeSet::new();
+    let mut speeds = BTreeMap::new();
     let mut counts = BTreeMap::new();
     let mut worst = BTreeMap::new();
     let (mut rerolled, mut fallback) = (0, 0);
@@ -91,11 +93,13 @@ pub(super) fn audit(
             let SystemLayout::Axes {
                 spacing,
                 planet_focus,
+                orbit_speed_percent,
             } = p.layout
             else {
                 return Err("Generated map is missing its settings".into());
             };
-            combinations.insert((spacing, planet_focus, p.home_moons));
+            combinations.insert((spacing, planet_focus, p.home_moons, orbit_speed_percent));
+            *speeds.entry(orbit_speed_percent).or_insert(0_u32) += 1;
             let row = counts.entry(planet_focus).or_insert([0_u32; 2]);
             row[usize::from(p.home_moons - 1)] += 1;
             rerolled += u32::from(p.attempts > 1);
@@ -117,6 +121,14 @@ pub(super) fn audit(
             combinations.len(),
             combinations.first().unwrap().0,
             combinations.last().unwrap().0
+        );
+        println!(
+            "Orbital speed · {}",
+            speeds
+                .iter()
+                .map(|(rate, n)| format!("{rate}% ({n})"))
+                .collect::<Vec<_>>()
+                .join(" · ")
         );
         println!("{:<16} {:>9} {:>9}", "Planet focus", "1 moon", "2 moons");
         for (focus, [single, twin]) in counts {

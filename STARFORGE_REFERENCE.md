@@ -122,15 +122,16 @@ The core loop is:
 
 Each match takes place in one procedurally generated solar system. The tutorial has 10–11 bodies. Solo and two-player maps have 12–14 in Skirmish or 14–16 in Full. Twin moons require at least 14 bodies. With three or four players, each seat contributes four planets in Skirmish or five in Full, plus its one or two moons. All maps in these modes have three shared sites.
 
-The seed independently determines three settings shared by all players. They carry across Skirmish and Full and across table sizes. The mode and number of players change how many worlds fit around the star. Changing a bot's personality or replacing it with a human preserves the geography. Solo uses the duel map with the second home vacant.
+The seed independently determines four settings shared by all players. They carry across Skirmish and Full and across table sizes. The mode and number of players change how many worlds fit around the star. Changing a bot's personality or replacing it with a human preserves the geography. Solo uses the duel map with the second home vacant.
 
 | Setting | Possible values | Effect |
 | --- | --- | --- |
 | Spacing | 0 (compact) through 100 (frontier) | Gas giants and other shared rings move outward as spacing increases. Homeworlds, local expansion targets and the three central sites stay in their own orbital bands. |
 | Planet focus | Habitable worlds, ice worlds, asteroid belt or volcanic worlds | The chosen type gets a ring of matching worlds. A small duel with only one spare body puts it near the central sites. Other rings vary independently. |
 | Moons per home | One or two | Every home has a high-energy moon. A second moon starts with larger stockpiles on the opposite side of the same orbit. Both begin unclaimed. |
+| Orbital speed | 0.5×, 0.75×, 1×, 1.25× or 1.5× | All bodies orbiting the star share a speed multiplier. Faster orbits bring the same launch windows around sooner. Local moon periods, ship speeds and the match clock stay the same. |
 
-Each setting uses a uniform draw. The 808 combinations still allow different terrain, orbital radii and starting angles. For example, seeds 248 and 4 both have an asteroid belt and two moons per home, with spacing 2 and 93 respectively. Seed 191 keeps spacing 93 and the asteroid belt with one moon per home. Seed 319 pairs spacing 93 and two moons with volcanic worlds.
+Spacing, planet focus and moon count use uniform draws. One third of systems have standard orbital speed. The other four rates each have a one-in-six chance. These 4,040 combinations still allow different terrain, orbital radii and starting angles. For example, seeds 855, 647, 5098, 4 and 7386 all have spacing 93, an asteroid belt and two moons per home. They cover the five orbital speeds from slowest to fastest.
 
 Each home has the same starting infrastructure, productive terrain and orbital capacity. Each player can afford to survey and claim a high-energy moon and a separate, safe, rich barren world using starting supplies alone. The inner system contains the Deep Vein, the guarded Dormant Array and the Tidal Furnace. The Dormant Array can occupy an ice world or a habitable planet.
 
@@ -148,7 +149,7 @@ For every departure tick from 0 through 240, the generator compares independent,
 
 The start screen and hosted lobby show the slowest trip from each home and the largest difference at a **common** launch tick. Two players can have identical worst times and still have different launch windows. The comparison measures opening access. Later expansion, upgrades, player actions and victory odds are outside its scope.
 
-The generator tries up to eight sets of orbital phases for the same seed, terrain and three settings. Its last resort spaces matching groups evenly. Even this layout must pass every check or generation fails. Existing saves retain their original maps and any earlier archetype label. The tutorial and saves from before the assessment have no report.
+The generator tries up to eight sets of orbital phases for the same seed, terrain and four settings. Its last resort spaces matching groups evenly. Even this layout must pass every check or generation fails. Existing saves retain their original maps, orbital periods and any earlier archetype label. The tutorial and saves from before the assessment have no report.
 
 ### Planetary bodies
 

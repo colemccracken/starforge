@@ -491,10 +491,11 @@ mode: no mode cards, no "skirmish", no "full match".
   one rival); alone, the system is the duel's, its second home an ordinary
   unclaimed world.
 - **Parity** sits below the seed and in the hosted lobby. Show the seed's
-  spacing, planet focus and moon count together. The expanded comparison
-  places spacing on a read-only scale from compact to frontier. It also
-  shows each player's longest trip and the largest simultaneous gap for
-  every route. Earlier reports can carry a single archetype label.
+  planet focus and moon count above its spacing and orbital speed. The
+  expanded comparison places spacing on a read-only scale from compact
+  to frontier. It explains which orbits change speed and shows each player's
+  longest trip and the largest simultaneous gap for every route. Earlier
+  reports can carry a single archetype label.
 - **Continue** offers the most recent save, whatever its rules. One kept
   under rules the game no longer starts (an opening or a skirmish from
   before there was one game) loads and plays as it was and says "earlier

@@ -22,7 +22,7 @@ const focusNames: Record<PlanetFocus, string> = {
 /** Show route timings without disclosing destinations or survey results. */
 export function SystemParity({ report, solo }: { report: MapParity; solo?: boolean }) {
   const system = "spacing" in report
-    ? `Spacing ${report.spacing} · ${focusNames[report.planet_focus]}`
+    ? focusNames[report.planet_focus]
     : report.archetype.replaceAll("_", " ");
   const moons = report.home_moons;
   const seats = report.checks[0]?.seat_ticks.map((_, i) => solo ? ["You", "Vacant"][i] : `P${i + 1}`);
@@ -32,6 +32,11 @@ export function SystemParity({ report, solo }: { report: MapParity; solo?: boole
         <Glyph name="orbit" size={16} />
         <span class="parity__name">
           {system} · {moons === 1 ? "1 moon" : `${moons} moons`} per home
+          {"spacing" in report && (
+            <span class="parity__orbits">
+              Spacing {report.spacing} · Orbital speed {(report.orbit_speed_percent ?? 100) / 100}×
+            </span>
+          )}
         </span>
         <span class={report.passed ? "parity__pass" : "parity__fail"}>
           <Glyph name={report.passed ? "check" : "alert"} size={14} />
@@ -48,6 +53,7 @@ export function SystemParity({ report, solo }: { report: MapParity; solo?: boole
         </div>
       )}
       <p>
+        {"spacing" in report && "Orbital speed changes how fast planets and belts circle the star. Moons keep their usual pace around each planet. "}
         {moons === 2 && "One moon favors energy. The other holds more supplies. "}
         {solo ? "Both potential starts" : "All players"} {report.matched_starts ? "have matched starting resources." : "have different starts."}
         {" "}Routes include survey, any required pacification, and claim from home.

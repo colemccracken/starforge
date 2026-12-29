@@ -23,22 +23,24 @@ function playOn(mode: MatchMode, rivals: readonly Personality[] | undefined, lab
 
 describe("real frames keep the contract", () => {
   it("keeps the original map assessment on reload and clears it for older saves and the tutorial", () => {
-    const { sim } = newGame("full", { seed: 141, rivals: ["easy"] });
+    const { sim } = newGame("full", { seed: 181, rivals: ["easy"] });
     const report = sim.parity;
     expect(report).toMatchObject({ passed: true, attempts: 2, sample_step: 1, window_ticks: 240 });
     expect(report?.checks).toHaveLength(8);
-    expect(report).toMatchObject({ spacing: 64, planet_focus: "asteroid_belt", home_moons: 2 });
+    const settings = { spacing: 91, planet_focus: "ice", home_moons: 2, orbit_speed_percent: 150 };
+    expect(report).toMatchObject(settings);
     expect(report).not.toHaveProperty("archetype");
     expect(sim.frame(0)).not.toHaveProperty("parity");
     const snapshot = sim.save();
-    sim.newGame(141, "full", []);
+    sim.newGame(181, "full", []);
     expect(sim.parity).toEqual(report);
-    sim.newGame(141, "full", ["standard", "aggressor"]);
-    expect(sim.parity).toMatchObject({ spacing: 64, planet_focus: "asteroid_belt", home_moons: 2 });
+    sim.newGame(181, "full", ["standard", "aggressor"]);
+    expect(sim.parity).toMatchObject(settings);
     expect(sim.parity?.checks[0]?.seat_ticks).toHaveLength(3);
     sim.load(snapshot);
     expect(sim.parity).toEqual(report);
     const legacy = JSON.parse(snapshot);
+    delete legacy.scenario.parity.orbit_speed_percent;
     delete legacy.scenario.parity.spacing;
     delete legacy.scenario.parity.planet_focus;
     legacy.scenario.parity.archetype = "twin_moons";
@@ -50,6 +52,31 @@ describe("real frames keep the contract", () => {
     sim.load(snapshot);
     sim.newGame(42, "opening");
     expect(sim.parity).toBeUndefined();
+  });
+
+  it("changes the home year independently of spacing, planet focus, moon count and local moon periods", () => {
+    for (const [seed, rate, year] of [[855, 50, 7196], [647, 75, 4798], [5098, 100, 3598], [4, 125, 2879], [7386, 150, 2399]] as const) {
+      const game = newGame("full", { seed });
+      expect(game.sim.parity).toMatchObject({
+        spacing: 93, planet_focus: "asteroid_belt", home_moons: 2, orbit_speed_percent: rate, passed: true,
+      });
+      const home = game.home();
+      expect(home.orbit.period_ticks).toBe(year);
+      const moons = game.frame().bodies.filter(b => b.orbit.parent === home.id);
+      expect(moons.map(b => b.orbit.period_ticks)).toEqual([180, 180]);
+    }
+  });
+
+  it("treats a pre-speed save as normal speed and keeps its existing orbits", () => {
+    const { sim } = newGame("full", { seed: 42 });
+    const old = JSON.parse(sim.save());
+    delete old.scenario.parity.orbit_speed_percent;
+    const orbits = sim.frame(0).bodies.map(b => b.orbit);
+    sim.newGame(0, "full", ["easy"]);
+    expect(sim.parity).toMatchObject({ orbit_speed_percent: 50 });
+    sim.load(JSON.stringify(old));
+    expect(sim.parity).toMatchObject({ orbit_speed_percent: 100 });
+    expect(sim.frame(0).bodies.map(b => b.orbit)).toEqual(orbits);
   });
 
   it("the opening", () => {
