@@ -430,21 +430,28 @@ opens that installation at its next level. The Research drawer links back to
 the whole tree. The addresses `?tree=research` and `?tree=upgrades` open the
 same views before play.
 
-The dialog uses `--tech-width` and `--tech-height`. Model sigils run across
-the top. Research keeps track selectors above the scrolling catalog.
-Group each track’s projects by age and show their incremental effects.
-Use a check for completed projects, a clock for running ones, and text for
-every status. The inspector shows the selected project’s price, time,
-throughput and requirements. A prerequisite link to a track and age stands
-for any project at that level. Opening the Research drawer carries the
-selected project over. In Upgrades, place the first step under its actual level.
-Orbital installations begin at 2, arsenals at 3 and ascension complexes at 4.
-Each numbered step shows its own price. The benefit table shows totals by
-level and the gain over the previous level, or the full benefit on first
-build. Distinguish zero gain from a level that cannot be built. Links connect
-the two views and required model tiers.
-The engine supplies prerequisites, costs, effects and world limits. During
-play, the selected colony supplies the actual quote for the next upgrade.
+The dialog fills the viewport. **Overview** and **Cards** share the same
+selection. Open cards directly with `?tree=research&layout=cards` or
+`?tree=upgrades&layout=cards`. The inspector sits on the right. On narrow
+screens it fills the dialog below the header, with a link back to the board.
+
+Show all five research tracks together, grouped by age. Foundation has
+one Economy project. Each project has its own emblem and a status icon.
+Cards add the benefit, material costs, reserved throughput and time.
+Use before and after values for a fixed comparison and a signed change for
+conditional rewards. The inspector repeats the numbers with labels, a short
+thematic description, linked prerequisites, and expandable project rules.
+Any project at the required track level satisfies a track prerequisite.
+During play, **Start research** places an order and **View in Research**
+opens the drawer with the same project selected.
+
+In Upgrades, place the first step under its actual level. Orbital
+installations begin at 2, arsenals at 3 and ascension complexes at 4.
+Each numbered step shows its own price. The benefit table shows totals
+by level and the gain over the previous level, or the full benefit on first
+build. Distinguish zero gain from a level that cannot be built. During play,
+use the selected colony’s quote for the next upgrade. Label production
+comparisons that include other installations as world totals.
 
 Browsing never places an order. A local clock pauses and returns to its
 previous speed on close. A hosted clock stays under the host's control.

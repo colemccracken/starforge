@@ -347,6 +347,12 @@ impl GameSession {
                 "retool_ticks": b.retool_ticks, "deep_vein_multiplier": b.deep_vein_multiplier
             },
             "recycling": {"refund_percent": b.recycle_refund_percent, "ticks": b.recycle_ticks},
+            "incidents": b.friction.as_ref().map(|f| json!({
+                "response_ticks": f.incident_window.get(),
+                "shutdown_ticks": crate::session::escalation::SHUTDOWN_TICKS,
+                "shutdown_cost": Resources::from(&f.incident_repair),
+                "cascade_ticks": crate::session::escalation::CASCADE_TICKS
+            })),
             "bots": w.map(|_| json!({
                 "easy_muster_tick": bot::EASY_MUSTER_TICK, "easy_lattice_level": bot::BASE_LATTICE_LEVEL,
                 "easy_force": bot::EASY_FORCE, "aggressor_force": bot::AGGRESSOR_FORCE, "aggressor_limit": bot::AGGRESSOR_LIMIT

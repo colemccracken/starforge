@@ -7,8 +7,8 @@ use crate::{
 };
 use InfrastructureKind as K;
 
-const SHUTDOWN_TICKS: u32 = 8;
-const CASCADE_TICKS: u32 = 36;
+pub(super) const SHUTDOWN_TICKS: u32 = 8;
+pub(super) const CASCADE_TICKS: u32 = 36;
 const OVERSEER_DELAY: u64 = 4;
 
 fn invalid(s: impl Into<String>) -> ValidationError {

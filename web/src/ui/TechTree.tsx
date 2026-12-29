@@ -4,15 +4,18 @@ import { fmtDuration, fmtInt, fmtRate, INFRA_NAME, KIND_NAME, MATERIAL_NAME, MAT
 import { mindAwake } from "../lib/allocation";
 import { tierName } from "../lib/text";
 import { isSolo } from "../lib/players";
-import { installationEffect, installationStats, levelChange, researchMarks, technologyTree, type Technology, type TechnologyChoice, type TechnologyLevel, type TechnologyTree } from "../lib/technology";
+import { installationEffect, installationStats, levelChange, productionChanges, technologyTree, type TechnologyLevel, type TechnologyTree } from "../lib/technology";
 import type { Body, BodyKind, Frame, GuideInstallation, GuideRules, GuideTier, InfraKind, Resources, TrackKind } from "../sim/contract";
 import { Glyph, type GlyphName } from "./Glyph";
+import { ResearchBenefits } from "./ResearchBenefits";
+import { ResearchBoard, ResearchSummary } from "./ResearchBoard";
 import { Sigil } from "./Sigil";
 import { Cost } from "./bits";
 import { UpgradeImpact } from "./UpgradeImpact";
 import "../styles/technology.css";
 
 type View = {
+  game: Game;
   rules: GuideRules;
   tree: TechnologyTree;
   frame: Frame | null;
@@ -48,7 +51,8 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   const selection = pick?.id ?? (tab === "research" ? firstPath!.preferred.id : firstBuilding.id);
   const tier = rules.tiers.find((t) => tierId(t.tier) === selection);
   const tech = tree.byChoice.get(selection);
-  const activeTrack = tree.tracks.find(t => t.kind === tech?.track) ?? firstPath;
+  const cards = game.techCards.value;
+  const research = tab === "research";
   const building = tree.buildings.find((b) => b.id === selection);
   const [expanded, setExpanded] = useState(!!pick);
   const close = () => dialog.current?.close();
@@ -70,16 +74,14 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
     if (celebration) dialog.current?.close();
   }, [celebration]);
 
+  function setCards(next: boolean) {
+    game.techCards.value = next;
+    setExpanded(false);
+  }
+
   function switchPage(next: TreePage) {
     setPage(next);
     setPick(null);
-    setExpanded(false);
-    list.current?.scrollTo(0, 0);
-    detail.current?.scrollTo(0, 0);
-  }
-
-  function browseTrack(track: Technology) {
-    setPick({ id: track.preferred.id });
     setExpanded(false);
     list.current?.scrollTo(0, 0);
     detail.current?.scrollTo(0, 0);
@@ -95,10 +97,10 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   }
 
   useLayoutEffect(() => {
-    if (!pick && !tech) return;
+    if (!pick && (!tech || cards)) return;
     dialog.current?.querySelector<HTMLElement>('.tech__tiers [aria-pressed="true"], .tech__scroll [aria-pressed="true"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [pick, expanded, tab]);
+  }, [pick, expanded, tab, cards]);
 
   function goTo(id: TrackKind | InfraKind, technology?: string) {
     close();
@@ -116,14 +118,15 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   const installed = world?.infrastructure?.find((i) => i.kind === building?.id);
   const level = pick?.level ?? tech?.level ??
     Math.max(building?.tier ?? 1, Math.min((installed?.level ?? 0) + 1, installed?.max_level || building?.max_level || 1));
-  const view: View = { rules, tree, frame, world, selection, level, inspect, goTo };
+  const view: View = { game, rules, tree, frame, world, selection, level, inspect, goTo };
   return (
-    <dialog ref={dialog} class={`tech${expanded ? " tech--detail" : ""}`} aria-labelledby="tech-title"
+    <dialog ref={dialog} class={`tech${research ? " tech--research" : ""}${expanded ? " tech--detail" : ""}`} aria-labelledby="tech-title"
       onClose={() => {
         game.techTree.value = null;
         const url = new URL(location.href);
         if (url.searchParams.has("tree")) {
           url.searchParams.delete("tree");
+          if (url.searchParams.get("layout") === "cards") url.searchParams.delete("layout");
           history.replaceState(history.state, "", url);
         }
       }}
@@ -132,19 +135,34 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
     >
       <header class="tech__head">
         <Glyph name="mark" size={25} />
-        <h2 id="tech-title">Technology tree</h2>
+        <h2 id="tech-title">{research ? "Research" : "Upgrades"}</h2>
+        {firstPath && <button class="tech-switch" onClick={() => switchPage(research ? "upgrades" : "research")}>
+          <Glyph name={research ? "site" : "research"} size={16} />
+          {research ? "Upgrades" : "Research"} <Glyph name="arrow" size={13} />
+        </button>}
         <div class="tech__key">
-          {MATERIALS.map((m) => <span key={m} class={`amount amount--${m}`}><Glyph name={m} size={13} />{MATERIAL_NAME[m]}</span>)}
-          <span class="t-throughput"><Glyph name="throughput" size={14} />Throughput</span>
+          {MATERIALS.map(m => <span key={m} class={`amount amount--${m}`} title={MATERIAL_NAME[m]}>
+            <Glyph name={m} size={15} /><span>{MATERIAL_NAME[m]}</span>{frame && <b class="num">{fmtInt(frame.stockpiles[m])}</b>}
+          </span>)}
+          <span class="t-throughput" title="Free throughput"><Glyph name="throughput" size={16} />
+            <span>{frame ? "Free" : "Throughput"}</span>{frame && <b class="num">{fmtInt(frame.compute.free)}</b>}
+          </span>
         </div>
         <span class="tech__mode label">
-          {rules.mode === "full" ? "Full game" : rules.mode === "opening" ? "Opening" : "Skirmish"}
-          {solo && rules.mode !== "opening" && " · Solo"}
-          {playing && !game.over && (game.hosted && game.speed.value ? " · Live" : " · Paused")}
+          {playing ? (game.hosted && game.speed.value ? "Live" : "Paused")
+            : solo && rules.mode !== "opening" ? "Solo" : rules.mode === "full" ? "Full game" : rules.mode}
         </span>
-        <button class="icon-btn" aria-label="Close technology tree" onClick={close}><Glyph name="close" size={18} /></button>
+        <div role="group" aria-label="Catalog layout" class="tech-layout">
+          <button type="button" aria-label="Overview" title="Overview" aria-pressed={!cards} onClick={() => setCards(false)}>
+            <Glyph name="overview" size={15} /><span>Overview</span>
+          </button>
+          <button type="button" aria-label="Cards" title="Cards" aria-pressed={cards} onClick={() => setCards(true)}>
+            <Glyph name="cards" size={15} /><span>Cards</span>
+          </button>
+        </div>
+        <button class="icon-btn" autoFocus aria-label="Close technology tree" onClick={close}><Glyph name="close" size={18} /></button>
       </header>
-      <nav class="tech__tiers" aria-label="Model tiers">
+      {!research && <nav class="tech__tiers" aria-label="Model tiers">
         {rules.tiers.map((t) => (
           <button key={t.tier} aria-pressed={tier === t} class={frame?.model.tier === t.tier ? "is-current" : ""}
             onClick={() => inspect(tierId(t.tier))}>
@@ -155,22 +173,16 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
             </small></span>
           </button>
         ))}
-      </nav>
+      </nav>}
       <div class="tech__main">
         <div class="tech__chart">
-          <div class="tech__tabs">
-            {firstPath && <button aria-pressed={tab === "research"} onClick={() => switchPage("research")}>Research</button>}
-            <button aria-pressed={tab === "upgrades"} onClick={() => switchPage("upgrades")}>Upgrades</button>
-            {tab === "upgrades" && world && (
-              <select aria-label="Inspect world" value={world.id} onChange={(e) => setWorldId(Number(e.currentTarget.value))}>
-                {worlds.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
-            )}
-          </div>
-          {tab === "research" && activeTrack &&
-            <ResearchTabs tracks={tree.tracks} active={activeTrack} browse={browseTrack} />}
+          {!research && world && <label class="tech-world">Inspect world
+            <select value={world.id} onChange={(e) => setWorldId(Number(e.currentTarget.value))}>
+              {worlds.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </label>}
           <div class="tech__scroll" ref={list}>
-            {tab === "research" && activeTrack ? <ResearchChart v={view} track={activeTrack} /> : <UpgradeChart v={view} />}
+            {research ? <ResearchBoard v={view} cards={cards} /> : cards ? <UpgradeCards v={view} /> : <UpgradeChart v={view} />}
           </div>
         </div>
         <aside class="tech__detail" ref={detail} aria-label="Technology details" aria-live="polite">
@@ -183,66 +195,61 @@ export function TechTree({ game, initial, rules }: { game: Game; initial: TreePa
   );
 }
 
-const statusMarks: Partial<Record<NonNullable<TechnologyChoice["status"]>, GlyphName>> = {
-  Complete: "check",
-  Running: "clock",
-  Paused: "pause",
-  "Track busy": "clock",
+const statMarks: Record<string, GlyphName> = {
+  Energy: "energy", Capacity: "capacity", Common: "common", Rare: "rare", Volatiles: "volatiles",
+  "Troop support": "ground_force", "Warship support": "warship", "Intercepts per salvo": "intercept",
+  "Warhead storage": "warhead", "Base yield": "mining_site",
 };
 
-function ChoiceMark({ status }: Pick<TechnologyChoice, "status">) {
-  const glyph = status && statusMarks[status];
-  return glyph ? <Glyph name={glyph} size={13} /> : <i class="tech-dot" aria-hidden="true" />;
-}
-
-function ResearchTabs({ tracks, active, browse }: {
-  tracks: Technology[]; active: Technology; browse: (t: Technology) => void;
-}) {
+function UpgradeCards({ v }: { v: View }) {
+  const { tree, frame, rules, world } = v;
   return (
-    <nav class="tech-tracks" aria-label="Research tracks">
-      {tracks.map(t => (
-        <button key={t.kind} aria-pressed={t.kind === active.kind} onClick={() => browse(t)}>
-          <span><Glyph name={researchMarks[t.kind]} size={14} />{trackTitle(t.kind)}</span>
-          <small data-status={t.project ? t.project.paused ? "Paused" : "Running" : undefined}>
-            {t.project ? t.project.paused ? "Paused" : "Running"
-              : t.live ? `${t.live.completed.length} / ${t.total}` : `${t.total} projects`}
-          </small>
-        </button>
-      ))}
-    </nav>
-  );
-}
-
-function ResearchChart({ v, track }: { v: View; track: Technology }) {
-  return (
-    <>
-      <p class="tech__intro">Complete any project to unlock this track’s next age. You can still research the others.</p>
-      {track.levels.map(node => {
-        const age = v.rules.tiers.find(t => t.tier === node.level)!;
-        const done = node.choices.filter(c => c.status === "Complete").length;
-        return (
-          <section class="tech-age" key={node.level}>
-            <h3 class="label">
-              <span class="num">L{node.level}</span> {age.name}
-              <small>{track.live ? `${done} of ${node.choices.length} complete` : null}</small>
-            </h3>
-            <div class="tech-projects">
-              {node.choices.map(choice => (
-                <button key={choice.id} class="tech-node" data-status={choice.status}
-                  aria-pressed={v.selection === choice.id} onClick={() => v.inspect(choice.id)}>
-                  <span class="tech-node__name">
-                    <ChoiceMark status={choice.status} />
-                    {choice.name}
-                    {choice.status && <small>{choice.status}</small>}
-                  </span>
-                  {choice.effect}
-                </button>
-              ))}
-            </div>
-          </section>
-        );
+    <div class="upgrade-cards">
+      <p class="tech__note">
+        {world ? `The next upgrade shows costs and output on ${world.name}. Other levels show standard costs and per-installation benefits.`
+          : "Base effects and standard build costs by level."}
+      </p>
+      {[...tree.buildings].sort((a, b) => a.tier - b.tier).map(u => {
+        const local = world?.infrastructure?.find(i => i.kind === u.id);
+        const stats = installationStats(u, tree.strike, world?.kind, frame?.research, rules.unlocks);
+        const cap = world ? u.world_caps[world.kind] ?? u.max_level : u.max_level;
+        return <section key={u.id}>
+          <h3><Glyph name={u.id as InfraKind} size={18} />{buildingName(u)}<small class="label">{u.placement}</small></h3>
+          <div class="upgrade-cards__levels">
+            {u.levels.map(base => {
+              const level = base.level;
+              const built = level <= (local?.level ?? 0);
+              const capped = level > cap;
+              const next = local && Math.max(u.tier, local.level + 1) === level && !capped ? local.upgrade : null;
+              const quote = next ?? base;
+              const production = next && world && local ? productionChanges(world, local) : [];
+              const changes = production.length ? production : stats.flatMap(stat => {
+                const change = levelChange(stat, level);
+                return change ? [{ ...change, percent: stat.percent }] : [];
+              });
+              return <button key={level} style={{ "--level": level }}
+                aria-pressed={v.selection === u.id && v.level === level}
+                onClick={() => v.inspect(u.id, level)}>
+                <span class="upgrade-cards__title"><Sigil tier={level} size={16} />Level {level}
+                  {built && <Glyph name="check" size={14} title="Built" />}
+                  {next && !built && <small>{production.length ? "World total" : "Local"}</small>}
+                </span>
+                {capped ? <span class="muted">Above world limit</span> : <>
+                  <ResearchBenefits compact rows={changes.map(c => {
+                    const unit = "percent" in c && c.percent ? "%" : production.length && u.id === "mining_site" ? "/tick" : "";
+                    return {
+                      icon: statMarks[c.name] ?? u.id as InfraKind, label: c.name,
+                      before: fmtInt(c.before) + unit, after: fmtInt(c.after) + unit,
+                    };
+                  })} />
+                  <Quote cost={quote.cost} ticks={quote.ticks} rules={rules} />
+                </>}
+              </button>;
+            })}
+          </div>
+        </section>;
       })}
-    </>
+    </div>
   );
 }
 
@@ -297,11 +304,11 @@ function Title({ icon, name, label }: { icon: GlyphName | number; name: string; 
 
 function Quote({ cost, ticks, throughput, rules }: { cost: Resources; ticks: number; throughput?: number; rules: GuideRules }) {
   return (
-    <div class="tech-quote">
+    <span class="tech-quote">
       <Cost cost={cost} />
       <span><Glyph name="clock" size={13} /> {fmtDuration(ticks * rules.tick_seconds)}</span>
       {throughput !== undefined && <span class="t-throughput"><Glyph name="throughput" size={14} /> {fmtInt(throughput)} throughput</span>}
-    </div>
+    </span>
   );
 }
 
@@ -334,26 +341,25 @@ function Links({ v, ids, dc, required }: { v: View; ids: string[]; dc?: number |
 }
 
 function ResearchDetail({ v, node }: { v: View; node: TechnologyLevel }) {
-  const { rules, frame, tree } = v;
+  const { frame, tree } = v;
   const track = tree.tracks.find(t => t.kind === node.track)!;
   const choice = node.choices.find(c => c.id === v.selection)!;
   const { live } = track;
   const project = track.project?.technology === choice.id ? track.project : null;
   const leads = [...track.levels, ...tree.buildings].filter(u => u.requires.includes(node.id));
-  const tier = rules.tiers.find(t => t.tier === node.level)?.name;
   const name = trackTitle(node.track);
+  const canPlay = !!frame && !frame.match.outcome && mindAwake(frame);
   return (
     <>
-      <Title icon={researchMarks[node.track]} name={choice.name} label={`${name} · ${tier} · L${node.level}`} />
-      <p>{choice.effect}</p>
-      <Quote rules={rules} cost={choice.cost} ticks={choice.ticks} throughput={choice.throughput} />
-      {live && <section class="tech-local" data-status={choice.status}>
-        {project ? <p>{choice.status} · {project.progress_ticks} / {project.required_ticks} ticks</p>
-          : <p>{choice.option?.reason ?? choice.status}</p>}
-        {frame && !frame.match.outcome && mindAwake(frame) &&
-          <button class="tech-jump" onClick={() => v.goTo(live.kind, choice.id)}>
-            View in Research <span aria-hidden="true">→</span>
-          </button>}
+      <ResearchSummary v={v} choice={choice} node={node} />
+      {canPlay && live && <section class="rd-action">
+        {project ? <>
+          <p><Glyph name={project.paused ? "pause" : "clock"} size={14} /> {choice.status} · {project.progress_ticks} / {project.required_ticks} ticks</p>
+          <button class="tech-jump" onClick={() => v.goTo(live.kind, choice.id)}>Manage project →</button>
+        </> : choice.option?.enabled ?
+          <button class="btn btn--commit btn--block" onClick={() => v.game.command({ type: "start_research", track: node.track, technology: choice.id })}>
+            <Glyph name="research" size={17} /> Start research
+          </button> : choice.option?.reason && <p>{choice.option.reason}</p>}
       </section>}
       <h4 class="label">Requires</h4>
       <div class="tech-links"><TierLink v={v} tier={node.level} /><Links v={v} ids={node.requires} required /></div>
@@ -361,10 +367,16 @@ function ResearchDetail({ v, node }: { v: View; node: TechnologyLevel }) {
         <h4 class="label">Leads to</h4>
         <div class="tech-links"><Links v={v} ids={leads.map(u => u.id)} /></div>
       </>}
-      {live?.effect && <>
-        <h4 class="label">{name} benefits in effect</h4>
+      {canPlay && live && !project &&
+        <button class="tech-jump" onClick={() => v.goTo(live.kind, choice.id)}>View in Research →</button>}
+      <details class="rd-total" key={choice.id}>
+        <summary>Project rules</summary>
+        <p>{choice.effect}</p>
+      </details>
+      {live?.effect && <details class="rd-total">
+        <summary>{name} benefits in effect</summary>
         <p>{live.effect}</p>
-      </>}
+      </details>}
     </>
   );
 }

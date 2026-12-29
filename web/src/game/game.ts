@@ -217,6 +217,7 @@ export class Game {
   readonly mind = signal<MindTab | null>(null);
   /** Open the technology tree on a page or a particular installation. */
   readonly techTree = signal<TreePage | InfraKind | null>(null);
+  readonly techCards = signal(false);
   readonly revealTrack = signal<TrackKind | null>(null);
   readonly revealTechnology = signal<string | null>(null);
   readonly stats = signal<Stats>({ peakThroughput: 0, probes: 0, colonies: 0 });

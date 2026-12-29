@@ -906,7 +906,11 @@
   font-weight: 500;
   font-size: var(--fs-body);
 }
+.track-project .benefit-list { margin-top: var(--sp-2); }
+.track-project__name .research-icon { color: var(--empire); margin-right: var(--sp-1); }
+.track-project__quote > p { margin-bottom: var(--sp-2); }
 .track-project__name small {
+  margin-left: auto;
   color: var(--ivory-3);
   display: inline-flex;
   align-items: center;

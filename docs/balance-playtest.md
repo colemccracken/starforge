@@ -154,7 +154,7 @@ The competitive Full catalog has 61 projects. After Foundation, each track offer
 
 ### Training costs in the Strategic fixture
 
-Open `?state=mind-choices&tree=research` in the development build. This Full game starts at tick 1,602 with all 20 Analytical projects available. Choose Training. The table records the engine’s quote for the next model run after completing the listed projects in order.
+Open `?state=mind-choices&tree=research` in the development build. This Full game starts at tick 1,602 with all 20 Analytical projects available. Select projects in the Training column. The table records the engine’s quote for the next model run after completing the listed projects in order.
 
 | Completed so far | Tick | Run time in ticks | Common | Volatiles | Rare |
 | --- | ---: | ---: | ---: | ---: | ---: |

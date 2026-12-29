@@ -14,6 +14,9 @@ import { mindAwake, shedOf } from "../lib/allocation";
 import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { findMindAction } from "../lib/previewMath";
 import { tierName } from "../lib/text";
+import { researchBenefits } from "../lib/researchBenefits";
+import { ResearchBenefits } from "./ResearchBenefits";
+import { ResearchIcon } from "./ResearchIcon";
 import { researchMarks, technologyTrack } from "../lib/technology";
 import { Glyph } from "./Glyph";
 import { ActionReason, HoldConfirm, PreviewButton } from "./PreviewButton";
@@ -347,13 +350,16 @@ function TrackRow({ game, f, t, open, project, onToggle, picked, onPick }: {
               <div key={c.id} class="track-project" data-state={c.status}>
                 <button id={`research-${c.id}`} type="button" aria-pressed={selected.id === c.id} onClick={() => onPick(c.id)}>
                   <span class="track-project__name">
-                    {c.name}
+                    <ResearchIcon id={c.id} size={17} />{c.name}
                     <small>{c.status === "Complete" && <Glyph name="check" size={12} />}{c.status}</small>
                   </span>
-                  {c.effect}
+                  {game.rules.value ?
+                    <ResearchBenefits rows={researchBenefits(game.rules.value, f, c.id)} compact />
+                    : c.effect}
                 </button>
                 {selected.id === c.id && c.status !== "Complete" && (
                   <div class="track-project__quote">
+                    <p>{c.effect}</p>
                     {project?.technology === c.id ? (
                       <div class="track__meta">{c.status} · {pct}% · {fmtInt(project.throughput)} throughput</div>
                     ) : action && <>

@@ -1744,6 +1744,8 @@ export interface GuideRules {
   };
   mining: { base_half_units: { low: number; medium: number; high: number; home: number }; units_divisor: number; off_focus_percent: number; retool_ticks: number; deep_vein_multiplier: number };
   recycling: { refund_percent: number; ticks: number };
+  /** Base incident prices and durations for research comparisons. */
+  incidents: null | { response_ticks: number; shutdown_ticks: number; shutdown_cost: Resources; cascade_ticks: number };
   /** Pairs are warships and ground forces. */
   bots: null | { easy_muster_tick: number; easy_lattice_level: number; easy_force: [number, number]; aggressor_force: [number, number]; aggressor_limit: [number, number] };
   solo: { rivals: 0; conquest: false; strikes: false };

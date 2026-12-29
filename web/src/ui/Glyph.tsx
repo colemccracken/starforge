@@ -19,6 +19,9 @@ export type GlyphName =
   | "rare"
   | "probe"
   | "colony"
+  | "lock"
+  | "cards"
+  | "overview"
   | "clock"
   | "pause"
   | "play"
@@ -278,6 +281,11 @@ const P: Record<GlyphName, JSX.Element> = {
       <circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none" />
     </g>
   ),
+  lock: (
+    <g><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d="M5 7V5a3 3 0 0 1 6 0v2M8 10v1.5" /></g>
+  ),
+  overview: <path d="M2 3h12M2 8h12M2 13h12" />,
+  cards: <path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5H14V14H9.5z" />,
   clock: (
     <g>
       <circle cx="8" cy="8" r="5.8" />

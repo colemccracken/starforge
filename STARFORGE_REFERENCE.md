@@ -520,7 +520,9 @@ Research needs a connected, working datacenter. Starting a project spends its ma
 
 ### Core Technology Branches
 
-Press **T** and choose **Research** to inspect the catalog. Press **R** to open a track and start a project. The five tracks in a competitive Full match contain **61 projects**.
+Press **T** to open the full-screen tree. **Research** shows all five tracks together, with **61 projects** in a competitive Full match. Switch from **Overview** to **Cards** to compare benefits, materials, throughput and time. For example, Rapid Retooling takes a mine’s switch time from **10s → 0s**.
+
+Select a project to see its description, requirements and exact effects on the right. On narrow screens, use **Back to tree** to return to the list. Choose **Start research** to begin an available project or press **R** from the map to manage projects in the Research drawer. **Upgrades** has the same two views. During play, choose a world to see its next upgrade costs and production changes.
 
 - **Every project is available once.** Finishing one leaves all other projects in that age available.
 - **One project opens the next age of its track.** You also need the matching model tier. Economy starts at Foundation. The other four tracks begin at Analytical.
