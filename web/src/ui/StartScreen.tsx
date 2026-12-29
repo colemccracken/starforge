@@ -15,6 +15,7 @@ import { lastTier, leftOut } from "../lib/rules";
 import type { Slot } from "../lib/players";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
+import { SystemParity } from "./SystemParity";
 import { Trailer } from "./Trailer";
 import { setDevRules } from "./devRules";
 import { freeRect, rectOf, sameRect } from "./layout";
@@ -132,6 +133,10 @@ export function StartScreen({ game, initialSeed }: { game: Game; initialSeed: nu
             </button>
           </div>
         </div>
+
+        {shown?.seed === seed && shown.match.players === rivals + 1 && game.sim.parity && (
+          <SystemParity report={game.sim.parity} solo={rivals === 0} />
+        )}
 
         {save ? <Continue game={game} save={save} /> : null}
 

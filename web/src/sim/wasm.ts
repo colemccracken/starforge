@@ -6,7 +6,10 @@ import type {
   Frame,
   FrameResponse,
   GuideRules,
+  LoadResponse,
+  MapParity,
   MatchMode,
+  NewGameResponse,
   Personality,
   PreviewResponse,
   Request,
@@ -52,6 +55,7 @@ export function looksLikeWasm(bytes: ArrayBuffer): boolean {
  */
 export class WasmSim implements SimClient {
   readonly kind = "wasm" as const;
+  parity?: MapParity;
   readonly capabilities: SimCapabilities = LOCAL;
   private readonly ex: StarforgeExports;
   private readonly enc = new TextEncoder();
@@ -102,6 +106,10 @@ export class WasmSim implements SimClient {
   }
 
   newGame(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): void {
+    this.parity = this.start(seed, mode, rivals).parity;
+  }
+
+  private start(seed: number, mode?: MatchMode, rivals?: readonly Personality[]): Extract<NewGameResponse, { ok: true }> {
     const base = mode ? { op: "new_game" as const, seed, mode } : { op: "new_game" as const, seed };
     const match = mode !== undefined && mode !== "opening";
     // An empty table is a solo game, and goes as an explicit `rivals: []`:
@@ -110,32 +118,27 @@ export class WasmSim implements SimClient {
     // still); it then plays its one rival, `match.players` says so, and the
     // game's solo probe keeps the start screen from offering an empty table.
     if (rivals && rivals.length === 0 && match) {
-      const res = this.call<object>({ ...base, rivals: [] });
-      if (res.ok) return;
+      const res = this.call<{ parity?: MapParity }>({ ...base, rivals: [] });
+      if (res.ok) return res;
       if (res.code !== "invalid_request" && res.code !== "invalid_rival") throw new SimError(res.code, res.message);
-      this.expect<object>(base);
-      return;
+      return this.expect(base);
     }
     const rival = rivals?.[0];
-    if (!rival) {
-      this.expect<object>(base);
-      return;
-    }
+    if (!rival) return this.expect(base);
     // One opponent goes as the `rival` shorthand, exactly as before. More go
     // as `rivals`, which the engine refuses in the opening, so the opening
     // never gets the list. An engine that predates personalities or larger
     // tables refuses the extra field; it then plays its own rival, and
     // frame.players says who.
     const many = rivals.length > 1 && mode !== undefined && mode !== "opening";
-    const res = this.call<object>(many ? { ...base, rivals: [...rivals] } : { ...base, rival });
-    if (!res.ok) {
-      if (res.code !== "invalid_request") throw new SimError(res.code, res.message);
-      this.expect<object>(base);
-    }
+    const res = this.call<{ parity?: MapParity }>(many ? { ...base, rivals: [...rivals] } : { ...base, rival });
+    if (res.ok) return res;
+    if (res.code !== "invalid_request") throw new SimError(res.code, res.message);
+    return this.expect(base);
   }
 
   load(snapshot: string): void {
-    this.expect<object>({ op: "load", snapshot });
+    this.parity = this.expect<Extract<LoadResponse, { ok: true }>>({ op: "load", snapshot }).parity;
   }
 
   save(): string {

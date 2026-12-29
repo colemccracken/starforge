@@ -1,4 +1,4 @@
-import type { BattleForecastRequest, BattleForecastResponse, Command, CommandPreview, Frame, GuideRules, MatchMode, Personality, StrikeForecastRequest, StrikeForecastResponse } from "./contract";
+import type { BattleForecastRequest, BattleForecastResponse, Command, CommandPreview, Frame, GuideRules, MapParity, MatchMode, Personality, StrikeForecastRequest, StrikeForecastResponse } from "./contract";
 
 /** The engine in the page, or a match server's seat. */
 export type SimKind = "wasm" | "remote";
@@ -34,6 +34,8 @@ export const LOCAL: SimCapabilities = { ownsClock: true, canSave: true, canStart
  * hosted match (src/sim/remote). All calls are synchronous once constructed.
  */
 export interface SimClient {
+  /** Assessment of the last successfully started or loaded local system. */
+  readonly parity?: MapParity;
   readonly kind: SimKind;
   /** What the page may do with this client (see SimCapabilities). */
   readonly capabilities: SimCapabilities;

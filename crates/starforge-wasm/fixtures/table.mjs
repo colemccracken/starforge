@@ -33,7 +33,7 @@ export function table() {
         see(s, 1, target);
         siege(s, moon, 3, 3, 4, 85);
         home(s, 1).military.forces = forces(6, 8);
-        const colony = s.state.locations.find((l) => l.kind === 'IceWorld' && !l.site);
+        const colony = s.state.locations.find((l) => l.kind === 'BarrenWorld' && !l.site);
         settle(s, colony, 1);
         transit(s, 'Fleet', home(s, 4), moon, 10, { forces: forces(3, 3) });
         see(s, 4, target);

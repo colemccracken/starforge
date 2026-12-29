@@ -1,5 +1,67 @@
 # Competitive balance playtest
 
+## Opening parity across generated systems
+
+The release generator passed 80,056 checks across Skirmish and Full, one
+through four players, seeds 0–9,999 and seven boundary values per combination.
+The boundary seeds were 2³²−1, 2⁵³−1, 2⁵³, 2⁶³−1, 2⁶³, 2⁶⁴−2 and 2⁶⁴−1.
+Solo matched the corresponding duel's terrain and assessment, with the second
+home vacant. Of the 60,000 multiplayer maps on consecutive seeds, 6,275
+needed another set of phases. All passed within six attempts. No seed used
+the final symmetric fallback. Unit tests force it for each system type and
+seat count and reject rules that make every barren world hazardous.
+
+An independent calculation tracked the fastest safe rich barren world at
+every launch tick from 0 through 240. Each seat kept its own distinct target
+throughout. The slowest survey followed immediately by a claim took 37 ticks.
+The following gaps are the worst simultaneous difference on each seed, in
+ticks. Both modes gave the same values.
+
+| Seats | Median gap | 95th percentile | Largest gap | Mean of each seat's slowest trip in Full |
+| ---: | ---: | ---: | ---: | --- |
+| 2 | 3 | 7 | 8 | 31.28, 31.30 |
+| 3 | 5 | 7 | 8 | 31.22, 31.24, 31.26 |
+| 4 | 6 | 8 | 8 | 31.20, 31.19, 31.17, 31.17 |
+
+For a concrete comparison, both browser engines played Full duel seed 11.
+Each seat tried each barren world in a fresh match, surveying at tick 0
+and claiming on probe arrival. The fastest routes took 28 and 125 ticks
+before the change, then 28 and 33 ticks with the new generator. Across
+all 241 launch times the new map's largest gap was six ticks. The new
+engine also loaded the previous engine's save with its geography intact.
+
+Across 10,000 Full duels there were 2,525 compact systems, 2,510 frontier
+systems, 2,420 asteroid belts and 2,545 with twin moons. Three- and
+four-player maps each had 2,488 compact, 2,517 frontier, 2,580 asteroid
+belt and 2,415 twin-moon systems. The count of bodies stayed within the
+existing budgets.
+
+### Identical Standard bots in Full
+
+All 480 games below finished by the tick limit. The table uses consecutive
+seeds starting at zero. The three- and four-seat comparisons use the first
+120 games of each run. These are observations for one bot strategy. They
+cannot establish equal win probabilities for humans or other strategies.
+
+| Seats | Games | P1 wins | P2 wins | P3 wins | P4 wins |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 240 | 119 | 121 | — | — |
+| 3 | 120 | 35 | 44 | 41 | — |
+| 4 | 120 | 33 | 29 | 34 | 24 |
+
+To reproduce the checks, build the release CLI and vary `--mode` and
+`--players` in the first command. Add `--json` for the individual reports.
+
+```bash
+target/release/starforge-cli map-parity --mode full --players 4 --seed 0 --seeds 10000
+target/release/starforge-cli bot-match --mode full --players standard,standard --seed 0 --seeds 240
+target/release/starforge-cli bot-match --mode full --players standard,standard,standard --seed 0 --seeds 120
+target/release/starforge-cli bot-match --mode full --players standard,standard,standard,standard --seed 0 --seeds 120
+```
+
+The seed-42 conquest replays now finish at tick 1,255 in Skirmish and
+1,120 in Full. The earlier playtests below used the previous generator.
+
 ## Four playable ages
 
 The release CLI finished all 48 games on seeds 0 through 11 with both the old

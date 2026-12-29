@@ -22,6 +22,28 @@ function playOn(mode: MatchMode, rivals: readonly Personality[] | undefined, lab
 }
 
 describe("real frames keep the contract", () => {
+  it("keeps the original map assessment on reload and clears it for older saves and the tutorial", () => {
+    const { sim } = newGame("full", { seed: 141, rivals: ["easy"] });
+    const report = sim.parity;
+    expect(report).toMatchObject({ passed: true, attempts: 2, sample_step: 1, window_ticks: 240 });
+    expect(report?.checks).toHaveLength(8);
+    expect(sim.frame(0)).not.toHaveProperty("parity");
+    const snapshot = sim.save();
+    sim.newGame(141, "full", []);
+    expect(sim.parity).toEqual(report);
+    sim.newGame(141, "full", ["standard", "aggressor"]);
+    expect(sim.parity?.checks[0]?.seat_ticks).toHaveLength(3);
+    sim.load(snapshot);
+    expect(sim.parity).toEqual(report);
+    const legacy = JSON.parse(snapshot);
+    delete legacy.scenario.parity;
+    sim.load(JSON.stringify(legacy));
+    expect(sim.parity).toBeUndefined();
+    sim.load(snapshot);
+    sim.newGame(42, "opening");
+    expect(sim.parity).toBeUndefined();
+  });
+
   it("the opening", () => {
     playOn("opening", undefined, "opening", (f, at) => checkStage10(f, at));
   });

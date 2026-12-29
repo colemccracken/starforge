@@ -9,10 +9,14 @@
  * Frame the wasm module returns, and that is where its contract lives.
  */
 
+import type { MapParity } from "../contract";
+
 export const PROTOCOL = 1;
 
 /** GET /match/info : public; no token. */
 export interface MatchInfo {
+  /** Only a lobby publishes its static opening assessment. */
+  parity?: MapParity;
   protocol: 1;
   mode: "skirmish" | "full";
   seed: number;

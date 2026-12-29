@@ -159,6 +159,21 @@ cli=target/debug/starforge-cli
 "$cli" bot-match --seed 42 --p1 standard --p2 easy --trace
 ```
 
+To inspect the opening parity report or check a range of seeds without creating sessions, use the release CLI.
+
+```bash
+cargo build --release -p starforge-cli
+target/release/starforge-cli map-parity --mode full --players 2 --seed 11
+target/release/starforge-cli map-parity --mode skirmish --players 4 --seed 0 --seeds 10000
+```
+
+Use `--json` for one report per line. `seat_ticks` gives each seat's longest trip
+over departures at ticks 0 through 240. `max_gap` compares seats at the same
+departure tick. Solo compares both starts of the corresponding duel. The
+report lives on `scenario.parity` and travels with a save. The browser gets it
+on `new_game`, `load` and lobby `MatchInfo`. Gameplay frames omit it. The
+tutorial and older saves can omit it too.
+
 Player 1 uses the opening commands. Every step also advances the bot. A surveyed
 remnant can be cleared with `pacify -s skirmish.json -p 1 --origin 1 --destination ID`.
 Claim after arrival. From Analytical, survey a rival colony and use `raid -s skirmish.json -p 1 --target ID`

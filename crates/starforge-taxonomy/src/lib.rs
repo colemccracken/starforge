@@ -1189,6 +1189,7 @@ mod tests {
             name: "damaged_datacenter".to_owned(),
             player_ids: vec![PlayerId::new(1)],
             seed: MatchSeed(11),
+            parity: None,
             starting_locations: vec![homeworld],
             connections: Vec::new(),
         }
@@ -1199,6 +1200,7 @@ mod tests {
             name: "construction".to_owned(),
             player_ids: vec![PlayerId::new(1)],
             seed: MatchSeed(12),
+            parity: None,
             starting_locations: vec![compute_homeworld(PlayerId::new(1), 1, "Helios")],
             connections: Vec::new(),
         }
@@ -1209,6 +1211,7 @@ mod tests {
             name: "survey".to_owned(),
             player_ids: vec![PlayerId::new(1)],
             seed: MatchSeed(13),
+            parity: None,
             starting_locations: vec![
                 compute_homeworld(PlayerId::new(1), 1, "Helios"),
                 StartingLocation {
@@ -1244,6 +1247,7 @@ mod tests {
             name: "hostile_remnant".to_owned(),
             player_ids: vec![PlayerId::new(1)],
             seed: MatchSeed(14),
+            parity: None,
             starting_locations: vec![
                 compute_homeworld(PlayerId::new(1), 1, "Helios"),
                 StartingLocation {

@@ -278,11 +278,17 @@ impl Table {
                 })
             })
             .collect();
-        json!({
+        let mut info = json!({
             "protocol":1, "mode":self.mode, "seed":self.seed, "state":self.phase,
             "speed":self.speed, "tick":self.game.current_tick().0,
             "code_required":self.code.is_some(), "seats":seats
-        })
+        });
+        if self.phase == Phase::Lobby
+            && let Some(report) = &self.game.scenario().parity
+        {
+            info["parity"] = json!(report);
+        }
+        info
     }
     fn authenticate(&mut self, token: &str, now: u64) -> Result<usize, Refusal> {
         let mut found = None;

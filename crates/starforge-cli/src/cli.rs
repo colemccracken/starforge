@@ -12,6 +12,7 @@ const AFTER_HELP: &str = r#"Command Quick Reference:
   starforge-cli start-training --session <PATH> --player <PLAYER>
   starforge-cli status --session <PATH> --player <PLAYER>
   starforge-cli map --session <PATH> --player <PLAYER>
+  starforge-cli map-parity --mode full --players 4 --seed 42 [--seeds <COUNT>] [--json]
   starforge-cli events --session <PATH> --player <PLAYER> [--from-tick <TICK>]
   starforge-cli metrics --session <PATH>
   starforge-cli save --session <PATH> [--output <PATH>]
@@ -250,6 +251,20 @@ pub(crate) enum Command {
         session: SessionArg,
         #[arg(long, default_value_t = 42)]
         seed: u64,
+    },
+    /// Check one competitive system or sweep consecutive seeds without starting a session.
+    MapParity {
+        #[arg(long, default_value="full",value_parser=["skirmish","full"])]
+        mode: String,
+        #[arg(long, default_value_t=2,value_parser=clap::value_parser!(u8).range(1..=4))]
+        players: u8,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long, default_value = "1")]
+        seeds: std::num::NonZeroU32,
+        /// Emit one JSON object per seed, including per-seat timings.
+        #[arg(long)]
+        json: bool,
     },
     /// Run two to four scripted players and measure match pacing over consecutive seeds.
     BotMatch {

@@ -122,6 +122,35 @@ The core loop is:
 
 Each match takes place in one procedurally generated solar system. The tutorial has 10–11 bodies. Solo and two-player maps have 12–14 in Skirmish or 14–16 in Full. With three or four players, Skirmish provides five bodies per seat plus three shared sites. Full provides six per seat plus the same three sites. Every player begins on a separate homeworld with enough nearby expansion targets to create early branching decisions.
 
+The seed, mode and number of seats determine the map. Changing a bot's personality or replacing it with a human preserves the geography. Solo uses the duel map with the second home vacant. Skirmish and Full choose among four system types.
+
+| System | What changes | Example Full duel seed |
+| --- | --- | ---: |
+| Compact | Gas giants and other shared worlds orbit close to the central prizes. | 1 |
+| Asteroid belt | Additional asteroid clusters give players more places to mine rare materials. | 2 |
+| Frontier | Gas giants sit farther from the star, nearer the homeworld orbits. | 3 |
+| Twin moons | Each home has two neutral moons on opposite sides of one orbit. One favors energy and the other holds larger stockpiles. | 4 |
+
+Each home has the same starting infrastructure, productive terrain and orbital capacity. Each player can afford to survey and claim a high-energy moon and a separate, safe, rich barren world using starting supplies alone. The inner system contains the Deep Vein, the guarded Dormant Array and the Tidal Furnace. The Dormant Array can occupy an ice world or a habitable planet.
+
+### Opening parity
+
+For every departure tick from 0 through 240, the generator compares independent, uncontested expeditions from every home at starting speed. A probe surveys the target. If the target is guarded, a pacification flight follows. A colony ship departs as soon as the target is clear. Each leg uses the bodies' positions at its own departure tick.
+
+| Destination | Longest allowed trip | Largest allowed gap between players |
+| --- | ---: | ---: |
+| Home moon, using the slower route for twins | 30 ticks | 1 tick |
+| Nearest safe rich barren world, distinct for every start | 45 ticks | 8 ticks |
+| Nearest unguarded world other than a moon or home | — | 8 ticks |
+| Nearest unguarded high-yield source of volatiles or rare materials, checked separately | — | 25 ticks each |
+| Deep Vein, Dormant Array and Tidal Furnace, checked separately | — | 25 ticks each |
+
+The start screen and hosted lobby show the slowest trip from each home and the largest difference at a **common** launch tick. Two players can have identical worst times and still have different launch windows. The comparison measures opening access. Later expansion, upgrades, player actions and victory odds are outside its scope.
+
+The generator tries up to eight sets of orbital phases for the same seed, terrain and system type. Its last resort spaces matching groups evenly. Even this layout must pass every check or generation fails. Existing saves retain their original maps. The tutorial and saves from before the assessment have no report.
+
+### Planetary bodies
+
 The map includes:
 
 - Habitable planets

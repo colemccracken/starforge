@@ -25,7 +25,7 @@ assert.equal(swarm.hold_ticks,40);
 assert.equal(fight.stages[0].attacker.strength,unit.strength);
 assert.equal(call({op:'forecast_strike',mode:'full',warheads:3,yield:'destroy',
     world:{lattice:2,ground_site:0,ships:0,blockaded:false}}).forecast.result,'crippled');
-call({op:'new_game', seed:42});
+assert.equal(call({op:'new_game', seed:42}).parity, undefined);
 assert.equal(frame().compute.free, 30);
 command({type:'survey', target:4});
 assert.equal(frame().transits[0].arrive_tick, 5);
@@ -63,13 +63,27 @@ console.log('ABI, save/load continuation and opening complete at tick 198.');
 // Keep an offline match alive while driving both sides of a separate hosted game.
 {
     const solo = call({ op: 'save' }).snapshot;
+    // The same geography and assessment survive a reload and a change of opponents.
+    const {parity} = call({op:'new_game', mode:'full', seed:42, rivals:['standard','easy']});
+    assert.ok(parity.passed && parity.matched_starts);
+    assert.ok(parity.checks.some(c => c.metric === 'rich_barren'));
+    for (const check of parity.checks) {
+        assert.equal(check.seat_ticks.length, 3);
+        assert.ok(check.max_gap <= check.gap_limit);
+        if (check.time_limit !== null) assert.ok(Math.max(...check.seat_ticks) <= check.time_limit);
+    }
+    assert.equal(frame().parity, undefined);
+    assert.deepEqual(call({op:'load', snapshot:call({op:'save'}).snapshot}).parity, parity);
+    call({ op: 'load', snapshot: solo });
     call({ op: 'table_create', mode: 'full', seed: 42, seats: ['human', 'human', 'aggressor'] });
+    assert.deepEqual(match('table_info').parity, parity);
     const host = match('table_join', { name: 'Ada' });
     const guest = match('table_join', { name: 'Grace' });
     assert.deepEqual([host.seat, guest.seat], [1, 2]);
     const control = (token, action) => match('table_control', { token, action });
     const poll = (token) => match('table_call', { token, request: { op: 'frame', events_from: 0 } }).frame;
     control(host.token, 'start');
+    assert.equal(match('table_info').parity, undefined);
     assert.deepEqual(request({ op: 'table_control', body: { token: guest.token, action: 'pause' } }), {
         status: 403, body: { ok: false, code: 'not_host', message: 'Only the host seat can control the clock.' },
     });
@@ -299,7 +313,7 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
         }
         assert.ok(launched && crippled && frame().events.some(e=>e.kind==='rival_ascension_interrupted'), 'cripple the announced ascension site');
         const impact = frame().events.find(e=>e.kind==='world_crippled');
-        assert.equal(impact.tick, 2552);
+        assert.equal(impact.tick, 2816);
         console.log(`ABI crippled the rival ascension site at tick ${impact.tick}.`);
     }
     if (multiRival) {
@@ -312,11 +326,11 @@ function modelMatch(mode, mind, counterAscension = false, rivals, seed = 42) {
     assert.equal(result.winner, 'you');
     assert.equal(result.path, 'model');
     if (solo) assert.ok(parallelResearch, 'both research tracks must progress together');
-    if (multiRival) assert.equal(result.tick, 947);
-    else if (counterAscension) assert.equal(result.tick, 2881);
-    else if (solo) assert.equal(result.tick, 2005);
-    else if (mode === 'full') assert.equal(result.tick, 2098);
-    else assert.equal(result.tick, mind ? 775 : 620);
+    if (multiRival) assert.equal(result.tick, 838);
+    else if (counterAscension) assert.equal(result.tick, 3265);
+    else if (solo) assert.equal(result.tick, 1829);
+    else if (mode === 'full') assert.equal(result.tick, 2608);
+    else assert.equal(result.tick, mind ? 760 : 644);
     assert.equal(step(100), result.tick);
     if (mind) assert.ok(deployed && researched, 'the human must deploy and complete research');
     if (mode === 'full') assert.ok(ascended && frame().model.tier === 5);
@@ -370,10 +384,28 @@ for (const mode of ['skirmish', 'full']) {
 }
 
 // Replay the same position without a raid to measure the cost of a cut during training.
-districtOpening('skirmish');
-step(120);
+call({op:'new_game', mode:'skirmish', seed:42});
 const district = frame().bodies;
-const rivalMoon = district.find(b => b.kind === 'moon' && b.orbit.parent !== district.find(h => h.is_home).id).id;
+const homeId = district.find(b => b.is_home).id;
+const moon = district.find(b => b.orbit.parent === homeId);
+const barren = district.filter(b => b.kind === 'barren_world').sort((a,b) => a.survey.ticks - b.survey.ticks)[0];
+// Settle the two nearby worlds in parallel so the raid arrives during training.
+const nearby = [moon, barren].sort((a,b) => a.survey.ticks - b.survey.ticks);
+for (const b of nearby) command({type:'survey', target:b.id});
+for (const b of nearby) {
+    step(b.survey.ticks - frame().tick);
+    command({type:'claim', target:b.id});
+}
+const claims = frame().transits.filter(t => t.owner === 'you' && t.kind === 'claim');
+step(Math.max(...claims.map(t => t.arrive_tick)) - frame().tick);
+for (const b of nearby) {
+    command(upgrade(b, 'datacenter'));
+    command(upgrade(b, 'energy_producer'));
+}
+step(20);
+command({type:'start_training'});
+step(120);
+const rivalMoon = district.find(b => b.kind === 'moon' && b.orbit.parent !== homeId).id;
 command({type:'survey', target:rivalMoon});
 step(120);
 const raidFrame = frame();
@@ -395,7 +427,8 @@ const finishRun = () => {
 const disrupted = finishRun();
 call({op:'load',snapshot:control});
 const uninterrupted = finishRun();
-assert.deepEqual([cutTick, disrupted, uninterrupted], [385, 456, 402]);
+assert.ok(cutTick < uninterrupted && uninterrupted < disrupted);
+assert.deepEqual([cutTick, disrupted, uninterrupted], [389, 456, 402]);
 console.log(`ABI raid cut ${raidTarget.name} at tick ${cutTick}. Easy reached Analytical at ${disrupted}, compared with ${uninterrupted} without the raid.`);
 
 // The conquest campaign pays for its forces from a fresh human seat. Its
@@ -514,7 +547,7 @@ function militaryCampaign(mode = 'skirmish') {
             assert.equal(f.players.find(p=>p.defeated).worlds, 0);
             for (const stage of stages) assert.ok(events.includes(stage), stage);
             assert.equal(capture.body, f.players.find(p => p.defeated).home);
-            assert.equal(f.tick, mode === 'full' ? 1288 : 989);
+            assert.equal(f.tick, mode === 'full' ? 1120 : 1255);
             console.log(`ABI staged conquest at tick ${f.tick}, throughput ${f.compute.throughput}.`);
             if (process.env.STARFORGE_TRACE_CAMPAIGN) console.log(JSON.stringify(orders));
             return throughput;
@@ -535,7 +568,7 @@ militaryCampaign('full');
 call({op:'new_game',seed:42,mode:'skirmish',rival:'aggressor'});
 step(3600);
 assert.deepEqual([frame().match.outcome?.winner,frame().match.outcome?.path],['rival','conquest']);
-assert.equal(frame().tick, 750);
+assert.equal(frame().tick, 765);
 console.log(`ABI passive human lost to Aggressor at tick ${frame().tick}.`);
 
 modelMatch('skirmish', false);
@@ -561,7 +594,7 @@ assert.equal(fallen.bodies.find(b => b.id === 3).owner, null);
 assert.equal(fallen.events.find(e => e.kind === 'world_lost' && e.body === 1).tick, 720);
 console.log(`ABI Standard took the homeworld at tick ${fallen.tick}. The surviving colony became neutral.`);
 
-modelMatch("full", true, true, undefined, 2);
+modelMatch("full", true, true, undefined, 1);
 
 
 function exerciseSalvos(f, order) {
@@ -578,10 +611,10 @@ function exerciseSalvos(f, order) {
     step(transit.arrive_tick-f.tick);
     const events=frame(f.next_event_index).events;
     assert.ok(events.some(e=>e.kind==='strike_intercepted'), 'defender must intercept a previously penetrating salvo');
-    assert.equal(transit.arrive_tick, 2552);
+    assert.equal(transit.arrive_tick, 2816);
     console.log(`ABI announced salvo against ${target.name}: ${defence} intercepts at launch, all ${defence+1} stopped at tick ${transit.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
-    const soft=f.bodies.filter(b=>b.owner==='rival' && b.strike?.destroy.enabled)
+    const soft=f.bodies.filter(b=>b.id!==target.id && b.owner==='rival' && b.strike?.destroy.enabled)
         .sort((a,b)=>a.strike.destroy.warheads_needed-b.strike.destroy.warheads_needed)[0];
     assert.ok(soft, 'survey a rival colony for a destruction strike');
     command({...order,target:soft.id,yield:'destroy'});
@@ -589,7 +622,7 @@ function exerciseSalvos(f, order) {
     step(flight.arrive_tick-f.tick);
     const dead=frame().bodies.find(b=>b.id===soft.id);
     assert.ok(dead.destroyed && !dead.claim && !dead.infrastructure);
-    assert.equal(flight.arrive_tick, 2552);
+    assert.equal(flight.arrive_tick, 2816);
     console.log(`ABI destroyed ${soft.name} at tick ${flight.arrive_tick}.`);
     call({op:'load',snapshot:checkpoint});
 }
@@ -763,6 +796,6 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
         step(12);
     }
 }
-watchRivals('skirmish', ['easy', 'standard'], 894);
-watchRivals('full', ['easy', 'aggressor', 'easy'], 1033);
+watchRivals('skirmish', ['easy', 'standard'], 1244);
+watchRivals('full', ['easy', 'aggressor', 'easy'], 1034, 4);
 modelMatch('skirmish', true, false, ['aggressor', 'aggressor', 'aggressor'], 3);

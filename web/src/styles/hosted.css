@@ -9,6 +9,11 @@
 
 .lobby__body {
   gap: 0;
+  overflow: auto;
+  justify-content: safe center;
+}
+.lobby__body > * {
+  flex-shrink: 0;
 }
 .lobby .start__title {
   margin-bottom: var(--sp-3);

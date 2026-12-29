@@ -8,6 +8,7 @@ use starforge_core::{
     session::exchange::Material::*,
     war::{Forces, Siege},
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 fn game(mode: MatchMode, n: usize) -> GameSession {
     new_game_with_rivals(42, mode, &vec![Easy; n - 1]).unwrap()
@@ -275,6 +276,7 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
         let mut moon = (u32::MAX, 0);
         let mut barren = (u32::MAX, 0);
         let mut sites = (u32::MAX, 0);
+        let mut sampled = BTreeSet::new();
         for seed in 0..60 {
             for mode in [MatchMode::Full, MatchMode::Skirmish] {
                 let g = new_game_with_rivals(seed, mode, &vec![Easy; n - 1]).unwrap();
@@ -286,19 +288,41 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
                     .unwrap()
                 };
                 let dist = |a, b| orbit::distance(pos(a), pos(b));
+                let report = g.scenario().parity.as_ref().unwrap();
+                assert!(report.passed && report.matched_starts);
                 let mut neighbours = vec![];
+                let mut expansions = BTreeMap::new();
+                let mut satellites = BTreeMap::new();
                 assert_eq!(bodies.iter().filter(|b| b.site.is_some()).count(), 3);
                 for start in bodies.iter().filter(|b| b.homeworld_of.is_some()) {
                     let id = start.location_id;
-                    let m = bodies
+                    let moons = bodies
                         .iter()
-                        .find(|b| b.orbit.unwrap().parent == Some(id))
-                        .unwrap();
+                        .filter(|b| b.orbit.unwrap().parent == Some(id))
+                        .collect::<Vec<_>>();
+                    assert_eq!(moons.len(), usize::from(report.home_moons));
+                    assert!((1..=2).contains(&moons.len()));
+                    let seat = start.homeworld_of.unwrap();
+                    for m in &moons {
+                        assert_eq!(m.kind, starforge_core::LocationKind::Moon);
+                        let distance = dist(id, m.location_id);
+                        moon.0 = moon.0.min(distance);
+                        moon.1 = moon.1.max(distance);
+                        assert!(satellites.insert(m.location_id, seat).is_none());
+                    }
+                    // Select the nearest safe resource world by actual distance
+                    // so two seats cannot count the same site as their own.
                     let b = bodies
                         .iter()
-                        .filter(|b| b.kind == starforge_core::LocationKind::BarrenWorld)
-                        .min_by_key(|b| b.orbit.unwrap().radius.abs_diff(760))
+                        .filter(|b| {
+                            b.kind == starforge_core::LocationKind::BarrenWorld
+                                && b.resource_richness == starforge_core::ResourceRichness::Rich
+                                && !b.has_environmental_hazard
+                                && b.hostile_remnant.is_none()
+                        })
+                        .min_by_key(|b| dist(id, b.location_id))
                         .unwrap();
+                    assert!(expansions.insert(b.location_id, seat).is_none());
                     let rival = bodies
                         .iter()
                         .filter(|b| b.homeworld_of.is_some() && b.location_id != id)
@@ -306,8 +330,7 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
                         .unwrap();
                     for (range, v) in [
                         (&mut nearest, dist(id, rival.location_id)),
-                        (&mut moon, dist(id, m.location_id)),
-                        (&mut barren, 760 - b.orbit.unwrap().radius),
+                        (&mut barren, dist(id, b.location_id)),
                     ] {
                         range.0 = range.0.min(v);
                         range.1 = range.1.max(v);
@@ -319,13 +342,19 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
                     }
                     neighbours.push((
                         start.orbital_slots,
-                        m.orbital_slots,
+                        moons
+                            .iter()
+                            .map(|m| (m.orbital_slots, &m.build_capacity, &m.energy_potential))
+                            .collect::<Vec<_>>(),
                         b.orbital_slots,
-                        m.build_capacity.clone(),
                         b.build_capacity.clone(),
                     ));
                 }
                 assert!(neighbours.windows(2).all(|w| w[0] == w[1]));
+                if sampled.insert((mode == MatchMode::Full, report.home_moons)) {
+                    check_actual_claims(&g, &satellites, "moon");
+                    check_actual_claims(&g, &expansions, "rich_barren");
+                }
                 if n > 2 {
                     assert_eq!(
                         bodies.len(),
@@ -337,7 +366,77 @@ fn district_distances_slots_and_sites_over_sixty_seeds() {
         println!(
             "{n} seats: nearest home {nearest:?}, moon {moon:?}, barren {barren:?}, all singular sites {sites:?}"
         );
-        assert!(nearest.0 > 500 && moon.1 - moon.0 <= 4 && barren.1 - barren.0 <= 4);
+        assert_eq!(sampled.len(), 4, "one- and two-moon systems in both modes");
+        assert!(nearest.0 > 500 && moon.1 - moon.0 <= 4);
+        assert!(barren.1 < nearest.0);
+    }
+}
+
+// Cross-check the preflight report against real, concurrent launches from
+// every home. Clearing bot orders keeps the comparison independent of tactics.
+fn check_actual_claims(g: &GameSession, expansions: &BTreeMap<u32, PlayerId>, metric: &str) {
+    let report = g.scenario().parity.as_ref().unwrap();
+    let check = report.checks.iter().find(|c| c.metric == metric).unwrap();
+    let mut snap = g.snapshot();
+    snap.config
+        .balance
+        .skirmish
+        .as_mut()
+        .unwrap()
+        .bot_players
+        .clear();
+    let mut idle = GameSession::from_snapshot(snap);
+    let seats = g.state().players.len();
+    assert_eq!(check.seat_ticks.len(), seats);
+    let mut peaks = vec![0; seats];
+    let mut largest_gap = 0;
+    const STEP: u32 = 30;
+    assert!(STEP.is_multiple_of(report.sample_step));
+    for start in (0..=report.window_ticks).step_by(STEP as usize) {
+        idle.advance_ticks(start - idle.current_tick().0 as u32);
+        let mut game = idle.clone();
+        for (&target, &seat) in expansions {
+            game.issue_frame_command(seat, Command::Survey { target })
+                .unwrap();
+        }
+        let mut arrivals = game
+            .state()
+            .transits
+            .iter()
+            .map(|flight| (flight.eta_tick.0, flight.player_id, flight.destination_id))
+            .collect::<Vec<_>>();
+        arrivals.sort_unstable();
+        for (tick, seat, target) in arrivals {
+            game.advance_ticks((tick - game.current_tick().0) as u32);
+            game.issue_frame_command(seat, Command::Claim { target })
+                .unwrap();
+        }
+        assert_eq!(game.state().transits.len(), expansions.len());
+        let mut times = vec![0; seats];
+        for t in &game.state().transits {
+            assert_eq!(t.kind, TransitKind::Claim);
+            // Twin-moon access is measured by the slower of the two claims.
+            let i = usize::from(t.player_id.0 - 1);
+            times[i] = times[i].max(t.eta_tick.0 as u32 - start);
+            peaks[i] = peaks[i].max(times[i]);
+            assert!(times[i] <= check.seat_ticks[i]);
+        }
+        times.sort_unstable();
+        let last = *times.last().unwrap();
+        largest_gap = largest_gap.max(last - times[0]);
+        assert!(last <= check.time_limit.unwrap());
+        game.advance_ticks(start + last - game.current_tick().0 as u32);
+        for (&target, &seat) in expansions {
+            assert_eq!(
+                game.state().locations[target as usize - 1].controller,
+                Some(seat)
+            );
+        }
+    }
+    assert!(largest_gap <= check.max_gap);
+    if STEP == report.sample_step {
+        assert_eq!(peaks, check.seat_ticks);
+        assert_eq!(largest_gap, check.max_gap);
     }
 }
 
@@ -348,7 +447,7 @@ fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
         g.advance_ticks(700);
         g.state_hash()
     });
-    assert_eq!(hashes, [9357580402668502703, 4856404937904512054]);
+    assert_eq!(hashes, [1568847693508223479, 10486220965802647330]);
 }
 
 #[test]

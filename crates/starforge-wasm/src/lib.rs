@@ -147,6 +147,15 @@ impl Simulator {
             .ok_or_else(|| ValidationError::new("no_game", "Start or load a game first"))
     }
 
+    fn replace_game(&mut self, game: GameSession) -> Value {
+        let mut response = json!({"ok":true});
+        if let Some(report) = &game.scenario().parity {
+            response["parity"] = json!(report);
+        }
+        self.session = Some(game);
+        response
+    }
+
     fn handle(&mut self, seat: PlayerId, request: Request) -> Result<Value, ValidationError> {
         let standalone = |mode| new_game_with_rivals(0, mode, &[Default::default(); MAX_RIVALS]);
         match request {
@@ -178,12 +187,11 @@ impl Simulator {
                         "The opening has no opponents.",
                     ));
                 }
-                self.session = Some(new_game_with_rivals(
+                Ok(self.replace_game(new_game_with_rivals(
                     seed,
                     mode,
                     rivals.as_deref().unwrap_or(&[rival]),
-                )?);
-                Ok(json!({"ok":true}))
+                )?))
             }
             Request::Load { snapshot } => {
                 let saved = starforge_core::Snapshot::from_json(&snapshot)
@@ -214,8 +222,7 @@ impl Simulator {
                         "Invalid orbital layout in snapshot",
                     ));
                 }
-                self.session = Some(GameSession::from_snapshot(saved));
-                Ok(json!({"ok":true}))
+                Ok(self.replace_game(GameSession::from_snapshot(saved)))
             }
             Request::Save => {
                 let snapshot = self

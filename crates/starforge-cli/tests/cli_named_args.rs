@@ -73,6 +73,51 @@ fn spawn_api_server() -> SpawnedApiServer {
 }
 
 #[test]
+fn map_parity_sweeps_without_writing_a_session() {
+    let output = cli_command()
+        .args([
+            "map-parity",
+            "--players",
+            "4",
+            "--seed",
+            "11",
+            "--seeds",
+            "3",
+            "--json",
+        ])
+        .assert()
+        .success();
+    let rows = std::str::from_utf8(&output.get_output().stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 3);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["seed"], 11 + i);
+        assert_eq!(row["parity"]["passed"], true);
+        assert_eq!(
+            row["parity"]["checks"][0]["seat_ticks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+    }
+    cli_command()
+        .args([
+            "map-parity",
+            "--seed",
+            &u64::MAX.to_string(),
+            "--seeds",
+            "2",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Seed range"));
+}
+
+#[test]
 fn help_shows_named_flags_and_only_s_p_short_aliases() {
     cli_command()
         .arg("help")

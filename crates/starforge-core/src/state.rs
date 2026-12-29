@@ -536,10 +536,7 @@ impl LocationState {
     fn from_seed(location: StartingLocation, balance: &crate::BalanceConfig) -> Self {
         let wear = &balance.wear;
         let stockpiles = if location.homeworld_of.is_some() {
-            balance
-                .home_stockpiles
-                .clone()
-                .unwrap_or_else(|| initial_stockpiles(&location))
+            balance.starting_home_stockpiles()
         } else {
             initial_stockpiles(&location)
         };
@@ -1712,14 +1709,6 @@ pub(crate) fn push_unique_sorted_player_id(values: &mut Vec<PlayerId>, value: Pl
 }
 
 fn initial_stockpiles(location: &StartingLocation) -> ResourceStockpiles {
-    if location.homeworld_of.is_some() {
-        return ResourceStockpiles {
-            common_materials: 500,
-            volatiles: 120,
-            rare_materials: 60,
-        };
-    }
-
     match location.resource_richness {
         ResourceRichness::Sparse => ResourceStockpiles {
             common_materials: 60,

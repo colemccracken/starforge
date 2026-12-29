@@ -307,8 +307,31 @@ export type Failure = { ok: false; code: string; message: string };
 
 export type Response<T = object> = ({ ok: true } & T) | Failure;
 
-export type NewGameResponse = Response;
-export type LoadResponse = Response;
+/** Static, seed-specific opening assessment. A solo match compares both potential starts.
+ * Timings include survey, any required pacification and claim from home at base speed.
+ * The opening tutorial and older engines/saves have no assessment. */
+export interface MapParity {
+  archetype: string;
+  attempts: number;
+  fallback: boolean;
+  passed: boolean;
+  home_moons: number;
+  window_ticks: number;
+  sample_step: number;
+  matched_starts: boolean;
+  checks: {
+    metric: string;
+    /** Worst time per seat across launch samples, in player order. */
+    seat_ticks: number[];
+    /** Largest difference at the same launch tick. */
+    max_gap: number;
+    gap_limit: number;
+    time_limit: number | null;
+  }[];
+}
+
+export type NewGameResponse = Response<{ parity?: MapParity }>;
+export type LoadResponse = Response<{ parity?: MapParity }>;
 export type SaveResponse = Response<{ snapshot: string }>;
 export type StepResponse = Response<{ tick: number }>;
 export type FrameResponse = Response<{ frame: Frame }>;

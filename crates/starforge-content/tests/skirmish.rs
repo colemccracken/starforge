@@ -47,8 +47,14 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
         assert_eq!(homes.len(), 2);
 
         assert!(distance(pos(4), pos(6)) > 100);
-        let game = session(bundle.clone());
-        let mut accessible_value = Vec::new();
+        let report = bundle.scenario_config.parity.as_ref().unwrap();
+        assert!(report.matched_starts && report.passed);
+        let rock = report
+            .checks
+            .iter()
+            .find(|c| c.metric == "rich_barren")
+            .unwrap();
+        let mut opening_times = Vec::new();
         for home in homes {
             let origin = pos(home.location_id);
             assert_eq!(home.kind, Kind::HabitablePlanet);
@@ -84,40 +90,28 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
                 );
             }
 
-            // Compare the shared inner system by radial distance, which stays fixed as worlds orbit.
-            let value: u64 = bodies
-                .iter()
-                .filter(|b| b.orbit.unwrap().parent.is_none() && b.orbit.unwrap().radius < 500)
-                .map(|b| {
-                    let role = &bundle.game_config.balance.world_roles[&b.kind];
-                    let yields = game.state().locations[b.location_id as usize - 1].yields();
-                    let grade = |y| match y {
-                        starforge_core::mining::Yield::Low => 1,
-                        starforge_core::mining::Yield::Medium => 2,
-                        starforge_core::mining::Yield::High => 3,
-                    };
-                    let rare_factor = if b.site == Some(SingularSite::DeepVein) {
-                        bundle.game_config.balance.deep_vein_multiplier
-                    } else {
-                        1
-                    };
-                    let minerals = grade(yields.common)
-                        + grade(yields.volatiles)
-                        + grade(yields.rare) * rare_factor;
-                    let value = role.energy_percent + role.capacity_percent + 25 * minerals;
-                    u64::from(value) * 100
-                        / u64::from(
-                            14 + b.orbit.unwrap().radius.abs_diff(home.orbit.unwrap().radius) / 15,
-                        )
-                })
-                .sum();
-            accessible_value.push(value);
+            // Same-radius worlds can be on opposite sides of the star. Check
+            // the actual probe and the convoy at the probe's arrival.
+            let target = safe[1].location_id;
+            let quote = |tick, kind| {
+                let at = |id| {
+                    position(id, tick, bodies.len(), |i| {
+                        bodies.get(i as usize - 1)?.orbit
+                    })
+                    .unwrap()
+                };
+                bundle
+                    .game_config
+                    .balance
+                    .travel_ticks(distance(at(home.location_id), at(target)), &kind)
+            };
+            let survey = quote(0, starforge_core::TransitKind::Survey);
+            let elapsed = survey + quote(u64::from(survey), starforge_core::TransitKind::Claim);
+            assert!(elapsed <= rock.seat_ticks[opening_times.len()] && elapsed <= 45);
+            opening_times.push(elapsed);
         }
-        assert!(
-            accessible_value.iter().max().unwrap() * 100
-                <= accessible_value.iter().min().unwrap() * 140,
-            "seed {seed}: {accessible_value:?}"
-        );
+        assert!(opening_times[0].abs_diff(opening_times[1]) <= rock.max_gap);
+        assert!(rock.max_gap <= 8);
         let sites: Vec<_> = bodies.iter().filter(|b| b.site.is_some()).collect();
         assert_eq!(sites.len(), 3);
         assert!(
@@ -1536,7 +1530,7 @@ fn training_intel_and_the_bot_rank_only_surveyed_exposed_relays() {
 }
 
 #[test]
-fn orbital_periods_scale_for_every_ring_and_phases_cover_the_circle() {
+fn accepted_systems_keep_scaled_periods_and_phases_cover_the_circle() {
     for seats in [2, 3, 4] {
         let mut rules = parse_ruleset_document(RULES).unwrap();
         let mut scenario = parse_scenario_document(SCENARIO).unwrap();
@@ -1552,11 +1546,16 @@ fn orbital_periods_scale_for_every_ring_and_phases_cover_the_circle() {
                     .scenario_config
                     .starting_locations
             };
-            for (fast, original) in generate(&rules).iter().zip(generate(&slow)) {
+            // At different speeds the parity screen may accept different
+            // phases. Within a seed, terrain and periods still correspond.
+            let fast_system = generate(&rules);
+            let slow_system = generate(&slow);
+            assert_eq!(fast_system.len(), slow_system.len());
+            for (fast, original) in fast_system.iter().zip(slow_system) {
                 let a = fast.orbit.unwrap();
                 let b = original.orbit.unwrap();
+                assert_eq!((a.parent, a.radius), (b.parent, b.radius));
                 assert_eq!(a.period_ticks, b.period_ticks.div_ceil(3));
-                assert_eq!(a.phase_mdeg, b.phase_mdeg);
                 *quadrants.entry(fast.location_id).or_default() |= 1 << (a.phase_mdeg / 90_000);
             }
         }

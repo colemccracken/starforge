@@ -31,8 +31,35 @@ pub struct ScenarioConfig {
     pub name: String,
     pub player_ids: Vec<PlayerId>,
     pub seed: MatchSeed,
+    /// Immutable generation result. Older saves and noncompetitive scenarios omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parity: Option<MapParity>,
     pub starting_locations: Vec<StartingLocation>,
     pub connections: Vec<LocationConnection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapParity {
+    pub archetype: String,
+    pub attempts: u8,
+    pub fallback: bool,
+    pub passed: bool,
+    pub home_moons: u8,
+    pub window_ticks: u32,
+    pub sample_step: u32,
+    pub matched_starts: bool,
+    pub checks: Vec<ParityCheck>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParityCheck {
+    pub metric: String,
+    /// Worst elapsed ticks for each seat over all launch samples.
+    pub seat_ticks: Vec<u32>,
+    /// Largest gap between seats at the same launch tick.
+    pub max_gap: u32,
+    pub gap_limit: u32,
+    pub time_limit: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +98,7 @@ impl ScenarioConfig {
             name: "test_fixture".to_owned(),
             player_ids: vec![PlayerId::new(1), PlayerId::new(2)],
             seed: MatchSeed(42),
+            parity: None,
             starting_locations: Vec::new(),
             connections: Vec::new(),
         }
@@ -368,6 +396,16 @@ pub struct ConflictConfig {
 }
 
 impl BalanceConfig {
+    pub fn starting_home_stockpiles(&self) -> crate::ResourceStockpiles {
+        self.home_stockpiles
+            .clone()
+            .unwrap_or(crate::ResourceStockpiles {
+                common_materials: 500,
+                volatiles: 120,
+                rare_materials: 60,
+            })
+    }
+
     pub fn is_full_match(&self) -> bool {
         self.skirmish.is_some() && self.mind.is_some() && self.final_tier == 5
     }

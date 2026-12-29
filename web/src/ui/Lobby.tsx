@@ -17,6 +17,7 @@ import { lastTier, leftOut } from "../lib/rules";
 import type { GuideRules } from "../sim/contract";
 import { Glyph } from "./Glyph";
 import { Mark } from "./Mark";
+import { SystemParity } from "./SystemParity";
 import { RIVAL_COPY } from "./StartScreen";
 import { freeRect, rectOf, sameRect } from "./layout";
 
@@ -73,6 +74,7 @@ export function Lobby({ game }: { game: Game }) {
         </div>
         <p class="start__premise lobby__premise">{premise(view, info ? countWord(info.seats.length) : null, remembered?.name ?? null)}</p>
         {info?.mode === "skirmish" ? <p class="lobby__mode">{shortRules(game.rules.value)}</p> : null}
+        {info?.parity && <SystemParity report={info.parity} />}
 
         {info ? <Seats seats={lobbySeats(info, seat?.seat ?? remembered?.seat ?? null)} seated={!!seat} lobby={info.state === "lobby"} /> : null}
 

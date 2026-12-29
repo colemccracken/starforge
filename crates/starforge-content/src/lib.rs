@@ -1,3 +1,4 @@
+mod parity;
 mod skirmish;
 mod solar;
 use std::{fmt, fs, path::Path};
@@ -10,6 +11,8 @@ use starforge_core::{
     RelayStatus, ResourceRichness, ScenarioConfig, StartingLocation, StrategicPosition,
     TerritoryState, ThreatLevel,
 };
+
+const MAP_ATTEMPTS: u8 = 8;
 
 #[derive(Debug)]
 pub enum ContentError {
@@ -184,21 +187,22 @@ pub fn compile_scenario_bundle(
 ) -> Result<CompiledScenario, ContentError> {
     validate_documents(ruleset, scenario)?;
 
-    let (mut starting_locations, connections) = if let Some(config) = &ruleset.balance.skirmish {
-        (skirmish::generate(ruleset, scenario, config)?, Vec::new())
-    } else if ruleset.balance.spatial {
-        (solar::generate(&ruleset.world, scenario)?, Vec::new())
+    let player_ids: Vec<_> = scenario.players.iter().map(|player| player.id).collect();
+    let (starting_locations, connections, parity) = if ruleset.balance.skirmish.is_some() {
+        let (bodies, report) = balanced_system(ruleset, scenario, &player_ids, MAP_ATTEMPTS)?;
+        (bodies, Vec::new(), Some(report))
     } else {
-        let bodies = generate_starting_locations(&ruleset.world, &scenario.players, scenario.seed)?;
-        let connections = generate_location_connections(&bodies, scenario.seed)?;
-        (bodies, connections)
+        let (mut bodies, connections) = if ruleset.balance.spatial {
+            (solar::generate(&ruleset.world, scenario)?, Vec::new())
+        } else {
+            let bodies =
+                generate_starting_locations(&ruleset.world, &scenario.players, scenario.seed)?;
+            let connections = generate_location_connections(&bodies, scenario.seed)?;
+            (bodies, connections)
+        };
+        apply_hazards(ruleset, &mut bodies);
+        (bodies, connections, None)
     };
-
-    for body in &mut starting_locations {
-        if let Some(role) = ruleset.balance.world_roles.get(&body.kind) {
-            body.has_environmental_hazard |= role.forced_hazard;
-        }
-    }
     let mut game_config = compile_game_config(ruleset);
     if scenario.players.len() == 1 && game_config.balance.skirmish.is_some() {
         if let Some(friction) = &mut game_config.balance.friction {
@@ -213,12 +217,52 @@ pub fn compile_scenario_bundle(
         game_config,
         scenario_config: ScenarioConfig {
             name: scenario.name.clone(),
-            player_ids: scenario.players.iter().map(|player| player.id).collect(),
+            player_ids,
+            parity,
             seed: scenario.seed,
             starting_locations,
             connections,
         },
     })
+}
+
+fn apply_hazards(ruleset: &RulesetDocument, bodies: &mut [StartingLocation]) {
+    for body in bodies {
+        if let Some(role) = ruleset.balance.world_roles.get(&body.kind) {
+            body.has_environmental_hazard |= role.forced_hazard;
+        }
+    }
+}
+
+/// Each attempt is deterministic and keeps the requested seed. Even the last,
+/// symmetric layout must pass the same checks on the final terrain.
+fn balanced_system(
+    rules: &RulesetDocument,
+    scenario: &ScenarioDocument,
+    players: &[PlayerId],
+    candidates: u8,
+) -> Result<(Vec<StartingLocation>, starforge_core::config::MapParity), ContentError> {
+    let config = rules.balance.skirmish.as_ref().expect("competitive rules");
+    for attempt in 0..=candidates {
+        let fallback = attempt == candidates;
+        let (archetype, mut bodies) =
+            skirmish::generate(rules, scenario, config, attempt, fallback)?;
+        apply_hazards(rules, &mut bodies);
+        let mut report = parity::assess(&rules.balance, &bodies, players);
+        report.archetype = archetype;
+        report.attempts = attempt + 1;
+        report.fallback = fallback;
+        if report.passed {
+            return Ok((bodies, report));
+        }
+        if fallback {
+            return Err(ContentError::Validation(format!(
+                "No balanced {} layout for seed {} after {} attempts. Final assessment: {report:?}",
+                report.archetype, scenario.seed.0, report.attempts
+            )));
+        }
+    }
+    unreachable!("the inclusive range always contains the fallback")
 }
 
 pub fn compile_scenario_config(

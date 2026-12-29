@@ -332,6 +332,75 @@ button.tseat__drop:focus-visible {
   border-bottom-color: var(--ivory-1);
 }
 
+.parity {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-small);
+  line-height: var(--lh-body);
+  color: var(--ivory-2);
+}
+.parity summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-1) 0;
+  list-style: none;
+  cursor: pointer;
+}
+.parity summary::-webkit-details-marker {
+  display: none;
+}
+.parity summary:hover,
+.parity[open] summary {
+  color: var(--ivory-1);
+}
+.parity[open] summary > svg:last-child {
+  transform: rotate(90deg);
+}
+.parity__name::first-letter {
+  text-transform: uppercase;
+}
+.parity__pass,
+.parity__fail {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--success);
+}
+.parity__fail {
+  color: var(--alert);
+}
+.parity p,
+.parity table {
+  margin-top: var(--sp-2);
+}
+.parity table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.parity th,
+.parity td {
+  padding: var(--sp-1) 0;
+  border-bottom: var(--hair) solid var(--line-1);
+  text-align: right;
+  font-weight: 400;
+}
+.parity th:first-child {
+  text-align: left;
+}
+.parity th:not(:first-child),
+.parity td {
+  padding-left: var(--sp-2);
+  white-space: nowrap;
+}
+.parity td {
+  color: var(--ivory-1);
+}
+.parity td span,
+.parity th span {
+  color: var(--ivory-3);
+}
+
 .continue {
   display: grid;
   grid-template-columns: auto 1fr auto;

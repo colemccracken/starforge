@@ -28,6 +28,7 @@ use crate::{
 
 mod cli;
 mod opening;
+mod parity;
 mod render;
 mod skirmish;
 
@@ -266,6 +267,13 @@ fn run_file(command: CliCommand) -> Result<(), DynError> {
             )?;
             create_scenario_session(h, session.session, 0)
         }
+        CliCommand::MapParity {
+            mode,
+            players,
+            seed,
+            seeds,
+            json,
+        } => parity::audit(&mode, players, seed, seeds.get(), json),
         CliCommand::BotMatch {
             mode,
             seed,
@@ -524,9 +532,9 @@ fn run_api(api_base: &str, command: CliCommand) -> Result<(), DynError> {
             cmd_save_api(api_base, &args.session.session, args.output.as_deref())
         }
         CliCommand::Load(args) => cmd_load_api(api_base, &args.input, args.session.as_deref()),
-        CliCommand::Skirmish { .. } | CliCommand::BotMatch { .. } => {
-            Err("Run this local command without --api-base".into())
-        }
+        CliCommand::Skirmish { .. }
+        | CliCommand::BotMatch { .. }
+        | CliCommand::MapParity { .. } => Err("Run this local command without --api-base".into()),
         CliCommand::ScenarioRun(args) => cmd_scenario_run_api(
             api_base,
             args.ruleset.as_deref(),
@@ -1329,15 +1337,19 @@ fn created_session_lines(
 ) -> Vec<String> {
     if session.config().balance.skirmish.is_some() {
         let seat = session.scenario().player_ids[0];
-        return vec![
+        let mut lines = vec![
             format!("{headline} {}", session_path.display()),
             format!("Scenario: {scenario_name}"),
-            format!(
-                "  starforge-cli frame --session {} --player {}",
-                session_path.display(),
-                seat.0
-            ),
         ];
+        if let Some(report) = &session.scenario().parity {
+            lines.push(parity::summary(report));
+        }
+        lines.push(format!(
+            "  starforge-cli frame --session {} --player {}",
+            session_path.display(),
+            seat.0
+        ));
+        return lines;
     }
     let mut lines = vec![
         format!("{headline} {}", session_path.display()),
