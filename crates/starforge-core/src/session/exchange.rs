@@ -54,6 +54,16 @@ pub struct ExchangeOffer {
 }
 
 impl GameSession {
+    pub(crate) fn exchange_rate(&self, p: &crate::PlayerState) -> u32 {
+        match p.tech(
+            self.config.balance.mind.as_ref(),
+            crate::mind::Bonus::MarketMaking,
+        ) {
+            0 => RATE,
+            rate => rate,
+        }
+    }
+
     fn exchange_site(&self, p: &crate::PlayerState) -> Option<&LocationState> {
         // All connected colonies share one pool. With no relay, trade at the
         // colony with the largest local stock, breaking ties by lowest body id.
@@ -91,19 +101,25 @@ impl GameSession {
                 self.available_stock(p.player_id, l)
             })
             .into();
+        let rate = self.exchange_rate(p);
         let mut offers = Vec::with_capacity(6);
         for give in Material::ALL {
             for get in Material::ALL.into_iter().filter(|&m| m != give) {
-                let limit = (give.units(&stock) / RATE).min(u32::MAX - get.units(&stock));
-                let reason = gate.or((limit == 0)
-                    .then_some("The exchange needs five units to buy one and room to receive it."));
+                let limit = (give.units(&stock) / rate).min(u32::MAX - get.units(&stock));
+                let reason = gate.map(str::to_owned).or_else(|| {
+                    (limit == 0).then(|| {
+                        format!(
+                            "The exchange needs {rate} units to buy one and room to receive it."
+                        )
+                    })
+                });
                 offers.push(ExchangeOffer {
                     give,
                     get,
-                    rate: RATE,
+                    rate,
                     max: if reason.is_none() { limit } else { 0 },
                     enabled: reason.is_none(),
-                    reason: reason.map(str::to_owned),
+                    reason,
                 });
             }
         }
@@ -138,7 +154,8 @@ impl GameSession {
             .ok_or_else(|| invalid("Trade requires a world you control."))?;
         let body = site.location_id;
         let connected = site.economy.connected_to_empire;
-        self.pay_project_cost(id, body, connected, &give.stock(RATE * amount), "exchange")?;
+        let cost = offer.rate * amount;
+        self.pay_project_cost(id, body, connected, &give.stock(cost), "exchange")?;
         let proceeds = if connected {
             &mut self.player_state_mut(id)?.treasury
         } else {
@@ -154,7 +171,7 @@ impl GameSession {
             other: None,
             text: format!(
                 "Traded {} {} for {} {}.",
-                RATE * amount,
+                cost,
                 <&str>::from(give),
                 amount,
                 <&str>::from(get)

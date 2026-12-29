@@ -18,6 +18,13 @@ fn notice(action: WarEvent, body: u32, other: Option<PlayerId>, text: String) ->
         text,
     }
 }
+impl crate::PlayerState {
+    pub(crate) fn unit_ticks(&self, balance: &crate::BalanceConfig, rule: &UnitRule) -> u32 {
+        let saved = self.tech(balance.mind.as_ref(), Bonus::RapidAssembly);
+        rule.ticks.saturating_sub(saved).max(1)
+    }
+}
+
 impl GameSession {
     fn rules(&self) -> Result<&WarRules, ValidationError> {
         self.config
@@ -43,7 +50,7 @@ impl GameSession {
                     < u32::from(crate::balance::ARSENAL_DATACENTER))
         {
             return Some(invalid(
-                "Research Strategic Ordnance and develop a working level-three datacenter here.",
+                "Research Military level 3 and develop a working level-three datacenter here.",
             ));
         }
         self.config.balance.war()?;
@@ -83,15 +90,7 @@ impl GameSession {
                 100 + self.combat_bonus(l, t, AgentKind::BattleCoordinator),
             )
         };
-        let cut_ticks = crate::balance::percent(
-            c.cut_ticks,
-            100u32.saturating_sub(self.combat_bonus(
-                l,
-                Bonus::ReliabilitySystems,
-                AgentKind::LogisticsCoordinator,
-            )),
-        )
-        .max(1);
+        let cut_ticks = self.raid_cut_ticks(l, c.cut_ticks);
         let mut stationed_strength =
             if self.config.balance.friction.is_some() && !l.economy.connected_to_empire {
                 Forces {
@@ -200,13 +199,20 @@ impl GameSession {
     fn support(&self, id: PlayerId, unit: UnitKind) -> Support {
         let mut s = Support::default();
         let rule = unit.rule(self.rules().unwrap());
+        let reserves = self
+            .player_state(id)
+            .unwrap()
+            .tech(self.config.balance.mind.as_ref(), Bonus::UnitReserves);
         for l in &self.state.locations {
             if l.controller == Some(id) {
-                s.total += if self.config.balance.friction.is_some() {
+                let levels = if self.config.balance.friction.is_some() {
                     l.factory_level(unit)
                 } else {
                     l.working_level(unit.factory())
-                } * rule.support;
+                };
+                if levels > 0 {
+                    s.total += levels * rule.support + reserves;
+                }
                 s.used += l.military.forces.count(unit)
                     + l.military.queue.iter().filter(|u| **u == unit).count() as u32;
             }
@@ -241,10 +247,12 @@ impl GameSession {
         unit: UnitKind,
     ) -> UnitOption {
         let rule = unit.rule(self.rules().unwrap());
+        let player = self.player_state(id).unwrap();
+        let ticks = player.unit_ticks(&self.config.balance, rule);
         let supported = self.support(id, unit);
         let reason = if self.skirmish_finished() {
             Some("The match has ended".into())
-        } else if self.player_state(id).unwrap().model_tier < unit.factory().min_level() {
+        } else if player.model_tier < unit.factory().min_level() {
             Some("Reach Analytical to build warships.".into())
         } else if l.recycling(&unit.factory()) {
             Some("This factory is being recycled.".into())
@@ -269,13 +277,13 @@ impl GameSession {
             unit,
             name: unit.name().into(),
             cost: (&rule.cost).into(),
-            ticks: rule.ticks,
+            ticks,
             strength: self.military_intel(l).strength.count(unit),
             enabled: reason.is_none(),
             reason,
             queued: l.military.queue.iter().filter(|u| **u == unit).count() as u32,
             remaining_ticks: (l.military.queue.first() == Some(&unit))
-                .then(|| rule.ticks.saturating_sub(l.military.work)),
+                .then(|| ticks.saturating_sub(l.military.work).max(1)),
             supported,
         }
     }
@@ -792,15 +800,20 @@ impl GameSession {
         }
         let now = self.state.tick_id;
         for index in 0..self.state.locations.len() {
-            let l = &mut self.state.locations[index];
+            let l = &self.state.locations[index];
             let Some(owner) = l.controller else { continue };
             let body = l.location_id;
             if let Some(&unit) = l.military.queue.first()
                 && (l.economy.connected_to_empire || self.config.balance.friction.is_some())
                 && l.factory_level(unit) > 0
             {
+                let ticks = self
+                    .player_state(owner)
+                    .unwrap()
+                    .unit_ticks(&self.config.balance, unit.rule(&w));
+                let l = &mut self.state.locations[index];
                 l.military.work += 1;
-                if l.military.work >= unit.rule(&w).ticks {
+                if l.military.work >= ticks {
                     l.military.work = 0;
                     l.military.queue.remove(0);
                     match unit {

@@ -385,9 +385,14 @@ impl crate::BalanceConfig {
         condition: &InfrastructureCondition,
         capacity: BuildCapacity,
         hazard: bool,
-        industry: u8,
+        player: &crate::PlayerState,
     ) -> ProjectPreview {
+        let industry = player.research.industry_level;
         let mut preview = repair_preview(kind, condition, capacity, hazard, industry);
+        if player.tech(self.mind.as_ref(), crate::mind::Bonus::PatchSynthesis) > 0 {
+            preview.cost = ResourceStockpiles::default();
+            return preview;
+        }
         if let Some(cost) = self.build_costs.get(kind) {
             let share = match condition {
                 InfrastructureCondition::Operational => 0,

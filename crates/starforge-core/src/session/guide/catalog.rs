@@ -11,9 +11,6 @@ fn node(id: &str, kind: &str, tier: u8, requires: &[&str], solo: bool, details: 
         .extend(details.as_object().unwrap().clone());
     row
 }
-fn research_id(track: Track, level: usize) -> String {
-    format!("{}_{level}", <&str>::from(track))
-}
 
 impl GameSession {
     fn installation_rules(&self, k: &K) -> Value {
@@ -146,7 +143,7 @@ impl GameSession {
             for (&track, nodes) in &m.tracks {
                 for (&tier, tech) in nodes {
                     let level = &m.levels[usize::from(tier - 1)];
-                    let previous = research_id(track, usize::from(tier - 1));
+                    let previous = track.technology_id(tier - 1, false);
                     let mut requires = vec!["datacenter"];
                     if tier > track.min_level() {
                         requires.push(&previous);
@@ -155,10 +152,17 @@ impl GameSession {
                         "specialization": tier == TRANSCENDENT,
                         "track": track, "name": tech.name, "level": tier, "ticks": level.ticks,
                         "throughput": level.throughput, "cost": Resources::from(&level.cost),
-                        "bonuses": tech.bonuses, "description": tech.description()
+                        "bonuses": tech.bonuses, "description": tech.description(),
+                        "gain": tech.gain_description(nodes.get(&(tier - 1)), tier),
+                        "alternative": tech.alternative.as_ref().map(|choice| json!({
+                            "id": track.technology_id(tier, true),
+                            "name": choice.name,
+                            "effect": choice.description(tier),
+                            "bonuses": choice.bonuses
+                        }))
                     });
                     unlocks.push(node(
-                        &research_id(track, tier.into()),
+                        &track.technology_id(tier, false),
                         "research",
                         tier,
                         &requires,
@@ -273,7 +277,7 @@ impl GameSession {
                     &[
                         "build_warhead",
                         "survey",
-                        &research_id(Track::Military, 2 + y.threshold() as usize),
+                        &Track::Military.technology_id(2 + y.threshold() as u8, false),
                     ],
                     false,
                     json!({"command":"launch_strike","landed":y.threshold(),"description":y.effect()}),

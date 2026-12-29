@@ -859,7 +859,13 @@ impl GameSession {
             CommandKind::StartResearchProject {
                 branch,
                 target_level,
-            } => self.apply_start_research_project(player_id, branch, target_level),
+                technology,
+            } => self.apply_start_research_project(
+                player_id,
+                branch,
+                target_level,
+                technology.as_deref(),
+            ),
         };
 
         match applied {
@@ -1155,14 +1161,12 @@ impl GameSession {
                 target_index,
             )
         };
-        let industry_level = self.player_state(player_id)?.research.industry_level;
-
         let preview = self.config.balance.repair(
             &infrastructure_kind,
             &condition,
             build_capacity,
             has_environmental_hazard,
-            industry_level,
+            self.player_state(player_id)?,
         );
         let cost = preview.cost.clone();
         let duration_ticks = preview.duration_ticks;
@@ -1652,7 +1656,7 @@ impl GameSession {
         } else {
             None
         };
-        self.pay_setup(player_id, &self.training_cost(target_tier))?;
+        self.pay_setup(player_id, &self.training_setup(player, target_tier))?;
         let required_ticks = preview.required_ticks;
         let player = self.player_state_mut(player_id)?;
         player.training = Some(crate::TrainingRunState {
@@ -1672,16 +1676,7 @@ impl GameSession {
         }];
         if let Some(location_id) = ascension_site_location_id {
             if self.config.balance.mind.is_some() {
-                for opponent in self
-                    .state
-                    .players
-                    .iter_mut()
-                    .filter(|p| p.player_id != player_id)
-                {
-                    if !opponent.visibility.announced_sites.contains(&location_id) {
-                        opponent.visibility.announced_sites.push(location_id);
-                    }
-                }
+                self.announce_ascension_site(player_id, location_id);
             }
             events.push(EventKind::AscensionStarted {
                 player_id,
@@ -1699,6 +1694,7 @@ impl GameSession {
         player_id: PlayerId,
         branch: ResearchBranch,
         target_level: u8,
+        technology: Option<&str>,
     ) -> Result<Vec<EventKind>, ValidationError> {
         let limit = if branch.track().is_some() { 4 } else { 3 };
         if !(1..=limit).contains(&target_level) {
@@ -1723,8 +1719,22 @@ impl GameSession {
             });
         }
 
+        let mut alternative = false;
         let preview = if let ResearchBranch::Technology(track) = branch {
-            let (level, _) = self.research_rule(track, target_level)?;
+            let (level, tech) = self.research_rule(track, target_level)?;
+            if let Some(id) = technology {
+                alternative =
+                    tech.alternative.is_some() && id == track.technology_id(target_level, true);
+                if !alternative && id != track.technology_id(target_level, false) {
+                    return Err(ValidationError::new(
+                        "invalid_technology",
+                        format!(
+                            "Choose an available {} project at level {target_level}.",
+                            track.name()
+                        ),
+                    ));
+                }
+            }
             if let Some(error) = self.research_blocker(player, track, target_level) {
                 return Err(error);
             }
@@ -1733,7 +1743,7 @@ impl GameSession {
                 required_throughput: level.throughput,
             }
         } else {
-            if self.config.balance.mind.is_some() {
+            if self.config.balance.mind.is_some() || technology.is_some() {
                 return Err(ValidationError::new(
                     "unknown_track",
                     "Choose a research track offered in this match",
@@ -1782,17 +1792,25 @@ impl GameSession {
             self.pay_setup(player_id, &cost)?;
         }
         let required_ticks = preview.required_ticks;
-        let player = self.player_state_mut(player_id)?;
-        player.research.projects.push(crate::ResearchProjectState {
+        let project = crate::ResearchProjectState {
+            alternative,
             paused: false,
             branch,
             target_level,
             progress_ticks: 0,
             required_ticks,
             required_research_throughput,
-        });
+        };
+        let name = project
+            .technology_name(self.config.balance.mind.as_ref())
+            .map(String::from);
+        self.player_state_mut(player_id)?
+            .research
+            .projects
+            .push(project);
 
         Ok(vec![EventKind::ResearchProjectStarted {
+            name,
             branch,
             target_level,
             required_research_throughput,
@@ -3006,19 +3024,50 @@ impl GameSession {
                 if project.progress_ticks < project.required_ticks {
                     return true;
                 }
-                completed.push((project.branch, project.target_level));
+                let name = project
+                    .technology_name(self.config.balance.mind.as_ref())
+                    .map(String::from);
+                completed.push((
+                    project.branch,
+                    project.target_level,
+                    project.alternative,
+                    name,
+                ));
                 false
             });
-            for (branch, achieved_level) in completed {
+            if completed.is_empty() {
+                continue;
+            }
+            for (branch, achieved_level, alternative, name) in completed {
                 research.set_level(branch, achieved_level);
+                if alternative && let Some(track) = branch.track() {
+                    research
+                        .alternatives
+                        .entry(track)
+                        .or_default()
+                        .insert(achieved_level);
+                }
                 events.push(EventRecord {
                     tick_id: tick,
                     player_id: Some(player.player_id),
                     kind: EventKind::ResearchProjectCompleted {
+                        name,
                         branch,
                         achieved_level,
                     },
                 });
+            }
+            // Apply Sparse Experts to agents deployed before the project finished.
+            if let Some(mind) = &self.config.balance.mind
+                && player.tech(Some(mind), crate::mind::Bonus::SparseExperts) > 0
+            {
+                for i in 0..player.agents.len() {
+                    if let Ok(role) = player.agents[i].role.parse()
+                        && mind.agents.contains_key(&role)
+                    {
+                        player.agents[i].reserved_throughput = player.agent_cost(mind, role);
+                    }
+                }
             }
         }
 

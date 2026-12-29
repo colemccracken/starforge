@@ -962,7 +962,7 @@ function foldsAlone(r: Infra): boolean {
 /**
  * A family not built here that the sim keeps for later: no project, and its
  * build refused for a tier or a research still to reach ("Reach Analytical
- * to build level 2 shipyard ring.", "Research Strategic Ordnance and…"), not
+ * to build level 2 shipyard ring.", "Research Military level 3 and…"), not
  * for materials or a busy family. Any other refusal keeps its full row.
  */
 function isLater(r: Infra): boolean {
@@ -1064,7 +1064,7 @@ function InfraRow({ game, frame, body, infra, said }: { game: Game; frame: Frame
           </button>
         ) : null}
       </div>
-      {compare && <UpgradeImpact body={body} infra={infra} rules={game.rules.value} strikes={strikesExist(frame)} />}
+      {compare && <UpgradeImpact body={body} infra={infra} rules={game.rules.value} strikes={strikesExist(frame)} research={frame.research} />}
       {here ? (
         <div class={`infra__channel${here.stalled ? " is-stalled" : ""}`}>
           <Bar value={here.progress ?? 0} tone="throughput" />

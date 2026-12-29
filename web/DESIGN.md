@@ -409,9 +409,10 @@ between its two tabs. Plates and toasts move into the space beside it.
   Military begin in Analytical, with Military omitted in solo play. A single
   level 4 specialization can run at Transcendent. Cancelling it before
   completion frees the choice. The other tracks remain available through
-  level 3. Selecting a track
-  shows the next level's effect, time, reservation and cost, along with
-  the engine's reason when Start is disabled.
+  level 3. Each track shows its current combined benefits and the next
+  level’s shared time, reservation and cost. From level 2, compare the two
+  projects by their incremental effects. Select one before committing.
+  Show the engine’s reason when Start is disabled.
 - **Training** stays in the model column: the next tier's sigil and name,
   the stakes, what the tier adds (`next_benefits`), its requirements, its
   material cost with shortfall and wait, and Begin training. A run under way
@@ -430,8 +431,9 @@ same views before play.
 
 The dialog uses `--tech-width` and `--tech-height`. Model sigils run across
 the top. Research shows one row per track and one column per playable age.
-Show which projects are ready, active, complete or excluded by a level 4
-specialization. In Upgrades, place the first step under its actual level.
+From Analytical onward, show both projects in each cell. Tie status to the
+individual project so players can distinguish their choice from its excluded
+sibling. Opening the research drawer from a project carries that choice over. In Upgrades, place the first step under its actual level.
 Orbital installations begin at 2, arsenals at 3 and ascension complexes at 4.
 Each numbered step shows its own price. The benefit table shows totals by
 level and the gain over the previous level, or the full benefit on first
@@ -648,7 +650,7 @@ are drawn as unknowns, and anything hostile is held to send.
   of the other two and the yield on hover), the worked one lit with an
   underline in its colour. One click switches (`set_mining`). A switch
   retools the mine: each option says what it costs before you press it
-  ("⏱ 10 s idle", from `retool_ticks`), and while it retools the lit option
+  ("⏱ 10 s idle" from `retool_ticks`, omitted with Rapid Retooling), and while it retools the lit option
   reads "retooling 0:07" and one line under the row says why the income is
   zero ("The mine makes nothing meanwhile… Switching again starts the
   retool over.").
@@ -782,7 +784,7 @@ explicit than war, and every number is still the frame's.
   card (cost, time, Build or Cancel, and the sim's reason: "A warhead is
   already under construction.", "The arsenal is full."), then **Plan a
   strike…** and how many rival worlds are in reach. A world that could hold
-  one shows the arsenal row with the sim's gate ("Research Strategic Ordnance
+  one shows the arsenal row with the sim's gate ("Research Military level 3
   and develop a working level-three datacenter here.").
 - **Interception wherever defence is shown.** A world's panel says
   "Interception 2 warheads per salvo" next to its forces, with "as last

@@ -22,6 +22,36 @@ describe("Technology tree", () => {
     }
   });
 
+  it("documents every project in the player reference", () => {
+    const reference = readFileSync(new URL("../../../STARFORGE_REFERENCE.md", import.meta.url), "utf8");
+    const section = reference.split("### Core Technology Branches")[1]!.split("\n### ")[0]!;
+    for (const { levels } of technologyTree(full, false).tracks) {
+      for (const { choices } of levels) {
+        for (const { name } of choices) expect(section).toContain(name);
+      }
+    }
+  });
+
+  it("offers two independent gains at every level after Foundation", () => {
+    const { byChoice, tracks } = technologyTree(full, false);
+    expect(byChoice.size).toBe(31);
+    for (const { levels } of tracks) {
+      for (const node of levels) {
+        expect(node.choices).toHaveLength(node.level === 1 ? 1 : 2);
+        expect(node.choices[0]!.effect).toBe(node.gain);
+        if (node.level > 1) {
+          const other = node.choices[1]!;
+          expect(byChoice.get(other.id)).toBe(node);
+          expect(other.effect).toBe(node.alternative!.effect);
+          expect(other.effect).not.toBe(node.gain);
+        }
+      }
+    }
+    const training = byChoice.get("training_3")!;
+    expect(training.choices[0]!.effect).toContain("10%");
+    expect(training.description).toContain("20%");
+  });
+
   it("follows the arsenal's research and same-world prerequisites and quotes every upgrade", () => {
     const { buildings, tracks } = technologyTree(full, false);
     expect(buildings).toHaveLength(10);
@@ -49,17 +79,44 @@ describe("Technology tree", () => {
     expect(opening.buildings).toHaveLength(3);
   });
 
+  it("respects the single-project paths in older saves", () => {
+    const research = fixtureFrame("mind-paths").research!;
+    const tracks = research.tracks.map(t => ({ ...t, choice_levels: [] }));
+    const tree = technologyTree(full, false, { ...research, tracks });
+    expect(tree.byChoice.size).toBe(16);
+    expect(tree.byChoice.has("military_4_alt")).toBe(false);
+  });
+
+  it("follows the selected technology in a live skirmish", () => {
+    const game = fixtureGame("mind-agents"); // fixture: mind-agents
+    const rules = engine().rules("skirmish");
+    const pair = () => technologyTree(rules, false, game.frame().research).byChoice.get("military_2")!;
+    expect(pair().choices.map(c => c.status)).toEqual(["Ready", "Ready"]);
+    const run = game.order({ type: "start_research", track: "military", technology: "military_2_alt" });
+    expect(pair().choices.map(c => c.status)).toEqual(["Locked", "Running"]);
+    game.step(run.research!.projects[0]!.required_ticks);
+    expect(pair().preferred.id).toBe("military_2_alt");
+    expect(pair().choices.map(c => c.status)).toEqual(["Excluded", "Complete"]);
+  });
+
   it("distinguishes pending, abandoned and completed specializations in a running game", () => {
     const game = fixtureGame("mind-paths"); // fixture: mind-paths
     const tree = () => technologyTree(full, false, game.frame().research);
-    game.order({ type: "start_research", track: "military" });
+    const statuses = (id: string) => tree().byChoice.get(id)!.choices.map(c => c.status);
+    game.order({ type: "start_research", track: "military", technology: "military_4_alt" });
+    expect(statuses("military_4")).toEqual(["Locked", "Running"]);
+    expect(statuses("training_4")).toEqual(["Locked", "Locked"]);
     expect(tree().pending?.first.track).toBe("military");
     expect(tree().chosen).toBeUndefined();
     game.order({ type: "cancel_research", track: "military" });
     expect(tree().pending).toBeUndefined();
-    const run = game.order({ type: "start_research", track: "training" });
+    expect(statuses("training_4")).toEqual(["Ready", "Ready"]);
+    const run = game.order({ type: "start_research", track: "training", technology: "training_4_alt" });
     game.step(run.research!.projects[0]!.required_ticks);
     expect(tree().chosen?.first.track).toBe("training");
+    expect(statuses("training_4")).toEqual(["Excluded", "Complete"]);
+    expect(statuses("military_4")).toEqual(["Excluded", "Excluded"]);
+    expect(statuses("military_3")).toEqual(["Complete", "Excluded"]);
     expect(tree().pending).toBeUndefined();
   });
 });
@@ -116,6 +173,33 @@ describe("Installation progression", () => {
     expect(stats("strategic_arsenal")).toEqual([[undefined, undefined, 12, 16]]);
     expect(stats("ascension_complex")).toEqual([[undefined, undefined, undefined, 1]]);
     expect(installationStats(building("military_works"), null)).toHaveLength(2);
+  });
+
+  it("counts Distributed Reserves and Payload Fabrication once per installation", () => {
+    const { research } = fixtureFrame("mind-paths"); // fixture: mind-paths
+    const military = research!.tracks.find(t => t.kind === "military")!;
+    military.completed = ["military_2_alt", "military_3", "military_4_alt"];
+    military.level = 4;
+    const stats = (id: string) => installationStats(building(id), full.strike, undefined, research, full.unlocks);
+    expect(stats("military_works")[1]!.totals).toEqual([10, 16, 22, 28]);
+    const yard = stats("shipyard_ring")[0]!;
+    expect(levelChange(yard, 2)).toEqual({ name: "Warship support", before: 0, after: 4 + 2 * building("shipyard_ring").effect.warship_support! });
+    expect(stats("strategic_arsenal")[0]!.totals).toEqual([undefined, undefined, 16, 20]);
+    expect(levelChange(stats("strategic_arsenal")[0]!, 4)).toEqual({ name: "Warhead storage", before: 16, after: 20 });
+  });
+
+  it("includes the paired Orbital Mesh gain for either build order", () => {
+    const frame = fixtureFrame("solo-midgame"); // fixture: solo-midgame
+    const world = frame.bodies.find(b => b.intel === "owned" && b.kind === "habitable_planet")!;
+    for (const kind of ["solar_array", "compute_platform"] as const) {
+      const orbital = world.infrastructure!.find(i => i.kind === kind)!;
+      const paired = kind === "solar_array" ? "capacity" : "energy";
+      const before = world.output![paired];
+      const changes = productionChanges(world, {
+        ...orbital, level: 0, effect: { ...orbital.effect!, paired_gain: 60 },
+      });
+      expect(changes[1]).toEqual({ name: paired === "energy" ? "Energy" : "Capacity", before, after: before + 60 });
+    }
   });
 
   it("compares orbital energy against actual world output", () => {

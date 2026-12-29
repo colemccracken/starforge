@@ -1,10 +1,7 @@
 /**
  * Your exchange (yours, not a place's): a small, quiet card under the top
  * bar's materials.
- * What to give, what to get, the rate as the sim states it (five for one: a
- * bad deal by design), a stepper kept inside the most you can buy now, what
- * you pay, and the sim's reason when it is closed. Trading is a plain order,
- * not a hostile one: one press.
+ * The engine quotes the player’s current exchange rate and buying limit.
  */
 import { useEffect, useState } from "preact/hooks";
 import type { Game } from "../game/game";
@@ -64,16 +61,7 @@ export function ExchangePanel({ game }: { game: Game }) {
       {offer ? (
         <p class="exchange__rate">
           <span class="num">{offer.rate}</span> {WORD[at.give]} for <span class="num">1</span> {WORD[at.get]}.{" "}
-          <span class="muted">
-            A poor rate on purpose
-            {sw ? (
-              <>
-                : {sw.body.name}&rsquo;s mine could work {WORD[at.get]} instead, <span class="num">+{fmtInt(sw.gain)}</span>/s.
-              </>
-            ) : (
-              ": for when you cannot wait."
-            )}
-          </span>
+          {sw && <span class="muted">{sw.body.name} could mine <span class="num">+{fmtInt(sw.gain)}</span> {WORD[at.get]}/s.</span>}
         </p>
       ) : null}
       <div class="exchange__amount">

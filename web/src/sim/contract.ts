@@ -221,7 +221,7 @@ export type Command =
   /** Retire an active agent, freeing its throughput at once. */
   | { type: "retire_agent"; agent: AgentKind }
   /** Begin the next level of a research track. Level 4 specializations exclude one another. */
-  | { type: "start_research"; track: TrackKind }
+  | { type: "start_research"; track: TrackKind; technology?: string }
   /**
    * Abandon a research project. Progress is lost; materials are not refunded.
    * `track` names the project; it may be omitted only when exactly one is running.
@@ -246,7 +246,7 @@ export type Command =
   /**
    * Launch `warheads` from an arsenal at a surveyed or owned-by-rival world.
    * "cripple" wrecks what is built there; "destroy" kills the world for good
-   * and needs the top level of strategic ordnance research.
+   * and needs either Military level 4 specialization.
    */
   | { type: "launch_strike"; origin: number; target: number; warheads: number; yield: StrikeYield }
   /**
@@ -697,7 +697,11 @@ export interface ResearchTrack {
   min_level: number;
   level: number;
   max_level: number;
-  /** What the track gives at its current level; null at level 0. */
+  /** Levels with two projects under the rules embedded in this save. */
+  choice_levels: number[];
+  /** Chosen technology IDs, in level order. */
+  completed: string[];
+  /** Combined benefits of all completed projects on this track. */
   effect: string | null;
   /** The next level, or null at max level. */
   next: ResearchOption | null;
@@ -708,22 +712,30 @@ export interface ResearchTrack {
  * track already has a project running, the tier or materials are short, or
  * prerequisites are missing, another specialization was chosen or throughput is short.
  */
-export interface ResearchOption {
+export interface ResearchChoice {
+  id: string;
   name: string;
+  /** Incremental effect of this choice. */
+  effect: string;
+}
+
+export interface ResearchOption extends ResearchChoice {
+  /** Shares the primary project’s requirements and cost. */
+  alternative?: ResearchChoice | null;
   level: number;
   cost: Resources;
   /** Productive ticks needed (ticks during which it holds its throughput). */
   ticks: number;
   /** Throughput it reserves while running. */
   throughput: number;
-  /** What completing it gives, with numbers. */
-  effect: string;
   enabled: boolean;
   reason: string | null;
 }
 
 export interface ResearchProject {
   track: TrackKind;
+  technology: string;
+  name: string;
   target_level: number;
   progress_ticks: number;
   required_ticks: number;
@@ -1164,6 +1176,8 @@ export interface InfraEffect {
   /** World income per tick after upgrading a mine under current conditions.
    * Omitted at the cap and on older engines. */
   next_income?: Resources;
+  /** Extra capacity when adding solar, or energy when adding compute, from Orbital Mesh. */
+  paired_gain?: number;
 }
 
 export interface ProjectOption {
@@ -1535,6 +1549,8 @@ export type RulesResponse = { ok: true; rules: GuideRules } | { ok: false; code:
 export interface Combatant extends Forces {
   /** Completed Military research level, or zero. */
   military?: number;
+  /** Levels where this side took the other Military project. */
+  military_alternatives?: number[];
   /** Model tier of an active Battle Coordinator; null or absent for none. */
   coordinator_tier?: number | null;
   /** The order in the first defended stage; a later engagement starts steady. */
@@ -1551,6 +1567,7 @@ export type BattleForecastRequest = {
 
 export type StrikeForecastRequest = {
   op: "forecast_strike";
+  payload_fabrication?: boolean;
   mode: MatchMode;
   warheads: number;
   yield: StrikeYield;
@@ -1648,8 +1665,11 @@ export interface GuideResearch extends GuideUnlockBase {
   throughput: number;
   cost: Resources;
   bonuses: Record<string, number>;
-  /** Total effects at this level. */
+  /** Totals along the original path. */
   description: string;
+  /** Incremental effect of this project, independent of previous choices. */
+  gain: string;
+  alternative?: (ResearchChoice & { bonuses: Record<string, number> }) | null;
 }
 
 export interface GuideAgent extends GuideUnlockBase {

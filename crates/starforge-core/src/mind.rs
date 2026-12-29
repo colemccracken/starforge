@@ -1,5 +1,5 @@
 //! Data shared by simulation rules, player-facing descriptions and orders.
-use crate::{PlayerState, ResourceStockpiles};
+use crate::{PlayerResearchState, PlayerState, ResourceStockpiles};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -46,7 +46,7 @@ impl AgentKind {
         }
         match self {
             Self::MaintenanceOverseer => {
-                format!("Reduces wear by {strength}%. Orders repairs at the normal material cost.")
+                format!("Reduces wear by {strength}%. Automatically orders repairs.")
             }
             Self::EconomicOptimizer => {
                 format!("Adds {strength}% construction work each tick on connected worlds.")
@@ -116,22 +116,153 @@ impl Track {
     pub fn next_level(self, current: u8) -> u8 {
         self.min_level().max(current.saturating_add(1))
     }
+
+    pub fn technology_id(self, level: u8, alternative: bool) -> String {
+        let suffix = if alternative { "_alt" } else { "" };
+        format!("{}_{level}{suffix}", <&str>::from(self))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Technology {
     pub name: String,
-    /// Total bonuses at this level, replacing the previous level.
+    /// Cumulative totals for an uninterrupted primary path, including older saves.
     pub bonuses: BTreeMap<Bonus, u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternative: Option<Alternative>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Alternative {
+    pub name: String,
+    /// Only the gains of this choice, added to any earlier selections.
+    pub bonuses: BTreeMap<Bonus, u32>,
+}
+
+fn describe(bonuses: &BTreeMap<Bonus, u32>, level: Option<u8>) -> String {
+    bonuses
+        .iter()
+        .filter(|(_, n)| **n > 0)
+        .map(|(&bonus, &n)| {
+            if bonus == Bonus::StrategicOrdnance && level == Some(crate::balance::TRANSCENDENT) {
+                "Unlocks destructive salvos.".to_owned()
+            } else {
+                bonus.effect(n)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Technology {
     pub fn description(&self) -> String {
+        describe(&self.bonuses, None)
+    }
+
+    pub(crate) fn selected_name(&self, alternative: bool) -> &str {
+        self.alternative
+            .as_ref()
+            .filter(|_| alternative)
+            .map_or(self.name.as_str(), |choice| choice.name.as_str())
+    }
+
+    fn primary_gain(&self, previous: Option<&Self>, bonus: Bonus) -> u32 {
+        let before = previous
+            .and_then(|p| p.bonuses.get(&bonus))
+            .copied()
+            .unwrap_or(0);
         self.bonuses
-            .iter()
-            .map(|(&bonus, &n)| bonus.effect(n))
-            .collect::<Vec<_>>()
-            .join(" ")
+            .get(&bonus)
+            .copied()
+            .unwrap_or(0)
+            .saturating_sub(before)
+    }
+
+    pub(crate) fn gain_description(&self, previous: Option<&Self>, level: u8) -> String {
+        let gains = self
+            .bonuses
+            .keys()
+            .map(|&k| (k, self.primary_gain(previous, k)))
+            .collect();
+        describe(&gains, Some(level))
+    }
+}
+
+impl Alternative {
+    pub(crate) fn description(&self, level: u8) -> String {
+        describe(&self.bonuses, Some(level))
+    }
+}
+
+impl crate::ResearchProjectState {
+    pub(crate) fn technology_name<'a>(&self, rules: Option<&'a MindRules>) -> Option<&'a str> {
+        let tech = rules?
+            .tracks
+            .get(&self.branch.track()?)?
+            .get(&self.target_level)?;
+        Some(tech.selected_name(self.alternative))
+    }
+}
+
+impl PlayerResearchState {
+    pub(crate) fn chose_alternative(&self, track: Track, level: u8) -> bool {
+        self.alternatives
+            .get(&track)
+            .is_some_and(|picks| picks.contains(&level))
+    }
+
+    /// Replacing one level must leave the gains of every other level intact.
+    /// The hot path (economy, flight and battles) computes only the requested
+    /// bonus and allocates nothing.
+    fn track_bonus(
+        &self,
+        track: Track,
+        level: u8,
+        nodes: &BTreeMap<u8, Technology>,
+        bonus: Bonus,
+    ) -> u32 {
+        let mut total = nodes
+            .get(&level)
+            .and_then(|n| n.bonuses.get(&bonus))
+            .copied()
+            .unwrap_or(0);
+        if let Some(picks) = self.alternatives.get(&track) {
+            for &pick in picks.range(..=level) {
+                let Some(node) = nodes.get(&pick) else {
+                    continue;
+                };
+                let Some(alt) = &node.alternative else {
+                    continue;
+                };
+                let previous = nodes.get(&pick.saturating_sub(1));
+                total = total
+                    .saturating_sub(node.primary_gain(previous, bonus))
+                    .saturating_add(alt.bonuses.get(&bonus).copied().unwrap_or(0));
+            }
+        }
+        total
+    }
+
+    pub(crate) fn track_effect(
+        &self,
+        track: Track,
+        level: u8,
+        nodes: &BTreeMap<u8, Technology>,
+    ) -> Option<String> {
+        let current = nodes.get(&level)?;
+        let Some(picks) = self.alternatives.get(&track) else {
+            return Some(current.description());
+        };
+        let mut benefits = current.bonuses.clone();
+        for pick in picks.range(..=level) {
+            if let Some(choice) = nodes.get(pick).and_then(|t| t.alternative.as_ref()) {
+                benefits.extend(&choice.bonuses);
+            }
+        }
+        for (&bonus, total) in &mut benefits {
+            *total = self.track_bonus(track, level, nodes, bonus);
+        }
+        Some(describe(&benefits, None))
     }
 }
 
@@ -166,10 +297,40 @@ pub enum Bonus {
     ModelDistillation,
     EmbodiedIntelligence,
     SwarmTactics,
+    RapidRetooling,
+    MarketMaking,
+    ClosedLoop,
+    GradientAccumulation,
+    SyntheticData,
+    CheckpointReplication,
+    EdgeInference,
+    OrbitalMesh,
+    SparseExperts,
+    PatchSynthesis,
+    RelayFailover,
+    SelfHealing,
+    UnitReserves,
+    RapidAssembly,
+    PayloadFabrication,
 }
 impl Bonus {
     pub fn effect(self, n: u32) -> String {
         match self {
+            Self::RapidRetooling => "Switch a mine’s material instantly without losing output.".into(),
+            Self::MarketMaking => format!("Trade any material at {n} to 1 on the exchange."),
+            Self::ClosedLoop => format!("Recycle in one tick and recover {n}% of construction materials."),
+            Self::GradientAccumulation => format!("New training runs, including ascension, reserve {n} less throughput."),
+            Self::SyntheticData => "New training runs and ascension cost no rare materials.".into(),
+            Self::CheckpointReplication => "If the ascension site is lost or cut off, transfer progress to another connected, working complex.".into(),
+            Self::EdgeInference => format!("Each working, connected datacenter adds {n} capacity regardless of level."),
+            Self::OrbitalMesh => format!("A working solar array and compute platform together add {n} energy and {n} capacity on a connected world."),
+            Self::SparseExperts => format!("Each deployed agent reserves {n} less throughput."),
+            Self::PatchSynthesis => "Repair installations without spending materials. Repair time is unchanged.".into(),
+            Self::RelayFailover => format!("Raids and incident cascades cause at most {n} ticks of downtime. Blockades still cut the relay."),
+            Self::SelfHealing => format!("Connected installations remove {n} wear each tick instead of accumulating wear, even when offline."),
+            Self::UnitReserves => format!("Each working shipyard supports {n} extra warships. Each military works supports {n} extra troops."),
+            Self::RapidAssembly => format!("Warships and ground forces take {n} fewer ticks to build, including units already queued."),
+            Self::PayloadFabrication => format!("New warheads take {n} fewer ticks each. Each arsenal stores 4 extra warheads."),
             Self::ModelDistillation => {
                 format!("New training runs, including ascension, take {n}% less time.")
             }
@@ -179,7 +340,7 @@ impl Bonus {
             Self::SwarmTactics => {
                 format!("Your new occupations take {n}% less time to capture a world.")
             }
-            Self::PowerSystems => format!("Energy production increases by {n}%."),
+            Self::PowerSystems => format!("Surface energy production increases by {n}%."),
             Self::DatacenterSystems => format!("Datacenter capacity increases by {n}%."),
             Self::ReliabilitySystems => format!("Wear and new relay outages decrease by {n}%."),
             Self::ExtractionAndIndustry => format!("Mine output increases by {n}%."),
@@ -254,7 +415,18 @@ impl PlayerState {
         let mut quote = balance.training(tier, self.research.models_level);
         let bonus = self.tech(balance.mind.as_ref(), Bonus::ModelDistillation);
         quote.required_ticks = reduced_ticks(quote.required_ticks, bonus);
+        quote.required_throughput = quote
+            .required_throughput
+            .saturating_sub(self.tech(balance.mind.as_ref(), Bonus::GradientAccumulation))
+            .max(1);
         quote
+    }
+
+    pub(crate) fn agent_cost(&self, rules: &MindRules, agent: AgentKind) -> u32 {
+        rules.agents[&agent]
+            .throughput
+            .saturating_sub(self.tech(Some(rules), Bonus::SparseExperts))
+            .max(1)
     }
 
     pub(crate) fn agent_bonus(&self, rules: Option<&MindRules>, role: AgentKind) -> u32 {
@@ -276,16 +448,11 @@ impl PlayerState {
         self.research
             .levels
             .iter()
-            .find_map(|(track, level)| {
-                rules
-                    .tracks
-                    .get(track)?
-                    .get(level)?
-                    .bonuses
-                    .get(&bonus)
-                    .copied()
+            .filter_map(|(&track, &level)| {
+                let nodes = rules.tracks.get(&track)?;
+                Some(self.research.track_bonus(track, level, nodes, bonus))
             })
-            .unwrap_or(0)
+            .sum()
     }
     pub(crate) fn free_compute(&self) -> u32 {
         self.economy

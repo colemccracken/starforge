@@ -143,6 +143,8 @@ pub enum CommandKind {
         target_tier: u8,
     },
     StartResearchProject {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        technology: Option<String>,
         branch: ResearchBranch,
         target_level: u8,
     },

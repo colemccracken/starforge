@@ -476,7 +476,7 @@ export function checkFrame(f: Frame, label: string, mode: "skirmish" | "full" = 
       const mine = b.infrastructure?.find((i) => i.kind === "mining_site");
       expect(mine?.effect?.current ?? 0, `${where}: a retooling mine yields nothing`).toBe(0);
     }
-    for (const m of b.mining ?? []) expect(m.retool_ticks === 0, `${where}: no retool for the active material`).toBe(m.active);
+    for (const m of b.mining ?? []) expect(m.retool_ticks === 0, `${where}: mine switch time`).toBe(m.active || !!f.research?.tracks.some(t => t.completed.includes("economy_2_alt")));
     if (b.pacifying_ticks !== null) expect(b.pacifying_ticks).toBeGreaterThan(0);
     // escalation and friction: where strikes do not exist, no interception, arsenal, strike or salvo; local stock only on your worlds cut off
     if (!f.match.strikes) {
@@ -640,7 +640,7 @@ function checkPlayers(f: Frame, label: string): void {
     expect(f.exchange.length, `${label}: six offers`).toBe(6);
     for (const o of f.exchange) {
       expect(o.give, label).not.toBe(o.get);
-      expect(o.rate).toBe(5);
+      expect(o.rate).toBe(f.research?.tracks.some(t => t.completed.includes("economy_3_alt")) ? 3 : 5);
       expect(o.enabled, `${label}: enabled iff no reason`).toBe(o.reason === null);
       if (!o.enabled) expect(o.max).toBe(0);
     }

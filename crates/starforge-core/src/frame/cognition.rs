@@ -27,6 +27,8 @@ pub struct Research {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchProject {
     pub track: Track,
+    pub name: String,
+    pub technology: String,
     pub target_level: u8,
     pub progress_ticks: u32,
     pub required_ticks: u32,
@@ -40,12 +42,23 @@ pub struct ResearchTrack {
     pub name: String,
     pub level: u8,
     pub max_level: u8,
+    pub choice_levels: Vec<u8>,
+    pub completed: Vec<String>,
     pub effect: Option<String>,
     pub next: Option<ResearchOption>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ResearchOption {
+pub struct ResearchChoice {
+    pub id: String,
     pub name: String,
+    pub effect: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearchOption {
+    pub id: String,
+    pub name: String,
+    pub alternative: Option<ResearchChoice>,
     pub level: u8,
     pub cost: Resources,
     pub ticks: u32,
@@ -105,8 +118,8 @@ impl GameSession {
         };
         rules
             .agents
-            .iter()
-            .map(|(&kind, rule)| {
+            .keys()
+            .map(|&kind| {
                 let assigned = p.agents.iter().find(|a| a.role == <&str>::from(kind));
                 let strength = rules.agent_strength(kind, p.model_tier);
                 let next = rules.agent_strength(kind, p.model_tier + 1);
@@ -121,7 +134,7 @@ impl GameSession {
                     name: kind.name().into(),
                     active: assigned.is_some(),
                     suspended: assigned.is_some_and(|a| a.suspended),
-                    throughput: rule.throughput,
+                    throughput: p.agent_cost(rules, kind),
                     effect: kind.effect(strength),
                     next_effect: (strength != next
                         && p.model_tier < self.config().balance.final_tier)
@@ -142,8 +155,11 @@ impl GameSession {
             .projects
             .iter()
             .filter_map(|r| {
+                let track = r.branch.track()?;
                 Some(ResearchProject {
-                    track: r.branch.track()?,
+                    track,
+                    name: r.technology_name(Some(rules))?.into(),
+                    technology: track.technology_id(r.target_level, r.alternative),
                     target_level: r.target_level,
                     progress_ticks: r.progress_ticks,
                     required_ticks: r.required_ticks,
@@ -161,12 +177,18 @@ impl GameSession {
                 let next = self.research_rule(kind, target).ok().map(|(rule, n)| {
                     let reason = self.research_blocker(p, kind, target).map(|e| e.message);
                     ResearchOption {
+                        id: kind.technology_id(target, false),
+                        alternative: n.alternative.as_ref().map(|choice| ResearchChoice {
+                            id: kind.technology_id(target, true),
+                            name: choice.name.clone(),
+                            effect: choice.description(target),
+                        }),
                         cost: (&rule.cost).into(),
                         ticks: rule.ticks,
                         throughput: rule.throughput,
                         name: n.name.clone(),
                         level: target,
-                        effect: n.description(),
+                        effect: n.gain_description(values.get(&(target - 1)), target),
                         enabled: reason.is_none(),
                         reason,
                     }
@@ -177,7 +199,14 @@ impl GameSession {
                     level,
                     min_level: kind.min_level(),
                     max_level: values.keys().copied().max().unwrap_or(0),
-                    effect: values.get(&level).map(|tech| tech.description()),
+                    choice_levels: values
+                        .iter()
+                        .filter_map(|(&n, tech)| tech.alternative.as_ref().map(|_| n))
+                        .collect(),
+                    completed: (kind.min_level()..=level)
+                        .map(|n| kind.technology_id(n, p.research.chose_alternative(kind, n)))
+                        .collect(),
+                    effect: p.research.track_effect(kind, level, values),
                     next,
                 }
             })

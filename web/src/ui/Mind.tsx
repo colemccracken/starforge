@@ -175,12 +175,16 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
   const projects = research?.projects ?? [];
   const tracks = research?.tracks ?? [];
   const [open, setOpen] = useState<TrackKind | null>(f.model.tier === 1 ? "economy" : null);
+  const [picked, setPicked] = useState<Partial<Record<TrackKind, string>>>({});
   const reveal = game.revealTrack.value;
   useEffect(() => {
     if (!reveal) return;
     setOpen(reveal);
+    const technology = game.revealTechnology.peek();
+    if (technology) setPicked((old) => ({ ...old, [reveal]: technology }));
     const raf = requestAnimationFrame(() => {
       game.revealTrack.value = null;
+      game.revealTechnology.value = null;
       const button = document.querySelector<HTMLButtonElement>(`[aria-controls="track-${reveal}"]`);
       button?.focus({ preventScroll: true });
       button?.closest("li")?.scrollIntoView({ block: "nearest" });
@@ -193,6 +197,7 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
   const pending = tracks.find((t) => byTrack.get(t.kind)?.target_level === 4);
   const row = (t: ResearchTrack) => (
     <TrackRow key={t.kind} game={game} f={f} t={t} open={open === t.kind} project={byTrack.get(t.kind) ?? null}
+      picked={picked[t.kind]} onPick={(id) => setPicked((old) => ({ ...old, [t.kind]: id }))}
       onToggle={() => setOpen(open === t.kind ? null : t.kind)} />
   );
   return (
@@ -207,7 +212,8 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
         {chosen ? <>Specialized in <strong>{chosen.name}</strong>. Other tracks remain open through level 3.</>
           : pending ? <>Complete <strong>{pending.name}</strong> to specialize. Cancel to switch.</>
           : f.model.tier === 1 ? "Economy is available now. The other tracks open at Analytical."
-          : tracks.some((t) => t.max_level === 4) ? "Choose one specialization at level 4." : "Each track advances one level per age."}
+          : !tracks.some(t => t.choice_levels?.length) ? "This match uses the original research paths."
+          : <>Choose one project per level. You can mix choices across ages.{tracks.some((t) => t.max_level === 4) && " Only one track can reach level 4."}</>}
       </p>
       <section class="tracks" aria-label="Research tracks"><ul>{tracks.map(row)}</ul></section>
       <p class="mind__intro">Run projects in parallel, one per track. Training and agents take priority. Paused projects keep their progress.</p>
@@ -272,13 +278,13 @@ function Projects({ game, f, research }: { game: Game; f: Frame; research: Resea
             <li key={p.track} class={`study${p.paused ? " is-paused" : ""}`}>
               <div class="study__top">
                 <span class="study__name">
-                  {name(p.track)} <span class="study__level">level {p.target_level}</span>
+                  {p.name ?? name(p.track)} <span class="study__level">{name(p.track)} · L{p.target_level}</span>
                 </span>
                 <span class="study__pct num">{p.paused ? "paused" : `${Math.floor(value * 100)}%`}</span>
                 <HoldConfirm
                   id={id}
                   class="btn btn--quiet btn--small btn--danger study__abandon"
-                  note={`Abandon ${name(p.track)}. Its throughput is freed; its progress is lost and its materials are not refunded.`}
+                  note={`Abandon ${p.name ?? name(p.track)}. You can choose again. Progress and materials are lost.`}
                   onGo={() => game.command(projects.length > 1 ? { type: "cancel_research", track: p.track } : { type: "cancel_research" })}
                 >
                   Abandon
@@ -297,14 +303,20 @@ function Projects({ game, f, research }: { game: Game; f: Frame; research: Resea
           );
         })}
       </ul>
-      <p class="run__abandon-note studies__note">Abandoning frees its throughput; the progress is lost and materials are not refunded.</p>
+      <p class="run__abandon-note studies__note">Abandon to switch projects. Spent materials and progress are lost.</p>
     </section>
   );
 }
 
-function TrackRow({ game, f, t, open, project, onToggle }: { game: Game; f: Frame; t: ResearchTrack; open: boolean; project: ResearchProject | null; onToggle: () => void }) {
+function TrackRow({ game, f, t, open, project, onToggle, picked, onPick }: {
+  game: Game; f: Frame; t: ResearchTrack; open: boolean; project: ResearchProject | null;
+  onToggle: () => void; picked?: string; onPick: (id: string) => void;
+}) {
   const action = findMindAction(f, "research", t.kind);
-  const done = !t.next;
+  const next = t.next;
+  const choices = next?.alternative ? [next, next.alternative] : [];
+  const selected = choices.length ? choices.find(c => c.id === (project?.technology ?? picked)) : next;
+  const done = !next;
   const active = !!project;
   // the same eased figure as the list above, so the two never disagree by a point
   const pct = project ? Math.floor(progressOf(project, f, game.clock.value).value * 100) : 0;
@@ -316,7 +328,7 @@ function TrackRow({ game, f, t, open, project, onToggle }: { game: Game; f: Fram
   return (
     <li class={`track${t.level > 0 ? " has-level" : ""}${open ? " is-open" : ""}${active ? " is-active" : ""}${project?.paused ? " is-paused" : ""}${done ? " is-done" : ""}`}>
       <button type="button" class="track__row" aria-expanded={open} aria-controls={id} onClick={onToggle}>
-        <span class="track__name" data-tip={t.effect ?? t.next?.effect}>{t.name}</span>
+        <span class="track__name" data-tip={t.effect ?? (next?.alternative ? `${next.name} or ${next.alternative.name}` : next?.effect)}>{t.name}</span>
         <Pips value={t.level} max={t.max_level} class="track__pips" />
         <span class={`track__status num${t.next?.enabled && !active ? " is-ready" : ""}`}>{status}</span>
         <Glyph name="arrow" size={11} class="track__chev" />
@@ -328,37 +340,49 @@ function TrackRow({ game, f, t, open, project, onToggle }: { game: Game; f: Fram
               <span class="label">Now</span> {t.effect}
             </p>
           ) : null}
-          {t.next ? (
+          {next ? (
             <>
-              <p class="track__next">
-                <span class="label">Level {t.next.level} · {t.next.name}</span> {t.next.effect}
-              </p>
               <p class="track__meta">
-                <span>
-                  <Glyph name="clock" size={11} /> <span class="num">{fmtDuration(t.next.ticks)}</span>
+                <span class="label">L{next.level}</span>
+                <span><Glyph name="clock" size={11} /> <span class="num">{fmtDuration(next.ticks)}</span></span>
+                <span data-tip="Throughput reserved while this project runs">
+                  <Glyph name="throughput" size={11} /> <span class="num">{fmtInt(next.throughput)}</span>
                 </span>
-                <span data-tip="Throughput it reserves while it runs">
-                  <Glyph name="throughput" size={11} /> <span class="num">{fmtInt(t.next.throughput)}</span>
-                </span>
-                <Cost cost={t.next.cost} have={f.stockpiles} />
+                <Cost cost={next.cost} have={f.stockpiles} />
               </p>
+              {choices.length && !project ? (
+                <fieldset class="research-pair">
+                  <legend class="sr-only">Choose one {t.name} project at level {next.level}</legend>
+                  {choices.map(c => (
+                    <label key={c.id} class={selected?.id === c.id ? "is-picked" : ""}>
+                      <input type="radio" name={id} checked={selected?.id === c.id} onChange={() => onPick(c.id)} />
+                      <span><strong>{c.name}</strong>{c.effect}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              ) : (
+                <p class="track__next"><strong>{selected?.name ?? project?.name}</strong> {selected?.effect}</p>
+              )}
               {project ? (
                 <p class="track__meta">
                   <span class={project.paused ? "t-alert" : "t-throughput"}>
-                    Level {project.target_level} {project.paused ? "paused" : "under way"}, <span class="num">{pct}%</span>
+                    {project.paused ? "Paused" : "Under way"} · <span class="num">{pct}%</span>
                   </span>
                 </p>
               ) : action ? (
                 <div class="track__go">
-                  <PreviewButton frame={f} action={action} class="btn btn--small btn--mind" onGo={() => game.command({ type: "start_research", track: t.kind })}>
-                    {t.next.level === 4 ? "Start specialization" : `Start level ${t.next.level}`}
-                  </PreviewButton>
+                  {selected ? (
+                    <PreviewButton frame={f} action={action} class="btn btn--small btn--mind"
+                      onGo={() => game.command({ type: "start_research", track: t.kind, technology: selected.id })}>
+                      {next.level === 4 ? "Specialize" : "Research"} · {selected.name}
+                    </PreviewButton>
+                  ) : <button type="button" disabled class="btn btn--small btn--mind">Choose a project</button>}
                   <ActionReason game={game} frame={f} action={action} />
                 </div>
               ) : null}
             </>
           ) : (
-            <p class="track__meta muted">Every level is in effect.</p>
+            <p class="track__meta muted">Track complete.</p>
           )}
         </div>
       ) : null}

@@ -224,6 +224,9 @@ pub(crate) enum Command {
         args: SessionPlayerArgs,
         #[arg(long)]
         track: starforge_core::mind::Track,
+        /// Technology ID from the frame, e.g. training_2_alt. Defaults to the primary project.
+        #[arg(long)]
+        technology: Option<String>,
     },
     CancelResearch {
         #[command(flatten)]
@@ -558,6 +561,7 @@ impl PlayerScopedCommand {
             }),
             Self::Research(args) => Some(starforge_core::CommandKind::StartResearchProject {
                 branch: args.branch,
+                technology: None,
                 target_level: args.target_level,
             }),
             Self::Train(args) => Some(starforge_core::CommandKind::StartTrainingRun {

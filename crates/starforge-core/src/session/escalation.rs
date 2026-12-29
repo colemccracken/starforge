@@ -29,6 +29,17 @@ fn notice(
         text: text.into(),
     }
 }
+impl OrdnanceRules {
+    pub(crate) fn fabrication_ticks(&self, saved: u32) -> u32 {
+        self.build_ticks.get().saturating_sub(saved).max(1)
+    }
+
+    pub(crate) fn storage(&self, level: u8, saved: u32) -> u32 {
+        // Payload Fabrication adds a single extra level of storage per arsenal.
+        (u32::from(level) + u32::from(saved > 0)) * self.capacity_per_level
+    }
+}
+
 impl GameSession {
     fn friction_rules(&self) -> Result<&FrictionRules, ValidationError> {
         self.config
@@ -59,7 +70,11 @@ impl GameSession {
         if level == 0 || l.controller != Some(id) {
             return None;
         }
-        let capacity = u32::from(level) * r.capacity_per_level;
+        let saved = self
+            .player_state(id)
+            .ok()?
+            .tech(self.config.balance.mind.as_ref(), Bonus::PayloadFabrication);
+        let capacity = r.storage(level, saved);
         let reason = if self.skirmish_finished() {
             Some("The match has ended.".into())
         } else if l.recycling(&K::StrategicArsenal) {
@@ -67,7 +82,7 @@ impl GameSession {
         } else if l.working_level(K::StrategicArsenal) == 0 {
             Some("Repair this arsenal.".into())
         } else if self.ordnance_level(id) == 0 {
-            Some("Research Strategic Ordnance at Military level 3.".into())
+            Some("Research Military level 3.".into())
         } else if l.friction.warhead_work.is_some() {
             Some("A warhead is already under construction.".into())
         } else if l.friction.warheads >= capacity {
@@ -83,7 +98,7 @@ impl GameSession {
             remaining_ticks: l.friction.warhead_work,
             build: ProjectOption {
                 cost: (&r.cost).into(),
-                ticks: r.build_ticks.get(),
+                ticks: r.fabrication_ticks(saved),
                 enabled: reason.is_none(),
                 reason,
             },
@@ -135,10 +150,8 @@ impl GameSession {
             Some("The match has ended.")
         } else if self.ordnance_level(id) < s.r#yield.threshold() as u8 {
             Some(match s.r#yield {
-                StrikeYield::Cripple => "Research Strategic Ordnance at Military level 3.",
-                StrikeYield::Destroy => {
-                    "Specialize in Swarm Tactics at Military level 4 to destroy worlds."
-                }
+                StrikeYield::Cripple => "Research Military level 3.",
+                StrikeYield::Destroy => "Specialize in Military at level 4 to destroy worlds.",
             })
         } else if l.working_level(K::StrategicArsenal) == 0 {
             Some("A working strategic arsenal is required.")
@@ -523,11 +536,9 @@ impl GameSession {
                     },
                     IncidentResponse {
                         id: "continue".into(),
-                        outage_ticks: CASCADE_TICKS,
+                        outage_ticks: self.outage_duration(Some(id), CASCADE_TICKS),
                         label: "Continue operation".into(),
-                        effect:
-                            "Keep working. There is a one-in-three chance of an extended outage."
-                                .into(),
+                        effect: "Keep working. There is a one-in-three chance of an outage.".into(),
                         cost: (&ResourceStockpiles::default()).into(),
                         enabled: ended.is_none(),
                         reason: ended,
@@ -587,6 +598,7 @@ impl GameSession {
         } else if response != "continue" {
             return Err(invalid("Choose one of the offered responses."));
         }
+        let cascade_ticks = self.outage_duration(Some(id), CASCADE_TICKS);
         let l = self.location_state_mut(body)?;
         let i = l.friction.incident.take().unwrap();
         let outage = if response == "shutdown" {
@@ -597,7 +609,7 @@ impl GameSession {
             }
             SHUTDOWN_TICKS
         } else if i.cascade {
-            CASCADE_TICKS
+            cascade_ticks
         } else {
             0
         };

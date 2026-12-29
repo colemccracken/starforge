@@ -2950,6 +2950,7 @@ mod tests {
             .issue_command_now(
                 PlayerId::new(1),
                 CommandKind::StartResearchProject {
+                    technology: None,
                     branch: ResearchBranch::Industry,
                     target_level: 1,
                 },
@@ -2976,6 +2977,7 @@ mod tests {
             EventKind::ResearchProjectCompleted {
                 branch: ResearchBranch::Industry,
                 achieved_level: 1,
+                ..
             }
         )));
     }
@@ -3003,6 +3005,7 @@ mod tests {
             .issue_command_now(
                 PlayerId::new(1),
                 CommandKind::StartResearchProject {
+                    technology: None,
                     branch: ResearchBranch::Industry,
                     target_level: 1,
                 },

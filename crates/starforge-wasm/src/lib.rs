@@ -27,6 +27,8 @@ enum Request {
     },
     ForecastStrike {
         mode: MatchMode,
+        #[serde(default)]
+        payload_fabrication: bool,
         #[serde(flatten)]
         salvo: starforge_core::escalation::Salvo,
         world: starforge_core::session::guide::StrikeWorld,
@@ -169,9 +171,14 @@ impl Simulator {
             } => {
                 Ok(json!({"ok":true,"forecast":standalone(mode)?.forecast_battle(attacker,world)?}))
             }
-            Request::ForecastStrike { mode, salvo, world } => {
-                Ok(json!({"ok":true,"forecast":standalone(mode)?.forecast_strike(salvo,world)?}))
-            }
+            Request::ForecastStrike {
+                mode,
+                salvo,
+                world,
+                payload_fabrication,
+            } => Ok(
+                json!({"ok":true,"forecast":standalone(mode)?.forecast_strike(salvo,world,payload_fabrication)?}),
+            ),
             Request::Preview { command } => {
                 SeatCall::Preview { command }.dispatch(self.game()?, seat)
             }

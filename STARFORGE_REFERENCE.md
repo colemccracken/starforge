@@ -310,7 +310,7 @@ These are totals for one working installation in a Full match, before local modi
 
 - **Mines** gain 50 percentage points of base yield per upgrade. The game applies material focus, deposits and bonuses before rounding down. A 1-unit base yield can still produce 1 at level 2. The world card shows actual income under current conditions.
 - **Surface power and compute** vary with local traits, world type and bonuses. A solar array captures energy independently of surface energy potential. Extra capacity needs matching power to increase throughput.
-- **Military works** defend against landings and train ground forces from Foundation. At Analytical, build a shipyard and escort troops with warships to move or attack. Each upgrade raises empire-wide unit support. Production time per unit stays fixed. Military works gain one interception each at levels 1 and 3 in games with strategic strikes.
+- **Military works** defend against landings and train ground forces from Foundation. At Analytical, build a shipyard and escort troops with warships to move or attack. Each upgrade raises empire-wide unit support. Upgrading the installation leaves production time unchanged. Rapid Assembly cuts six ticks per unit. Military works gain one interception each at levels 1 and 3 in games with strategic strikes.
 - A **strategic arsenal** needs Military level 3 and a working level 3 datacenter on the same world. An **ascension complex** needs a working level 4 datacenter there and must stay connected during ascension.
 
 ### Energy and Datacenter Relationship
@@ -532,19 +532,31 @@ Research can be accelerated by research-focused agents and higher model tiers, b
 
 ### Core Technology Branches
 
-In Foundation, settle worlds and add power and compute to meet the first training requirements. Economy is the one optional research track. At Analytical, the other tracks open directly at level 2. Projects on different tracks may run in parallel. Complete each track in order and choose a single level 4 specialization at Transcendent. Cancelling it before completion frees the choice. Finishing it leaves levels 1–3 of every other track available.
+Foundation offers one optional project. **Neural Prospecting** gives Economy level 1 and increases mining by 20%. Other tracks start at level 2. Press **T** and choose **Research** to compare the projects, costs and prerequisites.
 
-Press **T** and choose **Research** for names, requirements, costs and effects. These are total bonuses at each level. Each column replaces the preceding one.
+From Analytical onward, choose one project per level in each track. The two projects cost the same and use the same time and throughput. Completing one closes the other at that level. Either opens both choices at the next level once you reach that age. Only one **Transcendent specialization** can run or finish across the empire. Other tracks remain available through level 3.
 
-| Track | L1 · Foundation | L2 · Analytical | L3 · Strategic | L4 · Transcendent specialization |
-| --- | --- | --- | --- | --- |
-| Economy | Neural Prospecting · +20% mining | Route Optimization · +35% mining, −12% travel time | Autonomous Logistics · +50% mining, −22% travel time, +30% construction work | Embodied Intelligence · +65% mining, −22% travel time, +80% construction work |
-| Training | — | Mixed Precision · −10% training time | Curriculum Learning · −20% training time | Model Distillation · −35% training time |
-| Inference | — | Adaptive Power Routing · +20% surface energy and datacenter capacity | FlashAttention · +32% to both | Speculative Decoding · +48% to both |
-| Defense | — | Sensor Fusion · +65 sensor range, −10% wear and outage duration | Fault Prediction · +100 range, −20% wear and outage duration | Predictive Defense · +160 range, −35% wear and outage duration |
-| Military | — | Self-Play Tactics · +20% unit and fixed defence strength | Strategic Ordnance · +35% strength, unlocks arsenals and crippling salvos | Swarm Tactics · +50% strength, −50% occupation time, unlocks destructive salvos |
+Each row shows the **additional** benefit you keep. Percentage bonuses to the same stat add together. For example, Mixed Precision followed by Synthetic Data makes new runs 10% shorter and removes the rare material cost. Choosing Curriculum Learning instead makes new runs 20% shorter.
 
-Training bonuses apply to new runs, including ascension. Military specialization reduces new occupations from 80 to 40 ticks. Research uses a connected working datacenter and takes throughput after training and agents. Paused projects retain progress. Cancelling loses the materials spent.
+| Track | Age | Choose one | Or choose |
+| --- | --- | --- | --- |
+| Economy | 2 · Analytical | **Route Optimization** adds 15% mining and cuts travel time by 12%. | **Rapid Retooling** lets mines switch materials without stopping production. |
+| Economy | 3 · Strategic | **Autonomous Logistics** adds 15% mining and 30% construction work on connected worlds, and cuts travel time by 10%. | **Automated Market Making** trades three units for one instead of five. |
+| Economy | 4 · Transcendent | **Embodied Intelligence** adds 15% mining and 50% construction work on connected worlds. | **Closed-Loop Fabrication** recycles in one tick and returns 90% of construction materials. |
+| Training | 2 · Analytical | **Mixed Precision** cuts new training time by 10%. | **Gradient Accumulation** reserves 50 less throughput per new run. |
+| Training | 3 · Strategic | **Curriculum Learning** cuts new training time by 10%. | **Synthetic Data** removes the rare material cost of new runs. |
+| Training | 4 · Transcendent | **Model Distillation** cuts new training time by 15%. | **Checkpoint Replication** transfers ascension progress to another working, connected complex if the active site is lost or cut off. |
+| Inference | 2 · Analytical | **Adaptive Power Routing** adds 20% surface energy and datacenter capacity. | **Edge Inference** adds 30 capacity per working, connected datacenter regardless of level. |
+| Inference | 3 · Strategic | **FlashAttention** adds 12% surface energy and datacenter capacity. | **Orbital Mesh** adds 60 energy and 60 capacity on each connected world with a working solar array and compute platform. |
+| Inference | 4 · Transcendent | **Speculative Decoding** adds 16% surface energy and datacenter capacity. | **Sparse Experts** frees 20 throughput per agent, including agents already deployed. |
+| Defense | 2 · Analytical | **Sensor Fusion** adds 65 sensor range and reduces wear and new raid outages by 10%. | **Patch Synthesis** removes the material cost of installation repairs. Repair time stays the same. |
+| Defense | 3 · Strategic | **Fault Prediction** adds 35 sensor range and reduces wear and new raid outages by 10%. | **Relay Failover** limits new outages from raids or incident cascades to eight ticks. Blockades still cut the relay. |
+| Defense | 4 · Transcendent | **Predictive Defense** adds 60 sensor range and reduces wear and new raid outages by 15%. | **Self-Healing Systems** removes five wear per tick from connected installations, even offline ones. |
+| Military | 2 · Analytical | **Self-Play Tactics** adds 20% unit and fixed defence strength. | **Distributed Reserves** adds four warship support per working shipyard and four troop support per working military works. |
+| Military | 3 · Strategic | **Strategic Ordnance** adds 15% unit and fixed defence strength. | **Rapid Assembly** cuts six ticks per ship or ground unit, including the active queue. |
+| Military | 4 · Transcendent | **Swarm Tactics** adds 15% unit and fixed defence strength and halves new occupations to 40 ticks. | **Payload Fabrication** adds four storage slots per arsenal and cuts 30 ticks per new warhead. |
+
+Both Military projects at level 3 unlock arsenals and crippling salvos. Either level 4 project unlocks destructive salvos. Training discounts include ascension. Research requires a connected working datacenter. Different tracks can run in parallel and receive throughput after training and agents. Paused projects retain progress. Cancelling gives up progress and materials and reopens both choices.
 
 Skirmish ends on reaching Strategic, so it only offers projects through level 2. Solo games omit Military research and strategic strikes. The opening tutorial ends at Analytical and has no research.
 
@@ -684,7 +696,7 @@ Destruction is appropriate when:
 
 ### Strategic Warhead Rules
 
-Strategic Ordnance at Military level 3 unlocks arsenals and crippling salvos. A working level 3 datacenter is required at the arsenal site. Military level 4 unlocks destructive salvos. Upgrading an arsenal increases storage but does not unlock a new yield.
+Either level 3 Military project unlocks arsenals and crippling salvos. A working level 3 datacenter is required at the arsenal site. Military level 4 unlocks destructive salvos. Upgrading an arsenal increases storage but does not unlock a new yield.
 
 They are intended to be rare and decisive, not routine.
 

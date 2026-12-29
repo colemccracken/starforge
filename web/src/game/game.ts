@@ -218,6 +218,7 @@ export class Game {
   /** Open the technology tree on a page or a particular installation. */
   readonly techTree = signal<TreePage | InfraKind | null>(null);
   readonly revealTrack = signal<TrackKind | null>(null);
+  readonly revealTechnology = signal<string | null>(null);
   readonly stats = signal<Stats>({ peakThroughput: 0, probes: 0, colonies: 0 });
   readonly error = signal<string | null>(null);
   /** The table set on the start screen: one personality per opponent, none to three (none where the build plays solo games). Remembered. */

@@ -39,6 +39,18 @@ impl GameSession {
             .unwrap_or_default()
     }
 
+    pub(crate) fn training_setup(&self, player: &PlayerState, tier: u8) -> ResourceStockpiles {
+        let mut cost = self.training_cost(tier);
+        if player.tech(
+            self.config.balance.mind.as_ref(),
+            crate::mind::Bonus::SyntheticData,
+        ) > 0
+        {
+            cost.rare_materials = 0;
+        }
+        cost
+    }
+
     pub(super) fn pay_setup(
         &mut self,
         player: PlayerId,
@@ -102,13 +114,11 @@ impl GameSession {
                 "This agent is already deployed.",
             ));
         }
-        if p.free_compute() < rule.throughput || self.has_waiting_load(p) {
+        let needed = p.agent_cost(self.config.balance.mind.as_ref().unwrap(), agent);
+        if p.free_compute() < needed || self.has_waiting_load(p) {
             return Some(ValidationError::new(
                 "insufficient_throughput",
-                format!(
-                    "Needs {} free throughput after existing reservations.",
-                    rule.throughput
-                ),
+                format!("Needs {needed} free throughput after existing reservations."),
             ));
         }
         None
@@ -129,8 +139,9 @@ impl GameSession {
         if let Some(error) = self.agent_blocker(self.player_state(id)?, agent) {
             return Err(error);
         }
-        let reserved_throughput =
-            self.config.balance.mind.as_ref().unwrap().agents[&agent].throughput;
+        let reserved_throughput = self
+            .player_state(id)?
+            .agent_cost(self.config.balance.mind.as_ref().unwrap(), agent);
         self.player_state_mut(id)?
             .agents
             .push(crate::AgentAssignment {
@@ -294,6 +305,9 @@ impl GameSession {
         };
         let project = projects.remove(index);
         Ok(vec![EventKind::ResearchCancelled {
+            name: project
+                .technology_name(self.config.balance.mind.as_ref())
+                .map(String::from),
             track: project.branch.track(),
         }])
     }
@@ -358,8 +372,56 @@ impl GameSession {
         })
     }
 
+    /// Move a live checkpoint only on failure. Reconnecting the old site must
+    /// not bounce the run back or reopen its one boosted raid.
+    fn transfer_checkpoint(&mut self, index: usize) {
+        let player = &self.state.players[index];
+        let id = player.player_id;
+        let Some(site) = player
+            .training
+            .as_ref()
+            .and_then(|r| r.ascension_site_location_id)
+        else {
+            return;
+        };
+        if self.is_valid_ascension_site(id, site)
+            || player.tech(
+                self.config.balance.mind.as_ref(),
+                crate::mind::Bonus::CheckpointReplication,
+            ) == 0
+        {
+            return;
+        }
+        let Some(location_id) = self.select_ascension_site(id) else {
+            return;
+        };
+        let run = self.state.players[index].training.as_mut().unwrap();
+        run.ascension_site_location_id = Some(location_id);
+        let kind = EventKind::AscensionStarted {
+            player_id: id,
+            location_id,
+            required_training_throughput: run.required_training_throughput,
+            required_ticks: run.required_ticks,
+        };
+        self.announce_ascension_site(id, location_id);
+        self.event_log.push(EventRecord {
+            tick_id: self.state.tick_id,
+            player_id: Some(id),
+            kind,
+        });
+    }
+
+    pub(super) fn announce_ascension_site(&mut self, id: PlayerId, location_id: u32) {
+        for opponent in self.state.players.iter_mut().filter(|p| p.player_id != id) {
+            if !opponent.visibility.announced_sites.contains(&location_id) {
+                opponent.visibility.announced_sites.push(location_id);
+            }
+        }
+    }
+
     pub(super) fn allocate_mind(&mut self) {
         for index in 0..self.state.players.len() {
+            self.transfer_checkpoint(index);
             let id = self.state.players[index].player_id;
             let site = self.state.players[index]
                 .training
@@ -450,6 +512,7 @@ impl GameSession {
             }
             budget.reserved_for_research = allocate_projects(
                 &mut p.research.projects,
+                self.config.balance.mind.as_ref(),
                 free,
                 !blocked && research_site,
                 &mut shed,
@@ -476,6 +539,7 @@ impl GameSession {
             let mut resume = Vec::new();
             allocate_projects(
                 &mut self.state.players[index].research.projects,
+                None,
                 free,
                 site,
                 &mut shed,
@@ -535,7 +599,7 @@ impl GameSession {
                                         &s.condition,
                                         l.build_capacity.clone(),
                                         l.has_environmental_hazard,
-                                        p.research.industry_level,
+                                        p,
                                     )
                                     .cost;
                                 p.economy
@@ -641,6 +705,7 @@ impl GameSession {
 
 fn allocate_projects(
     projects: &mut [crate::ResearchProjectState],
+    rules: Option<&crate::mind::MindRules>,
     available: u32,
     can_work: bool,
     shed: &mut Vec<EventKind>,
@@ -655,10 +720,11 @@ fn allocate_projects(
         if project.paused != paused {
             project.paused = paused;
             let track = project.branch.track();
+            let name = project.technology_name(rules).map(String::from);
             if paused {
-                shed.push(EventKind::ResearchPaused { track });
+                shed.push(EventKind::ResearchPaused { track, name });
             } else {
-                resume.push(EventKind::ResearchResumed { track });
+                resume.push(EventKind::ResearchResumed { track, name });
             }
         }
     }

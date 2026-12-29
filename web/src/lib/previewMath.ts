@@ -131,7 +131,9 @@ export function largestPreviewRail(frame: Frame): number {
       const action = projectAction(body, infra);
       const effect = action?.kind === "upgrade" ? action.effect : null;
       if (effect?.stat === "energy" || effect?.stat === "capacity") {
-        largest = Math.max(largest, frame.compute[effect.stat] + effect.next - effect.current);
+        const other = effect.stat === "energy" ? "capacity" : "energy";
+        largest = Math.max(largest, frame.compute[effect.stat] + effect.next - effect.current,
+          frame.compute[other] + (effect.paired_gain ?? 0));
       }
     }
   }
@@ -230,8 +232,8 @@ export function previewAction(frame: Frame, action: PreviewAction): ActionPrevie
   const opt = frame.training_option;
   const effect = action.kind === "upgrade" ? action.effect : null;
   const gain = effect ? effect.next - effect.current : 0;
-  const energy = c.energy + (effect?.stat === "energy" ? gain : 0);
-  const capacity = c.capacity + (effect?.stat === "capacity" ? gain : 0);
+  const energy = c.energy + (effect?.stat === "energy" ? gain : effect?.paired_gain ?? 0);
+  const capacity = c.capacity + (effect?.stat === "capacity" ? gain : effect?.paired_gain ?? 0);
   const throughput = Math.min(energy, capacity);
   const limiter = energy === capacity ? "balanced" : energy < capacity ? "energy" : "capacity";
   const change = { energy: energy - c.energy, capacity: capacity - c.capacity, throughput: throughput - c.throughput };

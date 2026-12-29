@@ -93,7 +93,7 @@ target/release/starforge-cli bot-match --mode "$mode" --seed 0 --seeds 12 --play
 ```
 
 In the development build, `?state=mind-paths` opens a full match with all
-five level 4 specializations available. Reload to try a different path from the
+ten level 4 projects available across five tracks. Reload to try a different path from the
 same position. Use `?state=stalled` to check the repair list across two
 worlds and `?state=esc-crippled` to find offline installations.
 

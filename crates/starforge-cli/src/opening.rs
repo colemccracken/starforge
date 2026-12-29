@@ -184,25 +184,30 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
                 "{} level {}. {}",
                 t.name,
                 t.level,
-                t.next.map_or_else(
-                    || "Complete".into(),
-                    |o| format!(
-                        "{} ({}c/{}v/{}r, {} ticks, {} compute) {}",
-                        o.effect,
-                        o.cost.common,
-                        o.cost.volatiles,
-                        o.cost.rare,
-                        o.ticks,
-                        o.throughput,
-                        o.reason.unwrap_or_default()
-                    )
-                )
+                t.effect.unwrap_or_default()
             );
+            if let Some(o) = t.next {
+                println!(
+                    "  Level {} ({}c/{}v/{}r, {} ticks, {} compute) {}",
+                    o.level,
+                    o.cost.common,
+                    o.cost.volatiles,
+                    o.cost.rare,
+                    o.ticks,
+                    o.throughput,
+                    o.reason.unwrap_or_default()
+                );
+                println!("  {} [{}] · {}", o.name, o.id, o.effect);
+                if let Some(alt) = o.alternative {
+                    println!("  {} [{}] · {}", alt.name, alt.id, alt.effect);
+                }
+            }
         }
         for p in r.projects {
             println!(
-                "Research {} {}/{} {}",
-                p.track.name(),
+                "Research {} [{}] {}/{} {}",
+                p.name,
+                p.technology,
                 p.progress_ticks,
                 p.required_ticks,
                 if p.paused { "(paused)" } else { "" }

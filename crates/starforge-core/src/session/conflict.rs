@@ -19,6 +19,29 @@ impl ConflictConfig {
 }
 
 impl GameSession {
+    pub(crate) fn raid_cut_ticks(&self, target: &LocationState, base: u32) -> u32 {
+        use crate::mind::{AgentKind, Bonus};
+        let reduction = self.combat_bonus(
+            target,
+            Bonus::ReliabilitySystems,
+            AgentKind::LogisticsCoordinator,
+        );
+        let duration = crate::balance::percent(base, 100u32.saturating_sub(reduction)).max(1);
+        self.outage_duration(target.controller, duration)
+    }
+
+    pub(super) fn outage_duration(&self, owner: Option<PlayerId>, duration: u32) -> u32 {
+        let cap = owner
+            .and_then(|id| self.player_state(id).ok())
+            .map_or(0, |p| {
+                p.tech(
+                    self.config.balance.mind.as_ref(),
+                    crate::mind::Bonus::RelayFailover,
+                )
+            });
+        if cap > 0 { duration.min(cap) } else { duration }
+    }
+
     pub(crate) fn combat_bonus(
         &self,
         location: &LocationState,
@@ -221,14 +244,7 @@ impl GameSession {
             {
                 EventKind::RaidRepelled { location_id }
             } else {
-                let duration = rules.cut_ticks;
-                let reduction = self.combat_bonus(
-                    target,
-                    crate::mind::Bonus::ReliabilitySystems,
-                    crate::mind::AgentKind::LogisticsCoordinator,
-                );
-                let duration =
-                    crate::balance::percent(duration, 100u32.saturating_sub(reduction)).max(1);
+                let duration = self.raid_cut_ticks(target, rules.cut_ticks);
                 if self.config.balance.friction.is_some() {
                     self.location_state_mut(location_id)
                         .unwrap()

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{PlayerState, frame::RecycleOption, session::exchange::Material};
+use crate::{PlayerState, frame::RecycleOption, mind::Bonus, session::exchange::Material};
 
 impl LocationState {
     pub(crate) fn recycling(&self, family: &InfrastructureKind) -> bool {
@@ -56,6 +56,15 @@ impl GameSession {
         }
     }
 
+    pub(crate) fn retool_ticks(&self, p: &PlayerState) -> u32 {
+        let balance = &self.config.balance;
+        if p.tech(balance.mind.as_ref(), Bonus::RapidRetooling) > 0 {
+            0
+        } else {
+            balance.retool_ticks
+        }
+    }
+
     pub(super) fn set_mining(
         &mut self,
         id: PlayerId,
@@ -66,7 +75,7 @@ impl GameSession {
         if let Some(reason) = self.mining_blocker(l, material) {
             return Err(ValidationError::new("mining_unavailable", reason));
         }
-        let ticks = self.config.balance.retool_ticks;
+        let ticks = self.retool_ticks(self.player_state(id)?);
         let l = self.location_state_mut(body)?;
         l.mining_focus = Some(material);
         l.retooling_ticks = ticks;
@@ -118,13 +127,18 @@ impl GameSession {
             None
         };
         let balance = &self.config.balance;
+        let closed_loop = p.tech(balance.mind.as_ref(), Bonus::ClosedLoop);
         let refund = crate::balance::scale_cost_by_percent(
             l.invested(balance, kind),
-            balance.recycle_refund_percent.min(100),
+            balance.recycle_refund_percent.max(closed_loop).min(100),
         );
         Some(RecycleOption {
             refund: (&refund).into(),
-            ticks: balance.recycle_ticks.max(1),
+            ticks: if closed_loop > 0 {
+                1
+            } else {
+                balance.recycle_ticks.max(1)
+            },
             enabled: reason.is_none(),
             reason: reason.map(str::to_owned),
         })

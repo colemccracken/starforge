@@ -31,7 +31,7 @@ impl GameSession {
                     required_throughput: r.required_throughput,
                     required_ticks: r.required_ticks,
                     required_worlds: r.minimum_worlds,
-                    cost: (&self.training_cost(tier)).into(),
+                    cost: (&self.training_setup(p, tier)).into(),
                     requirements,
                 }
             })
@@ -66,7 +66,7 @@ impl GameSession {
             ),
             SolarArray => format!("Captures {} energy per level in orbit.", w.solar),
             StrategicArsenal => format!(
-                "Requires Strategic Ordnance and a working level-three datacenter. Each arsenal level stores {} warheads. Recycling scraps any stored warheads.",
+                "Requires Military level 3 and a working level-three datacenter. Each arsenal level stores {} warheads. Recycling scraps any stored warheads.",
                 ordnance?.capacity_per_level
             ),
             _ => return None,
@@ -182,7 +182,8 @@ impl GameSession {
         };
         match &command {
             Command::Exchange { give, amount, .. } => {
-                p.cost = (&give.stock(amount.saturating_mul(crate::session::exchange::RATE))).into()
+                let rate = self.exchange_rate(self.player_state(id)?);
+                p.cost = (&give.stock(amount.saturating_mul(rate))).into()
             }
             Command::LaunchStrike {
                 origin,
@@ -224,20 +225,25 @@ impl GameSession {
             Command::BuildUnit { body, unit, count } => {
                 if let Some(w) = self.config().balance.war() {
                     let r = unit.rule(w);
+                    let player = self.player_state(id)?;
+                    let ticks = |rule| player.unit_ticks(&self.config().balance, rule);
                     let backlog = self
                         .location_state(*body)
                         .ok()
                         .filter(|l| l.controller == Some(id))
                         .map_or(0, |l| {
-                            l.military
-                                .queue
-                                .iter()
-                                .fold(0u32, |ticks, u| ticks.saturating_add(u.rule(w).ticks))
-                                .saturating_sub(l.military.work)
+                            let Some((head, rest)) = l.military.queue.split_first() else {
+                                return 0;
+                            };
+                            // An assembly unlock can leave the active unit due on the next tick.
+                            let remaining =
+                                ticks(head.rule(w)).saturating_sub(l.military.work).max(1);
+                            rest.iter()
+                                .fold(remaining, |total, u| total.saturating_add(ticks(u.rule(w))))
                         });
                     quote(
                         &(&batch_cost(&r.cost, *count)).into(),
-                        backlog.saturating_add(r.ticks.saturating_mul(*count)),
+                        backlog.saturating_add(ticks(r).saturating_mul(*count)),
                     );
                 }
             }
@@ -433,7 +439,7 @@ impl GameSession {
                     p.ticks = Some(o.ticks);
                 }
             }
-            Command::StartResearch { track } => {
+            Command::StartResearch { track, .. } => {
                 if let Some(o) = frame
                     .research
                     .as_ref()

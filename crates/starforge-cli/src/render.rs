@@ -246,14 +246,26 @@ pub(crate) fn render_event(event: &EventKind) -> String {
             action,
             location_id,
         } => format!("{} {action} at #{location_id}", agent.name()),
-        EventKind::ResearchPaused { track } => {
-            format!("{} paused", track.map_or("research", |t| t.name()))
+        EventKind::ResearchPaused { track, name } => {
+            format!(
+                "{} paused",
+                name.as_deref()
+                    .unwrap_or_else(|| track.map_or("research", |t| t.name()))
+            )
         }
-        EventKind::ResearchResumed { track } => {
-            format!("{} resumed", track.map_or("research", |t| t.name()))
+        EventKind::ResearchResumed { track, name } => {
+            format!(
+                "{} resumed",
+                name.as_deref()
+                    .unwrap_or_else(|| track.map_or("research", |t| t.name()))
+            )
         }
-        EventKind::ResearchCancelled { track } => {
-            format!("{} cancelled", track.map_or("research", |t| t.name()))
+        EventKind::ResearchCancelled { track, name } => {
+            format!(
+                "{} cancelled",
+                name.as_deref()
+                    .unwrap_or_else(|| track.map_or("research", |t| t.name()))
+            )
         }
         EventKind::TrainingCancelled => "run cancelled".into(),
         EventKind::AscensionResumed { location_id } => {
@@ -487,23 +499,27 @@ pub(crate) fn render_event(event: &EventKind) -> String {
             format!("training run completed; achieved tier {}", achieved_tier)
         }
         EventKind::ResearchProjectStarted {
+            name,
             branch,
             target_level,
             required_research_throughput,
             required_ticks,
         } => format!(
             "research started for {} level {} requiring {} throughput for {} ticks",
-            render_research_branch(*branch),
+            name.as_deref()
+                .unwrap_or_else(|| render_research_branch(*branch)),
             target_level,
             required_research_throughput,
             required_ticks
         ),
         EventKind::ResearchProjectCompleted {
+            name,
             branch,
             achieved_level,
         } => format!(
             "research completed for {} level {}",
-            render_research_branch(*branch),
+            name.as_deref()
+                .unwrap_or_else(|| render_research_branch(*branch)),
             achieved_level
         ),
         EventKind::AscensionStarted {
@@ -668,12 +684,14 @@ mod tests {
         };
         view.visibility = VisibilityState::default();
         view.research = PlayerResearchState {
+            alternatives: Default::default(),
             levels: Default::default(),
             industry_level: 1,
             models_level: 2,
             warfare_level: 0,
             resilience_level: 3,
             projects: vec![starforge_core::ResearchProjectState {
+                alternative: false,
                 paused: false,
                 branch: starforge_core::ResearchBranch::Models,
                 target_level: 3,
@@ -704,12 +722,14 @@ mod tests {
     #[test]
     fn render_event_formats_research_events() {
         let started = render_event(&EventKind::ResearchProjectStarted {
+            name: None,
             branch: starforge_core::ResearchBranch::Industry,
             target_level: 2,
             required_research_throughput: 24,
             required_ticks: 18,
         });
         let completed = render_event(&EventKind::ResearchProjectCompleted {
+            name: None,
             branch: starforge_core::ResearchBranch::Resilience,
             achieved_level: 1,
         });

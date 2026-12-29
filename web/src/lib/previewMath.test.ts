@@ -47,6 +47,18 @@ describe("action previews", () => {
     expect(p.newlyMeetsThroughput).toBe(false);
   });
 
+  it("counts Orbital Mesh on both sides of the throughput preview", () => {
+    const { frame, home } = fixture("colony");
+    const orbital = home.infrastructure!.find(i => i.kind === "datacenter")!;
+    orbital.kind = "compute_platform";
+    orbital.effect = { stat: "capacity", current: 0, next: 102, paired_gain: 60 };
+    const p = previewAction(frame, findAction(frame, home.id, orbital.kind)!);
+    expect(p.change).toEqual({ energy: 60, capacity: 102, throughput: 60 });
+    expect(p.compute.limiter).toBe("energy");
+    home.connected = false;
+    expect(previewAction(frame, findAction(frame, home.id, orbital.kind)!).change.throughput).toBe(0);
+  });
+
   it("uses free throughput to test the threshold, even with another unmet requirement", () => {
     const { frame, home } = fixture("bottleneck");
     const action = findAction(frame, home.id, "energy_producer")!;

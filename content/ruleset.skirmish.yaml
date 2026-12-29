@@ -33,15 +33,30 @@ balance:
     tracks:
       economy:
         1: { name: Neural Prospecting, bonuses: { extraction_and_industry: 20 } }
-        2: { name: Route Optimization, bonuses: { extraction_and_industry: 35, propulsion_and_logistics: 12 } }
+        2:
+          name: Route Optimization
+          bonuses: { extraction_and_industry: 35, propulsion_and_logistics: 12 }
+          alternative: { name: Rapid Retooling, bonuses: { rapid_retooling: 1 } }
       training:
-        2: { name: Mixed Precision, bonuses: { model_distillation: 10 } }
+        2:
+          name: Mixed Precision
+          bonuses: { model_distillation: 10 }
+          alternative: { name: Gradient Accumulation, bonuses: { gradient_accumulation: 50 } }
       inference:
-        2: { name: Adaptive Power Routing, bonuses: { power_systems: 20, datacenter_systems: 20 } }
+        2:
+          name: Adaptive Power Routing
+          bonuses: { power_systems: 20, datacenter_systems: 20 }
+          alternative: { name: Edge Inference, bonuses: { edge_inference: 30 } }
       defense:
-        2: { name: Sensor Fusion, bonuses: { sensors_and_intelligence: 65, reliability_systems: 10 } }
+        2:
+          name: Sensor Fusion
+          bonuses: { sensors_and_intelligence: 65, reliability_systems: 10 }
+          alternative: { name: Patch Synthesis, bonuses: { patch_synthesis: 1 } }
       military:
-        2: { name: Self-Play Tactics, bonuses: { orbital_warfare: 20, planetary_warfare: 20 } }
+        2:
+          name: Self-Play Tactics
+          bonuses: { orbital_warfare: 20, planetary_warfare: 20 }
+          alternative: { name: Distributed Reserves, bonuses: { unit_reserves: 4 } }
     levels:
       - { tier: 1, ticks: 45, throughput: 20, cost: { common_materials: 80, volatiles: 20, rare_materials: 25 } }
       - { tier: 2, ticks: 75, throughput: 55, cost: { common_materials: 200, volatiles: 120, rare_materials: 175 } }

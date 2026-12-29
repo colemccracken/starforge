@@ -917,6 +917,7 @@ fn classify_alerts(events: &[IndexedEventRecord]) -> Vec<PlayerAlert> {
                 location_id: None,
             }),
             EventKind::ResearchProjectStarted {
+                name,
                 branch,
                 target_level,
                 ..
@@ -924,20 +925,23 @@ fn classify_alerts(events: &[IndexedEventRecord]) -> Vec<PlayerAlert> {
                 kind: PlayerAlertKind::Research,
                 title: format!(
                     "research started: {} level {}",
-                    format!("{branch:?}").to_lowercase(),
+                    name.clone()
+                        .unwrap_or_else(|| format!("{branch:?}").to_lowercase()),
                     target_level
                 ),
                 tick_id: event.record.tick_id,
                 location_id: None,
             }),
             EventKind::ResearchProjectCompleted {
+                name,
                 branch,
                 achieved_level,
             } => Some(PlayerAlert {
                 kind: PlayerAlertKind::Research,
                 title: format!(
                     "research completed: {} level {}",
-                    format!("{branch:?}").to_lowercase(),
+                    name.clone()
+                        .unwrap_or_else(|| format!("{branch:?}").to_lowercase()),
                     achieved_level
                 ),
                 tick_id: event.record.tick_id,

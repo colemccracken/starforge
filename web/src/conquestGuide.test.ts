@@ -91,6 +91,21 @@ describe("conquest guide", () => {
     expect(missing, "unlocks in rules.unlocks (full) with no name and does in the guide's prose").toEqual([]);
   });
 
+  it("quotes this level’s gain and has both projects for each post-Foundation choice", () => {
+    for (const u of full.unlocks.filter(u => u.kind === "research")) {
+      // u.description is cumulative along one path, which may not be the player's.
+      expect(slots(prose[u.id]!.does!), u.id).toEqual(["u.gain"]);
+      const gain = look("u.gain", full, u);
+      expect(gain, u.id).toBeTruthy();
+      if (u.tier === 1) continue;
+      const other = look("u.alternative", full, u);
+      expect(other, u.id).toMatchObject({
+        id: expect.any(String), name: expect.any(String), effect: expect.any(String),
+      });
+      expect(look("u.alternative.effect", full, u), u.id).not.toEqual(gain);
+    }
+  });
+
   it("reads every number it names from the rules", () => {
     const byId = new Map(full.unlocks.map((u) => [u.id, u]));
     const dangling: string[] = [];

@@ -79,7 +79,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   research: {
     term: "Research",
-    text: "Run one project per track. At Transcendent, only one track can reach level 4. Paused projects keep their progress.",
+    text: "Complete one project per level in each track. Earlier benefits stay active. Only one track can reach level 4.",
   },
   shed: {
     term: "Shed load",
@@ -164,7 +164,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   retool: {
     term: "Retooling",
-    text: "A mine that switches material makes nothing while it retools; switching again starts it over. The frame says how long.",
+    text: "Mines stop producing while they switch material. Rapid Retooling makes switching instant.",
   },
   rival: {
     term: "The rival",
@@ -184,7 +184,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   exchange: {
     term: "Exchange",
-    text: "Trades one material for another at a poor fixed rate. Switching a mine is usually the better way to a material; the exchange is for when you cannot wait.",
+    text: "Trade one material for another. Automated Market Making improves the exchange rate.",
   },
   yields: {
     term: "Yields",
@@ -193,7 +193,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   recycle: {
     term: "Recycle",
     get text() {
-      return `Tear an installation down to nothing: ${recycleRefund()} comes back, and its berth or site is free again.`;
+      return `Recycling frees the site or berth and normally returns ${recycleRefund()}. Closed-Loop Fabrication increases the refund.`;
     },
   },
   berth: {

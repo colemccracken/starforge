@@ -1,17 +1,17 @@
 import { fmtInt } from "../lib/format";
 import { installationStats, levelChange, productionChanges } from "../lib/technology";
-import type { Body, GuideRules, Infra } from "../sim/contract";
+import type { Body, Frame, GuideRules, Infra } from "../sim/contract";
 
 /** The same next-level comparison beside Build and in the tree's local quote. */
-export function UpgradeImpact({ body, infra, rules, strikes }: {
-  body: Body; infra: Infra; rules: GuideRules | null; strikes: boolean;
+export function UpgradeImpact({ body, infra, rules, strikes, research }: {
+  body: Body; infra: Infra; rules: GuideRules | null; strikes: boolean; research?: Frame["research"];
 }) {
   const income = infra.kind === "mining_site";
   const changes = productionChanges(body, infra);
   if (!infra.effect && rules) {
     const u = rules.unlocks.find((u) => u.kind === "installation" && u.id === infra.kind);
     if (u?.kind === "installation") {
-      for (const stat of installationStats(u, strikes ? rules.strike : null, body.kind)) {
+      for (const stat of installationStats(u, strikes ? rules.strike : null, body.kind, research, rules.unlocks)) {
         const change = levelChange(stat, Math.max(infra.level + 1, u.tier));
         if (change) changes.push(change);
       }

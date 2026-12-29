@@ -285,6 +285,7 @@ fn ordnance_prerequisites_queue_cancellation_capacity_and_payment() {
     s = GameSession::from_snapshot(snap);
     let research = Command::StartResearch {
         track: Track::Military,
+        technology: None,
     };
     assert!(!s.preview(PLAYER, research.clone()).unwrap().enabled);
     let mut g = scene();
@@ -597,6 +598,31 @@ fn every_fault_has_a_costed_response_and_a_bounded_default_and_obeys_agent_scope
             ["reactor_fault", "cooling_failure", "mine_cave_in",][index]
         );
         assert!(f(&g, RIVAL).incidents.is_empty());
+        let mut failover = g.snapshot();
+        let research = &mut failover.state.players[0].research;
+        research.levels.insert(Track::Defense, 3);
+        research
+            .alternatives
+            .entry(Track::Defense)
+            .or_default()
+            .insert(3);
+        let mut failover = GameSession::from_snapshot(failover);
+        assert_eq!(
+            f(&failover, PLAYER).incidents[0].responses[1].outage_ticks,
+            8
+        );
+        order(
+            &mut failover,
+            PLAYER,
+            Command::RespondIncident {
+                incident: 1,
+                response: "continue".into(),
+            },
+        );
+        assert_eq!(
+            failover.state().locations[0].friction.outage,
+            Some((k.clone(), 8))
+        );
         for (r, n) in [("shutdown", 8), ("continue", 36)] {
             let mut g = g.clone();
             let stock = f(&g, PLAYER).stockpiles;
@@ -2022,4 +2048,213 @@ fn standalone_battle_matches_live_stages_strengths_casualties_and_hold() {
         ]
         .into()
     );
+}
+
+#[test]
+fn flexible_economy_changes_quotes_orders_and_the_next_income_tick() {
+    use starforge_core::session::exchange::Material::{Common, Rare};
+    let mut s = scene().snapshot();
+    let research = &mut s.state.players[0].research;
+    research.levels.insert(Track::Economy, 4);
+    research
+        .alternatives
+        .insert(Track::Economy, [2, 3, 4].into());
+    s.state.locations[0].installed_cost.insert(
+        K::MiningSite,
+        Stock {
+            common_materials: 100,
+            volatiles: 10,
+            rare_materials: 20,
+        },
+    );
+    let mut g = GameSession::from_snapshot(s);
+    let before = f(&g, PLAYER);
+    assert!(
+        before
+            .exchange
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(|o| o.rate == 3)
+    );
+    assert!(f(&g, RIVAL).exchange.unwrap().iter().all(|o| o.rate == 5));
+    let trade = Command::Exchange {
+        give: Common,
+        get: Rare,
+        amount: 7,
+    };
+    assert_eq!(g.preview(PLAYER, trade.clone()).unwrap().cost.common, 21);
+    order(&mut g, PLAYER, trade);
+    let traded = f(&g, PLAYER);
+    assert_eq!(traded.stockpiles.common, before.stockpiles.common - 21);
+    assert_eq!(traded.stockpiles.rare, before.stockpiles.rare + 7);
+    let option = traded.bodies[0]
+        .mining
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|o| !o.active && o.enabled)
+        .unwrap();
+    assert_eq!(option.retool_ticks, 0);
+    let switch = Command::SetMining {
+        body: 1,
+        material: option.material,
+    };
+    assert_eq!(g.preview(PLAYER, switch.clone()).unwrap().ticks, Some(0));
+    order(&mut g, PLAYER, switch);
+    let switched = f(&g, PLAYER);
+    assert_eq!(switched.bodies[0].retooling_ticks, None);
+    assert_eq!(
+        switched.bodies[0].output.as_ref().unwrap().income,
+        option.income
+    );
+    g.advance_tick();
+    let extracted = f(&g, PLAYER);
+    assert_eq!(
+        extracted.stockpiles.common,
+        switched.stockpiles.common + switched.income.common
+    );
+    assert_eq!(
+        extracted.stockpiles.rare,
+        switched.stockpiles.rare + switched.income.rare
+    );
+    let recycle = infrastructure(&extracted, 1, K::MiningSite)
+        .recycle
+        .as_ref()
+        .unwrap();
+    assert_eq!(recycle.ticks, 1);
+    assert_eq!(
+        (
+            recycle.refund.common,
+            recycle.refund.volatiles,
+            recycle.refund.rare
+        ),
+        (90, 9, 18)
+    );
+    let teardown = Command::Recycle {
+        body: 1,
+        infra: K::MiningSite,
+    };
+    assert_eq!(g.preview(PLAYER, teardown.clone()).unwrap().ticks, Some(1));
+    order(&mut g, PLAYER, teardown);
+    g.advance_tick();
+    let after = f(&g, PLAYER);
+    assert_eq!(infrastructure(&after, 1, K::MiningSite).level, 0);
+    assert_eq!(
+        after.stockpiles.common,
+        extracted.stockpiles.common + after.income.common + 90
+    );
+    assert_eq!(
+        after.stockpiles.rare,
+        extracted.stockpiles.rare + after.income.rare + 18
+    );
+}
+
+#[test]
+fn reserve_factories_and_faster_assembly_match_the_mixed_queue_and_bill() {
+    use UnitKind::{GroundForce, Warship};
+    let mut s = scene().snapshot();
+    let research = &mut s.state.players[0].research;
+    research.levels.insert(Track::Military, 3);
+    research.alternatives.insert(Track::Military, [2, 3].into());
+    s.state.locations[0].infrastructure.extend([
+        installation(K::ShipyardRing, 2),
+        installation(K::MilitaryWorks, 1),
+    ]);
+    let mut g = GameSession::from_snapshot(s);
+    let fr = f(&g, PLAYER);
+    let units = fr.bodies[0].units.as_ref().unwrap();
+    let ship = units.iter().find(|u| u.unit == Warship).unwrap();
+    let troop = units.iter().find(|u| u.unit == GroundForce).unwrap();
+    assert_eq!((ship.ticks, ship.supported.total), (22, 12));
+    assert_eq!((troop.ticks, troop.supported.total), (13, 10));
+    let build = |unit, count| Command::BuildUnit {
+        body: 1,
+        unit,
+        count,
+    };
+    assert!(!g.preview(PLAYER, build(Warship, 13)).unwrap().enabled);
+    assert!(g.preview(PLAYER, build(Warship, 12)).unwrap().enabled);
+    order(&mut g, PLAYER, build(Warship, 1));
+    g.advance_ticks(5);
+    assert_eq!(
+        g.preview(PLAYER, build(GroundForce, 2)).unwrap().ticks,
+        Some(17 + 26)
+    );
+    order(&mut g, PLAYER, build(GroundForce, 2));
+    assert_eq!(
+        g.preview(PLAYER, build(Warship, 1)).unwrap().ticks,
+        Some(17 + 26 + 22)
+    );
+    g.advance_ticks(42);
+    assert_eq!(
+        g.state().locations[0].military.forces,
+        Forces {
+            ships: 1,
+            troops: 1
+        }
+    );
+    g.advance_tick();
+    assert_eq!(
+        g.state().locations[0].military.forces,
+        Forces {
+            ships: 1,
+            troops: 2
+        }
+    );
+    let result = request(
+        &mut Simulator::default(),
+        json!({
+            "op":"forecast_battle","mode":"full",
+            "attacker":{"ships":12,"troops":10,"military":3,"military_alternatives":[2,3],"stance":"steady"},
+            "world":{"ships":1,"troops":1,"stance":"steady","lattice":0,"ground_site":0,"cut_off":false}
+        }),
+    );
+    assert_eq!(result["ok"], true, "{result}");
+    let bill = &result["forecast"]["build"];
+    assert_eq!(bill["shipyard_levels"], 2);
+    assert_eq!(bill["works_levels"], 1);
+    assert_eq!(bill["ticks"], 12 * 22 + 10 * 13);
+}
+
+#[test]
+fn payload_fabrication_extends_each_arsenal_and_preserves_destructive_salvos() {
+    let mut s = armed().snapshot();
+    s.state.players[0]
+        .research
+        .alternatives
+        .insert(Track::Military, [3, 4].into());
+    s.state.locations[0].friction.warheads = 15;
+    let mut g = GameSession::from_snapshot(s);
+    let build = Command::BuildWarhead { body: 1 };
+    let arsenal = f(&g, PLAYER).bodies[0].arsenal.clone().unwrap();
+    assert_eq!((arsenal.capacity, arsenal.build.ticks), (16, 60));
+    assert_eq!(g.preview(PLAYER, build.clone()).unwrap().ticks, Some(60));
+    order(&mut g, PLAYER, build.clone());
+    g.advance_ticks(59);
+    assert_eq!(g.state().locations[0].friction.warheads, 15);
+    g.advance_tick();
+    assert_eq!(g.state().locations[0].friction.warheads, 16);
+    assert!(!g.preview(PLAYER, build).unwrap().enabled);
+    assert!(
+        g.preview(PLAYER, shoot(16, Yield::Destroy))
+            .unwrap()
+            .enabled
+    );
+    let mut sim = Simulator::default();
+    for (n, level) in [(16, 3), (20, 4), (21, 0)] {
+        let result = request(
+            &mut sim,
+            json!({
+                "op":"forecast_strike","mode":"full","payload_fabrication":true,
+                "warheads":n,"yield":"destroy","world":{"ships":0,"lattice":0,"ground_site":0,"blockaded":false}
+            }),
+        );
+        assert_eq!(result["ok"], level > 0, "{result}");
+        if level > 0 {
+            let bill = &result["forecast"]["build"];
+            assert_eq!(bill["arsenal_levels"], level);
+            assert_eq!(bill["ticks"], n * 60);
+        }
+    }
 }

@@ -57,12 +57,18 @@ pub enum EventKind {
         action: String,
     },
     ResearchPaused {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         track: Option<crate::mind::Track>,
     },
     ResearchResumed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         track: Option<crate::mind::Track>,
     },
     ResearchCancelled {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         track: Option<crate::mind::Track>,
     },
     TrainingCancelled,
@@ -258,6 +264,8 @@ pub enum EventKind {
         required_ticks: u32,
     },
     ResearchProjectStarted {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         branch: ResearchBranch,
         target_level: u8,
         required_research_throughput: u32,
@@ -267,6 +275,8 @@ pub enum EventKind {
         achieved_tier: u8,
     },
     ResearchProjectCompleted {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         branch: ResearchBranch,
         achieved_level: u8,
     },
@@ -287,9 +297,9 @@ impl EventKind {
         match *self {
             Self::ResearchProjectStarted { branch, .. }
             | Self::ResearchProjectCompleted { branch, .. } => branch.track(),
-            Self::ResearchPaused { track }
-            | Self::ResearchResumed { track }
-            | Self::ResearchCancelled { track } => track,
+            Self::ResearchPaused { track, .. }
+            | Self::ResearchResumed { track, .. }
+            | Self::ResearchCancelled { track, .. } => track,
             _ => None,
         }
     }

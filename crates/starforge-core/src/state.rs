@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumIter, IntoStaticStr};
@@ -357,35 +357,44 @@ impl GameState {
                 continue;
             }
 
-            let reduction = self
+            let owner = self
                 .players
                 .iter()
-                .find(|p| Some(p.player_id) == location.controller)
+                .find(|p| Some(p.player_id) == location.controller);
+            let healing = owner
+                .filter(|_| location.economy.connected_to_empire)
                 .map_or(0, |p| {
-                    let m = balance.mind.as_ref();
-                    let maintenance = if location.economy.connected_to_empire {
-                        p.agent_bonus(m, crate::mind::AgentKind::MaintenanceOverseer)
-                    } else {
-                        0
-                    };
-                    if balance.friction.is_some() && !location.economy.connected_to_empire {
-                        0
-                    } else {
-                        maintenance + p.tech(m, crate::mind::Bonus::ReliabilitySystems)
-                    }
+                    p.tech(balance.mind.as_ref(), crate::mind::Bonus::SelfHealing)
                 });
+            let reduction = owner.map_or(0, |p| {
+                let m = balance.mind.as_ref();
+                let maintenance = if location.economy.connected_to_empire {
+                    p.agent_bonus(m, crate::mind::AgentKind::MaintenanceOverseer)
+                } else {
+                    0
+                };
+                if balance.friction.is_some() && !location.economy.connected_to_empire {
+                    0
+                } else {
+                    maintenance + p.tech(m, crate::mind::Bonus::ReliabilitySystems)
+                }
+            });
             let has_environmental_hazard = location.has_environmental_hazard;
             for infrastructure in &mut location.infrastructure {
                 let previous_condition = infrastructure.condition.clone();
-                infrastructure.wear = infrastructure.wear.saturating_add(crate::mind::work(
-                    self.tick_id.0,
-                    infrastructure_wear_rate(
-                        has_environmental_hazard,
-                        &infrastructure.kind,
-                        &balance.wear,
-                    ),
-                    100u32.saturating_sub(reduction),
-                ));
+                infrastructure.wear = if healing > 0 {
+                    infrastructure.wear.saturating_sub(healing)
+                } else {
+                    infrastructure.wear.saturating_add(crate::mind::work(
+                        self.tick_id.0,
+                        infrastructure_wear_rate(
+                            has_environmental_hazard,
+                            &infrastructure.kind,
+                            &balance.wear,
+                        ),
+                        100u32.saturating_sub(reduction),
+                    ))
+                };
                 infrastructure.condition = condition_for_wear(infrastructure.wear, &balance.wear);
 
                 if infrastructure.condition != previous_condition {
@@ -830,6 +839,9 @@ pub struct TrainingRunState {
 pub struct PlayerResearchState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub levels: BTreeMap<crate::mind::Track, u8>,
+    /// Only exceptions to the primary path. Older saves took the primary at every level.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub alternatives: BTreeMap<crate::mind::Track, BTreeSet<u8>>,
     pub industry_level: u8,
     pub models_level: u8,
     pub warfare_level: u8,
@@ -868,6 +880,8 @@ impl PlayerResearchState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchProjectState {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alternative: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
     pub branch: ResearchBranch,
@@ -1559,6 +1573,20 @@ pub(crate) fn compute_location_economy(
         generated_energy +=
             w.solar * factor(InfrastructureKind::SolarArray) * pacification_modifier_percent
                 / 10000;
+    }
+    // Flat grants are added after all multipliers. Surface and orbital output
+    // still obey their own outages and the colony needs a live relay.
+    if let (true, Some(m), Some(p)) = (connected_to_empire, &balance.mind, owner) {
+        if location.working_level(InfrastructureKind::Datacenter) > 0 {
+            datacenter_capacity += p.tech(Some(m), crate::mind::Bonus::EdgeInference);
+        }
+        if location.working_level(InfrastructureKind::SolarArray) > 0
+            && location.working_level(InfrastructureKind::ComputePlatform) > 0
+        {
+            let bonus = p.tech(Some(m), crate::mind::Bonus::OrbitalMesh);
+            generated_energy += bonus;
+            datacenter_capacity += bonus;
+        }
     }
     let local_usable_throughput = generated_energy.min(datacenter_capacity);
     let empire_usable_throughput = if connected_to_empire {

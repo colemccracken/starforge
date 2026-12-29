@@ -297,6 +297,9 @@ pub struct InfraEffect {
     /// Total world income after upgrading the mine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_income: Option<Resources>,
+    /// Orbital Mesh can also increase the other half of the compute pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_gain: Option<u32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MiningOption {
@@ -469,6 +472,8 @@ pub enum Command {
     CancelTraining,
     StartResearch {
         track: crate::mind::Track,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        technology: Option<String>,
     },
     Survey {
         target: u32,
@@ -735,10 +740,11 @@ impl GameSession {
             Command::RetireAgent { agent } => CommandKind::RetireAgent { agent },
             Command::CancelResearch { track } => CommandKind::CancelResearch { track },
             Command::CancelTraining => CommandKind::CancelTraining,
-            Command::StartResearch { track } => {
+            Command::StartResearch { track, technology } => {
                 let branch = ResearchBranch::Technology(track);
                 CommandKind::StartResearchProject {
                     branch,
+                    technology,
                     target_level: track
                         .next_level(self.player_state(player)?.research.level_for(branch)),
                 }
@@ -1044,7 +1050,7 @@ impl GameSession {
                                 retool_ticks: if l.mining_material() == material {
                                     0
                                 } else {
-                                    self.config().balance.retool_ticks
+                                    self.retool_ticks(p)
                                 },
                                 material,
                                 active: l.mining_material() == material,
@@ -1339,7 +1345,7 @@ impl GameSession {
             {
                 blockers.push("Needs a working datacenter on one world".into());
             }
-            let cost = self.training_cost(target);
+            let cost = self.training_setup(p, target);
             if let Some(error) = economy.connected_stockpiles.shortfall(&cost) {
                 blockers.push(error.message);
             }
@@ -1759,7 +1765,7 @@ impl GameSession {
                     &s.condition,
                     l.build_capacity.clone(),
                     l.has_environmental_hazard,
-                    p.research.industry_level,
+                    p,
                 ))
             });
         let outage_ticks = l
@@ -1977,7 +1983,7 @@ impl GameSession {
             skirmish.then(|| Owner::from_seat(viewer, record.player_id.unwrap_or(viewer)));
         let rival = actor == Some(Owner::Rival);
         let track = record.kind.research_track();
-        let project_name = track.map_or("Research", |t| t.name());
+        let track_name = track.map_or("Research", |t| t.name());
         let (kind, tone, text) = match &record.kind {
             PlayerDefeated { player_id, .. } => (
                 "player_defeated",
@@ -2059,20 +2065,26 @@ impl GameSession {
                 "info",
                 format!("{} {action} at {}.", agent.name(), world(*location_id)),
             ),
-            ResearchPaused { .. } => (
+            ResearchPaused { name, .. } => (
                 "research_paused",
                 "warn",
-                format!("{project_name} paused until its site and compute are available."),
+                format!(
+                    "{} paused until its site and compute are available.",
+                    name.as_deref().unwrap_or(track_name)
+                ),
             ),
-            ResearchResumed { .. } => (
+            ResearchResumed { name, .. } => (
                 "research_resumed",
                 "good",
-                format!("{project_name} resumed."),
+                format!("{} resumed.", name.as_deref().unwrap_or(track_name)),
             ),
-            ResearchCancelled { .. } => (
+            ResearchCancelled { name, .. } => (
                 "research_cancelled",
                 "info",
-                format!("{project_name} abandoned. Progress and setup materials are lost."),
+                format!(
+                    "{} abandoned. Progress and setup materials are lost.",
+                    name.as_deref().unwrap_or(track_name)
+                ),
             ),
             TrainingCancelled => (
                 "training_cancelled",
@@ -2080,21 +2092,32 @@ impl GameSession {
                 "Run abandoned. Progress and setup materials are lost.".into(),
             ),
             ResearchProjectStarted {
+                name,
                 branch: ResearchBranch::Technology(t),
                 target_level,
                 ..
             } => (
                 "research_started",
                 "info",
-                format!("{} level {target_level} research began.", t.name()),
+                match name {
+                    Some(name) => format!("Began {name} ({} level {target_level}).", t.name()),
+                    None => format!("{} level {target_level} research began.", t.name()),
+                },
             ),
             ResearchProjectCompleted {
+                name,
                 branch: ResearchBranch::Technology(t),
                 achieved_level,
             } => (
                 "research_completed",
                 "good",
-                format!("{} level {achieved_level} is now in effect.", t.name()),
+                match name {
+                    Some(name) => format!(
+                        "{name} ({} level {achieved_level}) is now in effect.",
+                        t.name()
+                    ),
+                    None => format!("{} level {achieved_level} is now in effect.", t.name()),
+                },
             ),
             AscensionStarted { location_id, .. } if self.is_solo_match() => (
                 "ascension_started",
@@ -2686,6 +2709,7 @@ fn effect(
     };
     let current = measure(&l.economy);
     let mut next_income = None;
+    let mut paired_gain = None;
     let next = if level >= max_level {
         current
     } else {
@@ -2704,6 +2728,16 @@ fn effect(
             });
         }
         let projected = state::compute_location_economy(&upgraded, balance, tick, Some(owner));
+        let extra = match kind {
+            InfrastructureKind::SolarArray => projected
+                .datacenter_capacity
+                .saturating_sub(l.economy.datacenter_capacity),
+            InfrastructureKind::ComputePlatform => projected
+                .generated_energy
+                .saturating_sub(l.economy.generated_energy),
+            _ => 0,
+        };
+        paired_gain = (extra > 0).then_some(extra);
         if matches!(kind, InfrastructureKind::MiningSite) {
             next_income = Some((&projected.extraction_output).into());
         }
@@ -2714,5 +2748,6 @@ fn effect(
         current,
         next,
         next_income,
+        paired_gain,
     })
 }

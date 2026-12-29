@@ -134,11 +134,11 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         keys(&f["research"], "projects active tracks");
         keys(
             &f["research"]["tracks"][0],
-            "kind name level min_level max_level effect next",
+            "kind name level min_level max_level effect next choice_levels completed",
         );
         keys(
             &f["research"]["tracks"][0]["next"],
-            "name level cost ticks throughput effect enabled reason",
+            "id name level cost ticks throughput effect enabled reason alternative",
         );
         assert!(
             f["research"]["tracks"]
@@ -177,7 +177,7 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
     let f = &wire(&mut sim, json!({"op":"frame","events_from":0}))["frame"];
     keys(
         &f["research"]["active"],
-        "track target_level progress_ticks required_ticks throughput paused",
+        "track target_level progress_ticks required_ticks throughput paused technology name",
     );
     let stock = f["stockpiles"].clone();
     for command in [
@@ -217,6 +217,7 @@ fn shed_and_resume_in_priority_order_without_losing_work() {
         &mut s,
         Command::StartResearch {
             track: Track::Defense,
+            technology: None,
         },
     );
     s.advance_ticks(2);
@@ -280,7 +281,10 @@ fn projects_share_compute_and_cancel_independently() {
     let mut game = fixture(2);
     let tracks = [Defense, Training, Inference];
     for (i, &track) in tracks.iter().enumerate() {
-        let start = Command::StartResearch { track };
+        let start = Command::StartResearch {
+            track,
+            technology: None,
+        };
         assert!(game.preview(PLAYER, start.clone()).unwrap().enabled);
         issue(&mut game, start.clone());
         let f = frame(&game);
@@ -393,7 +397,13 @@ fn director_accelerates_each_served_project_and_newest_resumes_with_its_progress
     );
     let tracks = [Track::Inference, Track::Training, Track::Defense];
     for track in tracks {
-        issue(&mut game, Command::StartResearch { track });
+        issue(
+            &mut game,
+            Command::StartResearch {
+                track,
+                technology: None,
+            },
+        );
     }
     game.advance_ticks(2);
     assert!(
@@ -421,6 +431,7 @@ fn director_accelerates_each_served_project_and_newest_resumes_with_its_progress
     );
     let start = Command::StartResearch {
         track: Track::Military,
+        technology: None,
     };
     assert_eq!(
         game.issue_frame_command(PLAYER, start).unwrap_err().code,
@@ -473,13 +484,25 @@ fn a_paused_larger_project_leaves_usable_compute_for_a_younger_track() {
     snap.state.players[0].research.levels.insert(older, 2);
     let mut game = GameSession::from_snapshot(snap);
     issue(&mut game, Command::StartTraining);
-    issue(&mut game, Command::StartResearch { track: older });
+    issue(
+        &mut game,
+        Command::StartResearch {
+            track: older,
+            technology: None,
+        },
+    );
     game.advance_tick();
     relay(&mut game, 4, RelayStatus::Disconnected);
     // The remaining site can serve a level-one project while the level-two project waits.
     let r = frame(&game).research.unwrap();
     assert!(r.active.unwrap().paused);
-    issue(&mut game, Command::StartResearch { track: younger });
+    issue(
+        &mut game,
+        Command::StartResearch {
+            track: younger,
+            technology: None,
+        },
+    );
     game.advance_tick();
     let f = frame(&game);
     let r = f.research.unwrap();
@@ -494,7 +517,13 @@ fn a_paused_larger_project_leaves_usable_compute_for_a_younger_track() {
 fn version_four_active_research_continues_through_the_abi() {
     let mut game = fixture(2);
     let track = Track::Training;
-    issue(&mut game, Command::StartResearch { track });
+    issue(
+        &mut game,
+        Command::StartResearch {
+            track,
+            technology: None,
+        },
+    );
     game.advance_ticks(7);
     let mut old = serde_json::to_value(game.snapshot()).unwrap();
     old["version"] = 4.into();
@@ -548,6 +577,269 @@ fn version_four_active_research_continues_through_the_abi() {
     );
 }
 
+fn choose(track: Track, id: &str) -> Command {
+    Command::StartResearch {
+        track,
+        technology: Some(id.into()),
+    }
+}
+
+#[test]
+fn research_catalog_matches_the_offer_and_completed_choices_at_every_age() {
+    let base = fixture(4);
+    let guide = base.guide_rules(MatchMode::Full);
+    let nodes = guide["unlocks"].as_array().unwrap();
+    let mut choices = 0;
+    for track in frame(&base).research.unwrap().tracks {
+        let mut game = base.clone();
+        let mut path = Vec::new();
+        for level in track.min_level..=track.max_level {
+            let row = frame(&game)
+                .research
+                .unwrap()
+                .tracks
+                .into_iter()
+                .find(|r| r.kind == track.kind)
+                .unwrap();
+            let quote = row.next.unwrap();
+            let entry = nodes.iter().find(|n| n["id"] == quote.id).unwrap();
+            assert!(quote.enabled);
+            assert_eq!(quote.level, level);
+            assert_eq!(entry["name"], quote.name);
+            assert_eq!(entry["gain"], quote.effect);
+            assert_eq!(quote.alternative.is_some(), level > 1);
+            let id = if let Some(alt) = quote.alternative {
+                let detail = &entry["alternative"];
+                assert_eq!(detail["id"], alt.id);
+                assert_eq!(detail["name"], alt.name);
+                assert_eq!(detail["effect"], alt.effect);
+                assert!(!detail["bonuses"].as_object().unwrap().is_empty());
+                choices += 1;
+                alt.id
+            } else {
+                assert!(entry["alternative"].is_null());
+                quote.id
+            };
+            issue(&mut game, choose(track.kind, &id));
+            let mut snap = game.snapshot();
+            snap.state.players[0].research.projects[0].progress_ticks = quote.ticks - 1;
+            game = GameSession::from_snapshot(snap);
+            game.advance_tick();
+            path.push(id);
+            let row = frame(&game)
+                .research
+                .unwrap()
+                .tracks
+                .into_iter()
+                .find(|r| r.kind == track.kind)
+                .unwrap();
+            assert_eq!(row.completed, path);
+            assert!(!row.effect.unwrap().is_empty());
+        }
+    }
+    assert_eq!(choices, 15);
+}
+
+#[test]
+fn version_seven_research_without_choices_keeps_its_embedded_rules() {
+    let mut game = fixture(3);
+    let track = Track::Training;
+    issue(
+        &mut game,
+        Command::StartResearch {
+            track,
+            technology: None,
+        },
+    );
+    game.advance_ticks(4);
+    let mut old = serde_json::to_value(game.snapshot()).unwrap();
+    old["version"] = 7.into();
+    for levels in old["config"]["balance"]["mind"]["tracks"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        for tech in levels.as_object_mut().unwrap().values_mut() {
+            tech.as_object_mut().unwrap().remove("alternative");
+        }
+    }
+    for event in old["event_log"].as_array_mut().unwrap() {
+        if let Some(start) = event["kind"]
+            .get_mut("ResearchProjectStarted")
+            .and_then(Value::as_object_mut)
+        {
+            start.remove("name");
+        }
+    }
+    let mut game =
+        GameSession::from_snapshot(starforge_core::Snapshot::from_json(&old.to_string()).unwrap());
+    let active = frame(&game).research.unwrap().active.unwrap();
+    assert_eq!(active.technology, "training_2");
+    assert_eq!(active.progress_ticks, 4);
+    game.advance_ticks(active.required_ticks - 4);
+    let row = frame(&game)
+        .research
+        .unwrap()
+        .tracks
+        .into_iter()
+        .find(|t| t.kind == track)
+        .unwrap();
+    assert_eq!(row.completed, ["training_2"]);
+    assert!(row.choice_levels.is_empty());
+    assert!(row.next.unwrap().alternative.is_none());
+    assert!(
+        !game
+            .preview(PLAYER, choose(track, "training_3_alt"))
+            .unwrap()
+            .enabled
+    );
+    issue(&mut game, choose(track, "training_3"));
+}
+
+#[test]
+fn research_choices_survive_pause_reload_and_completion_without_granting_both_paths() {
+    use Track::Training;
+    let mut game = fixture(3);
+    let initial = frame(&game);
+    let before = initial.training_option.unwrap();
+    let project = choose(Training, "training_2_alt");
+    let q = game.preview(PLAYER, project.clone()).unwrap();
+    assert!(q.enabled);
+    assert_eq!(
+        q.cost,
+        game.preview(PLAYER, choose(Training, "training_2"))
+            .unwrap()
+            .cost
+    );
+    issue(&mut game, project);
+    game.advance_ticks(2);
+    relay(&mut game, 1, RelayStatus::Disconnected);
+    relay(&mut game, 4, RelayStatus::Disconnected);
+    game.advance_tick();
+    let save = game.snapshot().to_json().unwrap();
+    let mut game = GameSession::from_snapshot(starforge_core::Snapshot::from_json(&save).unwrap());
+    let running = frame(&game).research.unwrap().active.unwrap();
+    assert!(running.paused);
+    assert_eq!(running.name, "Gradient Accumulation");
+    assert_eq!(running.technology, "training_2_alt");
+    assert!(
+        !game
+            .preview(PLAYER, choose(Training, "training_2"))
+            .unwrap()
+            .enabled
+    );
+    relay(&mut game, 1, RelayStatus::Connected);
+    relay(&mut game, 4, RelayStatus::Connected);
+    game.advance_ticks(running.required_ticks - running.progress_ticks);
+    let finished = frame(&game);
+    let after = finished.training_option.unwrap();
+    assert_eq!(after.required_throughput + 50, before.required_throughput);
+    assert_eq!(after.required_ticks, before.required_ticks);
+    assert!(
+        finished
+            .events
+            .iter()
+            .any(|e| e.kind == "research_completed" && e.text.contains(&running.name))
+    );
+    let row = finished
+        .research
+        .unwrap()
+        .tracks
+        .into_iter()
+        .find(|t| t.kind == Training)
+        .unwrap();
+    assert_eq!(row.completed, ["training_2_alt"]);
+    let next = row.next.unwrap();
+    assert_eq!(next.id, "training_3");
+    assert!(next.effect.contains("10%"));
+    issue(&mut game, choose(Training, &next.id));
+    game.advance_ticks(next.ticks);
+    let save = game.snapshot().to_json().unwrap();
+    let game = GameSession::from_snapshot(starforge_core::Snapshot::from_json(&save).unwrap());
+    let mixed = frame(&game);
+    let training = mixed.training_option.unwrap();
+    assert_eq!(training.required_ticks, 90);
+    assert_eq!(training.required_throughput, after.required_throughput);
+    let row = mixed
+        .research
+        .unwrap()
+        .tracks
+        .into_iter()
+        .find(|t| t.kind == Training)
+        .unwrap();
+    assert_eq!(row.completed, ["training_2_alt", "training_3"]);
+    let effects = row.effect.unwrap();
+    assert!(effects.contains("10%") && effects.contains("50"));
+}
+
+#[test]
+fn stale_or_cross_track_research_ids_are_rejected_before_payment() {
+    let mut game = fixture(3);
+    let initial = frame(&game);
+    for cmd in [
+        choose(Track::Training, "training_3"),
+        choose(Track::Training, "inference_2_alt"),
+        choose(Track::Economy, "economy_1_alt"),
+        choose(Track::Defense, ""),
+    ] {
+        let quote = game.preview(PLAYER, cmd.clone()).unwrap();
+        assert!(!quote.enabled);
+        let error = game.issue_frame_command(PLAYER, cmd).unwrap_err();
+        assert_eq!(error.code, "invalid_technology");
+        assert_eq!(quote.reason.as_ref(), Some(&error.message));
+    }
+    assert_eq!(frame(&game).stockpiles, initial.stockpiles);
+    assert!(frame(&game).research.unwrap().projects.is_empty());
+}
+
+#[test]
+fn abandoning_an_alternative_reopens_both_siblings_and_the_specialization() {
+    use Track::*;
+    let mut snap = fixture(4).snapshot();
+    snap.state.players[0]
+        .research
+        .levels
+        .extend([(Training, 3), (Military, 3)]);
+    let mut game = GameSession::from_snapshot(snap);
+    let alt = choose(Training, "training_4_alt");
+    let standard = choose(Training, "training_4");
+    let opposite = choose(Military, "military_4_alt");
+    issue(&mut game, alt.clone());
+    for cmd in [&standard, &opposite] {
+        assert!(!game.preview(PLAYER, cmd.clone()).unwrap().enabled);
+    }
+    issue(
+        &mut game,
+        Command::CancelResearch {
+            track: Some(Training),
+        },
+    );
+    for cmd in [&standard, &alt] {
+        assert!(game.preview(PLAYER, cmd.clone()).unwrap().enabled);
+    }
+    issue(&mut game, opposite);
+    game.advance_ticks(195);
+    assert_eq!(
+        game.issue_frame_command(PLAYER, alt).unwrap_err().code,
+        "specialization_chosen"
+    );
+    let row = frame(&game)
+        .research
+        .unwrap()
+        .tracks
+        .into_iter()
+        .find(|t| t.kind == Military)
+        .unwrap();
+    assert_eq!(
+        row.completed,
+        ["military_2", "military_3", "military_4_alt"]
+    );
+    let effect = row.effect.unwrap();
+    assert!(
+        effect.contains("35%") && effect.contains("destructive") && !effect.contains("occupations")
+    );
+}
+
 #[test]
 fn specialization_can_change_until_level_four_finishes() {
     use Track::*;
@@ -557,7 +849,10 @@ fn specialization_can_change_until_level_four_finishes() {
         .levels
         .extend([(Training, 3), (Military, 3), (Economy, 3)]);
     let mut game = GameSession::from_snapshot(snap);
-    let start = |track| Command::StartResearch { track };
+    let start = |track| Command::StartResearch {
+        track,
+        technology: None,
+    };
     issue(&mut game, start(Training));
     assert!(!game.preview(PLAYER, start(Military)).unwrap().enabled);
     issue(
@@ -595,7 +890,13 @@ fn embodied_intelligence_accelerates_connected_construction_at_the_quoted_rate()
     let mut game = GameSession::from_snapshot(snap);
     let mut previous = mine(&game).upgrade.unwrap().ticks;
     for duration in [135, 195] {
-        issue(&mut game, Command::StartResearch { track });
+        issue(
+            &mut game,
+            Command::StartResearch {
+                track,
+                technology: None,
+            },
+        );
         game.advance_ticks(duration);
         let ticks = mine(&game).upgrade.unwrap().ticks;
         assert!(ticks < previous);
@@ -642,7 +943,13 @@ fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
                 .next
                 .clone()
                 .unwrap();
-            issue(&mut s, Command::StartResearch { track: t.kind });
+            issue(
+                &mut s,
+                Command::StartResearch {
+                    track: t.kind,
+                    technology: None,
+                },
+            );
             // Keep the experiment short enough to exclude unrelated wear transitions.
             let mut snap = s.snapshot();
             snap.state.players[0].research.projects[0].progress_ticks = quote.ticks - 1;
@@ -658,7 +965,9 @@ fn technology_levels_change_real_production_travel_wear_sensors_and_combat() {
                 .find(|x| x.kind == t.kind)
                 .unwrap();
             assert_eq!(row.level, level);
-            assert_eq!(row.effect.as_deref(), Some(quote.effect.as_str()));
+            let totals = &s.config().balance.mind.as_ref().unwrap().tracks[&t.kind][&level];
+            assert_eq!(row.effect.as_ref(), Some(&totals.description()));
+            assert_eq!(row.completed.last(), Some(&quote.id));
             match t.kind {
                 Track::Training => assert!(
                     f.training_option.unwrap().required_ticks
@@ -788,6 +1097,7 @@ fn connected_agents_apply_tier_strength_and_act_at_ordinary_prices() {
                             game,
                             Command::StartResearch {
                                 track: Track::Training,
+                                technology: None,
                             },
                         );
                         game.advance_ticks(20);
@@ -908,6 +1218,7 @@ fn public_ascension_persists_across_load_and_survives_both_interruptions() {
         &mut s,
         Command::StartResearch {
             track: Track::Training,
+            technology: None,
         },
     );
     let option = frame(&s).training_option.unwrap();
@@ -1524,6 +1835,7 @@ fn a_connected_colony_can_host_training_and_research_when_home_is_cut_off() {
         &mut session,
         Command::StartResearch {
             track: Track::Inference,
+            technology: None,
         },
     );
     issue(&mut session, Command::StartTraining);
@@ -1553,9 +1865,12 @@ fn a_connected_colony_can_host_training_and_research_when_home_is_cut_off() {
             .issue_frame_command(
                 PLAYER,
                 Command::StartResearch {
-                    track: Track::Inference
+                    track: Track::Inference,
+                    technology: None
                 }
             )
             .is_err()
     );
 }
+
+mod choice_effects;

@@ -90,15 +90,21 @@ and ticks are per upgrade at standard build capacity. Read each entry in
 `levels` by `level`. First builds start at the minimum tier. The four levels
 match Foundation, Analytical, Strategic and Transcendent. World caps still apply.
 Research IDs combine the track and level, such as `economy_1` or `military_3`.
-Research `bonuses` and `description` are totals for that level.
+The optional `alternative` has a matching `_alt` ID. Both projects satisfy
+the same prerequisite. Compare `gain` with `alternative.effect` for the extra
+benefit at this level. Research `bonuses` and `description` give cumulative
+values for the primary path. The live track reports the actual combined
+`effect` and the IDs of `completed` projects.
 `train_N` reaches tier N. Other sections describe travel,
 production, battles, raids, strikes, sensors, mining, recycling and bots.
 Materials use the same `common`, `volatiles`, and `rare` fields as a frame.
 
 Both calculators return `{ok:true,forecast:...}` or `{ok:false,code,message}`.
 Set each side’s `military` to the completed Military level, or 0 for none.
-In Full the available levels are 2, 3 and 4. Level 4 includes Swarm Tactics
-for shorter occupations. `ground_site` is the military works level.
+In Full the available levels are 2, 3 and 4. Set `military_alternatives` on
+each combatant to the levels where it took the alternate project, such as
+`[2,4]`. Only Swarm Tactics shortens occupations. For strikes use
+`"payload_fabrication":true` for the extra storage and faster production. `ground_site` is the military works level.
 A lattice is absent at 0 and starts at 2.
 A battle forecast reports defended stages in order, with starting strengths,
 fixed defences, casualties, elapsed rounds and ticks, survivors, and the serial
@@ -209,7 +215,7 @@ rules in the CLI and browser. For example:
 ```bash
 cli=target/release/starforge-cli
 "$cli" deploy-agent -s full.json -p 1 --agent economic_optimizer
-"$cli" start-research -s full.json -p 1 --track inference
+"$cli" start-research -s full.json -p 1 --track inference --technology inference_2_alt
 "$cli" cancel-research -s full.json -p 1 --track inference
 "$cli" retire-agent -s full.json -p 1 --agent economic_optimizer
 "$cli" upgrade -s full.json -p 1 --body 1 --infra ascension_complex
@@ -223,9 +229,12 @@ order and research projects in start order. Each track can have one project.
 The tracks are `economy`, `training`, `inference`, `defense` and `military`.
 Solo games omit Military. Economy starts at level 1 and the others start at
 level 2. A project requires the corresponding age and any preceding level in
-its track. Only one level 4 specialization can run. Cancelling it reopens
-the choice. Completing it commits the player while leaving the lower levels
-of other tracks available. Defense research improves sensor range.
+its track. Starting at level 2, choose one of two projects at each level.
+Use the `technology` ID from `next.id` or `next.alternative.id` in
+`start_research`. Omitting it selects the primary project. Either choice
+unlocks both projects at the following level. Only one level 4 specialization
+can run. Cancelling reopens the choice. Completing it commits the player
+while leaving the lower levels of other tracks available.
 A project that cannot get its throughput pauses and keeps its progress.
 Use `cancel-research --track TRACK` to abandon a project. The track is optional
 when only one project exists. Cancelled work loses its setup materials. In full
@@ -236,14 +245,14 @@ packaged module under `target/` without publishing the live browser asset.
 ## Mining and recycling
 
 Every mine starts on its best material, with common winning a tie. Use `set-mining --body ID --material rare`
-with the session and player flags to switch. The mine loses ten ticks of output while
-retooling. Another switch restarts the timer. A newly built mine produces immediately. The JSON frame includes
+with the session and player flags to switch. Retooling normally pauses output for
+ten ticks. Another switch restarts the timer. Rapid Retooling removes the delay. A newly built mine produces immediately. The JSON frame includes
 each surveyed world's yields and all three income quotes for each owned mine.
 
 Use `recycle --body ID --infra FAMILY` to dismantle an installation. The
-frame quotes its refund and teardown time. Once the five seconds are up, the
-site or berth frees and half its construction materials return locally, entering
-the pool if the world is connected. A siege suspends a teardown in progress.
+frame quotes its refund and teardown time. The base return is 50% after five ticks.
+Closed-Loop Fabrication returns 90% after one tick. Teardown frees the site
+or berth and returns materials locally, entering the pool if connected. A siege suspends a teardown in progress.
 
 ## Strategic strikes and local orders
 
@@ -272,7 +281,7 @@ Pass one to three opponents to either competitive mode. Body IDs and player IDs
 are independent. Read the viewing seat from `frame.you` and ownership from
 `owner_id`. A defeated seat closes while surviving sovereigns keep playing.
 The exchange amount is the quantity received. The exchange unlocks at Analytical. Each
-unit costs five of the material offered. Trade uses the connected pool, or the richest colony’s local stores
+unit costs five of the material offered, or three with Automated Market Making. Trade uses the connected pool, or the richest colony’s local stores
 when every surviving relay is cut.
 
 ```bash

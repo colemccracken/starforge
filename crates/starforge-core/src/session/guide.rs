@@ -18,6 +18,8 @@ pub struct Combatant {
     troops: u32,
     #[serde(default)]
     military: u8,
+    #[serde(default)]
+    military_alternatives: Vec<u8>,
     coordinator_tier: Option<u8>,
     stance: Stance,
 }
@@ -75,6 +77,25 @@ impl Combatant {
         }
         p.model_tier = tier;
         let level = self.military;
+        for &pick in &self.military_alternatives {
+            if pick > level
+                || m.tracks
+                    .get(&Track::Military)
+                    .and_then(|nodes| nodes.get(&pick))
+                    .and_then(|node| node.alternative.as_ref())
+                    .is_none()
+                || !p
+                    .research
+                    .alternatives
+                    .entry(Track::Military)
+                    .or_default()
+                    .insert(pick)
+            {
+                return Err(invalid(
+                    "Choose each Military alternative once, at a researched level.",
+                ));
+            }
+        }
         if level > 0 {
             if level > tier
                 || !m
@@ -108,23 +129,41 @@ impl Combatant {
 }
 
 impl GameSession {
-    /// The guide runs with all available sectors. Even an empire which subsequently lost
-    /// its factories could never have built more units than the entire map supported.
-    fn validate_manifest(&self, forces: Forces, w: &WarRules) -> Result<(), ValidationError> {
-        for unit in UnitKind::ALL {
-            let levels: u32 = self
-                .scenario
-                .starting_locations
-                .iter()
-                .map(|l| u32::from(self.config.balance.level_cap(&l.kind, &unit.factory())))
-                .sum();
-            if forces.count(unit) > levels * unit.rule(w).support {
-                return Err(invalid(
-                    "These forces exceed the support available in this system.",
-                ));
+    /// Minimum total factory levels for a manifest. Bonus support is per site,
+    /// so spread the levels over as many working factories as possible.
+    fn factory_levels(
+        &self,
+        forces: Forces,
+        w: &WarRules,
+        reserves: u32,
+    ) -> Result<Forces, ValidationError> {
+        let required = |unit: UnitKind| {
+            let count = forces.count(unit);
+            if count == 0 {
+                return Ok(0);
             }
-        }
-        Ok(())
+            let factory = unit.factory();
+            let first = u32::from(factory.min_level());
+            let mut sites = 0;
+            let mut cap = 0;
+            for l in &self.scenario.starting_locations {
+                let max = u32::from(self.config.balance.level_cap(&l.kind, &factory));
+                if max >= first {
+                    sites += 1;
+                    cap += max;
+                }
+            }
+            (first..=cap)
+                .find(|&levels| {
+                    let factories = sites.min(levels / first);
+                    count <= levels * unit.rule(w).support + factories * reserves
+                })
+                .ok_or_else(|| invalid("These forces exceed the support available in this system."))
+        };
+        Ok(Forces {
+            ships: required(UnitKind::Warship)?,
+            troops: required(UnitKind::GroundForce)?,
+        })
     }
 
     pub fn forecast_battle(
@@ -140,10 +179,17 @@ impl GameSession {
             return Err(invalid("Send at least one escorting warship."));
         }
         defenses(world.lattice, world.ground_site)?;
-        for (party, p) in [(&attacker, 0), (&world.combatant, 1)] {
-            self.validate_manifest(party.forces(), w)?;
-            party.apply(bal, &mut self.state.players[p])?;
-        }
+        attacker.apply(bal, &mut self.state.players[0])?;
+        world.combatant.apply(bal, &mut self.state.players[1])?;
+        let reserves =
+            |p: &PlayerState| p.tech(bal.mind.as_ref(), crate::mind::Bonus::UnitReserves);
+        let player = &self.state.players[0];
+        let levels = self.factory_levels(attacker.forces(), w, reserves(player))?;
+        self.factory_levels(
+            world.combatant.forces(),
+            w,
+            reserves(&self.state.players[1]),
+        )?;
         let defender = self.state.players[1].player_id;
         let mut l = self
             .state
@@ -209,9 +255,9 @@ impl GameSession {
             "hold_ticks": (result == ResultStage::Occupation).then(|| self.occupation_ticks(self.state.players[0].player_id)),
             "build": {
                 "cost": Resources::from(&cost),
-                "ticks": forces.ships * w.warship.ticks + forces.troops * w.ground_force.ticks,
-                "shipyard_levels": forces.ships.div_ceil(w.warship.support).max(u32::from(InfrastructureKind::ShipyardRing.min_level())),
-                "works_levels": forces.troops.div_ceil(w.ground_force.support)
+                "ticks": forces.ships * player.unit_ticks(bal, &w.warship) + forces.troops * player.unit_ticks(bal, &w.ground_force),
+                "shipyard_levels": levels.ships,
+                "works_levels": levels.troops
             }
         }))
     }
@@ -220,6 +266,7 @@ impl GameSession {
         &self,
         salvo: Salvo,
         world: StrikeWorld,
+        payload_fabrication: bool,
     ) -> Result<Value, ValidationError> {
         let bal = &self.config.balance;
         let r = bal
@@ -228,21 +275,34 @@ impl GameSession {
             .and_then(|f| f.ordnance.as_ref())
             .ok_or_else(|| invalid("This mode has no strategic strikes."))?;
         defenses(world.lattice, world.ground_site)?;
-        self.validate_manifest(
+        self.factory_levels(
             Forces {
                 ships: world.ships,
                 troops: 0,
             },
             bal.war()
                 .ok_or_else(|| invalid("This mode has no fleets."))?,
+            0,
         )?;
+        let saved = if payload_fabrication {
+            bal.mind
+                .as_ref()
+                .and_then(|m| m.tracks.get(&Track::Military))
+                .and_then(|nodes| nodes.get(&crate::balance::TRANSCENDENT))
+                .and_then(|n| n.alternative.as_ref())
+                .and_then(|a| a.bonuses.get(&crate::mind::Bonus::PayloadFabrication))
+                .copied()
+                .ok_or_else(|| invalid("Payload Fabrication is unavailable in this mode."))?
+        } else {
+            0
+        };
         let cap = bal.level_cap(
             &LocationKind::HabitablePlanet,
             &InfrastructureKind::StrategicArsenal,
         );
-        if salvo.warheads == 0 || salvo.warheads > u32::from(cap) * r.capacity_per_level {
-            return Err(invalid("Choose a positive salvo that fits in one arsenal."));
-        }
+        let levels = (InfrastructureKind::StrategicArsenal.min_level()..=cap)
+            .find(|&level| salvo.warheads > 0 && salvo.warheads <= r.storage(level, saved))
+            .ok_or_else(|| invalid("Choose a positive salvo that fits in one arsenal."))?;
         let capacity = interception(
             world.lattice.into(),
             world.ground_site.into(),
@@ -256,8 +316,8 @@ impl GameSession {
             "needed_to_cripple": capacity + StrikeYield::Cripple.threshold(),
             "needed_to_destroy": capacity + StrikeYield::Destroy.threshold(),
             "build": {
-                "cost": Resources::from(&cost), "ticks": salvo.warheads * r.build_ticks.get(),
-                "arsenal_levels": salvo.warheads.div_ceil(r.capacity_per_level).max(u32::from(InfrastructureKind::StrategicArsenal.min_level()))
+                "cost": Resources::from(&cost), "ticks": salvo.warheads * r.fabrication_ticks(saved),
+                "arsenal_levels": levels
             }
         }))
     }

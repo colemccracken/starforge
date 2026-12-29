@@ -891,8 +891,51 @@ fn research_order(f: &Frame, tuning: BotTuning, track: crate::mind::Track) -> Op
     } else {
         tuning.training_buffer
     };
-    (next.enabled && f.compute.free.saturating_sub(next.throughput) >= buffer)
-        .then_some(Command::StartResearch { track })
+    if !next.enabled || f.compute.free.saturating_sub(next.throughput) < buffer {
+        return None;
+    }
+
+    // Pick an alternative when it addresses an observable constraint or supports
+    // an existing investment. Saved campaigns can have just one project.
+    use crate::mind::Track::*;
+    let technology = next
+        .alternative
+        .as_ref()
+        .filter(|_| match (track, next.level) {
+            (Economy, 3) => f.income.rare == 0 && f.income.common > 0,
+            (Training, 2) => f
+                .training_option
+                .as_ref()
+                .is_some_and(|o| f.training.is_none() && f.compute.free < o.required_throughput),
+            (Training, 3) => f.training_option.as_ref().is_some_and(|o| {
+                f.training.is_none()
+                    && f.stockpiles.rare.saturating_sub(next.cost.rare) < o.cost.rare
+            }),
+            (Inference, 3) => f.bodies.iter().any(|body| {
+                let built = |kind| {
+                    body.infrastructure
+                        .iter()
+                        .flatten()
+                        .any(|i| i.kind == kind && i.level > 0)
+                };
+                body.connected == Some(true) && built("solar_array") && built("compute_platform")
+            }),
+            (Defense, 3) => {
+                !f.incidents.is_empty()
+                    || f.bodies.iter().any(|body| {
+                        body.owner == Some(crate::frame::Owner::You) && body.disconnected
+                    })
+            }
+            (Military, 4) => {
+                tuning.aggressive
+                    && f.bodies
+                        .iter()
+                        .any(|body| body.arsenal.as_ref().is_some_and(|a| a.warheads > 0))
+            }
+            _ => false,
+        })
+        .map(|choice| choice.id.clone());
+    Some(Command::StartResearch { track, technology })
 }
 
 fn mind_order(f: &Frame, tuning: BotTuning) -> Option<Command> {
