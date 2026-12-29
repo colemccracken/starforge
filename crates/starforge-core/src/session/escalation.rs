@@ -497,8 +497,21 @@ impl GameSession {
                 ) > 0
             })
     }
+    fn shutdown_quote(&self, id: PlayerId) -> Result<(ResourceStockpiles, u32), ValidationError> {
+        let base = &self.friction_rules()?.incident_repair;
+        let player = self.player_state(id)?;
+        let research = self.config.balance.mind.as_ref();
+        let price = 100u32.saturating_sub(player.tech(research, Bonus::SpareParts));
+        let ticks = SHUTDOWN_TICKS
+            .saturating_sub(player.tech(research, Bonus::HotStandby))
+            .max(1);
+        Ok((
+            crate::balance::scale_cost_by_percent(base.clone(), price),
+            ticks,
+        ))
+    }
     pub(crate) fn incidents(&self, id: PlayerId) -> Vec<Incident> {
-        let Some(r) = &self.config.balance.friction else {
+        let Ok((cost, ticks)) = self.shutdown_quote(id) else {
             return vec![];
         };
         let mut v: Vec<_> = self
@@ -511,7 +524,7 @@ impl GameSession {
                 let (kind, title) = fault(&incident.family)?;
                 let shortfall = self
                     .available_stock(id, l)
-                    .shortfall(&r.incident_repair)
+                    .shortfall(&cost)
                     .map(|e| e.message);
                 let action = if shortfall.is_some() {
                     "continue operation"
@@ -525,12 +538,12 @@ impl GameSession {
                 let responses = vec![
                     IncidentResponse {
                         id: "shutdown".into(),
-                        outage_ticks: SHUTDOWN_TICKS,
+                        outage_ticks: ticks,
                         label: "Controlled shutdown".into(),
                         effect:
                             "Briefly shut down this installation to remove its accumulated wear."
                                 .into(),
-                        cost: (&r.incident_repair).into(),
+                        cost: (&cost).into(),
                         enabled: reason.is_none(),
                         reason,
                     },
@@ -573,7 +586,7 @@ impl GameSession {
         response: &str,
         defaulted: bool,
     ) -> Result<Vec<EventKind>, ValidationError> {
-        let cost = self.friction_rules()?.incident_repair.clone();
+        let (cost, shutdown_ticks) = self.shutdown_quote(id)?;
         let l = self
             .state
             .locations
@@ -607,7 +620,7 @@ impl GameSession {
                 b.condition = InfrastructureCondition::Operational;
                 l.crippled_families.retain(|k| k != &i.family);
             }
-            SHUTDOWN_TICKS
+            shutdown_ticks
         } else if i.cascade {
             cascade_ticks
         } else {
@@ -658,7 +671,6 @@ impl GameSession {
         let check = now.0.is_multiple_of(u64::from(r.incident_interval.get()));
         let window = r.incident_window.get();
         let cooldown = r.incident_cooldown;
-        let cost = r.incident_repair.clone();
         let mut orders = vec![];
         for l in &mut self.state.locations {
             let Some(owner) = l.controller else { continue };
@@ -697,7 +709,10 @@ impl GameSession {
             if !auto && now.0 < deadline {
                 continue;
             }
-            let response = if auto && self.available_stock(owner, l).shortfall(&cost).is_none() {
+            let response = if auto
+                && self.shutdown_quote(owner).is_ok_and(|(cost, _)| {
+                    self.available_stock(owner, l).shortfall(&cost).is_none()
+                }) {
                 "shutdown"
             } else {
                 "continue"
@@ -791,13 +806,15 @@ impl GameSession {
                 }
                 self.state.last_incident += 1;
                 let id = self.state.last_incident;
+                let extra = self.state.players[index]
+                    .tech(self.config.balance.mind.as_ref(), Bonus::IncidentBuffer);
                 let l = self.location_state_mut(body).unwrap();
                 l.friction.incident = Some(IncidentState {
                     id,
                     family: family.clone(),
                     cause: cause.into(),
                     opened: now.0,
-                    deadline: now.0 + u64::from(window),
+                    deadline: now.0 + u64::from(window) + u64::from(extra),
                     cascade,
                 });
                 self.log_war(

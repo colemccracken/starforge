@@ -10,7 +10,7 @@ import { normalizeFrame, type RawFrame } from "../sim/normalize";
 import { fragilityLine, newestProject, reserve, shedFirst, shedOf, shedSentence, splitOf, worstExposure } from "./allocation";
 import { ascensionOf, ascensions, interruptionReason, latestAscensionNote } from "./ascension";
 import { agentOf, foldable, foldedLine, logEntries, FOLD_WINDOW } from "./log";
-import { findMindAction, previewAction, resolveAction } from "./previewMath";
+import { actionName, findMindAction, previewAction, resolveAction } from "./previewMath";
 
 /** The real Analytical model, a full game against one rival: agents and research open, none deployed or started. */
 const ready: Frame = analytical().frame();
@@ -304,20 +304,25 @@ describe("normalize: research in parallel (stage 11)", () => {
 it("shows the actual starting research levels", () => {
   for (const t of ready.research!.tracks) {
     expect(t.min_level).toBe(t.kind === "economy" ? 1 : 2);
-    expect(t.next?.level).toBe(t.min_level);
+    expect(Math.min(...t.options.map(o => o.level))).toBe(t.min_level);
   }
 });
 
-it("lets the player switch paths until a specialization completes", () => {
-  const game = fixtureGame("mind-paths"); // fixture: mind-paths
-  const training = (f: Frame) => findMindAction(f, "research", "training")!.option;
-  expect(training(game.frame()).enabled).toBe(true);
-  const first = game.order({ type: "start_research", track: "military" });
-  expect(training(first).reason).toContain("Cancel Military");
-  const cancelled = game.order({ type: "cancel_research", track: "military" });
-  expect(training(cancelled).enabled).toBe(true);
-  const building = game.order({ type: "start_research", track: "economy" });
-  const complete = game.step(building.research!.projects[0]!.required_ticks);
-  expect(training(complete).reason).toContain("Already specialized in Economy");
-  expect(findMindAction(complete, "research", "defense")!.option.enabled).toBe(false);
+it("keeps a project preview tied to its own quote through cancellation and completion", () => {
+  const game = fixtureGame("mind-choices"); // fixture: mind-choices
+  const frame = game.frame();
+  const small = findMindAction(frame, "research", "batch_packing")!;
+  const other = findMindAction(frame, "research", "training_2")!;
+  expect(actionName(small)).toBe("batch_packing");
+  expect(small.throughput).toBeLessThan(other.throughput);
+  expect(previewAction(frame, small).cost.common).toBeLessThan(previewAction(frame, other).cost.common);
+  const pin = { bodyId: null, kind: "research", name: actionName(small) };
+  const building = game.order({ type: "start_research", track: "training", technology: "training_2" });
+  expect(resolveAction(building, pin)!.option.enabled).toBe(false);
+  const cancelled = game.order({ type: "cancel_research", track: "training" });
+  expect(resolveAction(cancelled, pin)!.option.enabled).toBe(true);
+  const second = game.order({ type: "start_research", track: "training", technology: "batch_packing" });
+  const complete = game.step(second.research!.projects[0]!.required_ticks);
+  expect(resolveAction(complete, pin)).toBeNull();
+  expect(findMindAction(complete, "research", "training_2")!.option.enabled).toBe(true);
 });

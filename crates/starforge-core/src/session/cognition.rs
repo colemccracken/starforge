@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     PlayerState,
-    mind::{AgentKind, ResearchLevel, Track, scout_interval},
+    mind::{AgentKind, ResearchOffer, Track, scout_interval},
 };
 
 impl GameSession {
@@ -40,12 +40,18 @@ impl GameSession {
     }
 
     pub(crate) fn training_setup(&self, player: &PlayerState, tier: u8) -> ResourceStockpiles {
+        use crate::mind::Bonus;
         let mut cost = self.training_cost(tier);
-        if player.tech(
-            self.config.balance.mind.as_ref(),
-            crate::mind::Bonus::SyntheticData,
-        ) > 0
-        {
+        let tech = |bonus| player.tech(self.config.balance.mind.as_ref(), bonus);
+        cost.common_materials = crate::balance::percent(
+            cost.common_materials,
+            100u32.saturating_sub(tech(Bonus::SampleReuse)),
+        );
+        cost.volatiles = crate::balance::percent(
+            cost.volatiles,
+            100u32.saturating_sub(tech(Bonus::BatchPacking)),
+        );
+        if tech(Bonus::SyntheticData) > 0 {
             cost.rare_materials = 0;
         }
         cost
@@ -168,23 +174,28 @@ impl GameSession {
         Ok(vec![EventKind::AgentRetired { agent }])
     }
 
-    pub(crate) fn research_rule(
+    pub(crate) fn research_offer(
         &self,
+        player: &PlayerState,
         track: Track,
-        level: u8,
-    ) -> Result<(&ResearchLevel, &crate::mind::Technology), ValidationError> {
+        technology: Option<&str>,
+    ) -> Result<ResearchOffer<'_>, ValidationError> {
         let rules = self.require_mind()?;
-        let index = usize::from(level.saturating_sub(1));
-        rules
-            .tracks
-            .get(&track)
-            .and_then(|values| Some((rules.levels.get(index)?, values.get(&level)?)))
-            .ok_or_else(|| {
-                ValidationError::new(
-                    "research_unavailable",
-                    "This research level is unavailable.",
-                )
-            })
+        let done = player.research.completed_ids(track);
+        let current = player.research.level_for(ResearchBranch::Technology(track));
+        let mut projects = rules.projects(track).filter(|p| !done.contains(&p.id));
+        // Track-only scripts advance to the next age before filling old gaps.
+        let offer = if let Some(id) = technology {
+            projects.find(|p| p.id == id)
+        } else {
+            projects.min_by_key(|p| p.level <= current)
+        };
+        offer.ok_or_else(|| {
+            ValidationError::new(
+                "invalid_technology",
+                format!("Choose an unfinished {} project.", track.name()),
+            )
+        })
     }
     fn require_mind(&self) -> Result<&crate::mind::MindRules, ValidationError> {
         self.config.balance.mind.as_ref().ok_or_else(|| {
@@ -195,12 +206,10 @@ impl GameSession {
         &self,
         p: &PlayerState,
         track: Track,
-        target: u8,
+        offer: &ResearchOffer<'_>,
     ) -> Option<ValidationError> {
-        let rule = match self.research_rule(track, target) {
-            Ok((rule, _)) => rule,
-            Err(e) => return Some(e),
-        };
+        let target = offer.level;
+        let rule = &offer.rule;
         if p.defeated {
             return Some(ValidationError::new(
                 "player_defeated",
@@ -229,30 +238,15 @@ impl GameSession {
                 ),
             ));
         }
-        if target == crate::balance::TRANSCENDENT {
-            if let Some((&other, _)) = p
-                .research
-                .levels
-                .iter()
-                .find(|&(_, &level)| level == target)
-            {
-                return Some(ValidationError::new(
-                    "specialization_chosen",
-                    format!("Already specialized in {}.", other.name()),
-                ));
-            }
-            if let Some(other) = p
-                .research
-                .projects
-                .iter()
-                .find(|project| project.target_level == target)
-                .and_then(|r| r.branch.track())
-            {
-                return Some(ValidationError::new(
-                    "specialization_active",
-                    format!("Cancel {} to switch specializations.", other.name()),
-                ));
-            }
+        if target > track.next_level(p.research.level_for(ResearchBranch::Technology(track))) {
+            return Some(ValidationError::new(
+                "research_prerequisite",
+                format!(
+                    "Complete one {} project at level {}.",
+                    track.name(),
+                    target - 1
+                ),
+            ));
         }
         if self.has_waiting_load(p) || p.free_compute() < rule.throughput {
             return Some(ValidationError::new(

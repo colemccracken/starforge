@@ -5,7 +5,7 @@
  * focusing Deploy, Retire or Start redraws the gauge as it would be after.
  * Abandoning a project destroys its progress, so it is held, not clicked.
  * Research runs in parallel (stage 11): one project per track, each with its
- * own reservation, progress, pause and abandon; specializations are mutually exclusive.
+ * own reservation, progress, pause and abandon.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Game, MindTab } from "../game/game";
@@ -14,10 +14,11 @@ import { mindAwake, shedOf } from "../lib/allocation";
 import { fmtDuration, fmtEta, fmtInt } from "../lib/format";
 import { findMindAction } from "../lib/previewMath";
 import { tierName } from "../lib/text";
+import { researchMarks, technologyTrack } from "../lib/technology";
 import { Glyph } from "./Glyph";
 import { ActionReason, HoldConfirm, PreviewButton } from "./PreviewButton";
 import { Sigil } from "./Sigil";
-import { Bar, Cost, Label, Pips, Term } from "./bits";
+import { Bar, Cost, Label, Term } from "./bits";
 
 export function MindDrawer({ game }: { game: Game }) {
   const tab = game.mind.value;
@@ -186,15 +187,14 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
       game.revealTrack.value = null;
       game.revealTechnology.value = null;
       const button = document.querySelector<HTMLButtonElement>(`[aria-controls="track-${reveal}"]`);
-      button?.focus({ preventScroll: true });
-      button?.closest("li")?.scrollIntoView({ block: "nearest" });
+      const target = (technology && document.getElementById(`research-${technology}`)) || button;
+      target?.focus({ preventScroll: true });
+      (target?.closest(".track-project") ?? target)?.scrollIntoView({ block: "nearest" });
     });
     return () => cancelAnimationFrame(raf);
   }, [reveal, game]);
   if (!research) return <p class="mind__intro">There is no research in this match.</p>;
   const byTrack = new Map(projects.map((p) => [p.track, p]));
-  const chosen = tracks.find((t) => t.level === 4);
-  const pending = tracks.find((t) => byTrack.get(t.kind)?.target_level === 4);
   const row = (t: ResearchTrack) => (
     <TrackRow key={t.kind} game={game} f={f} t={t} open={open === t.kind} project={byTrack.get(t.kind) ?? null}
       picked={picked[t.kind]} onPick={(id) => setPicked((old) => ({ ...old, [t.kind]: id }))}
@@ -209,11 +209,8 @@ function ResearchTab({ game, f, research }: { game: Game; f: Frame; research: Re
       )}
       {projects.length > 0 && <Projects game={game} f={f} research={research} />}
       <p class="mind__intro">
-        {chosen ? <>Specialized in <strong>{chosen.name}</strong>. Other tracks remain open through level 3.</>
-          : pending ? <>Complete <strong>{pending.name}</strong> to specialize. Cancel to switch.</>
-          : f.model.tier === 1 ? "Economy is available now. The other tracks open at Analytical."
-          : !tracks.some(t => t.choice_levels?.length) ? "This match uses the original research paths."
-          : <>Choose one project per level. You can mix choices across ages.{tracks.some((t) => t.max_level === 4) && " Only one track can reach level 4."}</>}
+        {f.model.tier === 1 ? "Economy opens at Foundation. The other tracks open at Analytical."
+          : "Finish any project to unlock the next age of its track. All other projects stay available."}
       </p>
       <section class="tracks" aria-label="Research tracks"><ul>{tracks.map(row)}</ul></section>
       <p class="mind__intro">Run projects in parallel, one per track. Training and agents take priority. Paused projects keep their progress.</p>
@@ -267,7 +264,7 @@ function Projects({ game, f, research }: { game: Game; f: Frame; research: Resea
           let why = "";
           if (p.paused) {
             if (f.compute.free < p.throughput) {
-              why = `Needs ${fmtInt(p.throughput)}; ${fmtInt(f.compute.free)} is free.`;
+              why = `Needs ${fmtInt(p.throughput)}. Only ${fmtInt(f.compute.free)} is free.`;
               if (younger) why += " Later projects that fit run meanwhile.";
               else if (older) why += " Older projects are served first.";
             } else if (ahead) why = `It waits behind ${ahead}, which come back first.`;
@@ -284,7 +281,7 @@ function Projects({ game, f, research }: { game: Game; f: Frame; research: Resea
                 <HoldConfirm
                   id={id}
                   class="btn btn--quiet btn--small btn--danger study__abandon"
-                  note={`Abandon ${p.name ?? name(p.track)}. You can choose again. Progress and materials are lost.`}
+                  note={`Abandon ${p.name ?? name(p.track)}. Progress and materials are lost.`}
                   onGo={() => game.command(projects.length > 1 ? { type: "cancel_research", track: p.track } : { type: "cancel_research" })}
                 >
                   Abandon
@@ -303,7 +300,7 @@ function Projects({ game, f, research }: { game: Game; f: Frame; research: Resea
           );
         })}
       </ul>
-      <p class="run__abandon-note studies__note">Abandon to switch projects. Spent materials and progress are lost.</p>
+      <p class="run__abandon-note studies__note">Abandoning a project loses its progress and setup materials.</p>
     </section>
   );
 }
@@ -312,80 +309,80 @@ function TrackRow({ game, f, t, open, project, onToggle, picked, onPick }: {
   game: Game; f: Frame; t: ResearchTrack; open: boolean; project: ResearchProject | null;
   onToggle: () => void; picked?: string; onPick: (id: string) => void;
 }) {
-  const action = findMindAction(f, "research", t.kind);
-  const next = t.next;
-  const choices = next?.alternative ? [next, next.alternative] : [];
-  const selected = choices.length ? choices.find(c => c.id === (project?.technology ?? picked)) : next;
-  const done = !next;
-  const active = !!project;
-  // the same eased figure as the list above, so the two never disagree by a point
+  const path = open ? technologyTrack(t.kind, game.rules.value?.unlocks ?? [], t, project ?? undefined) : null;
+  const selected = path?.levels.flatMap(l => l.choices).find(c => c.id === picked) ?? path?.preferred;
+  const age = path?.levels.find(l => l.level === selected?.level);
+  const action = selected?.option ? findMindAction(f, "research", selected.id) : null;
+  const ready = t.options.filter(o => o.enabled).length;
+  const done = !project && !t.options.length;
   const pct = project ? Math.floor(progressOf(project, f, game.clock.value).value * 100) : 0;
-  const status = project ? (project.paused ? "paused" : `${pct}%`)
-    : !t.next ? "complete"
-    : t.next.level > f.model.tier ? `Lv ${t.next.level}`
-    : t.next.enabled ? `+${fmtInt(t.next.throughput)}` : "";
+  const status = project ? (project.paused ? "Paused" : `${pct}%`)
+    : done ? "Complete"
+    : t.min_level > f.model.tier ? tierName(t.min_level)
+    : ready ? `${ready} ready` : "Locked";
   const id = `track-${t.kind}`;
   return (
-    <li class={`track${t.level > 0 ? " has-level" : ""}${open ? " is-open" : ""}${active ? " is-active" : ""}${project?.paused ? " is-paused" : ""}${done ? " is-done" : ""}`}>
+    <li class={`track${open ? " is-open" : ""}${project ? " is-active" : ""}${project?.paused ? " is-paused" : ""}${done ? " is-done" : ""}`}>
       <button type="button" class="track__row" aria-expanded={open} aria-controls={id} onClick={onToggle}>
-        <span class="track__name" data-tip={t.effect ?? (next?.alternative ? `${next.name} or ${next.alternative.name}` : next?.effect)}>{t.name}</span>
-        <Pips value={t.level} max={t.max_level} class="track__pips" />
-        <span class={`track__status num${t.next?.enabled && !active ? " is-ready" : ""}`}>{status}</span>
+        <span class="track__name"><Glyph name={researchMarks[t.kind]} size={14} />{t.name}</span>
+        <span class="track__count num" data-tip="Completed projects in this track">{t.completed.length} / {t.options.length + t.completed.length}</span>
+        <span class={`track__status${ready && !project ? " is-ready" : ""}`}>{status}</span>
         <Glyph name="arrow" size={11} class="track__chev" />
       </button>
-      {open ? (
+      {open && (
         <div class="track__detail" id={id}>
-          {t.effect ? (
-            <p class="track__now">
-              <span class="label">Now</span> {t.effect}
-            </p>
-          ) : null}
-          {next ? (
-            <>
-              <p class="track__meta">
-                <span class="label">L{next.level}</span>
-                <span><Glyph name="clock" size={11} /> <span class="num">{fmtDuration(next.ticks)}</span></span>
-                <span data-tip="Throughput reserved while this project runs">
-                  <Glyph name="throughput" size={11} /> <span class="num">{fmtInt(next.throughput)}</span>
-                </span>
-                <Cost cost={next.cost} have={f.stockpiles} />
-              </p>
-              {choices.length && !project ? (
-                <fieldset class="research-pair">
-                  <legend class="sr-only">Choose one {t.name} project at level {next.level}</legend>
-                  {choices.map(c => (
-                    <label key={c.id} class={selected?.id === c.id ? "is-picked" : ""}>
-                      <input type="radio" name={id} checked={selected?.id === c.id} onChange={() => onPick(c.id)} />
-                      <span><strong>{c.name}</strong>{c.effect}</span>
-                    </label>
-                  ))}
-                </fieldset>
-              ) : (
-                <p class="track__next"><strong>{selected?.name ?? project?.name}</strong> {selected?.effect}</p>
-              )}
-              {project ? (
-                <p class="track__meta">
-                  <span class={project.paused ? "t-alert" : "t-throughput"}>
-                    {project.paused ? "Paused" : "Under way"} · <span class="num">{pct}%</span>
+          {path && selected && age && <>
+            <div class="track__ages" role="group" aria-label={`${t.name} ages`}>
+              {path.levels.map(l => (
+                <button key={l.level} aria-pressed={l.level === age.level}
+                  aria-label={`${tierName(l.level)} · ${l.choices.length} ${l.choices.length === 1 ? "project" : "projects"}`}
+                  data-tip={tierName(l.level)} onClick={() => onPick(l.preferred.id)}>
+                  L{l.level}
+                  <span class="num">{l.choices.filter(c => c.status === "Complete").length}/{l.choices.length}</span>
+                </button>
+              ))}
+            </div>
+            <h4 class="label">{tierName(age.level)} projects</h4>
+            {age.choices.map(c => (
+              <div key={c.id} class="track-project" data-state={c.status}>
+                <button id={`research-${c.id}`} type="button" aria-pressed={selected.id === c.id} onClick={() => onPick(c.id)}>
+                  <span class="track-project__name">
+                    {c.name}
+                    <small>{c.status === "Complete" && <Glyph name="check" size={12} />}{c.status}</small>
                   </span>
-                </p>
-              ) : action ? (
-                <div class="track__go">
-                  {selected ? (
-                    <PreviewButton frame={f} action={action} class="btn btn--small btn--mind"
-                      onGo={() => game.command({ type: "start_research", track: t.kind, technology: selected.id })}>
-                      {next.level === 4 ? "Specialize" : "Research"} · {selected.name}
-                    </PreviewButton>
-                  ) : <button type="button" disabled class="btn btn--small btn--mind">Choose a project</button>}
-                  <ActionReason game={game} frame={f} action={action} />
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <p class="track__meta muted">Track complete.</p>
-          )}
+                  {c.effect}
+                </button>
+                {selected.id === c.id && c.status !== "Complete" && (
+                  <div class="track-project__quote">
+                    {project?.technology === c.id ? (
+                      <div class="track__meta">{c.status} · {pct}% · {fmtInt(project.throughput)} throughput</div>
+                    ) : action && <>
+                      <div class="track__meta">
+                        <span><Glyph name="clock" size={11} /> <span class="num">{fmtDuration(c.ticks)}</span></span>
+                        <span class="t-throughput" data-tip="Throughput reserved while this project runs">
+                          <Glyph name="throughput" size={11} /> <span class="num">{fmtInt(c.throughput)}</span>
+                        </span>
+                        <Cost cost={c.cost} have={f.stockpiles} />
+                      </div>
+                      <div class="track__go">
+                        <PreviewButton frame={f} action={action} class="btn btn--small btn--mind"
+                          onGo={() => game.command({ type: "start_research", track: t.kind, technology: c.id })}>
+                          Research · {c.name}
+                        </PreviewButton>
+                        <ActionReason game={game} frame={f} action={action} />
+                      </div>
+                    </>}
+                  </div>
+                )}
+              </div>
+            ))}
+          </>}
+          {t.effect && <details class="track__now">
+            <summary>Current {t.name} benefits</summary>
+            {t.effect}
+          </details>}
         </div>
-      ) : null}
+      )}
     </li>
   );
 }

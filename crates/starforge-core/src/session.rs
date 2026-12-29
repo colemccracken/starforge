@@ -85,6 +85,11 @@ impl GameSession {
                 transit.depart_tick=event.tick_id;
             }
         }
+        if let Some(rules) = &snapshot.config.balance.mind {
+            for player in &mut state.players {
+                player.research.refresh_gains(rules);
+            }
+        }
         state.normalize_infrastructure_families(&snapshot.config.balance);
 
         let mut session = Self {
@@ -1705,44 +1710,30 @@ impl GameSession {
         }
 
         let player = self.player_state(player_id)?;
-        let current_level = player.research.level_for(branch);
-        if target_level
-            != branch
-                .track()
-                .map_or(current_level.saturating_add(1), |track| {
-                    track.next_level(current_level)
-                })
-        {
-            return Err(ValidationError {
-                code: "invalid_research_progression".to_owned(),
-                message: "research projects must target the next unlocked level".to_owned(),
-            });
-        }
-
-        let mut alternative = false;
+        let mut selected = None;
         let preview = if let ResearchBranch::Technology(track) = branch {
-            let (level, tech) = self.research_rule(track, target_level)?;
-            if let Some(id) = technology {
-                alternative =
-                    tech.alternative.is_some() && id == track.technology_id(target_level, true);
-                if !alternative && id != track.technology_id(target_level, false) {
-                    return Err(ValidationError::new(
-                        "invalid_technology",
-                        format!(
-                            "Choose an available {} project at level {target_level}.",
-                            track.name()
-                        ),
-                    ));
-                }
+            let offer = self.research_offer(player, track, technology)?;
+            if target_level != offer.level {
+                return Err(ValidationError::new(
+                    "invalid_research_progression",
+                    "Research age must match the selected project.",
+                ));
             }
-            if let Some(error) = self.research_blocker(player, track, target_level) {
+            if let Some(error) = self.research_blocker(player, track, &offer) {
                 return Err(error);
             }
+            selected = Some((offer.id, offer.rule.cost));
             crate::ResearchPreview {
-                required_ticks: level.ticks,
-                required_throughput: level.throughput,
+                required_ticks: offer.rule.ticks,
+                required_throughput: offer.rule.throughput,
             }
         } else {
+            if target_level != player.research.level_for(branch).saturating_add(1) {
+                return Err(ValidationError::new(
+                    "invalid_research_progression",
+                    "research projects must target the next unlocked level",
+                ));
+            }
             if self.config.balance.mind.is_some() || technology.is_some() {
                 return Err(ValidationError::new(
                     "unknown_track",
@@ -1787,13 +1778,13 @@ impl GameSession {
             });
         }
 
-        if let ResearchBranch::Technology(track) = branch {
-            let cost = self.research_rule(track, target_level)?.0.cost.clone();
-            self.pay_setup(player_id, &cost)?;
+        if let Some((_, cost)) = &selected {
+            self.pay_setup(player_id, cost)?;
         }
         let required_ticks = preview.required_ticks;
         let project = crate::ResearchProjectState {
-            alternative,
+            technology: selected.map(|(id, _)| id),
+            alternative: false,
             paused: false,
             branch,
             target_level,
@@ -3013,7 +3004,15 @@ impl GameSession {
                 self.config.balance.mind.as_ref(),
                 crate::mind::AgentKind::ResearchDirector,
             );
-            let work = crate::mind::work(tick.0, 1, 100 + director);
+            let parallel = if player.throughput.reserved_for_training > 0 {
+                player.tech(
+                    self.config.balance.mind.as_ref(),
+                    crate::mind::Bonus::ParallelLabs,
+                )
+            } else {
+                0
+            };
+            let work = crate::mind::work(tick.0, 1, 100 + director + parallel);
             let research = &mut player.research;
             let mut completed = Vec::new();
             research.projects.retain_mut(|project| {
@@ -3030,7 +3029,7 @@ impl GameSession {
                 completed.push((
                     project.branch,
                     project.target_level,
-                    project.alternative,
+                    project.technology_id(),
                     name,
                 ));
                 false
@@ -3038,14 +3037,11 @@ impl GameSession {
             if completed.is_empty() {
                 continue;
             }
-            for (branch, achieved_level, alternative, name) in completed {
-                research.set_level(branch, achieved_level);
-                if alternative && let Some(track) = branch.track() {
-                    research
-                        .alternatives
-                        .entry(track)
-                        .or_default()
-                        .insert(achieved_level);
+            for (branch, achieved_level, technology, name) in completed {
+                if let (Some(track), Some(id)) = (branch.track(), technology) {
+                    research.complete_technology(track, id);
+                } else {
+                    research.set_level(branch, achieved_level);
                 }
                 events.push(EventRecord {
                     tick_id: tick,
@@ -3057,10 +3053,9 @@ impl GameSession {
                     },
                 });
             }
-            // Apply Sparse Experts to agents deployed before the project finished.
-            if let Some(mind) = &self.config.balance.mind
-                && player.tech(Some(mind), crate::mind::Bonus::SparseExperts) > 0
-            {
+            if let Some(mind) = &self.config.balance.mind {
+                research.refresh_gains(mind);
+                // Reprice active agents when a new project reduces their reservations.
                 for i in 0..player.agents.len() {
                     if let Ok(role) = player.agents[i].role.parse()
                         && mind.agents.contains_key(&role)
@@ -3802,18 +3797,31 @@ impl GameSession {
         distance: u32,
         kind: &TransitKind,
     ) -> u32 {
-        if *kind == TransitKind::Survey {
-            let convoy = self.flight_ticks(owner, distance, &TransitKind::Claim);
-            return self.config.balance.travel.probe_ticks(convoy);
+        use crate::mind::{AgentKind, Bonus};
+        use TransitKind::*;
+        // A probe uses the convoy distance curve, but only its own flight research.
+        let balance = &self.config.balance;
+        let mut ticks = balance.travel_ticks(distance, if *kind == Survey { &Claim } else { kind });
+        if let Some(p) = owner.and_then(|id| self.player_state(id).ok()) {
+            let m = balance.mind.as_ref();
+            let specialist = match kind {
+                Survey => p.tech(m, Bonus::FastSurveys),
+                Claim => p.tech(m, Bonus::FastClaims),
+                Fleet | Assault => p.tech(m, Bonus::EscortDrives),
+                Raid => p.tech(m, Bonus::RaidDrives),
+                StrategicStrike => p.tech(m, Bonus::SiegeDrives),
+                Pacification => 0,
+            };
+            let reduction = p.tech(m, Bonus::PropulsionAndLogistics)
+                + p.agent_bonus(m, AgentKind::LogisticsCoordinator)
+                + specialist;
+            ticks = crate::balance::percent(ticks, 100u32.saturating_sub(reduction)).max(1);
         }
-        let ticks = self.config.balance.travel_ticks(distance, kind);
-        let Some(p) = owner.and_then(|id| self.player_state(id).ok()) else {
-            return ticks;
-        };
-        let m = self.config.balance.mind.as_ref();
-        let reduction = p.tech(m, crate::mind::Bonus::PropulsionAndLogistics)
-            + p.agent_bonus(m, crate::mind::AgentKind::LogisticsCoordinator);
-        crate::balance::percent(ticks, 100u32.saturating_sub(reduction)).max(1)
+        if *kind == Survey {
+            balance.travel.probe_ticks(ticks)
+        } else {
+            ticks
+        }
     }
     pub(crate) fn travel_time_for_transit(
         &self,

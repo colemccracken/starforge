@@ -379,8 +379,18 @@ impl GameState {
                     maintenance + p.tech(m, crate::mind::Bonus::ReliabilitySystems)
                 }
             });
+            let bunker_reduction = owner
+                .filter(|_| location.economy.connected_to_empire)
+                .map_or(0, |p| {
+                    p.tech(balance.mind.as_ref(), crate::mind::Bonus::HardenedBunkers)
+                });
             let has_environmental_hazard = location.has_environmental_hazard;
             for infrastructure in &mut location.infrastructure {
+                let reduction = if infrastructure.kind == InfrastructureKind::MilitaryWorks {
+                    reduction + bunker_reduction
+                } else {
+                    reduction
+                };
                 let previous_condition = infrastructure.condition.clone();
                 infrastructure.wear = if healing > 0 {
                     infrastructure.wear.saturating_sub(healing)
@@ -839,7 +849,13 @@ pub struct TrainingRunState {
 pub struct PlayerResearchState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub levels: BTreeMap<crate::mind::Track, u8>,
-    /// Only exceptions to the primary path. Older saves took the primary at every level.
+    /// Exact projects on each track. A missing entry uses the old level-and-alternative save format.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub completed: BTreeMap<crate::mind::Track, BTreeSet<String>>,
+    /// Derived on completion and load. Only the actual purchases belong in saves.
+    #[serde(skip)]
+    pub gains: BTreeMap<crate::mind::Track, BTreeMap<crate::mind::Bonus, u32>>,
+    /// Earlier saves completed one project per level, optionally the alternate.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub alternatives: BTreeMap<crate::mind::Track, BTreeSet<u8>>,
     pub industry_level: u8,
@@ -880,6 +896,9 @@ impl PlayerResearchState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchProjectState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technology: Option<String>,
+    /// When technology is absent, older saves identify the project by this flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub alternative: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1577,13 +1596,33 @@ pub(crate) fn compute_location_economy(
     // Flat grants are added after all multipliers. Surface and orbital output
     // still obey their own outages and the colony needs a live relay.
     if let (true, Some(m), Some(p)) = (connected_to_empire, &balance.mind, owner) {
-        if location.working_level(InfrastructureKind::Datacenter) > 0 {
-            datacenter_capacity += p.tech(Some(m), crate::mind::Bonus::EdgeInference);
+        use crate::mind::Bonus;
+        let tech = |bonus| p.tech(Some(m), bonus);
+        let dc = location.working_level(InfrastructureKind::Datacenter);
+        if dc > 0 {
+            datacenter_capacity += tech(Bonus::EdgeInference);
+            if location.kind == LocationKind::IceWorld {
+                datacenter_capacity += tech(Bonus::CryogenicCooling);
+            }
+            if dc == u32::from(crate::balance::TRANSCENDENT) {
+                datacenter_capacity += tech(Bonus::FlagshipClusters);
+            }
         }
-        if location.working_level(InfrastructureKind::SolarArray) > 0
-            && location.working_level(InfrastructureKind::ComputePlatform) > 0
+        if location.kind == LocationKind::VolcanicWorld
+            && location.working_level(InfrastructureKind::EnergyProducer) > 0
         {
-            let bonus = p.tech(Some(m), crate::mind::Bonus::OrbitalMesh);
+            generated_energy += tech(Bonus::GeothermalRouting);
+        }
+        let solar = location.working_level(InfrastructureKind::SolarArray);
+        let platform = location.working_level(InfrastructureKind::ComputePlatform);
+        if solar > 0 {
+            generated_energy += solar * tech(Bonus::SolarTracking);
+        }
+        if platform > 0 {
+            datacenter_capacity += platform * tech(Bonus::TensorRelays);
+        }
+        if solar > 0 && platform > 0 {
+            let bonus = tech(Bonus::OrbitalMesh);
             generated_energy += bonus;
             datacenter_capacity += bonus;
         }

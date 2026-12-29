@@ -389,6 +389,10 @@ impl crate::BalanceConfig {
     ) -> ProjectPreview {
         let industry = player.research.industry_level;
         let mut preview = repair_preview(kind, condition, capacity, hazard, industry);
+        let salvage = player.tech(self.mind.as_ref(), crate::mind::Bonus::SalvageCrews);
+        // Repairs usually take fewer than five ticks. Round down like flight times.
+        preview.duration_ticks =
+            percent(preview.duration_ticks, 100u32.saturating_sub(salvage)).max(1);
         if player.tech(self.mind.as_ref(), crate::mind::Bonus::PatchSynthesis) > 0 {
             preview.cost = ResourceStockpiles::default();
             return preview;

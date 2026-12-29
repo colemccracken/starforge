@@ -186,7 +186,7 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
                 t.level,
                 t.effect.unwrap_or_default()
             );
-            if let Some(o) = t.next {
+            for o in t.options {
                 println!(
                     "  Level {} ({}c/{}v/{}r, {} ticks, {} compute) {}",
                     o.level,
@@ -198,9 +198,6 @@ pub(super) fn frame(base: Option<&str>, args: FrameArgs) -> Result<(), DynError>
                     o.reason.unwrap_or_default()
                 );
                 println!("  {} [{}] · {}", o.name, o.id, o.effect);
-                if let Some(alt) = o.alternative {
-                    println!("  {} [{}] · {}", alt.name, alt.id, alt.effect);
-                }
             }
         }
         for p in r.projects {

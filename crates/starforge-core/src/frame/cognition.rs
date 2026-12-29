@@ -43,22 +43,15 @@ pub struct ResearchTrack {
     pub level: u8,
     pub max_level: u8,
     pub choice_levels: Vec<u8>,
+    pub options: Vec<ResearchOption>,
     pub completed: Vec<String>,
     pub effect: Option<String>,
     pub next: Option<ResearchOption>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ResearchChoice {
-    pub id: String,
-    pub name: String,
-    pub effect: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchOption {
     pub id: String,
     pub name: String,
-    pub alternative: Option<ResearchChoice>,
     pub level: u8,
     pub cost: Resources,
     pub ticks: u32,
@@ -92,7 +85,7 @@ impl GameSession {
                         m.efficiency(tier)
                     ),
                     format!(
-                        "One level 4 specialization. The ascension complex requires a level {} datacenter.",
+                        "Level 4 research. The ascension complex requires a level {} datacenter.",
                         m.complex_datacenter
                     ),
                 ],
@@ -159,7 +152,7 @@ impl GameSession {
                 Some(ResearchProject {
                     track,
                     name: r.technology_name(Some(rules))?.into(),
-                    technology: track.technology_id(r.target_level, r.alternative),
+                    technology: r.technology_id()?,
                     target_level: r.target_level,
                     progress_ticks: r.progress_ticks,
                     required_ticks: r.required_ticks,
@@ -173,26 +166,31 @@ impl GameSession {
             .iter()
             .map(|(&kind, values)| {
                 let level = p.research.level_for(ResearchBranch::Technology(kind));
-                let target = kind.next_level(level);
-                let next = self.research_rule(kind, target).ok().map(|(rule, n)| {
-                    let reason = self.research_blocker(p, kind, target).map(|e| e.message);
-                    ResearchOption {
-                        id: kind.technology_id(target, false),
-                        alternative: n.alternative.as_ref().map(|choice| ResearchChoice {
-                            id: kind.technology_id(target, true),
-                            name: choice.name.clone(),
-                            effect: choice.description(target),
-                        }),
-                        cost: (&rule.cost).into(),
-                        ticks: rule.ticks,
-                        throughput: rule.throughput,
-                        name: n.name.clone(),
-                        level: target,
-                        effect: n.gain_description(values.get(&(target - 1)), target),
+                let done = p.research.completed_ids(kind);
+                let mut completed = Vec::new();
+                let mut options = Vec::new();
+                for mut offer in rules.projects(kind) {
+                    if done.contains(&offer.id) {
+                        completed.push(offer.id);
+                        continue;
+                    }
+                    if offer.level <= level {
+                        offer.bonuses.remove(&crate::mind::Bonus::StrategicOrdnance);
+                    }
+                    let reason = self.research_blocker(p, kind, &offer).map(|e| e.message);
+                    options.push(ResearchOption {
+                        effect: offer.description(),
+                        id: offer.id,
+                        cost: (&offer.rule.cost).into(),
+                        ticks: offer.rule.ticks,
+                        throughput: offer.rule.throughput,
+                        name: offer.name.into(),
+                        level: offer.level,
                         enabled: reason.is_none(),
                         reason,
-                    }
-                });
+                    });
+                }
+                let next = options.iter().min_by_key(|p| p.level <= level).cloned();
                 ResearchTrack {
                     kind,
                     name: kind.name().into(),
@@ -203,10 +201,9 @@ impl GameSession {
                         .iter()
                         .filter_map(|(&n, tech)| tech.alternative.as_ref().map(|_| n))
                         .collect(),
-                    completed: (kind.min_level()..=level)
-                        .map(|n| kind.technology_id(n, p.research.chose_alternative(kind, n)))
-                        .collect(),
-                    effect: p.research.track_effect(kind, level, values),
+                    completed,
+                    options,
+                    effect: p.research.track_effect(kind),
                     next,
                 }
             })

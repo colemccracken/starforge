@@ -9,7 +9,7 @@ describe("research and agent drawer availability", () => {
     const f = start();
     expect(f.agents.length).toBeGreaterThan(0);
     for (const a of f.agents) a.deploy = { enabled: false, reason: "Reach Analytical to deploy agents." };
-    for (const t of f.research?.tracks ?? []) if (t.next) t.next.enabled = false;
+    for (const t of f.research?.tracks ?? []) for (const option of t.options) option.enabled = false;
     if (f.research) {
       f.research.active = null;
       f.research.projects = [];
@@ -21,7 +21,7 @@ describe("research and agent drawer availability", () => {
   it("stays open past the first tier even when nothing is affordable, and never opens where the rules have no mind", () => {
     const f = start();
     for (const a of f.agents) a.deploy = { enabled: false, reason: "Not enough rare materials" };
-    for (const t of f.research?.tracks ?? []) if (t.next) t.next.enabled = false;
+    for (const t of f.research?.tracks ?? []) for (const option of t.options) option.enabled = false;
     f.model = { ...f.model, tier: 2 };
     expect(mindAwake(f)).toBe(true);
     expect(mindAwake(firstFrame("opening"))).toBe(false);

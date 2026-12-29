@@ -136,9 +136,18 @@ impl LocationState {
         let level = 100
             + u64::from(mine.tier.saturating_sub(1))
                 * u64::from(mind.map_or(100, |m| m.mine_marginal_percent));
-        let tech = owner
-            .filter(|_| connected || balance.friction.is_none())
-            .map_or(0, |p| p.tech(mind, Bonus::ExtractionAndIndustry));
+        let owner = owner.filter(|_| connected || balance.friction.is_none());
+        let tech = owner.map_or(0, |p| p.tech(mind, Bonus::ExtractionAndIndustry));
+        let sorting = owner.filter(|_| condition > 0).map_or(0, |p| {
+            p.tech(
+                mind,
+                match focus {
+                    Material::Common => Bonus::CommonSorting,
+                    Material::Volatiles => Bonus::VolatileSorting,
+                    Material::Rare => Bonus::RareSorting,
+                },
+            )
+        });
         let deposits = self.deposits();
         let output = |material, base: u8| {
             let share: u32 = if focus != material {
@@ -160,7 +169,10 @@ impl LocationState {
                 * (100 + u128::from(tech))
                 * u128::from(vein);
             let whole = units / SCALE;
-            let units = whole.min(u128::from(u32::MAX)) as u32;
+            let mut units = whole.min(u128::from(u32::MAX)) as u32;
+            if focus == material {
+                units = units.saturating_add(sorting);
+            }
             if self.pacification_ticks_remaining > 0 {
                 units / crate::state::PACIFICATION_DIVISOR
             } else {

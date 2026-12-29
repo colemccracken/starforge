@@ -31,17 +31,21 @@ impl GameSession {
         let Ok(p) = self.player_state(viewer) else {
             return base;
         };
-        let scout = if location.economy.connected_to_empire {
-            p.agent_bonus(rules, crate::mind::AgentKind::ScoutDirector)
-        } else {
-            0
-        };
-        base + scout
-            + if self.config().balance.friction.is_some() && !location.economy.connected_to_empire {
-                0
-            } else {
-                p.tech(rules, crate::mind::Bonus::SensorsAndIntelligence)
+        use crate::mind::Bonus;
+        let mut radius = base;
+        if location.economy.connected_to_empire {
+            radius += p.agent_bonus(rules, crate::mind::AgentKind::ScoutDirector);
+            if location.homeworld_of == Some(viewer) {
+                radius += p.tech(rules, Bonus::HomeWatch);
             }
+            if location.working_level(crate::InfrastructureKind::DefenseLattice) > 0 {
+                radius += p.tech(rules, Bonus::LatticeSensors);
+            }
+        }
+        if self.config().balance.friction.is_none() || location.economy.connected_to_empire {
+            radius += p.tech(rules, Bonus::SensorsAndIntelligence);
+        }
+        radius
     }
 
     pub(crate) fn sensors(&self, viewer: PlayerId) -> Option<Sensors> {

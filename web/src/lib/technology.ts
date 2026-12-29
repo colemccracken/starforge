@@ -1,5 +1,5 @@
 import { MATERIALS, STAT_NAME } from "./format";
-import type { Body, BodyKind, Infra, Frame, GuideInstallation, GuideResearch, GuideRules, InfraKind, ResearchChoice, ResearchProject, ResearchTrack, TrackKind } from "../sim/contract";
+import type { Body, BodyKind, Infra, Frame, GuideInstallation, GuideResearch, GuideRules, InfraKind, ResearchChoice, ResearchOption, ResearchProject, ResearchTrack, TrackKind } from "../sim/contract";
 import type { GlyphName } from "../ui/Glyph";
 
 export const researchMarks: Record<TrackKind, GlyphName> = {
@@ -11,46 +11,86 @@ export const researchMarks: Record<TrackKind, GlyphName> = {
 };
 
 export interface TechnologyChoice extends ResearchChoice {
-  /** Locked lasts only until the current project is cancelled or completed. */
-  status: "Complete" | "Running" | "Paused" | "Ready" | "Locked" | "Excluded" | null;
+  level: number;
+  cost: ResearchOption["cost"];
+  ticks: number;
+  throughput: number;
+  option?: ResearchOption;
+  status: "Complete" | "Running" | "Paused" | "Ready" | "Track busy" | "Locked" | null;
 }
 
-export interface TechnologyLevel extends GuideResearch {
+export interface TechnologyLevel {
+  /** The catalog uses one stable ID for a prerequisite satisfied by any project at this level. */
+  id: string;
+  track: TrackKind;
+  level: number;
   choices: TechnologyChoice[];
-  /** Follow the player's actual path when opening a link to a level. */
+  requires: string[];
   preferred: TechnologyChoice;
 }
 
 export interface Technology {
-  first: TechnologyLevel;
+  kind: TrackKind;
   levels: TechnologyLevel[];
   live?: ResearchTrack;
   project?: ResearchProject;
+  preferred: TechnologyChoice;
+  ready: number;
+  total: number;
 }
 
-function compareChoices(
-  node: GuideResearch,
-  live: ResearchTrack | undefined,
-  project: ResearchProject | undefined,
-  specializationLock: "Excluded" | "Locked" | null,
-): TechnologyLevel {
-  const pair: ResearchChoice[] = [{ id: node.id, name: node.name, effect: node.gain ?? node.description }];
-  // Older saves keep their own research rules even when the catalog is newer.
-  if (node.alternative && (!live || live.choice_levels?.includes(node.level))) pair.push(node.alternative);
-  const done = (live?.level ?? 0) >= node.level;
-  const current = project?.target_level === node.level ? project : null;
-  const completed = pair.find((c) => live?.completed?.includes(c.id));
-  const preferredId = completed?.id ?? current?.technology ?? node.id;
-  const choices = pair.map((choice): TechnologyChoice => {
-    const selected = choice.id === preferredId;
-    const status = done ? (selected ? "Complete" : "Excluded")
-      : current ? (!selected ? "Locked" : current.paused ? "Paused" : "Running")
-      : node.specialization && specializationLock ? specializationLock
-      : live?.next?.level === node.level && live.next.enabled ? "Ready" : null;
-    return { ...choice, status };
+/** Keep the drawer, catalog and deep links on the same project. Prefer the
+ * latest playable age while keeping every earlier project accessible. */
+function preferredProject(items: TechnologyChoice[]): TechnologyChoice {
+  return items.find(c => c.status === "Running" || c.status === "Paused")
+    ?? items.filter(c => c.status === "Ready").sort((a, b) => b.level - a.level)[0]
+    ?? items.find(c => c.status !== "Complete")
+    ?? items[0]!;
+}
+
+export function technologyTrack(
+  kind: TrackKind,
+  catalog: GuideRules["unlocks"],
+  live?: ResearchTrack,
+  project?: ResearchProject,
+): Technology | null {
+  const entries = catalog.filter((u): u is GuideResearch => u.kind === "research" && u.track === kind);
+  const items = new Map<string, TechnologyChoice>();
+  const completed = new Set(live?.completed);
+  const available = new Set(live?.options.map(o => o.id));
+  // A save can have fewer projects than today's catalog. Use the frame as
+  // the authority for what actually exists in this match.
+  for (const u of entries) {
+    const done = completed.has(u.id);
+    if (live && !done && !available.has(u.id) && project?.technology !== u.id) continue;
+    items.set(u.id, {
+      id: u.id, name: u.name, level: u.level, effect: u.gain,
+      cost: u.cost, ticks: u.ticks, throughput: u.throughput,
+      status: done ? "Complete" : null,
+    });
+  }
+  for (const option of live?.options ?? []) {
+    // A running project only occupies the track. Its peers remain purchasable afterward.
+    const busy = project && option.level <= Math.max(project.target_level, live?.level ?? 0);
+    items.set(option.id, { ...option, option, status: option.enabled ? "Ready" : busy ? "Track busy" : "Locked" });
+  }
+  const running = project && items.get(project.technology);
+  if (running) running.status = project.paused ? "Paused" : "Running";
+  const all = [...items.values()].sort((a, b) => a.level - b.level);
+  if (!all.length) return null;
+  const levels = [...new Set(all.map(c => c.level))].map((level): TechnologyLevel => {
+    const choices = all.filter(c => c.level === level);
+    const canonical = entries.find(u => u.level === level);
+    return {
+      id: canonical?.id ?? choices[0]!.id,
+      track: kind, level, choices, requires: canonical?.requires ?? [],
+      preferred: preferredProject(choices),
+    };
   });
-  const preferred = choices.find((choice) => choice.id === preferredId) ?? choices[0]!;
-  return { ...node, choices, preferred };
+  return {
+    kind, levels, live, project, preferred: preferredProject(all),
+    ready: all.filter(c => c.status === "Ready").length, total: all.length,
+  };
 }
 
 // The catalog contains the final tier too. Reaching it ends the match, so
@@ -59,28 +99,20 @@ export function technologyTree(rules: GuideRules, solo: boolean, live?: Frame["r
   const last = rules.tiers.at(-1)!.tier;
   const available = rules.unlocks.filter((u) => u.tier < last && (!solo || u.solo));
   const buildings = available.filter((u): u is GuideInstallation => u.kind === "installation");
-  const research = available.filter((u): u is GuideResearch =>
-    u.kind === "research" && (!live || live.tracks.some((t) => t.kind === u.track)),
-  );
-  const specialized = live?.tracks.find((t) => t.level === 4)?.kind;
-  const specializing = live?.projects.find((p) => p.target_level === 4)?.track;
-  const tracks = [...new Set(research.map((u) => u.track))].map((kind): Technology => {
-    const track = live?.tracks.find((t) => t.kind === kind);
-    const project = live?.projects.find((p) => p.track === kind);
-    const levels = research.filter((u) => u.track === kind)
-      .sort((a, b) => a.level - b.level)
-      .map((node) => compareChoices(node, track, project, specialized ? "Excluded" : specializing ? "Locked" : null));
-    return { first: levels[0]!, levels, live: track, project };
-  });
-  const chosen = tracks.find(({ first }) => first.track === specialized);
-  const pending = tracks.find(({ first }) => first.track === specializing);
+  const research = available.filter((u): u is GuideResearch => u.kind === "research");
+  const tracks: Technology[] = [];
   const byChoice = new Map<string, TechnologyLevel>();
-  for (const track of tracks) {
-    for (const node of track.levels) {
+  for (const kind of Object.keys(researchMarks) as TrackKind[]) {
+    const track = live?.tracks.find(t => t.kind === kind);
+    if ((live && !track) || !research.some(u => u.track === kind)) continue;
+    const path = technologyTrack(kind, research, track, live?.projects.find(p => p.track === kind));
+    if (!path) continue;
+    tracks.push(path);
+    for (const node of path.levels) {
       for (const choice of node.choices) byChoice.set(choice.id, node);
     }
   }
-  return { buildings, tracks, chosen, pending, byChoice, strike: solo ? null : rules.strike };
+  return { buildings, tracks, byChoice, strike: solo ? null : rules.strike };
 }
 export type TechnologyTree = ReturnType<typeof technologyTree>;
 
@@ -105,15 +137,19 @@ export function installationStats(
   const cap = world ? u.world_caps[world] ?? u.max_level : u.max_level;
   const totals = (value: (level: number) => number) =>
     Array.from({ length: cap }, (_, i) => i + 1 < u.tier ? undefined : value(i + 1));
-  const linear = (name: string, rate: number, perk?: "unit_reserves" | "payload_fabrication"): LevelStat => {
-    const completed = perk && research?.tracks.find(t => t.kind === "military")?.completed;
-    const source = completed && unlocks?.find((node): node is GuideResearch =>
-      node.kind === "research" && !!node.alternative?.bonuses[perk] && completed.includes(node.alternative.id),
-    )?.alternative;
-    if (!source) return { name, totals: totals(level => level * rate) };
+  const completed = research?.tracks.find(t => t.kind === "military")?.completed;
+  const linear = (name: string, rate: number, ...perks: string[]): LevelStat => {
+    const sources = completed && perks.length ? unlocks?.filter((node): node is GuideResearch =>
+      node.kind === "research" && completed.includes(node.id) && perks.some(key => node.bonuses[key]),
+    ) : null;
+    if (!sources?.length) return { name, totals: totals(level => level * rate) };
     // Payload Fabrication adds one level of storage. Its numeric bonus is the time saved.
-    const amount = perk === "payload_fabrication" ? rate : source.bonuses.unit_reserves!;
-    return { name, totals: totals(level => level * rate + amount), bonus: { name: source.name, amount } };
+    const amount = sources.reduce((sum, node) => sum + perks.reduce((bonus, key) => {
+      const n = node.bonuses[key] ?? 0;
+      return bonus + (key === "payload_fabrication" && n ? rate : n);
+    }, 0), 0);
+    const source = sources.map(s => s.name).join(" + ");
+    return { name, totals: totals(level => level * rate + amount), bonus: { name: source, amount } };
   };
   switch (u.id as InfraKind) {
     case "solar_array":
@@ -125,7 +161,7 @@ export function installationStats(
       totals: totals(level => 100 + (level - 1) * e.marginal_percent!),
     }];
     case "military_works": {
-      const rows = [linear("Surface defence", e.surface_strength!), linear("Troop support", e.ground_force_support!, "unit_reserves")];
+      const rows = [linear("Surface defence", e.surface_strength!), linear("Troop support", e.ground_force_support!, "unit_reserves", "forward_bases")];
       if (strike) rows.push({
         name: "Intercepts per salvo",
         totals: totals(level => strike.intercepting_ground_levels.filter((n) => n <= level).length),

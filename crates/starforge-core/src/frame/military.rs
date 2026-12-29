@@ -219,14 +219,18 @@ impl GameSession {
                     .find(|i| i.id == *incident)
                     .and_then(|i| i.responses.iter().find(|r| r.id == *response))
                 {
-                    p.cost = r.cost.clone()
+                    p.cost = r.cost.clone();
+                    if r.id == "shutdown" {
+                        p.ticks = Some(r.outage_ticks);
+                    }
                 }
             }
             Command::BuildUnit { body, unit, count } => {
                 if let Some(w) = self.config().balance.war() {
                     let r = unit.rule(w);
                     let player = self.player_state(id)?;
-                    let ticks = |rule| player.unit_ticks(&self.config().balance, rule);
+                    let ticks =
+                        |kind| player.unit_ticks(self.config().balance.mind.as_ref(), w, kind);
                     let backlog = self
                         .location_state(*body)
                         .ok()
@@ -236,14 +240,13 @@ impl GameSession {
                                 return 0;
                             };
                             // An assembly unlock can leave the active unit due on the next tick.
-                            let remaining =
-                                ticks(head.rule(w)).saturating_sub(l.military.work).max(1);
+                            let remaining = ticks(*head).saturating_sub(l.military.work).max(1);
                             rest.iter()
-                                .fold(remaining, |total, u| total.saturating_add(ticks(u.rule(w))))
+                                .fold(remaining, |total, u| total.saturating_add(ticks(*u)))
                         });
                     quote(
                         &(&batch_cost(&r.cost, *count)).into(),
-                        backlog.saturating_add(ticks(r).saturating_mul(*count)),
+                        backlog.saturating_add(ticks(*unit).saturating_mul(*count)),
                     );
                 }
             }
@@ -439,14 +442,17 @@ impl GameSession {
                     p.ticks = Some(o.ticks);
                 }
             }
-            Command::StartResearch { track, .. } => {
-                if let Some(o) = frame
+            Command::StartResearch { track, technology } => {
+                if let Some(track) = frame
                     .research
                     .as_ref()
                     .and_then(|r| r.tracks.iter().find(|t| t.kind == *track))
-                    .and_then(|t| t.next.as_ref())
+                    && let Some(option) = match technology {
+                        Some(id) => track.options.iter().find(|o| o.id == *id),
+                        None => track.next.as_ref(),
+                    }
                 {
-                    quote(&o.cost, o.ticks);
+                    quote(&option.cost, option.ticks);
                 }
             }
             Command::StartTraining => {

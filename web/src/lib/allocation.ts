@@ -14,7 +14,7 @@ import { fmtInt } from "./format";
 export function mindAwake(f: Pick<Frame, "agents" | "research" | "model">): boolean {
   if (!f.agents.length && !f.research) return false;
   if (f.model.tier >= 2) return true;
-  return f.agents.some((a) => a.active || a.deploy.enabled) || !!f.research?.projects.length || !!f.research?.tracks.some((t) => t.min_level <= f.model.tier || t.next?.enabled);
+  return f.agents.some((a) => a.active || a.deploy.enabled) || !!f.research?.projects.length || !!f.research?.tracks.some((t) => t.min_level <= f.model.tier || t.options.some(o => o.enabled));
 }
 
 export interface Split {

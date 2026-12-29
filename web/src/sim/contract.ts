@@ -220,7 +220,7 @@ export type Command =
   | { type: "deploy_agent"; agent: AgentKind }
   /** Retire an active agent, freeing its throughput at once. */
   | { type: "retire_agent"; agent: AgentKind }
-  /** Begin the next level of a research track. Level 4 specializations exclude one another. */
+  /** Start one uncompleted project by ID. Omitting technology selects the track default. */
   | { type: "start_research"; track: TrackKind; technology?: string }
   /**
    * Abandon a research project. Progress is lost; materials are not refunded.
@@ -246,7 +246,7 @@ export type Command =
   /**
    * Launch `warheads` from an arsenal at a surveyed or owned-by-rival world.
    * "cripple" wrecks what is built there; "destroy" kills the world for good
-   * and needs either Military level 4 specialization.
+   * and needs any level 4 Military project.
    */
   | { type: "launch_strike"; origin: number; target: number; warheads: number; yield: StrikeYield }
   /**
@@ -679,8 +679,8 @@ export interface Availability {
 export type TrackKind = "economy" | "training" | "inference" | "defense" | "military";
 
 /**
- * Projects run in parallel, one per track. Only one specialization may run
- * or be completed. Cancelling before its first completion releases the choice.
+ * Projects run in parallel, one per track. Completing one project in an age
+ * opens the next age of the track and leaves all earlier projects available.
  * Each project reserves its own throughput while it runs. Throughput is served upkeep, the training run, agents (in
  * deployment order), then research projects in the order they were started.
  * A project that cannot be served pauses by itself, keeps its progress and
@@ -702,21 +702,19 @@ export interface ResearchTrack {
   min_level: number;
   level: number;
   max_level: number;
-  /** Levels with two projects under the rules embedded in this save. */
+  /** Every unfinished project, including earlier ages. The engine quotes availability separately. */
+  options: ResearchOption[];
+  /** Legacy levels that include an alternate project. */
   choice_levels: number[];
-  /** Chosen technology IDs, in level order. */
+  /** Completed technology IDs, including multiple projects per age. */
   completed: string[];
   /** Combined benefits of all completed projects on this track. */
   effect: string | null;
-  /** The next level, or null at max level. */
+  /** Default project for callers omitting a technology ID. */
   next: ResearchOption | null;
 }
 
-/**
- * The next level of a track. `enabled` is false with a `reason` when this
- * track already has a project running, the tier or materials are short, or
- * prerequisites are missing, another specialization was chosen or throughput is short.
- */
+/** One independently purchasable project. */
 export interface ResearchChoice {
   id: string;
   name: string;
@@ -724,9 +722,8 @@ export interface ResearchChoice {
   effect: string;
 }
 
+/** Live quote for an unfinished project. Disabled projects include a reason. */
 export interface ResearchOption extends ResearchChoice {
-  /** Shares the primary project’s requirements and cost. */
-  alternative?: ResearchChoice | null;
   level: number;
   cost: Resources;
   /** Productive ticks needed (ticks during which it holds its throughput). */
@@ -1554,7 +1551,9 @@ export type RulesResponse = { ok: true; rules: GuideRules } | { ok: false; code:
 export interface Combatant extends Forces {
   /** Completed Military research level, or zero. */
   military?: number;
-  /** Levels where this side took the other Military project. */
+  /** Exact researched project IDs, overriding the legacy level shorthand. */
+  military_projects?: string[];
+  /** Legacy levels where this side took the other Military project. */
   military_alternatives?: number[];
   /** Model tier of an active Battle Coordinator; null or absent for none. */
   coordinator_tier?: number | null;
@@ -1662,6 +1661,7 @@ export interface GuideUnit extends GuideUnlockBase {
 
 export interface GuideResearch extends GuideUnlockBase {
   kind: "research";
+  /** A separate row for every independently purchasable project. */
   track: string;
   specialization: boolean;
   name: string;
@@ -1670,11 +1670,10 @@ export interface GuideResearch extends GuideUnlockBase {
   throughput: number;
   cost: Resources;
   bonuses: Record<string, number>;
-  /** Totals along the original path. */
+  /** Additional benefits of this project. */
   description: string;
   /** Incremental effect of this project, independent of previous choices. */
   gain: string;
-  alternative?: (ResearchChoice & { bonuses: Record<string, number> }) | null;
 }
 
 export interface GuideAgent extends GuideUnlockBase {

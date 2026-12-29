@@ -224,7 +224,7 @@ pub(crate) enum Command {
         args: SessionPlayerArgs,
         #[arg(long)]
         track: starforge_core::mind::Track,
-        /// Technology ID from the frame, e.g. training_2_alt. Defaults to the primary project.
+        /// Technology ID from the frame, e.g. batch_packing. Defaults to the next age, then unfinished earlier projects.
         #[arg(long)]
         technology: Option<String>,
     },

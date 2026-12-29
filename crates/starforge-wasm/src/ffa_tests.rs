@@ -445,9 +445,21 @@ fn two_seat_seed_42_hashes_include_sensor_memory_at_tick_700() {
     let hashes = [MatchMode::Skirmish, MatchMode::Full].map(|mode| {
         let mut g = game(mode, 2);
         g.advance_ticks(700);
-        g.state_hash()
+        // The rival's only purchase at this tick was Defense 2. A pre-catalog
+        // save records only the level and must restore exactly the same frame.
+        let mut previous = g.snapshot();
+        previous.state.players[1].research.completed.clear();
+        let legacy = GameSession::from_snapshot(previous);
+        assert_eq!(frame(&g, 2), frame(&legacy, 2));
+        (legacy.state_hash(), g.state_hash())
     });
-    assert_eq!(hashes, [17348730790233114667, 12915011218600067182]);
+    assert_eq!(
+        hashes,
+        [
+            (17348730790233114667, 17863665077060548703),
+            (12915011218600067182, 14733815657577102242),
+        ]
+    );
 }
 
 #[test]

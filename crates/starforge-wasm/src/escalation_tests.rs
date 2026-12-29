@@ -2258,3 +2258,275 @@ fn payload_fabrication_extends_each_arsenal_and_preserves_destructive_salvos() {
         }
     }
 }
+
+fn with_projects(g: &GameSession, track: Track, projects: &[&str]) -> GameSession {
+    let mut snap = g.snapshot();
+    let rules = snap.config.balance.mind.as_ref().unwrap();
+    let ids: Vec<_> = projects.iter().map(|id| (*id).to_owned()).collect();
+    assert!(
+        snap.state.players[0]
+            .research
+            .set_completed(rules, track, &ids)
+    );
+    GameSession::from_snapshot(snap)
+}
+
+#[test]
+fn targeted_flights_match_quotes_without_crossing_over_to_other_missions() {
+    let mut s = armed().snapshot();
+    s.config.balance.travel.min = 60;
+    s.config.balance.travel.max = 60;
+    s.state.locations[0].military.forces.ships = 1;
+    s.state.locations[3].hostile_remnant = None;
+    s.state.players[0].visibility.mark_surveyed(4);
+    let start = GameSession::from_snapshot(s);
+    let survey = Command::Survey { target: 6 };
+    let claim = Command::Claim { target: 4 };
+    let raid = Command::Raid { target: 2 };
+    let fleet = Command::SendFleet {
+        origin: 1,
+        target: 3,
+        ships: 1,
+        troops: 0,
+    };
+    let strike = shoot(3, Yield::Destroy);
+    let flight = |game: &GameSession, command: &Command, ticks| {
+        let mut g = game.clone();
+        let quote = g.preview(PLAYER, command.clone()).unwrap();
+        assert!(quote.enabled, "{command:?}: {:?}", quote.reason);
+        assert_eq!(quote.ticks, Some(ticks), "{command:?}");
+        order(&mut g, PLAYER, command.clone());
+        assert_eq!(g.state().transits[0].eta_tick.0, u64::from(ticks));
+    };
+    let civil = with_projects(
+        &start,
+        Track::Economy,
+        &["economy_1", "common_sorting", "fast_claims"],
+    );
+    flight(&civil, &survey, 15);
+    flight(&civil, &claim, 51);
+    let scouting = with_projects(&start, Track::Economy, &["economy_1", "fast_surveys"]);
+    flight(&scouting, &survey, 12);
+    flight(&scouting, &claim, 60);
+    let logistics = with_projects(
+        &start,
+        Track::Economy,
+        &["economy_1", "economy_2", "fast_claims"],
+    );
+    flight(&logistics, &claim, 43); // 12% logistics plus 15% claim reduction.
+    let escort = with_projects(&start, Track::Military, &["escort_drives"]);
+    flight(&escort, &fleet, 51);
+    flight(&escort, &raid, 60);
+    flight(&escort, &survey, 15);
+    let military = with_projects(
+        &start,
+        Track::Military,
+        &["troop_drills", "raid_drives", "siege_drives"],
+    );
+    flight(&military, &fleet, 60);
+    flight(&military, &raid, 48);
+    flight(&military, &strike, 48 + 2 * 51);
+    let strategic = with_projects(
+        &start,
+        Track::Military,
+        &[
+            "escort_drives",
+            "military_3",
+            "raid_drives",
+            "ship_assembly",
+        ],
+    );
+    assert!(!strategic.preview(PLAYER, strike).unwrap().enabled);
+    flight(&strategic, &shoot(2, Yield::Cripple), 48 + 2 * 60);
+}
+
+#[test]
+fn sorting_adds_one_unit_only_to_the_focused_material_of_online_mines() {
+    use starforge_core::session::exchange::Material::{Common, Rare, Volatiles};
+    let mut s = scene().snapshot();
+    s.state.locations[2]
+        .infrastructure
+        .iter_mut()
+        .find(|i| i.kind == K::MiningSite)
+        .unwrap()
+        .wear = s.config.balance.wear.offline;
+    let base = with_projects(
+        &GameSession::from_snapshot(s),
+        Track::Economy,
+        &["economy_1", "economy_2_alt"],
+    );
+    let mut sorted = with_projects(
+        &base,
+        Track::Economy,
+        &[
+            "economy_1",
+            "economy_2_alt",
+            "common_sorting",
+            "volatile_sorting",
+            "rare_sorting",
+        ],
+    );
+    let before = f(&base, PLAYER);
+    for q in before.bodies[0].mining.as_ref().unwrap() {
+        let mut expected = q.income.clone();
+        match q.material {
+            Common => expected.common += 1,
+            Volatiles => expected.volatiles += 1,
+            Rare => expected.rare += 1,
+        }
+        let fr = f(&sorted, PLAYER);
+        let quote = fr.bodies[0]
+            .mining
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|o| o.material == q.material)
+            .unwrap();
+        assert_eq!(quote.income, expected);
+        if !quote.active {
+            order(
+                &mut sorted,
+                PLAYER,
+                Command::SetMining {
+                    body: 1,
+                    material: q.material,
+                },
+            );
+        }
+        let live = f(&sorted, PLAYER);
+        assert_eq!(live.bodies[0].output.as_ref().unwrap().income, expected);
+        assert_eq!(live.income, expected);
+    }
+}
+
+#[test]
+fn repair_drones_reduce_repair_ticks_even_with_free_repairs() {
+    let mut s = scene().snapshot();
+    let home = &mut s.state.locations[0];
+    home.infrastructure
+        .iter_mut()
+        .find(|i| i.kind == K::Datacenter)
+        .unwrap()
+        .wear = s.config.balance.wear.offline;
+    home.build_capacity = starforge_core::BuildCapacity::Standard;
+    home.has_environmental_hazard = false;
+    let free = with_projects(
+        &GameSession::from_snapshot(s),
+        Track::Defense,
+        &["defense_2_alt"],
+    );
+    let cmd = Command::Repair {
+        body: 1,
+        infra: K::Datacenter,
+    };
+    assert_eq!(free.preview(PLAYER, cmd.clone()).unwrap().ticks, Some(5));
+    let mut repaired = with_projects(
+        &free,
+        Track::Economy,
+        &[
+            "economy_1",
+            "common_sorting",
+            "volatile_sorting",
+            "salvage_crews",
+        ],
+    );
+    let preview = repaired.preview(PLAYER, cmd.clone()).unwrap();
+    assert_eq!(preview.ticks, Some(4));
+    assert_eq!(preview.cost, (&Stock::default()).into());
+    order(&mut repaired, PLAYER, cmd);
+    repaired.advance_ticks(3);
+    assert_eq!(
+        infrastructure(&f(&repaired, PLAYER), 1, K::Datacenter)
+            .project
+            .as_ref()
+            .unwrap()
+            .remaining_ticks,
+        1
+    );
+    repaired.advance_tick();
+    assert_eq!(
+        repaired.state().locations[0]
+            .infrastructure
+            .iter()
+            .find(|i| i.kind == K::Datacenter)
+            .unwrap()
+            .condition,
+        Condition::Operational
+    );
+}
+
+#[test]
+fn independent_military_projects_stack_and_match_the_forecast_bill() {
+    use UnitKind::{GroundForce, Warship};
+    let mut s = scene().snapshot();
+    s.state.locations[0].infrastructure.extend([
+        installation(K::ShipyardRing, 2),
+        installation(K::MilitaryWorks, 1),
+    ]);
+    let base = GameSession::from_snapshot(s);
+    let projects = [
+        "military_2_alt",
+        "troop_drills",
+        "military_3_alt",
+        "ship_assembly",
+        "forward_bases",
+    ];
+    let mut game = with_projects(&base, Track::Military, &projects);
+    let quote = |game: &GameSession, unit| {
+        let frame = f(game, PLAYER);
+        let q = frame.bodies[0]
+            .units
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|q| q.unit == unit)
+            .unwrap();
+        (q.ticks, q.supported.total)
+    };
+    let trained = with_projects(&base, Track::Military, &["troop_drills"]);
+    assert_eq!(quote(&trained, GroundForce), (15, 6));
+    assert_eq!(quote(&trained, Warship), (28, 8));
+    assert_eq!(quote(&game, GroundForce), (9, 12));
+    assert_eq!(quote(&game, Warship), (18, 12));
+    for unit in [Warship, GroundForce] {
+        let cmd = Command::BuildUnit {
+            body: 1,
+            unit,
+            count: 1,
+        };
+        let ticks = if unit == Warship { 18 } else { 27 };
+        assert_eq!(
+            game.preview(PLAYER, cmd.clone()).unwrap().ticks,
+            Some(ticks)
+        );
+        order(&mut game, PLAYER, cmd);
+    }
+    game.advance_ticks(27);
+    assert_eq!(
+        game.state().locations[0].military.forces,
+        Forces {
+            ships: 1,
+            troops: 1
+        }
+    );
+
+    let forecast = |ids: &[&str]| {
+        request(
+            &mut Simulator::default(),
+            json!({
+                "op":"forecast_battle","mode":"full",
+                "attacker":{"ships":12,"troops":12,"military":0,"military_projects":ids,"stance":"steady"},
+                "world":{"ships":1,"troops":1,"stance":"steady","lattice":0,"ground_site":0,"cut_off":false}
+            }),
+        )
+    };
+    let result = forecast(&projects);
+    assert_eq!(result["ok"], true, "{result}");
+    let bill = &result["forecast"]["build"];
+    assert_eq!(bill["shipyard_levels"], 2);
+    assert_eq!(bill["works_levels"], 1);
+    assert_eq!(bill["ticks"], 12 * (18 + 9));
+    assert_eq!(forecast(&["troop_drills", "troop_drills"])["ok"], false);
+    assert_eq!(forecast(&["troop_drills", "forward_bases"])["ok"], false);
+    assert_eq!(forecast(&["fast_surveys"])["ok"], false);
+}

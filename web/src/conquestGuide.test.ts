@@ -37,10 +37,14 @@ function rules(mode: Mode): Rules {
   return reply.rules;
 }
 
-function guideProse(): Prose {
+function guideProse(full: Rules): Prose {
   const m = /<script type="application\/json" id="guide-prose">([\s\S]*?)<\/script>/.exec(page);
   if (!m) throw new Error('conquest-guide.html has no <script type="application/json" id="guide-prose">');
-  return JSON.parse(m[1] ?? "") as Prose;
+  const prose = JSON.parse(m[1] ?? "") as Prose;
+  const template = /<script type="application\/json" id="research-prose">([\s\S]*?)<\/script>/.exec(page);
+  const project = JSON.parse(template?.[1] ?? "") as Record<string, string>;
+  for (const u of full.unlocks) if (u.kind === "research") prose[u.id] = project;
+  return prose;
 }
 
 /** The page's markup without its scripts, styles and comments: where its prose slots live. */
@@ -79,7 +83,7 @@ function namedIds(prose: Prose): Set<string> {
 describe("conquest guide", () => {
   const full = rules("full");
   const ids = new Set(full.unlocks.map((u) => u.id));
-  const prose = guideProse();
+  const prose = guideProse(full);
 
   it("names only unlocks the engine has", () => {
     const unknown = [...namedIds(prose)].filter((id) => !ids.has(id));
@@ -91,18 +95,19 @@ describe("conquest guide", () => {
     expect(missing, "unlocks in rules.unlocks (full) with no name and does in the guide's prose").toEqual([]);
   });
 
-  it("quotes this level’s gain and has both projects for each post-Foundation choice", () => {
-    for (const u of full.unlocks.filter(u => u.kind === "research")) {
-      // u.description is cumulative along one path, which may not be the player's.
+  it("names each project separately and quotes its own gain", () => {
+    const projects = full.unlocks.filter(u => u.kind === "research");
+    expect(new Set(projects.map(u => u.id)).size).toBe(61);
+    for (const u of projects) {
+      expect(slots(prose[u.id]!.name!), u.id).toEqual(["u.name"]);
       expect(slots(prose[u.id]!.does!), u.id).toEqual(["u.gain"]);
-      const gain = look("u.gain", full, u);
-      expect(gain, u.id).toBeTruthy();
-      if (u.tier === 1) continue;
-      const other = look("u.alternative", full, u);
-      expect(other, u.id).toMatchObject({
-        id: expect.any(String), name: expect.any(String), effect: expect.any(String),
-      });
-      expect(look("u.alternative.effect", full, u), u.id).not.toEqual(gain);
+      expect(look("u.gain", full, u), u.id).toBeTruthy();
+      expect(u).not.toHaveProperty("alternative");
+    }
+    for (const track of ["economy", "training", "inference", "defense", "military"]) {
+      for (const tier of [2, 3, 4]) {
+        expect(projects.filter(u => u.tier === tier && look("u.track", full, u) === track)).toHaveLength(4);
+      }
     }
   });
 

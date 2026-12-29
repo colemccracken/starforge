@@ -646,7 +646,7 @@
   color: var(--throughput);
   background: var(--throughput-soft);
 }
-.btn--mind:hover:not(:disabled) {
+.btn--mind:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--throughput);
   color: var(--ink-0);
   border-color: var(--throughput);
@@ -798,7 +798,7 @@
 }
 .track__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 64px 12px;
+  grid-template-columns: minmax(0, 1fr) auto 6em var(--sp-3);
   align-items: center;
   gap: var(--sp-2);
   width: 100%;
@@ -821,14 +821,18 @@
 .track.is-done .track__name {
   color: var(--ivory-2);
 }
-.track__pips i.on {
-  background: var(--throughput);
-  border-color: var(--throughput);
+.track__name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-weight: 500;
 }
+.track.is-open .track__name { color: var(--empire); }
+.track__count { color: var(--ivory-3); font-size: var(--fs-num-s); }
 .track__status {
   justify-self: end;
   font-size: var(--fs-num-s);
-  color: var(--ivory-4);
+  color: var(--ivory-3);
 }
 .track__status.is-ready {
   color: var(--throughput);
@@ -849,59 +853,84 @@
   padding: 2px 2px var(--sp-3) 2px;
   animation: notice-in var(--dur-2) var(--ease-out);
 }
-.research-pair {
-  border: 0;
-  padding: 0;
-  margin: 0 0 var(--sp-2);
-  min-width: 0;
-  display: grid;
-  gap: 5px;
+.track__ages {
+  display: flex;
+  gap: var(--sp-1);
+  margin: var(--sp-1) 0 var(--sp-3);
 }
-.research-pair label {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: var(--sp-2);
-  padding: var(--sp-2);
-  border: var(--hair) solid var(--line-2);
-  border-radius: var(--radius);
+.track__ages button {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-1);
+  background: none;
+  border: none;
+  border-bottom: var(--hair) solid var(--line-2);
+  padding: var(--sp-2) 0;
   color: var(--ivory-2);
-  font: 400 var(--fs-small) / 1.35 var(--font-sans);
-  cursor: pointer;
+  font: 500 var(--fs-small)/1 var(--font-sans);
 }
-.research-pair label:hover { background: var(--ink-2); }
-.research-pair label:focus-within,
-.research-pair label.is-picked {
-  border-color: var(--throughput);
+.track__ages .num { color: var(--ivory-3); font-size: var(--fs-num-s); }
+.track__ages button[aria-pressed=true] {
+  background: var(--ink-2);
+  color: var(--empire);
+  box-shadow: inset 0 -2px currentColor;
+}
+.track__ages button:hover, .track-project > button:hover { background: var(--ink-3); }
+.track__detail h4 { color: var(--empire); margin-bottom: var(--sp-1); }
+.track-project {
+  border-top: var(--hair) solid var(--line-2);
+  color: var(--ivory-2);
+  font: 400 var(--fs-small)/var(--lh-body) var(--font-sans);
+}
+.track-project:has([aria-pressed=true]) {
+  box-shadow: inset 2px 0 var(--throughput);
   background: var(--throughput-soft);
 }
-.research-pair input {
-  margin: 2px 0 0;
-  accent-color: var(--throughput);
+.track-project > button {
+  width: 100%;
+  padding: var(--sp-2);
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
 }
-.research-pair strong,
-.track__next strong {
-  display: block;
+.track-project__name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
   color: var(--ivory-1);
-  font-size: var(--fs-body);
   font-weight: 500;
+  font-size: var(--fs-body);
 }
-.research-pair .is-picked strong { color: var(--throughput); }
-.track__now,
-.track__next {
-  margin: 0 0 4px;
-  font-size: var(--fs-small);
-  line-height: 1.4;
+.track-project__name small {
+  color: var(--ivory-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font: 400 var(--fs-num-s)/1.25 var(--font-mono);
+}
+.track-project[data-state="Complete"] small { color: var(--success); }
+.track-project[data-state="Ready"] small { color: var(--empire); }
+.track-project[data-state="Running"] small { color: var(--throughput); }
+.track-project[data-state="Paused"] small { color: var(--alert); }
+.track-project__quote { padding: 0 var(--sp-2) var(--sp-2); }
+.track__go .btn {
+  max-width: 100%;
+  height: auto;
+  padding-block: var(--sp-2);
+  line-height: 1.25;
+  white-space: normal;
+}
+.track__now {
   color: var(--ivory-2);
+  font-size: var(--fs-small);
+  line-height: var(--lh-body);
 }
-.track__next {
-  color: var(--ivory-1);
-}
-.track__now .label,
-.track__next .label {
-  display: inline;
-  margin-right: 4px;
-}
+.track__now summary { cursor: pointer; padding-block: var(--sp-2); color: var(--empire); }
 .track__meta {
   display: flex;
   flex-wrap: wrap;

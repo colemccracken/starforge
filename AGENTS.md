@@ -89,21 +89,20 @@ prerequisite IDs in `requires`, and `solo` availability. Installation prices
 and ticks are per upgrade at standard build capacity. Read each entry in
 `levels` by `level`. First builds start at the minimum tier. The four levels
 match Foundation, Analytical, Strategic and Transcendent. World caps still apply.
-Research IDs combine the track and level, such as `economy_1` or `military_3`.
-The optional `alternative` has a matching `_alt` ID. Both projects satisfy
-the same prerequisite. Compare `gain` with `alternative.effect` for the extra
-benefit at this level. Research `bonuses` and `description` give cumulative
-values for the primary path. The live track reports the actual combined
-`effect` and the IDs of `completed` projects.
+Each research project has its own `id`, `track`, `level`, `bonuses` and `gain`.
+A research ID in `requires` stands for any project at that level in the same
+track. The live track reports its combined `effect`, the IDs of `completed`
+projects and all unfinished `options` with their costs and blockers.
 `train_N` reaches tier N. Other sections describe travel,
 production, battles, raids, strikes, sensors, mining, recycling and bots.
 Materials use the same `common`, `volatiles`, and `rare` fields as a frame.
 
 Both calculators return `{ok:true,forecast:...}` or `{ok:false,code,message}`.
-Set each side’s `military` to the completed Military level, or 0 for none.
-In Full the available levels are 2, 3 and 4. Set `military_alternatives` on
-each combatant to the levels where it took the alternate project, such as
-`[2,4]`. Only Swarm Tactics shortens occupations. For strikes use
+Set each side’s `military_projects` to the IDs of completed Military projects,
+such as `["military_2", "troop_drills", "ship_assembly"]`. Include at least one
+project per level from Analytical through the highest purchased level.
+The legacy `military` and `military_alternatives` fields still work when
+`military_projects` is absent. Only Swarm Tactics shortens occupations. For strikes use
 `"payload_fabrication":true` for the extra storage and faster production. `ground_site` is the military works level.
 A lattice is absent at 0 and starts at 2.
 A battle forecast reports defended stages in order, with starting strengths,
@@ -219,7 +218,7 @@ rules in the CLI and browser. For example:
 ```bash
 cli=target/release/starforge-cli
 "$cli" deploy-agent -s full.json -p 1 --agent economic_optimizer
-"$cli" start-research -s full.json -p 1 --track inference --technology inference_2_alt
+"$cli" start-research -s full.json -p 1 --track inference --technology solar_tracking
 "$cli" cancel-research -s full.json -p 1 --track inference
 "$cli" retire-agent -s full.json -p 1 --agent economic_optimizer
 "$cli" upgrade -s full.json -p 1 --body 1 --infra ascension_complex
@@ -232,13 +231,12 @@ After upkeep, training reserves compute first, followed by agents in deployment
 order and research projects in start order. Each track can have one project.
 The tracks are `economy`, `training`, `inference`, `defense` and `military`.
 Solo games omit Military. Economy starts at level 1 and the others start at
-level 2. A project requires the corresponding age and any preceding level in
-its track. Starting at level 2, choose one of two projects at each level.
-Use the `technology` ID from `next.id` or `next.alternative.id` in
-`start_research`. Omitting it selects the primary project. Either choice
-unlocks both projects at the following level. Only one level 4 specialization
-can run. Cancelling reopens the choice. Completing it commits the player
-while leaving the lower levels of other tracks available.
+level 2. Full has one Foundation project and four per track in each later age.
+Complete any one project to unlock the following level in its track once
+your model reaches that tier. You can still research every remaining project,
+including all level 4 projects across tracks. Benefits stack.
+Pass the `technology` ID from an entry in `options` to `start_research`.
+Omit it to select the project shown in `next`.
 A project that cannot get its throughput pauses and keeps its progress.
 Use `cancel-research --track TRACK` to abandon a project. The track is optional
 when only one project exists. Cancelled work loses its setup materials. In full
@@ -266,7 +264,7 @@ Use `frame --json` to read its local balance and each incident's response IDs.
 In competitive full mode, research `military` at Analytical and again at
 Strategic to unlock Strategic Ordnance. Build a `strategic_arsenal` on a
 world with a working level-three datacenter. The arsenal starts at level 3.
-A destructive salvo also requires Military specialization at level 4.
+A destructive salvo also requires any level 4 Military project.
 
 ```bash
 "$cli" build-warhead -s full.json -p 1 --body 1

@@ -1,55 +1,57 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { engine } from "../test/engine";
+import { engine, fromSave } from "../test/engine";
 import { fixtureFrame, fixtureGame } from "../test/fixtures";
-import type { InfraKind } from "../sim/contract";
+import type { InfraKind, TrackKind } from "../sim/contract";
 import { INFRA_NAME } from "./format";
 import { installationEffect, installationStats, levelChange, productionChanges, technologyTree } from "./technology";
 
 const full = engine().rules("full");
 
 describe("Technology tree", () => {
-  it("aligns research, prerequisites and specialization with playable ages", () => {
+  it("aligns track progression and prerequisites with playable ages", () => {
     const { tracks } = technologyTree(full, false);
-    expect(tracks.map((t) => t.first.track)).toEqual(["economy", "training", "inference", "defense", "military"]);
-    for (const { first, levels } of tracks) {
-      expect(levels.map((l) => l.level)).toEqual(first.track === "economy" ? [1, 2, 3, 4] : [2, 3, 4]);
+    expect(tracks.map((t) => t.kind)).toEqual(["economy", "training", "inference", "defense", "military"]);
+    for (const { kind, levels } of tracks) {
+      expect(levels.map((l) => l.level)).toEqual(kind === "economy" ? [1, 2, 3, 4] : [2, 3, 4]);
       levels.forEach((node, i) => {
-        expect(node.level).toBe(node.tier);
-        expect(node.specialization).toBe(node.level === 4);
+        expect(node.choices.every(c => c.level === node.level)).toBe(true);
         expect(node.requires).toEqual(i ? ["datacenter", levels[i - 1]!.id] : ["datacenter"]);
       });
     }
   });
 
-  it("documents every project in the player reference", () => {
+  it("documents the age, price and compute requirements of every project", () => {
     const reference = readFileSync(new URL("../../../STARFORGE_REFERENCE.md", import.meta.url), "utf8");
     const section = reference.split("### Core Technology Branches")[1]!.split("\n### ")[0]!;
     for (const { levels } of technologyTree(full, false).tracks) {
       for (const { choices } of levels) {
-        for (const { name } of choices) expect(section).toContain(name);
+        for (const { level, name, cost, ticks, throughput } of choices) {
+          const line = section.split("\n").find(row => row.startsWith(`| ${level} | **${name}** |`));
+          const materials = [cost.common, cost.volatiles, cost.rare].join(" / ");
+          expect(line, name).toContain(`| ${ticks} | ${throughput} | ${materials} |`);
+        }
       }
     }
   });
 
-  it("offers two independent gains at every level after Foundation", () => {
+  it("lists every project independently with its own gain, cost, duration and reservation", () => {
     const { byChoice, tracks } = technologyTree(full, false);
-    expect(byChoice.size).toBe(31);
+    const research = full.unlocks.filter(u => u.kind === "research");
+    expect(byChoice.size).toBe(research.length);
     for (const { levels } of tracks) {
       for (const node of levels) {
-        expect(node.choices).toHaveLength(node.level === 1 ? 1 : 2);
-        expect(node.choices[0]!.effect).toBe(node.gain);
-        if (node.level > 1) {
-          const other = node.choices[1]!;
-          expect(byChoice.get(other.id)).toBe(node);
-          expect(other.effect).toBe(node.alternative!.effect);
-          expect(other.effect).not.toBe(node.gain);
+        expect(node.choices.length).toBeGreaterThanOrEqual(node.level === 1 ? 1 : 4);
+        for (const c of node.choices) {
+          expect(byChoice.get(c.id)).toBe(node);
+          expect(research.find(u => u.id === c.id)).toMatchObject({
+            level: c.level, name: c.name, gain: c.effect,
+            ticks: c.ticks, throughput: c.throughput, cost: c.cost,
+            requires: node.requires,
+          });
         }
       }
     }
-    const training = byChoice.get("training_3")!;
-    expect(training.choices[0]!.effect).toContain("10%");
-    expect(training.description).toContain("20%");
   });
 
   it("follows the arsenal's research and same-world prerequisites and quotes every upgrade", () => {
@@ -59,7 +61,7 @@ describe("Technology tree", () => {
       expect(u.levels.map((l) => l.level)).toEqual(Array.from({ length: 5 - u.tier }, (_, i) => i + u.tier));
       expect(installationEffect(u)).not.toMatch(/^$|undefined|NaN/);
     }
-    const ordnance = tracks.find((t) => t.first.track === "military")!.levels[1]!;
+    const ordnance = tracks.find((t) => t.kind === "military")!.levels[1]!;
     const arsenal = buildings.find((u) => u.id === "strategic_arsenal")!;
     expect(arsenal.requires).toEqual(expect.arrayContaining([ordnance.id, "datacenter"]));
     expect(arsenal.datacenter_level).toBe(3);
@@ -69,7 +71,7 @@ describe("Technology tree", () => {
   it("respects the selected table, opening and victory tier", () => {
     const solo = technologyTree(full, true);
     expect(solo.buildings.some((b) => b.id === "strategic_arsenal")).toBe(false);
-    expect(solo.tracks.some((t) => t.first.track === "military")).toBe(false);
+    expect(solo.tracks.some((t) => t.kind === "military")).toBe(false);
     expect(solo.tracks).toHaveLength(4);
     const skirmish = technologyTree(engine().rules("skirmish"), false);
     expect(skirmish.tracks.length).toBeGreaterThan(0);
@@ -79,63 +81,93 @@ describe("Technology tree", () => {
     expect(opening.buildings).toHaveLength(3);
   });
 
-  it("respects the single-project paths in older saves", () => {
-    const research = fixtureFrame("mind-paths").research!;
-    const tracks = research.tracks.map(t => ({ ...t, choice_levels: [] }));
+  it("filters the catalog to the projects available in an older save", () => {
+    const research = fixtureFrame("mind-paths").research!; // fixture: mind-paths
+    const tracks = research.tracks.map(t => ({ ...t, options: t.options.filter(o => o.id === `${t.kind}_${o.level}`) }));
     const tree = technologyTree(full, false, { ...research, tracks });
     expect(tree.byChoice.size).toBe(16);
     expect(tree.byChoice.has("military_4_alt")).toBe(false);
+    expect(tree.byChoice.has("escort_drives")).toBe(false);
   });
 
-  it("follows the selected technology in a live skirmish", () => {
+  it("keeps the other projects available after one finishes in a skirmish", () => {
     const game = fixtureGame("mind-agents"); // fixture: mind-agents
     const rules = engine().rules("skirmish");
-    const pair = () => technologyTree(rules, false, game.frame().research).byChoice.get("military_2")!;
-    expect(pair().choices.map(c => c.status)).toEqual(["Ready", "Ready"]);
-    const run = game.order({ type: "start_research", track: "military", technology: "military_2_alt" });
-    expect(pair().choices.map(c => c.status)).toEqual(["Locked", "Running"]);
+    const level = () => technologyTree(rules, false, game.frame().research).byChoice.get("military_2")!;
+    const ids = level().choices.map(c => c.id);
+    const run = game.order({ type: "start_research", track: "military", technology: "escort_drives" });
+    expect(level().preferred).toMatchObject({ id: "escort_drives", status: "Running" });
+    expect(level().choices.find(c => c.id === "military_2")!.status).toBe("Track busy");
     game.step(run.research!.projects[0]!.required_ticks);
-    expect(pair().preferred.id).toBe("military_2_alt");
-    expect(pair().choices.map(c => c.status)).toEqual(["Excluded", "Complete"]);
+    expect(level().choices.map(c => c.id)).toEqual(ids);
+    for (const c of level().choices) expect(c.status).toBe(c.id === "escort_drives" ? "Complete" : "Ready");
   });
 
-  it("mixes an alternate and a primary project without awarding the skipped bonus", () => {
+  it("opens the next age after one project and keeps earlier projects available", () => {
     const game = fixtureGame("mind-choices"); // fixture: mind-choices
     const before = game.frame().training_option!;
-    const pair = () => technologyTree(full, false, game.frame().research).byChoice.get("training_3")!;
+    const choices = (id: string) => technologyTree(full, false, game.frame().research).byChoice.get(id)!.choices;
     for (const technology of ["training_2_alt", "training_3"]) {
       const run = game.order({ type: "start_research", track: "training", technology });
       const project = run.research!.projects[0]!;
       expect(project.technology).toBe(technology);
       game.step(project.required_ticks);
-      if (technology === "training_2_alt") expect(pair().choices.map(c => c.status)).toEqual(["Ready", "Ready"]);
+      if (technology === "training_2_alt") expect(choices("training_3").every(c => c.status === "Ready")).toBe(true);
     }
     const after = game.frame().training_option!;
     expect(after.required_throughput).toBe(before.required_throughput - 50);
     expect(after.required_ticks).toBe(Math.ceil(before.required_ticks * 0.9));
     expect(after.cost).toEqual(before.cost);
-    expect(pair().choices.map(c => c.status)).toEqual(["Complete", "Excluded"]);
+    expect(choices("training_3").find(c => c.id === "training_3")!.status).toBe("Complete");
+    expect(choices("training_2").find(c => c.id === "training_2")!.status).toBe("Ready");
   });
 
-  it("distinguishes pending, abandoned and completed specializations in a running game", () => {
+  it("restores five simultaneous level four projects and lets each track return to level two", () => {
+    let game = fixtureGame("mind-paths"); // fixture: mind-paths
+    const projects: Record<TrackKind, [string, string]> = {
+      economy: ["rare_sorting", "fast_surveys"],
+      training: ["tensor_streaming", "batch_packing"],
+      inference: ["flagship_clusters", "solar_tracking"],
+      defense: ["spare_parts", "home_watch"],
+      military: ["forward_bases", "troop_drills"],
+    };
+    for (const round of [0, 1] as const) {
+      for (const { kind: track } of game.frame().research!.tracks) {
+        game.order({ type: "start_research", track, technology: projects[track][round] });
+      }
+      const active = game.step(1).research!;
+      expect(active.projects).toHaveLength(5);
+      game = fromSave(game.save());
+      expect(game.frame().research).toEqual(active);
+      const done = game.step(Math.max(...active.projects.map(p => p.required_ticks - p.progress_ticks))).research!;
+      for (const t of done.tracks) {
+        expect(t.level).toBe(4);
+        expect(t.completed).toContain(projects[t.kind][round]);
+        expect(t.options.filter(o => o.level === 4 && o.enabled)).toHaveLength(3);
+      }
+    }
+    for (const t of fromSave(game.save()).frame().research!.tracks) {
+      expect(t.completed).toEqual(expect.arrayContaining(projects[t.kind]));
+    }
+  });
+
+  it("allows parallel Transcendent projects and further purchases at level four", () => {
     const game = fixtureGame("mind-paths"); // fixture: mind-paths
-    const tree = () => technologyTree(full, false, game.frame().research);
-    const statuses = (id: string) => tree().byChoice.get(id)!.choices.map(c => c.status);
+    const status = (id: string) => {
+      const node = technologyTree(full, false, game.frame().research).byChoice.get(id)!;
+      return node.choices.find(c => c.id === id)!.status;
+    };
     game.order({ type: "start_research", track: "military", technology: "military_4_alt" });
-    expect(statuses("military_4")).toEqual(["Locked", "Running"]);
-    expect(statuses("training_4")).toEqual(["Locked", "Locked"]);
-    expect(tree().pending?.first.track).toBe("military");
-    expect(tree().chosen).toBeUndefined();
-    game.order({ type: "cancel_research", track: "military" });
-    expect(tree().pending).toBeUndefined();
-    expect(statuses("training_4")).toEqual(["Ready", "Ready"]);
+    expect(status("military_4_alt")).toBe("Running");
+    expect(status("military_4")).toBe("Track busy");
+    expect(status("training_4")).toBe("Ready");
     const run = game.order({ type: "start_research", track: "training", technology: "training_4_alt" });
-    game.step(run.research!.projects[0]!.required_ticks);
-    expect(tree().chosen?.first.track).toBe("training");
-    expect(statuses("training_4")).toEqual(["Excluded", "Complete"]);
-    expect(statuses("military_4")).toEqual(["Excluded", "Excluded"]);
-    expect(statuses("military_3")).toEqual(["Complete", "Excluded"]);
-    expect(tree().pending).toBeUndefined();
+    game.step(Math.max(...run.research!.projects.map(p => p.required_ticks)));
+    expect(status("military_4_alt")).toBe("Complete");
+    expect(status("training_4_alt")).toBe("Complete");
+    expect(status("military_4")).toBe("Ready");
+    expect(status("training_4")).toBe("Ready");
+    expect(status("military_2_alt")).toBe("Ready");
   });
 });
 
@@ -200,6 +232,8 @@ describe("Installation progression", () => {
     military.level = 4;
     const stats = (id: string) => installationStats(building(id), full.strike, undefined, research, full.unlocks);
     expect(stats("military_works")[1]!.totals).toEqual([10, 16, 22, 28]);
+    military.completed.push("forward_bases");
+    expect(stats("military_works")[1]!.totals).toEqual([12, 18, 24, 30]);
     const yard = stats("shipyard_ring")[0]!;
     expect(levelChange(yard, 2)).toEqual({ name: "Warship support", before: 0, after: 4 + 2 * building("shipyard_ring").effect.warship_support! });
     expect(stats("strategic_arsenal")[0]!.totals).toEqual([undefined, undefined, 16, 20]);

@@ -164,7 +164,7 @@ entries:
     title: Research
     kind: concept
     parent_id: technology
-    summary: Eight research tracks offer permanent bonuses. A single paid project holds compute while it progresses.
+    summary: Five research tracks offer permanent upgrades. Projects stack, and each track can reserve compute for one active project at a time.
     status: partial
     implementation_keys: [core.session.apply_start_research_project]
     behavior_ids: [behavior.research.technology_levels]

@@ -741,12 +741,12 @@ impl GameSession {
             Command::CancelResearch { track } => CommandKind::CancelResearch { track },
             Command::CancelTraining => CommandKind::CancelTraining,
             Command::StartResearch { track, technology } => {
-                let branch = ResearchBranch::Technology(track);
+                let offer =
+                    self.research_offer(self.player_state(player)?, track, technology.as_deref())?;
                 CommandKind::StartResearchProject {
-                    branch,
+                    branch: ResearchBranch::Technology(track),
+                    target_level: offer.level,
                     technology,
-                    target_level: track
-                        .next_level(self.player_state(player)?.research.level_for(branch)),
                 }
             }
             Command::StartTraining => CommandKind::StartTrainingRun {

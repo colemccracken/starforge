@@ -140,29 +140,24 @@ impl GameSession {
             }
         }
         if let Some(m) = &b.mind {
-            for (&track, nodes) in &m.tracks {
-                for (&tier, tech) in nodes {
-                    let level = &m.levels[usize::from(tier - 1)];
+            for &track in m.tracks.keys() {
+                for offer in m.projects(track) {
+                    let tier = offer.level;
                     let previous = track.technology_id(tier - 1, false);
                     let mut requires = vec!["datacenter"];
                     if tier > track.min_level() {
                         requires.push(&previous);
                     }
+                    let gain = offer.description();
+                    let level = &offer.rule;
                     let detail = json!({
-                        "specialization": tier == TRANSCENDENT,
-                        "track": track, "name": tech.name, "level": tier, "ticks": level.ticks,
+                        "specialization": false,
+                        "track": track, "name": offer.name, "level": tier, "ticks": level.ticks,
                         "throughput": level.throughput, "cost": Resources::from(&level.cost),
-                        "bonuses": tech.bonuses, "description": tech.description(),
-                        "gain": tech.gain_description(nodes.get(&(tier - 1)), tier),
-                        "alternative": tech.alternative.as_ref().map(|choice| json!({
-                            "id": track.technology_id(tier, true),
-                            "name": choice.name,
-                            "effect": choice.description(tier),
-                            "bonuses": choice.bonuses
-                        }))
+                        "bonuses": offer.bonuses, "description": gain, "gain": gain
                     });
                     unlocks.push(node(
-                        &track.technology_id(tier, false),
+                        &offer.id,
                         "research",
                         tier,
                         &requires,

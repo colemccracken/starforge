@@ -20,6 +20,7 @@ pub struct Combatant {
     military: u8,
     #[serde(default)]
     military_alternatives: Vec<u8>,
+    military_projects: Option<Vec<String>>,
     coordinator_tier: Option<u8>,
     stance: Stance,
 }
@@ -76,39 +77,34 @@ impl Combatant {
             ));
         }
         p.model_tier = tier;
-        let level = self.military;
-        for &pick in &self.military_alternatives {
-            if pick > level
-                || m.tracks
-                    .get(&Track::Military)
-                    .and_then(|nodes| nodes.get(&pick))
-                    .and_then(|node| node.alternative.as_ref())
-                    .is_none()
-                || !p
-                    .research
-                    .alternatives
-                    .entry(Track::Military)
-                    .or_default()
-                    .insert(pick)
+        let track = Track::Military;
+        let shorthand;
+        let ids = if let Some(projects) = self.military_projects.as_deref() {
+            projects
+        } else {
+            // Legacy inputs describe exactly one project at each researched age.
+            let levels = track.min_level()..=self.military;
+            let picks: BTreeSet<_> = self.military_alternatives.iter().copied().collect();
+            if self.military > tier
+                || self.military != 0 && levels.is_empty()
+                || picks.len() != self.military_alternatives.len()
+                || picks.iter().any(|level| !levels.contains(level))
             {
                 return Err(invalid(
                     "Choose each Military alternative once, at a researched level.",
                 ));
             }
-        }
-        if level > 0 {
-            if level > tier
-                || !m
-                    .tracks
-                    .get(&Track::Military)
-                    .is_some_and(|nodes| nodes.contains_key(&level))
-            {
-                return Err(invalid(
-                    "Choose Military research available at this model tier.",
-                ));
-            }
-            p.research
-                .set_level(ResearchBranch::Technology(Track::Military), level);
+            shorthand = levels
+                .map(|level| track.technology_id(level, picks.contains(&level)))
+                .collect::<Vec<_>>();
+            &shorthand
+        };
+        if !p.research.set_completed(m, track, ids)
+            || p.research.level_for(ResearchBranch::Technology(track)) > tier
+        {
+            return Err(invalid(
+                "Choose unique Military projects with prerequisites available at this model tier.",
+            ));
         }
         if self.coordinator_tier.is_some() {
             p.agents.push(AgentAssignment {
@@ -135,7 +131,7 @@ impl GameSession {
         &self,
         forces: Forces,
         w: &WarRules,
-        reserves: u32,
+        reserves: Forces,
     ) -> Result<Forces, ValidationError> {
         let required = |unit: UnitKind| {
             let count = forces.count(unit);
@@ -156,7 +152,7 @@ impl GameSession {
             (first..=cap)
                 .find(|&levels| {
                     let factories = sites.min(levels / first);
-                    count <= levels * unit.rule(w).support + factories * reserves
+                    count <= levels * unit.rule(w).support + factories * reserves.count(unit)
                 })
                 .ok_or_else(|| invalid("These forces exceed the support available in this system."))
         };
@@ -181,8 +177,7 @@ impl GameSession {
         defenses(world.lattice, world.ground_site)?;
         attacker.apply(bal, &mut self.state.players[0])?;
         world.combatant.apply(bal, &mut self.state.players[1])?;
-        let reserves =
-            |p: &PlayerState| p.tech(bal.mind.as_ref(), crate::mind::Bonus::UnitReserves);
+        let reserves = |p: &PlayerState| p.unit_reserves(bal.mind.as_ref());
         let player = &self.state.players[0];
         let levels = self.factory_levels(attacker.forces(), w, reserves(player))?;
         self.factory_levels(
@@ -242,6 +237,7 @@ impl GameSession {
                 }));
             }
         }
+        let ticks = |kind| player.unit_ticks(bal.mind.as_ref(), w, kind);
         let mut cost = batch_cost(&w.warship.cost, forces.ships);
         cost.add_assign(&batch_cost(&w.ground_force.cost, forces.troops));
         let outcome = if result == ResultStage::RepelledOnSurface {
@@ -255,7 +251,7 @@ impl GameSession {
             "hold_ticks": (result == ResultStage::Occupation).then(|| self.occupation_ticks(self.state.players[0].player_id)),
             "build": {
                 "cost": Resources::from(&cost),
-                "ticks": forces.ships * player.unit_ticks(bal, &w.warship) + forces.troops * player.unit_ticks(bal, &w.ground_force),
+                "ticks": forces.ships * ticks(UnitKind::Warship) + forces.troops * ticks(UnitKind::GroundForce),
                 "shipyard_levels": levels.ships,
                 "works_levels": levels.troops
             }
@@ -282,7 +278,7 @@ impl GameSession {
             },
             bal.war()
                 .ok_or_else(|| invalid("This mode has no fleets."))?,
-            0,
+            Forces::default(),
         )?;
         let saved = if payload_fabrication {
             bal.mind

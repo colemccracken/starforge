@@ -43,66 +43,111 @@ balance:
           name: Route Optimization
           bonuses: { extraction_and_industry: 35, propulsion_and_logistics: 12 }
           alternative: { name: Rapid Retooling, bonuses: { rapid_retooling: 1 } }
+          extras:
+            - { id: fast_surveys, name: Probe Slingshots, bonuses: { fast_surveys: 20 } }
+            - { id: common_sorting, name: Optical Sorters, bonuses: { common_sorting: 1 } }
         3:
           name: Autonomous Logistics
           bonuses: { extraction_and_industry: 50, propulsion_and_logistics: 22, embodied_intelligence: 30 }
           alternative: { name: Automated Market Making, bonuses: { market_making: 3 } }
+          extras:
+            - { id: fast_claims, name: Colony Tugs, bonuses: { fast_claims: 15 } }
+            - { id: volatile_sorting, name: Cryotraps, bonuses: { volatile_sorting: 1 } }
         4:
           name: Embodied Intelligence
           bonuses: { extraction_and_industry: 65, propulsion_and_logistics: 22, embodied_intelligence: 80 }
           alternative: { name: Closed-Loop Fabrication, bonuses: { closed_loop: 90 } }
+          extras:
+            - { id: rare_sorting, name: Isotope Separation, bonuses: { rare_sorting: 1 } }
+            - { id: salvage_crews, name: Repair Drones, bonuses: { salvage_crews: 20 } }
       training:
         2:
           name: Mixed Precision
           bonuses: { model_distillation: 10 }
           alternative: { name: Gradient Accumulation, bonuses: { gradient_accumulation: 50 } }
+          extras:
+            - { id: batch_packing, name: Batch Packing, bonuses: { batch_packing: 20 } }
+            - { id: sample_reuse, name: Sample Reuse, bonuses: { sample_reuse: 20 } }
         3:
           name: Curriculum Learning
           bonuses: { model_distillation: 20 }
           alternative: { name: Synthetic Data, bonuses: { synthetic_data: 1 } }
+          extras:
+            - { id: parallel_labs, name: Parallel Labs, bonuses: { parallel_labs: 25 } }
+            - { id: research_cache, name: Experiment Cache, bonuses: { research_cache: 12 } }
         4:
           name: Model Distillation
           bonuses: { model_distillation: 35 }
           alternative: { name: Checkpoint Replication, bonuses: { checkpoint_replication: 1 } }
+          extras:
+            - { id: tensor_streaming, name: Tensor Streaming, bonuses: { tensor_streaming: 35 } }
+            - { id: final_validation, name: Speculative Validation, bonuses: { final_validation: 5 } }
       inference:
         2:
           name: Adaptive Power Routing
           bonuses: { power_systems: 20, datacenter_systems: 20 }
           alternative: { name: Edge Inference, bonuses: { edge_inference: 30 } }
+          extras:
+            - { id: optimizer_cache, name: Optimizer Pruning, bonuses: { optimizer_cache: 8 } }
+            - { id: solar_tracking, name: Heliostat Tracking, bonuses: { solar_tracking: 6 } }
         3:
           name: FlashAttention
           bonuses: { power_systems: 32, datacenter_systems: 32 }
           alternative: { name: Orbital Mesh, bonuses: { orbital_mesh: 60 } }
+          extras:
+            - { id: tensor_relays, name: Tensor Relays, bonuses: { tensor_relays: 6 } }
+            - { id: cryogenic_cooling, name: Cryogenic Cooling, bonuses: { cryogenic_cooling: 25 } }
         4:
           name: Speculative Decoding
           bonuses: { power_systems: 48, datacenter_systems: 48 }
           alternative: { name: Sparse Experts, bonuses: { sparse_experts: 20 } }
+          extras:
+            - { id: flagship_clusters, name: Flagship Clusters, bonuses: { flagship_clusters: 20 } }
+            - { id: geothermal_routing, name: Geothermal Routing, bonuses: { geothermal_routing: 20 } }
       defense:
         2:
           name: Sensor Fusion
           bonuses: { sensors_and_intelligence: 65, reliability_systems: 10 }
           alternative: { name: Patch Synthesis, bonuses: { patch_synthesis: 1 } }
+          extras:
+            - { id: home_watch, name: Homeworld Radar, bonuses: { home_watch: 45 } }
+            - { id: hardened_bunkers, name: Hardened Bunkers, bonuses: { hardened_bunkers: 25 } }
         3:
           name: Fault Prediction
           bonuses: { sensors_and_intelligence: 100, reliability_systems: 20 }
           alternative: { name: Relay Failover, bonuses: { relay_failover: 8 } }
+          extras:
+            - { id: lattice_sensors, name: Lattice Interferometry, bonuses: { lattice_sensors: 50 } }
+            - { id: hot_standby, name: Hot Standby, bonuses: { hot_standby: 3 } }
         4:
           name: Predictive Defense
           bonuses: { sensors_and_intelligence: 160, reliability_systems: 35 }
           alternative: { name: Self-Healing Systems, bonuses: { self_healing: 5 } }
+          extras:
+            - { id: incident_buffer, name: Fault Isolation, bonuses: { incident_buffer: 12 } }
+            - { id: spare_parts, name: Spare Parts Depots, bonuses: { spare_parts: 50 } }
       military:
         2:
           name: Self-Play Tactics
           bonuses: { orbital_warfare: 20, planetary_warfare: 20 }
           alternative: { name: Distributed Reserves, bonuses: { unit_reserves: 4 } }
+          extras:
+            - { id: escort_drives, name: Escort Drives, bonuses: { escort_drives: 15 } }
+            - { id: troop_drills, name: Simulator Drills, bonuses: { troop_drills: 4 } }
         3:
           name: Strategic Ordnance
           bonuses: { orbital_warfare: 35, planetary_warfare: 35, strategic_ordnance: 1 }
           alternative: { name: Rapid Assembly, bonuses: { rapid_assembly: 6, strategic_ordnance: 1 } }
+          extras:
+            - { id: ship_assembly, name: Modular Hulls, bonuses: { ship_assembly: 4, strategic_ordnance: 1 } }
+            - { id: raid_drives, name: Ghost Burners, bonuses: { raid_drives: 20, strategic_ordnance: 1 } }
         4:
           name: Swarm Tactics
           bonuses: { orbital_warfare: 50, planetary_warfare: 50, strategic_ordnance: 2, swarm_tactics: 50 }
           alternative: { name: Payload Fabrication, bonuses: { payload_fabrication: 30, strategic_ordnance: 1 } }
+          extras:
+            - { id: siege_drives, name: Siege Drives, bonuses: { siege_drives: 15, strategic_ordnance: 1 } }
+            - { id: forward_bases, name: Forward Bases, bonuses: { forward_bases: 2, strategic_ordnance: 1 } }
     levels:
       - { tier: 1, ticks: 45, throughput: 20, cost: { common_materials: 80, volatiles: 20, rare_materials: 25 } }
       - { tier: 2, ticks: 75, throughput: 55, cost: { common_materials: 200, volatiles: 120, rare_materials: 175 } }

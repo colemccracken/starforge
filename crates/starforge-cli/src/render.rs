@@ -684,13 +684,12 @@ mod tests {
         };
         view.visibility = VisibilityState::default();
         view.research = PlayerResearchState {
-            alternatives: Default::default(),
-            levels: Default::default(),
             industry_level: 1,
             models_level: 2,
             warfare_level: 0,
             resilience_level: 3,
             projects: vec![starforge_core::ResearchProjectState {
+                technology: None,
                 alternative: false,
                 paused: false,
                 branch: starforge_core::ResearchBranch::Models,
@@ -699,6 +698,7 @@ mod tests {
                 required_ticks: 12,
                 required_research_throughput: 16,
             }],
+            ..Default::default()
         };
 
         let lines = render_status_lines(

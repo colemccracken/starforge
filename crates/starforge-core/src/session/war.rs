@@ -1,7 +1,7 @@
 mod engagement;
 use super::*;
 use crate::{
-    mind::{AgentKind, Bonus},
+    mind::{AgentKind, Bonus, MindRules},
     war::*,
 };
 
@@ -19,9 +19,21 @@ fn notice(action: WarEvent, body: u32, other: Option<PlayerId>, text: String) ->
     }
 }
 impl crate::PlayerState {
-    pub(crate) fn unit_ticks(&self, balance: &crate::BalanceConfig, rule: &UnitRule) -> u32 {
-        let saved = self.tech(balance.mind.as_ref(), Bonus::RapidAssembly);
-        rule.ticks.saturating_sub(saved).max(1)
+    pub(crate) fn unit_ticks(&self, mind: Option<&MindRules>, w: &WarRules, unit: UnitKind) -> u32 {
+        let specialist = match unit {
+            UnitKind::Warship => Bonus::ShipAssembly,
+            UnitKind::GroundForce => Bonus::TroopDrills,
+        };
+        let saved = self.tech(mind, Bonus::RapidAssembly) + self.tech(mind, specialist);
+        unit.rule(w).ticks.saturating_sub(saved).max(1)
+    }
+
+    pub(crate) fn unit_reserves(&self, mind: Option<&MindRules>) -> Forces {
+        let reserves = self.tech(mind, Bonus::UnitReserves);
+        Forces {
+            ships: reserves,
+            troops: reserves + self.tech(mind, Bonus::ForwardBases),
+        }
     }
 }
 
@@ -202,7 +214,8 @@ impl GameSession {
         let reserves = self
             .player_state(id)
             .unwrap()
-            .tech(self.config.balance.mind.as_ref(), Bonus::UnitReserves);
+            .unit_reserves(self.config.balance.mind.as_ref())
+            .count(unit);
         for l in &self.state.locations {
             if l.controller == Some(id) {
                 let levels = if self.config.balance.friction.is_some() {
@@ -246,9 +259,10 @@ impl GameSession {
         l: &LocationState,
         unit: UnitKind,
     ) -> UnitOption {
-        let rule = unit.rule(self.rules().unwrap());
+        let w = self.rules().unwrap();
+        let rule = unit.rule(w);
         let player = self.player_state(id).unwrap();
-        let ticks = player.unit_ticks(&self.config.balance, rule);
+        let ticks = player.unit_ticks(self.config.balance.mind.as_ref(), w, unit);
         let supported = self.support(id, unit);
         let reason = if self.skirmish_finished() {
             Some("The match has ended".into())
@@ -807,10 +821,11 @@ impl GameSession {
                 && (l.economy.connected_to_empire || self.config.balance.friction.is_some())
                 && l.factory_level(unit) > 0
             {
-                let ticks = self
-                    .player_state(owner)
-                    .unwrap()
-                    .unit_ticks(&self.config.balance, unit.rule(&w));
+                let ticks = self.player_state(owner).unwrap().unit_ticks(
+                    self.config.balance.mind.as_ref(),
+                    &w,
+                    unit,
+                );
                 let l = &mut self.state.locations[index];
                 l.military.work += 1;
                 if l.military.work >= ticks {

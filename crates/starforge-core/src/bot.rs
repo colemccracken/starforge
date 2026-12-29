@@ -880,12 +880,9 @@ fn regroup_for_landing(f: &Frame) -> Option<Command> {
 
 fn research_order(f: &Frame, tuning: BotTuning, track: crate::mind::Track) -> Option<Command> {
     let research = f.research.as_ref()?;
-    let next = research
-        .tracks
-        .iter()
-        .find(|t| t.kind == track)?
-        .next
-        .as_ref()?;
+    let row = research.tracks.iter().find(|t| t.kind == track)?;
+    // Keep the original cadence of one research project per track and age.
+    let next = row.next.as_ref().filter(|n| n.level > row.level)?;
     let buffer = if research.projects.is_empty() {
         0
     } else {
@@ -898,9 +895,11 @@ fn research_order(f: &Frame, tuning: BotTuning, track: crate::mind::Track) -> Op
     // Pick an alternative when it addresses an observable constraint or supports
     // an existing investment. Saved campaigns can have just one project.
     use crate::mind::Track::*;
-    let technology = next
-        .alternative
-        .as_ref()
+    let alternative = track.technology_id(next.level, true);
+    let technology = row
+        .options
+        .iter()
+        .find(|o| o.id == alternative && o.enabled)
         .filter(|_| match (track, next.level) {
             (Economy, 3) => f.income.rare == 0 && f.income.common > 0,
             (Training, 2) => f

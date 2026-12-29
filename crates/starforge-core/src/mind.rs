@@ -2,7 +2,7 @@
 use crate::{PlayerResearchState, PlayerState, ResourceStockpiles};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(
     Clone,
@@ -130,12 +130,21 @@ pub struct Technology {
     pub bonuses: BTreeMap<Bonus, u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alternative: Option<Alternative>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<Extra>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Extra {
+    pub id: String,
+    pub name: String,
+    pub bonuses: BTreeMap<Bonus, u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Alternative {
     pub name: String,
-    /// Only the gains of this choice, added to any earlier selections.
+    /// Independent gains, added to the other completed projects.
     pub bonuses: BTreeMap<Bonus, u32>,
 }
 
@@ -159,13 +168,6 @@ impl Technology {
         describe(&self.bonuses, None)
     }
 
-    pub(crate) fn selected_name(&self, alternative: bool) -> &str {
-        self.alternative
-            .as_ref()
-            .filter(|_| alternative)
-            .map_or(self.name.as_str(), |choice| choice.name.as_str())
-    }
-
     fn primary_gain(&self, previous: Option<&Self>, bonus: Bonus) -> u32 {
         let before = previous
             .and_then(|p| p.bonuses.get(&bonus))
@@ -177,92 +179,172 @@ impl Technology {
             .unwrap_or(0)
             .saturating_sub(before)
     }
+}
 
-    pub(crate) fn gain_description(&self, previous: Option<&Self>, level: u8) -> String {
-        let gains = self
-            .bonuses
-            .keys()
-            .map(|&k| (k, self.primary_gain(previous, k)))
-            .collect();
-        describe(&gains, Some(level))
+/// A single project with incremental effects and its own price, used by the
+/// guide, live quotes and orders. Existing level prices still apply to both
+/// original projects. Smaller projects round each half-price component up.
+pub(crate) struct ResearchOffer<'a> {
+    pub id: String,
+    pub name: &'a str,
+    pub level: u8,
+    pub rule: ResearchLevel,
+    pub bonuses: BTreeMap<Bonus, u32>,
+}
+
+impl ResearchOffer<'_> {
+    pub(crate) fn description(&self) -> String {
+        describe(&self.bonuses, Some(self.level))
     }
 }
 
-impl Alternative {
-    pub(crate) fn description(&self, level: u8) -> String {
-        describe(&self.bonuses, Some(level))
+impl MindRules {
+    pub(crate) fn projects(&self, track: Track) -> impl Iterator<Item = ResearchOffer<'_>> {
+        self.tracks.get(&track).into_iter().flat_map(move |nodes| {
+            nodes
+                .range(track.min_level()..=crate::balance::TRANSCENDENT)
+                .flat_map(move |(&level, node)| {
+                    let rule = &self.levels[usize::from(level - 1)];
+                    let previous = nodes.get(&(level - 1));
+                    let primary = ResearchOffer {
+                        id: track.technology_id(level, false),
+                        name: &node.name,
+                        level,
+                        rule: rule.clone(),
+                        bonuses: node
+                            .bonuses
+                            .keys()
+                            .filter_map(|&bonus| {
+                                let n = node.primary_gain(previous, bonus);
+                                (n > 0).then_some((bonus, n))
+                            })
+                            .collect(),
+                    };
+                    let alternate = node.alternative.iter().map(move |alt| ResearchOffer {
+                        id: track.technology_id(level, true),
+                        name: &alt.name,
+                        level,
+                        rule: rule.clone(),
+                        bonuses: alt.bonuses.clone(),
+                    });
+                    let extras = node.extras.iter().map(move |extra| ResearchOffer {
+                        id: extra.id.clone(),
+                        name: &extra.name,
+                        level,
+                        rule: ResearchLevel {
+                            tier: rule.tier,
+                            throughput: rule.throughput.div_ceil(2),
+                            ticks: rule.ticks.div_ceil(2),
+                            cost: ResourceStockpiles {
+                                common_materials: rule.cost.common_materials.div_ceil(2),
+                                volatiles: rule.cost.volatiles.div_ceil(2),
+                                rare_materials: rule.cost.rare_materials.div_ceil(2),
+                            },
+                        },
+                        bonuses: extra.bonuses.clone(),
+                    });
+                    std::iter::once(primary).chain(alternate).chain(extras)
+                })
+        })
     }
 }
 
 impl crate::ResearchProjectState {
+    pub(crate) fn technology_id(&self) -> Option<String> {
+        let track = self.branch.track()?;
+        Some(
+            self.technology
+                .clone()
+                .unwrap_or_else(|| track.technology_id(self.target_level, self.alternative)),
+        )
+    }
+
     pub(crate) fn technology_name<'a>(&self, rules: Option<&'a MindRules>) -> Option<&'a str> {
-        let tech = rules?
-            .tracks
-            .get(&self.branch.track()?)?
-            .get(&self.target_level)?;
-        Some(tech.selected_name(self.alternative))
+        let id = self.technology_id()?;
+        rules?
+            .projects(self.branch.track()?)
+            .find(|p| p.id == id)
+            .map(|p| p.name)
     }
 }
 
 impl PlayerResearchState {
-    pub(crate) fn chose_alternative(&self, track: Track, level: u8) -> bool {
-        self.alternatives
-            .get(&track)
-            .is_some_and(|picks| picks.contains(&level))
+    pub(crate) fn completed_ids(&self, track: Track) -> BTreeSet<String> {
+        self.completed.get(&track).cloned().unwrap_or_else(|| {
+            let level = self.levels.get(&track).copied().unwrap_or(0);
+            (track.min_level()..=level)
+                .map(|n| {
+                    let alt = self
+                        .alternatives
+                        .get(&track)
+                        .is_some_and(|picks| picks.contains(&n));
+                    track.technology_id(n, alt)
+                })
+                .collect()
+        })
     }
 
-    /// Replacing one level must leave the gains of every other level intact.
-    /// The hot path (economy, flight and battles) computes only the requested
-    /// bonus and allocates nothing.
-    fn track_bonus(
-        &self,
-        track: Track,
-        level: u8,
-        nodes: &BTreeMap<u8, Technology>,
-        bonus: Bonus,
-    ) -> u32 {
-        let mut total = nodes
-            .get(&level)
-            .and_then(|n| n.bonuses.get(&bonus))
-            .copied()
-            .unwrap_or(0);
-        if let Some(picks) = self.alternatives.get(&track) {
-            for &pick in picks.range(..=level) {
-                let Some(node) = nodes.get(&pick) else {
-                    continue;
-                };
-                let Some(alt) = &node.alternative else {
-                    continue;
-                };
-                let previous = nodes.get(&pick.saturating_sub(1));
-                total = total
-                    .saturating_sub(node.primary_gain(previous, bonus))
-                    .saturating_add(alt.bonuses.get(&bonus).copied().unwrap_or(0));
-            }
+    /// Used by standalone forecasts. Only adopt a complete, legal project list.
+    pub fn set_completed(&mut self, rules: &MindRules, track: Track, ids: &[String]) -> bool {
+        let completed: BTreeSet<_> = ids.iter().cloned().collect();
+        if completed.len() != ids.len() {
+            return false;
         }
-        total
+        let mut levels = BTreeSet::new();
+        let mut found = 0;
+        for project in rules.projects(track).filter(|p| completed.contains(&p.id)) {
+            levels.insert(project.level);
+            found += 1;
+        }
+        let highest = levels.last().copied().unwrap_or(0);
+        if found != ids.len() || (track.min_level()..=highest).any(|level| !levels.contains(&level))
+        {
+            return false;
+        }
+        self.completed.insert(track, completed);
+        self.alternatives.remove(&track);
+        self.refresh_gains(rules);
+        true
     }
 
-    pub(crate) fn track_effect(
-        &self,
-        track: Track,
-        level: u8,
-        nodes: &BTreeMap<u8, Technology>,
-    ) -> Option<String> {
-        let current = nodes.get(&level)?;
-        let Some(picks) = self.alternatives.get(&track) else {
-            return Some(current.description());
-        };
-        let mut benefits = current.bonuses.clone();
-        for pick in picks.range(..=level) {
-            if let Some(choice) = nodes.get(pick).and_then(|t| t.alternative.as_ref()) {
-                benefits.extend(&choice.bonuses);
+    pub(crate) fn complete_technology(&mut self, track: Track, id: String) {
+        // Materialize only earned projects before raising the high-water mark.
+        let mut ids = self.completed_ids(track);
+        ids.insert(id);
+        self.completed.insert(track, ids);
+        self.alternatives.remove(&track);
+    }
+
+    /// Project IDs are authoritative. Rebuild totals only when they can change,
+    /// keeping economy, battle and flight calculations free of project scans.
+    pub(crate) fn refresh_gains(&mut self, rules: &MindRules) {
+        self.gains.clear();
+        for &track in rules.tracks.keys() {
+            if !self.completed.contains_key(&track) && !self.levels.contains_key(&track) {
+                continue;
+            }
+            let done = self.completed_ids(track);
+            let mut highest = 0;
+            let mut clearance = BTreeSet::new();
+            for project in rules.projects(track).filter(|p| done.contains(&p.id)) {
+                highest = highest.max(project.level);
+                let gains = self.gains.entry(track).or_default();
+                for (bonus, amount) in project.bonuses {
+                    // Multiple projects at the same age grant the same launch clearance.
+                    if bonus == Bonus::StrategicOrdnance && !clearance.insert(project.level) {
+                        continue;
+                    }
+                    *gains.entry(bonus).or_default() += amount;
+                }
+            }
+            if self.completed.contains_key(&track) {
+                self.levels.insert(track, highest);
             }
         }
-        for (&bonus, total) in &mut benefits {
-            *total = self.track_bonus(track, level, nodes, bonus);
-        }
-        Some(describe(&benefits, None))
+    }
+
+    pub(crate) fn track_effect(&self, track: Track) -> Option<String> {
+        self.gains.get(&track).map(|gains| describe(gains, None))
     }
 }
 
@@ -300,6 +382,24 @@ pub enum Bonus {
     RapidRetooling,
     MarketMaking,
     ClosedLoop,
+    BatchPacking,
+    SampleReuse,
+    ParallelLabs,
+    ResearchCache,
+    TensorStreaming,
+    FinalValidation,
+    OptimizerCache,
+    SolarTracking,
+    TensorRelays,
+    CryogenicCooling,
+    FlagshipClusters,
+    GeothermalRouting,
+    HomeWatch,
+    HardenedBunkers,
+    LatticeSensors,
+    HotStandby,
+    IncidentBuffer,
+    SpareParts,
     GradientAccumulation,
     SyntheticData,
     CheckpointReplication,
@@ -312,6 +412,18 @@ pub enum Bonus {
     UnitReserves,
     RapidAssembly,
     PayloadFabrication,
+    FastSurveys,
+    CommonSorting,
+    FastClaims,
+    VolatileSorting,
+    RareSorting,
+    SalvageCrews,
+    EscortDrives,
+    TroopDrills,
+    ShipAssembly,
+    RaidDrives,
+    SiegeDrives,
+    ForwardBases,
 }
 impl Bonus {
     pub fn effect(self, n: u32) -> String {
@@ -319,18 +431,48 @@ impl Bonus {
             Self::RapidRetooling => "Switch a mine’s material instantly without losing output.".into(),
             Self::MarketMaking => format!("Trade any material at {n} to 1 on the exchange."),
             Self::ClosedLoop => format!("Recycle in one tick and recover {n}% of construction materials."),
+            Self::BatchPacking => format!("New training runs and ascension cost {n}% fewer volatiles."),
+            Self::SampleReuse => format!("New training runs and ascension cost {n}% fewer common materials."),
+            Self::ParallelLabs => format!("Research progresses {n}% faster while training or ascension has compute."),
+            Self::ResearchCache => format!("The Research Director reserves {n} less throughput."),
+            Self::TensorStreaming => format!("New ascension runs reserve {n} less throughput."),
+            Self::FinalValidation => format!("New ascension runs take {n}% less time."),
+            Self::OptimizerCache => format!("The Economic Optimizer reserves {n} less throughput."),
+            Self::SolarTracking => format!("Working solar arrays on connected worlds add {n} energy per level."),
+            Self::TensorRelays => format!("Working compute platforms on connected worlds add {n} capacity per level."),
+            Self::CryogenicCooling => format!("Working datacenters on connected ice worlds add {n} capacity each."),
+            Self::FlagshipClusters => format!("Working level 4 datacenters on connected worlds add {n} capacity each."),
+            Self::GeothermalRouting => format!("Working surface energy producers on connected volcanic worlds add {n} energy each."),
+            Self::HomeWatch => format!("The connected homeworld gains {n} sensor range."),
+            Self::HardenedBunkers => format!("Military works on connected worlds accumulate {n}% less wear."),
+            Self::LatticeSensors => format!("Connected worlds with a working defense lattice gain {n} sensor range."),
+            Self::HotStandby => format!("Controlled shutdowns during incidents take {n} fewer ticks."),
+            Self::IncidentBuffer => format!("Gain {n} extra ticks to respond to new incidents before the default action."),
+            Self::SpareParts => format!("Controlled shutdowns during incidents cost {n}% fewer materials."),
             Self::GradientAccumulation => format!("New training runs, including ascension, reserve {n} less throughput."),
             Self::SyntheticData => "New training runs and ascension cost no rare materials.".into(),
             Self::CheckpointReplication => "If the ascension site is lost or cut off, transfer progress to another connected, working complex.".into(),
             Self::EdgeInference => format!("Each working, connected datacenter adds {n} capacity regardless of level."),
             Self::OrbitalMesh => format!("A working solar array and compute platform together add {n} energy and {n} capacity on a connected world."),
             Self::SparseExperts => format!("Each deployed agent reserves {n} less throughput."),
-            Self::PatchSynthesis => "Repair installations without spending materials. Repair time is unchanged.".into(),
+            Self::PatchSynthesis => "Repair installations without spending materials.".into(),
             Self::RelayFailover => format!("Raids and incident cascades cause at most {n} ticks of downtime. Blockades still cut the relay."),
             Self::SelfHealing => format!("Connected installations remove {n} wear each tick instead of accumulating wear, even when offline."),
-            Self::UnitReserves => format!("Each working shipyard supports {n} extra warships. Each military works supports {n} extra troops."),
+            Self::UnitReserves => format!("Each working shipyard supports {n} extra warships. Each operational military works site supports {n} extra troops."),
             Self::RapidAssembly => format!("Warships and ground forces take {n} fewer ticks to build, including units already queued."),
             Self::PayloadFabrication => format!("New warheads take {n} fewer ticks each. Each arsenal stores 4 extra warheads."),
+            Self::FastSurveys => format!("Survey flights take {n}% less time, down to the minimum probe time."),
+            Self::CommonSorting => format!("Each connected mine focused on common materials yields {n} extra common per tick."),
+            Self::FastClaims => format!("Claim flights take {n}% less time."),
+            Self::VolatileSorting => format!("Connected mines extracting volatiles add {n} per mine each tick."),
+            Self::RareSorting => format!("Each connected mine focused on rare materials yields {n} extra rare per tick."),
+            Self::SalvageCrews => format!("New installation repairs take {n}% less time."),
+            Self::EscortDrives => format!("Fleet flights take {n}% less time. Attack warning times still apply."),
+            Self::TroopDrills => format!("Ground forces take {n} fewer ticks to train, including units already queued."),
+            Self::ShipAssembly => format!("Warships take {n} fewer ticks to build, including ships already queued."),
+            Self::RaidDrives => format!("Raid flights take {n}% less time."),
+            Self::SiegeDrives => format!("Strategic strikes spend {n}% less time in flight. The warning period stays the same."),
+            Self::ForwardBases => format!("Each operational military works site supports {n} extra troops."),
             Self::ModelDistillation => {
                 format!("New training runs, including ascension, take {n}% less time.")
             }
@@ -413,19 +555,27 @@ impl PlayerState {
         tier: u8,
     ) -> crate::TrainingPreview {
         let mut quote = balance.training(tier, self.research.models_level);
-        let bonus = self.tech(balance.mind.as_ref(), Bonus::ModelDistillation);
-        quote.required_ticks = reduced_ticks(quote.required_ticks, bonus);
-        quote.required_throughput = quote
-            .required_throughput
-            .saturating_sub(self.tech(balance.mind.as_ref(), Bonus::GradientAccumulation))
-            .max(1);
+        let tech = |bonus| self.tech(balance.mind.as_ref(), bonus);
+        let mut speed = tech(Bonus::ModelDistillation);
+        let mut saved = tech(Bonus::GradientAccumulation);
+        if tier == crate::balance::ASCENSION {
+            speed += tech(Bonus::FinalValidation);
+            saved += tech(Bonus::TensorStreaming);
+        }
+        quote.required_ticks = reduced_ticks(quote.required_ticks, speed);
+        quote.required_throughput = quote.required_throughput.saturating_sub(saved).max(1);
         quote
     }
 
     pub(crate) fn agent_cost(&self, rules: &MindRules, agent: AgentKind) -> u32 {
+        let discount = match agent {
+            AgentKind::EconomicOptimizer => self.tech(Some(rules), Bonus::OptimizerCache),
+            AgentKind::ResearchDirector => self.tech(Some(rules), Bonus::ResearchCache),
+            _ => 0,
+        };
         rules.agents[&agent]
             .throughput
-            .saturating_sub(self.tech(Some(rules), Bonus::SparseExperts))
+            .saturating_sub(self.tech(Some(rules), Bonus::SparseExperts) + discount)
             .max(1)
     }
 
@@ -444,14 +594,13 @@ impl PlayerState {
         }
     }
     pub(crate) fn tech(&self, rules: Option<&MindRules>, bonus: Bonus) -> u32 {
-        let Some(rules) = rules else { return 0 };
+        if rules.is_none() {
+            return 0;
+        }
         self.research
-            .levels
-            .iter()
-            .filter_map(|(&track, &level)| {
-                let nodes = rules.tracks.get(&track)?;
-                Some(self.research.track_bonus(track, level, nodes, bonus))
-            })
+            .gains
+            .values()
+            .filter_map(|gains| gains.get(&bonus))
             .sum()
     }
     pub(crate) fn free_compute(&self) -> u32 {

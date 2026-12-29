@@ -37,6 +37,19 @@ describe("shared action preview", () => {
     leavePreview(survey, "focus");
   });
 
+  it("pins an individual research ID even when its track has other offers", async () => {
+    const f = firstFrame("full");
+    vi.stubGlobal("location", { search: "?preview=research:training_2_alt" });
+    vi.resetModules();
+    try {
+      const { currentAction } = await import("./preview");
+      expect(currentAction(f)).toMatchObject({ kind: "research", track: "training", option: { id: "training_2_alt" } });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("pins a valid URL action ahead of hover and lets go when work starts", async () => {
     const game = newGame("opening");
     game.survey(4);

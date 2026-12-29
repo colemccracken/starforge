@@ -124,12 +124,41 @@ target/release/starforge-cli bot-match --mode "$mode" --seed 0 --seeds 12 --play
 target/release/starforge-cli bot-match --mode "$mode" --seed 0 --seeds 12 --players standard,easy,standard,aggressor
 ```
 
-In the development build, `?state=mind-choices&tree=research` opens a full
-match at Strategic with all five Analytical pairs available. Complete a
-project and compare the next pair. `?state=mind-paths` opens a full match with all
-ten level 4 projects available across five tracks. Reload to try a different path from the
-same position. Use `?state=stalled` to check the repair list across two
-worlds and `?state=esc-crippled` to find offline installations.
+## Research catalog
+
+The competitive Full catalog has 61 projects. After Foundation, each track offers four projects per age. Two take roughly half the time and throughput of the larger projects. All can be purchased once. One completed project meets the requirement for the next age in its track.
+
+### Training costs in the Strategic fixture
+
+Open `?state=mind-choices&tree=research` in the development build. This Full game starts at tick 1,602 with all 20 Analytical projects available. Choose Training. The table records the engine’s quote for the next model run after completing the listed projects in order.
+
+| Completed so far | Tick | Run time in ticks | Common | Volatiles | Rare |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 1,602 | 290 | 1,400 | 1,050 | 1,200 |
+| Batch Packing | 1,640 | 290 | 1,400 | 840 | 1,200 |
+| Add Mixed Precision | 1,715 | 261 | 1,400 | 840 | 1,200 |
+| Add Synthetic Data | 1,850 | 261 | 1,400 | 840 | 0 |
+
+Batch Packing alone opens all four Strategic Training projects. Mixed Precision still applies when purchased afterward at Analytical. To compare the reverse order, reload and start with Mixed Precision. Its first completion comes at tick 1,677 and shortens the run to 261 ticks while leaving the volatile cost at 1,050.
+
+### Construction and support in a battle forecast
+
+For a fleet of one warship and eight ground forces, the Full battle calculator quotes the following serial build times and minimum military works levels. The material bill stays at 815 common, 325 volatiles and 445 rare.
+
+| Military projects | Build ticks | Works levels |
+| --- | ---: | ---: |
+| None | 180 | 2 |
+| Simulator Drills | 148 | 2 |
+| Add Rapid Assembly | 94 | 2 |
+| Add Forward Bases | 94 | 1 |
+
+The first saving applies to eight ground units. The second applies to all nine units. Forward Bases lets a single level 1 military works support all eight troops.
+
+### Transcendent and existing fixtures
+
+Open `?state=mind-paths` to start with all 20 level 4 projects available. Payload Fabrication and Checkpoint Replication can run together. After both complete, the other level 4 projects and the unfinished lower levels remain available.
+
+Use `?state=stalled` to check the repair list across two worlds and `?state=esc-crippled` to find offline installations.
 
 ## Earlier economy playtest
 

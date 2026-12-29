@@ -380,7 +380,7 @@ project named is the newest running one, or the one being started, since the
 sim serves projects in the order they began. An agent is named there when it
 is the one being deployed, or the running agent with the highest
 `deploy_order`. Pins: `?preview=deploy:scout_director`,
-`research:inference`, `train:next`.
+`research:inference_2`, `train:next`.
 
 ## The mind (`src/ui/Mind.tsx`)
 
@@ -406,13 +406,14 @@ between its two tabs. Plates and toasts move into the space beside it.
   says what abandoning does: "Abandoning frees its throughput; the progress
   is lost and materials are not refunded." The tab carries the count (running, +paused in
   alert). Economy begins in Foundation. Training, Inference, Defense and
-  Military begin in Analytical, with Military omitted in solo play. A single
-  level 4 specialization can run at Transcendent. Cancelling it before
-  completion frees the choice. The other tracks remain available through
-  level 3. Each track shows its current combined benefits and the next
-  level’s shared time, reservation and cost. From level 2, compare the two
-  projects by their incremental effects. Select one before committing.
-  Show the engine’s reason when Start is disabled.
+  Military begin in Analytical, with Military omitted in solo play.
+  Track rows show a count of completed projects and how many are ready.
+  An open track groups projects by age. Each project can be completed once.
+  Completing any project opens the next age of the track at the matching
+  model tier. All unfinished projects remain available, including earlier
+  ages. Every track can reach Transcendent. Selecting a project reveals its
+  own price, time, reservation and any blocker from the engine. Its preview
+  follows the project ID across frames and disappears when it completes.
 - **Training** stays in the model column: the next tier's sigil and name,
   the stakes, what the tier adds (`next_benefits`), its requirements, its
   material cost with shortfall and wait, and Begin training. A run under way
@@ -430,10 +431,13 @@ the whole tree. The addresses `?tree=research` and `?tree=upgrades` open the
 same views before play.
 
 The dialog uses `--tech-width` and `--tech-height`. Model sigils run across
-the top. Research shows one row per track and one column per playable age.
-From Analytical onward, show both projects in each cell. Tie status to the
-individual project so players can distinguish their choice from its excluded
-sibling. Opening the research drawer from a project carries that choice over. In Upgrades, place the first step under its actual level.
+the top. Research keeps track selectors above the scrolling catalog.
+Group each track’s projects by age and show their incremental effects.
+Use a check for completed projects, a clock for running ones, and text for
+every status. The inspector shows the selected project’s price, time,
+throughput and requirements. A prerequisite link to a track and age stands
+for any project at that level. Opening the Research drawer carries the
+selected project over. In Upgrades, place the first step under its actual level.
 Orbital installations begin at 2, arsenals at 3 and ascension complexes at 4.
 Each numbered step shows its own price. The benefit table shows totals by
 level and the gain over the previous level, or the full benefit on first

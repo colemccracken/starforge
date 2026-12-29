@@ -10,10 +10,11 @@ import type {
   InfraEffect,
   InfraKind,
   ProjectOption,
+  ResearchOption,
   Resources,
   TrackKind,
 } from "../sim/contract";
-import { fragilityLine, reserve, shedFirst, splitOf, worstExposure, type ReservationPreview, newestAgent, newestProject, trackName } from "./allocation";
+import { fragilityLine, reserve, shedFirst, splitOf, worstExposure, type ReservationPreview, newestAgent, newestProject } from "./allocation";
 import { MATERIALS, STAT_NAME, countWord, fmtDuration, fmtInt, type Material } from "./format";
 
 /** The expeditions a world can be the target of. Raid and assault are the hostile ones. */
@@ -40,7 +41,7 @@ export type BodyAction =
 /** The mind's choices: each takes (or gives back) a share of free throughput. */
 export type MindAction =
   | { bodyId: null; kind: "deploy" | "retire"; agent: AgentKind; option: OptionLike; throughput: number }
-  | { bodyId: null; kind: "research"; track: TrackKind; option: OptionLike; throughput: number }
+  | { bodyId: null; kind: "research"; track: TrackKind; option: ResearchOption; throughput: number }
   | { bodyId: null; kind: "train"; option: OptionLike; throughput: number };
 
 export type PreviewAction = BodyAction | MindAction;
@@ -51,11 +52,11 @@ export function isMindAction(a: PreviewAction): a is MindAction {
   return a.bodyId === null;
 }
 
-/** The name that, with the kind, identifies an action: its family, agent, track or "next". */
+/** The name that, with the kind, identifies an action: its family, agent, research ID or "next". */
 export function actionName(a: PreviewAction): string {
   if ("infra" in a) return a.infra;
   if ("agent" in a) return a.agent;
-  if ("track" in a) return a.track;
+  if ("track" in a) return a.option.id;
   return a.kind === "train" ? "next" : a.kind;
 }
 
@@ -74,9 +75,13 @@ export function findMindAction(frame: Frame, kind: string, name: string): MindAc
       return { bodyId: null, kind, agent: a.kind, throughput: a.throughput, option: { cost: NO_COST, enabled: a.deploy.enabled, reason: a.deploy.reason } };
     }
     case "research": {
-      const t = frame.research?.tracks.find((x) => x.kind === name);
-      if (!t?.next) return null;
-      return { bodyId: null, kind, track: t.kind, throughput: t.next.throughput, option: t.next };
+      for (const t of frame.research?.tracks ?? []) {
+        // Retain track-only preview pins. A project ID always resolves to its
+        // own quote or disappears when complete, never to a different project.
+        const option = name === t.kind ? t.next : t.options.find(o => o.id === name);
+        if (option) return { bodyId: null, kind, track: t.kind, throughput: option.throughput, option };
+      }
+      return null;
     }
     case "train": {
       const o = frame.training_option;
@@ -202,7 +207,7 @@ function mindPreview(frame: Frame, action: MindAction): ActionPreview {
       const newest = newestProject(frame.research);
       const first = shedFirst({
         research: action.kind === "research" || !!newest,
-        project: action.kind === "research" ? trackName(frame.research, action.track) : newest ? trackName(frame.research, newest.track) : null,
+        project: action.kind === "research" ? action.option.name : newest?.name ?? null,
         agents: running + (action.kind === "deploy" ? 1 : 0),
         newAgent: action.kind === "deploy" ? agent?.name ?? null : null,
         newest: newestAgent(frame.agents),

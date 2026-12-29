@@ -200,8 +200,8 @@ export function mind() {
     record(
         'mind-choices',
         null,
-        'All five tracks offer both Analytical projects. Complete either to choose a Strategic project.',
-        (f) => f.research.tracks.filter((t) => t.next?.level === 2 && t.next.enabled && t.next.alternative).length === 5,
+        'Twenty Analytical projects are ready. Research any one to open that track’s Strategic projects.',
+        (f) => f.research.tracks.every(t => t.options.filter(o => o.level === 2 && o.enabled).length === 4),
     );
 
     developed('full', ['easy'], 4);
@@ -212,8 +212,8 @@ export function mind() {
     record(
         'mind-paths',
         null,
-        'All ten specializations are available. Completing one closes the other nine.',
-        (f) => f.research.tracks.filter((t) => t.next?.level === 4 && t.next.enabled && t.next.alternative).length === 5,
+        'All twenty Transcendent projects are ready across five tracks. Unfinished earlier projects remain available.',
+        (f) => f.research.tracks.every(t => t.options.filter(o => o.level === 4 && o.enabled).length === 4),
     );
 }
 export function progression() {

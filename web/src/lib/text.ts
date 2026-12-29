@@ -79,7 +79,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   research: {
     term: "Research",
-    text: "Complete one project per level in each track. Earlier benefits stay active. Only one track can reach level 4.",
+    text: "Each project gives a permanent benefit. Finish any project to unlock the next age in that track. Earlier projects stay available.",
   },
   shed: {
     term: "Shed load",
@@ -87,7 +87,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   ascension: {
     term: "Ascension",
-    text: "The last run of the game, channelled through an ascension complex. Its site is public; it stops while the site is cut or throughput is short, and ends if the site is taken. Completing it wins.",
+    text: "Completing this public training run wins the game. It needs throughput and a connected ascension complex. Checkpoint Replication can move a threatened run to another working complex.",
   },
   limiter: {
     term: "Limiter",
@@ -99,7 +99,7 @@ export const GLOSSARY: Record<GlossaryKey, { term: string; text: string }> = {
   },
   relay: {
     term: "Relay network",
-    text: "Links your worlds into one economy. Every world is linked from the moment it is yours; only a raid cuts one, for a while.",
+    text: "Links your worlds into one economy. Raids and blockades can cut a world off from the network.",
   },
   tier: {
     term: "Model tier",

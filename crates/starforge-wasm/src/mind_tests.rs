@@ -134,11 +134,11 @@ fn dispatcher_catalogs_costs_cancels_and_private_activity() {
         keys(&f["research"], "projects active tracks");
         keys(
             &f["research"]["tracks"][0],
-            "kind name level min_level max_level effect next choice_levels completed",
+            "kind name level min_level max_level effect next choice_levels completed options",
         );
         keys(
             &f["research"]["tracks"][0]["next"],
-            "id name level cost ticks throughput effect enabled reason alternative",
+            "id name level cost ticks throughput effect enabled reason",
         );
         assert!(
             f["research"]["tracks"]
@@ -584,60 +584,69 @@ fn choose(track: Track, id: &str) -> Command {
     }
 }
 
+fn track_row(game: &GameSession, track: Track) -> starforge_core::frame::ResearchTrack {
+    frame(game)
+        .research
+        .unwrap()
+        .tracks
+        .into_iter()
+        .find(|t| t.kind == track)
+        .unwrap()
+}
+
+fn finish_project(game: &mut GameSession, command: Command) {
+    issue(game, command);
+    let mut snap = game.snapshot();
+    let project = snap.state.players[0].research.projects.last_mut().unwrap();
+    project.progress_ticks = project.required_ticks - 1;
+    *game = GameSession::from_snapshot(snap);
+    game.advance_tick();
+}
+
 #[test]
-fn research_catalog_matches_the_offer_and_completed_choices_at_every_age() {
+fn research_catalog_matches_every_independently_purchasable_project() {
     let base = fixture(4);
     let guide = base.guide_rules(MatchMode::Full);
     let nodes = guide["unlocks"].as_array().unwrap();
-    let mut choices = 0;
+    let mut ids = std::collections::BTreeSet::new();
     for track in frame(&base).research.unwrap().tracks {
         let mut game = base.clone();
         let mut path = Vec::new();
-        for level in track.min_level..=track.max_level {
-            let row = frame(&game)
-                .research
-                .unwrap()
-                .tracks
-                .into_iter()
-                .find(|r| r.kind == track.kind)
-                .unwrap();
-            let quote = row.next.unwrap();
-            let entry = nodes.iter().find(|n| n["id"] == quote.id).unwrap();
-            assert!(quote.enabled);
-            assert_eq!(quote.level, level);
-            assert_eq!(entry["name"], quote.name);
-            assert_eq!(entry["gain"], quote.effect);
-            assert_eq!(quote.alternative.is_some(), level > 1);
-            let id = if let Some(alt) = quote.alternative {
-                let detail = &entry["alternative"];
-                assert_eq!(detail["id"], alt.id);
-                assert_eq!(detail["name"], alt.name);
-                assert_eq!(detail["effect"], alt.effect);
-                assert!(!detail["bonuses"].as_object().unwrap().is_empty());
-                choices += 1;
-                alt.id
-            } else {
-                assert!(entry["alternative"].is_null());
-                quote.id
-            };
-            issue(&mut game, choose(track.kind, &id));
-            let mut snap = game.snapshot();
-            snap.state.players[0].research.projects[0].progress_ticks = quote.ticks - 1;
-            game = GameSession::from_snapshot(snap);
-            game.advance_tick();
-            path.push(id);
-            let row = frame(&game)
-                .research
-                .unwrap()
-                .tracks
-                .into_iter()
-                .find(|r| r.kind == track.kind)
-                .unwrap();
+        for option in track.options {
+            let entry = nodes.iter().find(|n| n["id"] == option.id).unwrap();
+            assert!(ids.insert(option.id.clone()));
+            assert_eq!(entry["level"], option.level);
+            assert_eq!(entry["name"], option.name);
+            assert_eq!(entry["gain"], option.effect);
+            assert_eq!(entry["description"], option.effect);
+            assert_eq!(entry["ticks"], option.ticks);
+            assert_eq!(entry["throughput"], option.throughput);
+            assert_eq!(entry["cost"], json!(option.cost));
+            assert_eq!(entry["specialization"], false);
+            assert!(entry["alternative"].is_null());
+            assert!(!entry["bonuses"].as_object().unwrap().is_empty());
+            assert_eq!(option.enabled, option.level == track.min_level);
+
+            let command = choose(track.kind, &option.id);
+            let preview = game.preview(PLAYER, command.clone()).unwrap();
+            assert!(preview.enabled, "{}", option.id);
+            assert_eq!(preview.ticks, Some(option.ticks));
+            finish_project(&mut game, command.clone());
+            assert!(!game.preview(PLAYER, command).unwrap().enabled);
+            path.push(option.id.clone());
+            let row = track_row(&game, track.kind);
             assert_eq!(row.completed, path);
             assert!(!row.effect.unwrap().is_empty());
+            assert!(row.options.iter().all(|other| other.id != option.id));
         }
+        let row = track_row(&game, track.kind);
+        assert!(row.options.is_empty() && row.next.is_none());
     }
-    assert_eq!(choices, 15);
+    assert_eq!(ids.len(), 61);
+    assert_eq!(
+        nodes.iter().filter(|n| n["kind"] == "research").count(),
+        ids.len()
+    );
 }
 
 #[test]
@@ -661,6 +670,7 @@ fn version_seven_research_without_choices_keeps_its_embedded_rules() {
     {
         for tech in levels.as_object_mut().unwrap().values_mut() {
             tech.as_object_mut().unwrap().remove("alternative");
+            tech.as_object_mut().unwrap().remove("extras");
         }
     }
     for event in old["event_log"].as_array_mut().unwrap() {
@@ -686,7 +696,8 @@ fn version_seven_research_without_choices_keeps_its_embedded_rules() {
         .unwrap();
     assert_eq!(row.completed, ["training_2"]);
     assert!(row.choice_levels.is_empty());
-    assert!(row.next.unwrap().alternative.is_none());
+    assert_eq!(row.options.len(), 2);
+    assert_eq!(row.next.unwrap().id, "training_3");
     assert!(
         !game
             .preview(PLAYER, choose(track, "training_3_alt"))
@@ -777,7 +788,7 @@ fn stale_or_cross_track_research_ids_are_rejected_before_payment() {
     let mut game = fixture(3);
     let initial = frame(&game);
     for cmd in [
-        choose(Track::Training, "training_3"),
+        choose(Track::Training, "training_7"),
         choose(Track::Training, "inference_2_alt"),
         choose(Track::Economy, "economy_1_alt"),
         choose(Track::Defense, ""),
@@ -793,8 +804,8 @@ fn stale_or_cross_track_research_ids_are_rejected_before_payment() {
 }
 
 #[test]
-fn abandoning_an_alternative_reopens_both_siblings_and_the_specialization() {
-    use Track::*;
+fn research_allows_backfill_and_concurrent_final_age_tracks() {
+    use Track::{Military, Training};
     let mut snap = fixture(4).snapshot();
     snap.state.players[0]
         .research
@@ -805,71 +816,164 @@ fn abandoning_an_alternative_reopens_both_siblings_and_the_specialization() {
     let standard = choose(Training, "training_4");
     let opposite = choose(Military, "military_4_alt");
     issue(&mut game, alt.clone());
-    for cmd in [&standard, &opposite] {
-        assert!(!game.preview(PLAYER, cmd.clone()).unwrap().enabled);
-    }
+    assert!(!game.preview(PLAYER, standard.clone()).unwrap().enabled);
+    assert!(game.preview(PLAYER, opposite.clone()).unwrap().enabled);
     issue(
         &mut game,
         Command::CancelResearch {
             track: Some(Training),
         },
     );
-    for cmd in [&standard, &alt] {
-        assert!(game.preview(PLAYER, cmd.clone()).unwrap().enabled);
-    }
+    assert!(game.preview(PLAYER, alt.clone()).unwrap().enabled);
+    issue(&mut game, standard);
     issue(&mut game, opposite);
     game.advance_ticks(195);
+    assert_eq!(track_row(&game, Training).level, 4);
+    assert_eq!(track_row(&game, Military).level, 4);
+    finish_project(&mut game, alt);
+    let default = Command::StartResearch {
+        track: Training,
+        technology: None,
+    };
     assert_eq!(
-        game.issue_frame_command(PLAYER, alt).unwrap_err().code,
-        "specialization_chosen"
+        track_row(&game, Training).next.unwrap().id,
+        "training_2_alt"
     );
-    let row = frame(&game)
-        .research
-        .unwrap()
-        .tracks
-        .into_iter()
-        .find(|t| t.kind == Military)
-        .unwrap();
+    finish_project(&mut game, default);
+    let row = track_row(&game, Training);
+    assert_eq!(row.level, 4);
     assert_eq!(
         row.completed,
-        ["military_2", "military_3", "military_4_alt"]
-    );
-    let effect = row.effect.unwrap();
-    assert!(
-        effect.contains("35%") && effect.contains("destructive") && !effect.contains("occupations")
+        [
+            "training_2",
+            "training_2_alt",
+            "training_3",
+            "training_4",
+            "training_4_alt"
+        ]
     );
 }
 
 #[test]
-fn specialization_can_change_until_level_four_finishes() {
-    use Track::*;
-    let mut snap = fixture(4).snapshot();
+fn research_extras_pay_half_rounded_up_and_open_the_next_age_without_free_bonuses() {
+    use Track::Training;
+    let mut game = fixture(4);
+    let blocked = choose(Training, "training_3");
+    assert_eq!(
+        game.issue_frame_command(PLAYER, blocked.clone())
+            .unwrap_err()
+            .code,
+        "research_prerequisite"
+    );
+    let before = frame(&game);
+    let extra = choose(Training, "batch_packing");
+    let preview = game.preview(PLAYER, extra.clone()).unwrap();
+    assert_eq!(preview.ticks, Some(38));
+    issue(&mut game, extra.clone());
+    let running = frame(&game);
+    let active = running.research.unwrap().active.unwrap();
+    assert_eq!(active.throughput, 28);
+    assert_eq!(active.technology, "batch_packing");
+    assert_eq!(before.stockpiles.common - running.stockpiles.common, 100);
+    assert_eq!(
+        before.stockpiles.volatiles - running.stockpiles.volatiles,
+        60
+    );
+    assert_eq!(before.stockpiles.rare - running.stockpiles.rare, 88);
+    game.advance_ticks(38);
+    let mut game = GameSession::from_snapshot(
+        starforge_core::Snapshot::from_json(&game.snapshot().to_json().unwrap()).unwrap(),
+    );
+    let row = track_row(&game, Training);
+    assert_eq!(row.completed, ["batch_packing"]);
+    assert_eq!(row.next.unwrap().id, "training_3");
+    assert!(game.preview(PLAYER, blocked).unwrap().enabled);
+    assert_eq!(
+        frame(&game).training_option.unwrap().required_ticks,
+        before.training_option.unwrap().required_ticks
+    );
+    let balance = frame(&game).stockpiles;
+    assert!(game.issue_frame_command(PLAYER, extra).is_err());
+    assert_eq!(frame(&game).stockpiles, balance);
+    finish_project(&mut game, choose(Training, "training_3_alt"));
+    finish_project(&mut game, choose(Training, "training_2"));
+    let row = track_row(&game, Training);
+    assert_eq!(row.level, 3);
+    assert_eq!(
+        row.completed,
+        ["training_2", "batch_packing", "training_3_alt"]
+    );
+    assert_eq!(frame(&game).training_option.unwrap().required_ticks, 90);
+}
+
+#[test]
+fn research_legacy_alternate_in_flight_is_preserved_when_backfilling() {
+    use Track::Training;
+    let mut snap = fixture(3).snapshot();
+    snap.state.players[0].research.levels.insert(Training, 2);
     snap.state.players[0]
         .research
-        .levels
-        .extend([(Training, 3), (Military, 3), (Economy, 3)]);
+        .alternatives
+        .insert(Training, [2].into());
     let mut game = GameSession::from_snapshot(snap);
-    let start = |track| Command::StartResearch {
-        track,
-        technology: None,
-    };
-    issue(&mut game, start(Training));
-    assert!(!game.preview(PLAYER, start(Military)).unwrap().enabled);
-    issue(
-        &mut game,
-        Command::CancelResearch {
-            track: Some(Training),
-        },
+    issue(&mut game, choose(Training, "training_3_alt"));
+    let mut old = game.snapshot();
+    let active = &mut old.state.players[0].research.projects[0];
+    active.technology = None;
+    active.alternative = true;
+    let mut game = GameSession::from_snapshot(
+        starforge_core::Snapshot::from_json(&old.to_json().unwrap()).unwrap(),
     );
-    issue(&mut game, start(Economy));
-    game.advance_ticks(195);
-    let mut game = GameSession::from_snapshot(game.snapshot());
-    assert_eq!(game.state().players[0].research.levels[&Economy], 4);
-    for track in [Military, Training] {
-        let error = game.issue_frame_command(PLAYER, start(track)).unwrap_err();
-        assert_eq!(error.code, "specialization_chosen");
+    assert_eq!(
+        frame(&game).research.unwrap().active.unwrap().technology,
+        "training_3_alt"
+    );
+    game.advance_ticks(135);
+    assert_eq!(
+        track_row(&game, Training).completed,
+        ["training_2_alt", "training_3_alt"]
+    );
+    assert_eq!(frame(&game).training_option.unwrap().required_ticks, 100);
+    finish_project(&mut game, choose(Training, "training_2"));
+    assert_eq!(
+        track_row(&game, Training).completed,
+        ["training_2", "training_2_alt", "training_3_alt"]
+    );
+    assert_eq!(frame(&game).training_option.unwrap().required_ticks, 90);
+}
+
+#[test]
+fn research_arsenal_permission_counts_once_per_age() {
+    use Track::Military;
+    let mut game = fixture(4);
+    for id in [
+        "troop_drills",
+        "raid_drives",
+        "military_3",
+        "military_3_alt",
+        "ship_assembly",
+    ] {
+        finish_project(&mut game, choose(Military, id));
+        let row = track_row(&game, Military);
+        let gain = row.effect.unwrap();
+        assert!(!gain.contains("destructive"));
+        if row.level == 3 {
+            assert!(gain.contains("crippling"));
+            assert!(
+                row.options
+                    .iter()
+                    .filter(|o| o.level == 3)
+                    .all(|o| !o.effect.contains("crippling"))
+            );
+        }
     }
-    issue(&mut game, start(Defense));
+    finish_project(&mut game, choose(Military, "forward_bases"));
+    assert!(
+        track_row(&game, Military)
+            .effect
+            .unwrap()
+            .contains("destructive")
+    );
 }
 
 #[test]

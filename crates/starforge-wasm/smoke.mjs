@@ -447,8 +447,8 @@ function upgrade(body, infra) {
 function escalationOrder(f, owned, launched) {
     if (launched || f.model.tier < 3) return;
     const track=f.research.tracks.find(t=>t.kind==='military');
-    // Military 3 unlocks the arsenal. Finish the specialization for the destroy branch.
-    if (track.next?.enabled) return {type:'start_research',track:track.kind};
+    // Buy one project per age to reach the authorization for destructive salvos.
+    if (track.next?.enabled && track.next.level > track.level) return {type:'start_research',track:track.kind};
     const site=f.bodies.find(b=>b.id===f.rival.training?.site);
     const scout=site ?? f.bodies.find(b=>b.owner==='rival' && b.intel !== 'surveyed');
     if(scout && scout.intel!=='surveyed' && scout.survey?.enabled)return {type:'survey',target:scout.id};
@@ -512,7 +512,7 @@ function campaignOrder(f) {
     const unit = home.units.find(u => u.enabled && u.supported.used < (u.unit === 'warship' ? 8 : 6));
     if (unit) return {type:'build_unit', body:home.id, unit:unit.unit, count:1};
     if (installation(home, 'military_works').upgrade?.enabled) return upgrade(home, 'military_works');
-    if (f.research.tracks.find(t=>t.kind==='military')?.next?.enabled) return {type:'start_research', track:'military'};
+    if (f.research.tracks.find(t=>t.kind==='military' && t.next?.level > t.level)?.next?.enabled) return {type:'start_research', track:'military'};
     const blockade = f.bodies.find(b => b.contest?.attacker === 'you'
         && b.contest.stage === 'blockade' && b.contest.forces.ships > 0);
     const marines = owned.filter(b => b.forces.troops > 0)
@@ -804,6 +804,6 @@ function watchRivals(mode, rivals, expectedTick, seed = 42) {
 }
 // Standard picks Gradient Accumulation to close its training throughput gap.
 watchRivals('skirmish', ['easy', 'standard'], 1160);
-assert.deepEqual(JSON.parse(call({op:'save'}).snapshot).state.players[2].research.alternatives.training, [2]);
+assert.deepEqual(JSON.parse(call({op:'save'}).snapshot).state.players[2].research.completed.training, ['training_2_alt']);
 watchRivals('full', ['easy', 'aggressor', 'easy'], 1012, 5);
 modelMatch('skirmish', true, false, ['aggressor', 'aggressor', 'aggressor'], 3);

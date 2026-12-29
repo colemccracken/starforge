@@ -68,7 +68,7 @@ The player controls:
 - Economic development across planets and orbital installations.
 - Energy generation and datacenter growth.
 - Throughput allocation between automation, research, and training.
-- Technology choices and long-term specialization.
+- Technology choices and their cumulative effects.
 - Military production, fleet movement, invasion, and strategic escalation.
 - Agent deployment, retirement, and policy boundaries.
 
@@ -511,67 +511,130 @@ This makes relay disruption a meaningful military and economic weapon.
 
 ## 7. Technology and Progression
 
-### Principle
-
-Technology progression and model progression are separate systems.
-
-- `Technology` improves infrastructure, production, military options, sensors, and resilience.
-- `Training` improves the sovereign model itself.
-
-This separation prevents one upgrade track from solving the whole game alone.
-
 ### Research Inputs
 
-Research requires:
+Training advances your model to a new age. Research buys lasting improvements within an age. Both draw on the same free throughput.
 
-- Research infrastructure
-- Assigned throughput
-- Time
-- Materials for prototyping and deployment
-
-Research can be accelerated by research-focused agents and higher model tiers, but it still competes for scarce compute.
+Research needs a connected, working datacenter. Starting a project spends its materials and reserves throughput while it runs. **One project can run per track**. Multiple tracks can run at once. After upkeep, training and agents have priority over research. The engine serves research in start order. A paused project keeps its progress. Cancelling it loses progress and materials.
 
 ### Core Technology Branches
 
-Foundation offers one optional project. **Neural Prospecting** gives Economy level 1 and increases mining by 20%. Other tracks start at level 2. Press **T** and choose **Research** to compare the projects, costs and prerequisites.
+Press **T** and choose **Research** to inspect the catalog. Press **R** to open a track and start a project. The five tracks in a competitive Full match contain **61 projects**.
 
-From Analytical onward, choose one project per level in each track. The two projects cost the same and use the same time and throughput. Completing one closes the other at that level. Either opens both choices at the next level once you reach that age. Only one **Transcendent specialization** can run or finish across the empire. Other tracks remain available through level 3.
+- **Every project is available once.** Finishing one leaves all other projects in that age available.
+- **One project opens the next age of its track.** You also need the matching model tier. Economy starts at Foundation. The other four tracks begin at Analytical.
+- **All tracks can reach Transcendent.** Earlier projects remain available, even after you finish a later one.
+- **Benefits accumulate.** For example, Simulator Drills saves four ticks per ground unit. Rapid Assembly saves another six, for ten ticks saved per ground unit.
 
-Each row shows the **additional** benefit you keep. Percentage bonuses to the same stat add together. For example, Mixed Precision followed by Synthetic Data makes new runs 10% shorter and removes the rare material cost. Choosing Curriculum Learning instead makes new runs 20% shorter.
+Skirmish ends at Strategic and includes projects through Analytical. Solo omits Military. The opening tutorial ends at Analytical and has no research.
 
-| Track | Age | Choose one | Or choose |
-| --- | --- | --- | --- |
-| Economy | 2 · Analytical | **Route Optimization** adds 15% mining and cuts travel time by 12%. | **Rapid Retooling** lets mines switch materials without stopping production. |
-| Economy | 3 · Strategic | **Autonomous Logistics** adds 15% mining and 30% construction work on connected worlds, and cuts travel time by 10%. | **Automated Market Making** trades three units for one instead of five. |
-| Economy | 4 · Transcendent | **Embodied Intelligence** adds 15% mining and 50% construction work on connected worlds. | **Closed-Loop Fabrication** recycles in one tick and returns 90% of construction materials. |
-| Training | 2 · Analytical | **Mixed Precision** cuts new training time by 10%. | **Gradient Accumulation** reserves 50 less throughput per new run. |
-| Training | 3 · Strategic | **Curriculum Learning** cuts new training time by 10%. | **Synthetic Data** removes the rare material cost of new runs. |
-| Training | 4 · Transcendent | **Model Distillation** cuts new training time by 15%. | **Checkpoint Replication** transfers ascension progress to another working, connected complex if the active site is lost or cut off. |
-| Inference | 2 · Analytical | **Adaptive Power Routing** adds 20% surface energy and datacenter capacity. | **Edge Inference** adds 30 capacity per working, connected datacenter regardless of level. |
-| Inference | 3 · Strategic | **FlashAttention** adds 12% surface energy and datacenter capacity. | **Orbital Mesh** adds 60 energy and 60 capacity on each connected world with a working solar array and compute platform. |
-| Inference | 4 · Transcendent | **Speculative Decoding** adds 16% surface energy and datacenter capacity. | **Sparse Experts** frees 20 throughput per agent, including agents already deployed. |
-| Defense | 2 · Analytical | **Sensor Fusion** adds 65 sensor range and reduces wear and new raid outages by 10%. | **Patch Synthesis** removes the material cost of installation repairs. Repair time stays the same. |
-| Defense | 3 · Strategic | **Fault Prediction** adds 35 sensor range and reduces wear and new raid outages by 10%. | **Relay Failover** limits new outages from raids or incident cascades to eight ticks. Blockades still cut the relay. |
-| Defense | 4 · Transcendent | **Predictive Defense** adds 60 sensor range and reduces wear and new raid outages by 15%. | **Self-Healing Systems** removes five wear per tick from connected installations, even offline ones. |
-| Military | 2 · Analytical | **Self-Play Tactics** adds 20% unit and fixed defence strength. | **Distributed Reserves** adds four warship support per working shipyard and four troop support per working military works. |
-| Military | 3 · Strategic | **Strategic Ordnance** adds 15% unit and fixed defence strength. | **Rapid Assembly** cuts six ticks per ship or ground unit, including the active queue. |
-| Military | 4 · Transcendent | **Swarm Tactics** adds 15% unit and fixed defence strength and halves new occupations to 40 ticks. | **Payload Fabrication** adds four storage slots per arsenal and cuts 30 ticks per new warhead. |
+Each row gives the additional benefit, base duration in productive ticks, reserved throughput and setup cost. Materials are listed in **common / volatiles / rare** order. Levels 1 through 4 correspond to Foundation, Analytical, Strategic and Transcendent.
 
-Both Military projects at level 3 unlock arsenals and crippling salvos. Either level 4 project unlocks destructive salvos. Training discounts include ascension. Research requires a connected working datacenter. Different tracks can run in parallel and receive throughput after training and agents. Paused projects retain progress. Cancelling gives up progress and materials and reopens both choices.
+#### Economy
 
-Skirmish ends on reaching Strategic, so it only offers projects through level 2. Solo games omit Military research and strategic strikes. The opening tutorial ends at Analytical and has no research.
+Switching deposits, opening trade routes and moving colony ships serve different needs. For example, Rapid Retooling keeps a mine producing during a switch. Optical Sorters pays off each tick that a connected mine stays on common materials.
+
+| Level | Project | Additional benefit | Ticks | Throughput | Materials |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 1 | **Neural Prospecting** | Mine output increases by 20%. | 45 | 20 | 80 / 20 / 25 |
+| 2 | **Route Optimization** | Mine output increases by 15%. Expeditions take 12% less time. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Rapid Retooling** | Switch a mine’s material instantly without losing output. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Probe Slingshots** | Survey flights take 20% less time, down to the minimum probe time. | 38 | 28 | 100 / 60 / 88 |
+| 2 | **Optical Sorters** | Each connected mine extracting common materials adds 1 common per tick. | 38 | 28 | 100 / 60 / 88 |
+| 3 | **Autonomous Logistics** | Mine output increases by 15%. Expeditions take 10% less time. Connected worlds gain 30% more construction work per tick. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Automated Market Making** | Trade any material at 3 to 1 on the exchange. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Colony Tugs** | Claim flights take 15% less time. | 68 | 53 | 210 / 150 / 170 |
+| 3 | **Cryotraps** | Each connected mine extracting volatiles adds 1 volatile per tick. | 68 | 53 | 210 / 150 / 170 |
+| 4 | **Embodied Intelligence** | Mine output increases by 15%. Connected worlds gain 50% more construction work per tick. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Closed-Loop Fabrication** | Recycle in one tick and recover 90% of construction materials. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Isotope Separation** | Each connected mine extracting rare materials adds 1 rare per tick. | 98 | 83 | 390 / 250 / 310 |
+| 4 | **Repair Drones** | New installation repairs take 20% less time. | 98 | 83 | 390 / 250 / 310 |
+
+#### Training
+
+Training discounts apply to new runs, including ascension. Tensor Streaming and Speculative Validation apply only to ascension. Starting research during a run leaves that run’s original bill and timing in place.
+
+| Level | Project | Additional benefit | Ticks | Throughput | Materials |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 2 | **Mixed Precision** | New training runs, including ascension, take 10% less time. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Gradient Accumulation** | New training runs, including ascension, reserve 50 less throughput. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Batch Packing** | New training runs and ascension cost 20% fewer volatiles. | 38 | 28 | 100 / 60 / 88 |
+| 2 | **Sample Reuse** | New training runs and ascension cost 20% fewer common materials. | 38 | 28 | 100 / 60 / 88 |
+| 3 | **Curriculum Learning** | New training runs, including ascension, take 10% less time. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Synthetic Data** | New training runs and ascension cost no rare materials. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Parallel Labs** | Research progresses 25% faster while training or ascension has compute. | 68 | 53 | 210 / 150 / 170 |
+| 3 | **Experiment Cache** | The Research Director reserves 12 less throughput. | 68 | 53 | 210 / 150 / 170 |
+| 4 | **Model Distillation** | New training runs, including ascension, take 15% less time. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Checkpoint Replication** | A run at a lost or cut-off site transfers to another connected, working ascension complex if one is available. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Tensor Streaming** | New ascension runs reserve 35 less throughput. | 98 | 83 | 390 / 250 / 310 |
+| 4 | **Speculative Validation** | New ascension runs take 5% less time. | 98 | 83 | 390 / 250 / 310 |
+
+#### Inference
+
+Surface production and orbital production have separate upgrades. A level 2 solar array gains 12 energy from Heliostat Tracking. With Orbital Mesh, adding a compute platform there also activates the bonus for the pair.
+
+| Level | Project | Additional benefit | Ticks | Throughput | Materials |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 2 | **Adaptive Power Routing** | Surface energy production increases by 20%. Datacenter capacity increases by 20%. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Edge Inference** | Each working, connected datacenter adds 30 capacity regardless of level. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Optimizer Pruning** | The Economic Optimizer reserves 8 less throughput. | 38 | 28 | 100 / 60 / 88 |
+| 2 | **Heliostat Tracking** | Working solar arrays on connected worlds add 6 energy per level. | 38 | 28 | 100 / 60 / 88 |
+| 3 | **FlashAttention** | Surface energy production increases by 12%. Datacenter capacity increases by 12%. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Orbital Mesh** | A working solar array and compute platform together add 60 energy and 60 capacity on a connected world. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Tensor Relays** | Working compute platforms on connected worlds add 6 capacity per level. | 68 | 53 | 210 / 150 / 170 |
+| 3 | **Cryogenic Cooling** | Working datacenters on connected ice worlds add 25 capacity each. | 68 | 53 | 210 / 150 / 170 |
+| 4 | **Speculative Decoding** | Surface energy production increases by 16%. Datacenter capacity increases by 16%. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Sparse Experts** | Each deployed agent reserves 20 less throughput. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Flagship Clusters** | Working level 4 datacenters on connected worlds add 20 capacity each. | 98 | 83 | 390 / 250 / 310 |
+| 4 | **Geothermal Routing** | Working surface energy producers on connected volcanic worlds add 20 energy each. | 98 | 83 | 390 / 250 / 310 |
+
+#### Defense
+
+Sensor upgrades can cover the whole empire or just selected worlds. Homeworld Radar improves coverage around one site. Lattice Interferometry rewards building working lattices at several sites.
+
+| Level | Project | Additional benefit | Ticks | Throughput | Materials |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 2 | **Sensor Fusion** | Wear and new relay outages decrease by 10%. Sensor range increases by 65 orbital units. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Patch Synthesis** | Repair installations without spending materials. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Homeworld Radar** | The connected homeworld gains 45 sensor range. | 38 | 28 | 100 / 60 / 88 |
+| 2 | **Hardened Bunkers** | Military works on connected worlds accumulate 25% less wear. | 38 | 28 | 100 / 60 / 88 |
+| 3 | **Fault Prediction** | Wear and new relay outages decrease by 10%. Sensor range increases by 35 orbital units. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Relay Failover** | Raids and incident cascades cause at most 8 ticks of downtime. Blockades still cut the relay. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Lattice Interferometry** | Connected worlds with a working defense lattice gain 50 sensor range. | 68 | 53 | 210 / 150 / 170 |
+| 3 | **Hot Standby** | Controlled shutdowns during incidents take 3 fewer ticks. | 68 | 53 | 210 / 150 / 170 |
+| 4 | **Predictive Defense** | Wear and new relay outages decrease by 15%. Sensor range increases by 60 orbital units. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Self-Healing Systems** | Connected installations lose 5 wear each tick, even while offline. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Fault Isolation** | Gain 12 extra ticks to respond to new incidents before the default action. | 98 | 83 | 390 / 250 / 310 |
+| 4 | **Spare Parts Depots** | Controlled shutdowns during incidents cost 50% fewer materials. | 98 | 83 | 390 / 250 / 310 |
+
+#### Military
+
+Any level 3 Military project unlocks strategic arsenals and crippling salvos. Any level 4 Military project permits destructive salvos. Unit production discounts include queued units. Flight bonuses leave minimum warning times intact.
+
+| Level | Project | Additional benefit | Ticks | Throughput | Materials |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 2 | **Self-Play Tactics** | Units and fixed defenses gain 20% strength. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Distributed Reserves** | Each working shipyard supports 4 extra warships. Each operational military works site supports 4 extra troops. | 75 | 55 | 200 / 120 / 175 |
+| 2 | **Escort Drives** | Fleet flights take 15% less time. Attack warning times still apply. | 38 | 28 | 100 / 60 / 88 |
+| 2 | **Simulator Drills** | Ground forces take 4 fewer ticks to train, including units already queued. | 38 | 28 | 100 / 60 / 88 |
+| 3 | **Strategic Ordnance** | Units and fixed defenses gain 15% strength. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Rapid Assembly** | Warships and ground forces take 6 fewer ticks to build, including units already queued. | 135 | 105 | 420 / 300 / 340 |
+| 3 | **Modular Hulls** | Warships take 4 fewer ticks to build, including ships already queued. | 68 | 53 | 210 / 150 / 170 |
+| 3 | **Ghost Burners** | Raid flights take 20% less time. | 68 | 53 | 210 / 150 / 170 |
+| 4 | **Swarm Tactics** | Units and fixed defenses gain 15% strength. New occupations take half as long. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Payload Fabrication** | New warheads take 30 fewer ticks each. Each arsenal stores 4 extra warheads. | 195 | 165 | 780 / 500 / 620 |
+| 4 | **Siege Drives** | Strategic strikes spend 15% less time in flight. The warning period stays the same. | 98 | 83 | 390 / 250 / 310 |
+| 4 | **Forward Bases** | Each operational military works site supports 2 extra troops. | 98 | 83 | 390 / 250 / 310 |
 
 ### Progression Intent
 
-Progression should allow multiple strategic identities:
+The research order should reflect a player’s strategy and leave rivals room to respond.
 
-- Tall compute empire
-- Wide industrial empire
-- Defensive denial empire
-- Fleet projection empire
-- Fast ascension empire
-
-The goal is not perfect symmetry of play patterns, but each path must remain answerable.
+- **Concentrated compute.** Pair Orbital Mesh with Heliostat Tracking and Tensor Relays on worlds with enough orbital berths.
+- **Industrial expansion.** Combine faster exploration and claims with targeted mining improvements for the deposits you find.
+- **Defensive denial.** Extend sensor coverage around key worlds and reduce the downtime from raids and incidents.
+- **Fleet projection.** Choose production savings for the units you build and drive improvements for the missions you launch.
+- **Fast ascension.** Reduce the limiting cost of training, then decide how much to invest in shortening the final run or protecting its progress.
 
 ## 8. Intel, Fog of War, and Information
 
@@ -697,7 +760,7 @@ Destruction is appropriate when:
 
 ### Strategic Warhead Rules
 
-Either level 3 Military project unlocks arsenals and crippling salvos. A working level 3 datacenter is required at the arsenal site. Military level 4 unlocks destructive salvos. Upgrading an arsenal increases storage but does not unlock a new yield.
+Any level 3 Military project unlocks arsenals and crippling salvos. A working level 3 datacenter is required at the arsenal site. Military level 4 unlocks destructive salvos. Upgrading an arsenal increases storage but does not unlock a new yield.
 
 They are intended to be rare and decisive, not routine.
 
@@ -890,13 +953,13 @@ Each infrastructure family on a world follows a single progression path rather t
 
 ### Technology Branches
 
-| Track | Focus | First level | Specialization |
-| --- | --- | ---: | --- |
-| Economy | Mining, flight times and construction | 1 | Embodied Intelligence |
-| Training | Training and ascension time | 2 | Model Distillation |
-| Inference | Energy and datacenter capacity | 2 | Speculative Decoding |
-| Defense | Sensor range, wear and relay outages | 2 | Predictive Defense |
-| Military | Combat, strategic strikes and occupation | 2 | Swarm Tactics |
+| Track | Focus | First level | Projects in competitive Full |
+| --- | --- | ---: | ---: |
+| Economy | Extraction, trade, travel, construction and repairs | 1 | 13 |
+| Training | Model training, research speed and ascension | 2 | 12 |
+| Inference | Surface and orbital output, agent throughput | 2 | 12 |
+| Defense | Sensors, wear, repairs and incidents | 2 | 12 |
+| Military | Unit support, production, flight, combat and strikes | 2 | 12 |
 
 ## 13. Balancing Framework
 
