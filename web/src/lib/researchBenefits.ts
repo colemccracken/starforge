@@ -55,7 +55,7 @@ export function researchBenefits(rules: GuideRules, frame: Frame | null, id: str
   // Use factors when local production, travel distance or rounding varies by site.
   if (gain.propulsion_and_logistics) {
     multiplier("fleet", "Flight time", 100 - agent("logistics_coordinator") - prior("propulsion_and_logistics"),
-      -gain.propulsion_and_logistics, "Before mission-specific reductions and minimums.");
+      -gain.propulsion_and_logistics, "Before mission bonuses and orbital motion.");
   }
   if (gain.embodied_intelligence) {
     multiplier("plus", "Build rate", 100 + agent("economic_optimizer") + prior("embodied_intelligence"),
@@ -84,14 +84,15 @@ export function researchBenefits(rules: GuideRules, frame: Frame | null, id: str
     if (gain[key]) row(icon, label, undefined, `+${gain[key]}/s`, "Per connected mine focused on this material.");
   }
   for (const [key, icon, label, note] of [
-    ["fast_surveys", "probe", "Survey time", "Minimum probe time still applies."],
-    ["fast_claims", "colony", "Claim flight", "Applies to colony flights."],
-    ["escort_drives", "fleet", "Fleet flight", "Attack warnings still apply."],
+    ["fast_surveys", "probe", "Survey time", "Probes accelerate through the flyby."],
+    ["fast_claims", "colony", "Crewed flight", "Applies to colonies and fleets."],
+    ["escort_drives", "fleet", "Crewed flight", "Applies to colonies and fleets."],
     ["raid_drives", "raid", "Raid flight", "Applies to outgoing raids."],
     ["siege_drives", "salvo", "Strike flight", "The warning period stays the same."],
   ] as const) {
     const n = gain[key];
-    if (n) multiplier(icon, label, 100 - prior("propulsion_and_logistics") - agent("logistics_coordinator"), -n, note);
+    const crew = key === "fast_claims" || key === "escort_drives" ? prior("fast_claims") + prior("escort_drives") : 0;
+    if (n) multiplier(icon, label, 100 - prior("propulsion_and_logistics") - agent("logistics_coordinator") - crew, -n, note);
   }
 
   // A locked project cannot shorten the run needed to unlock it. Use the

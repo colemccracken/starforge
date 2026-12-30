@@ -102,11 +102,11 @@ fn nearest_three_are_viable_and_orbits_have_clearance_across_seeds() {
 }
 
 #[test]
-fn dispatch_charges_once_and_locks_distance_and_origin_at_launch() {
+fn dispatch_charges_once_and_locks_intercept_and_origin_at_launch() {
     let mut s = new_game(42, MatchMode::Opening).unwrap();
     let before = frame(&s);
     let survey = before.bodies[3].survey.as_ref().unwrap();
-    assert_eq!((survey.ticks, survey.origin), (5, 1));
+    assert_eq!((survey.ticks, survey.origin), (4, 1));
     assert_eq!(survey.cost.common, 30);
     issue(&mut s, Command::Survey { target: 4 });
     assert_eq!(frame(&s).stockpiles.common, 730);
@@ -128,7 +128,7 @@ fn dispatch_charges_once_and_locks_distance_and_origin_at_launch() {
     );
     assert_eq!(
         (f.transits[0].depart_tick, f.transits[0].arrive_tick),
-        (5, 25)
+        (5, 20)
     );
     s.advance_ticks(20);
     let f = frame(&s);
@@ -138,17 +138,19 @@ fn dispatch_charges_once_and_locks_distance_and_origin_at_launch() {
         .find(|b| b.survey.as_ref().is_some_and(|o| o.origin == 4))
         .unwrap();
     let o = target.survey.as_ref().unwrap();
-    let pos = |id| {
-        position(id, 25, f.bodies.len(), |id| {
+    let at = |id, t| {
+        starforge_core::flight::motion(id, t, f.bodies.len(), |id| {
             f.bodies.iter().find(|b| b.id == id).map(|b| b.orbit)
         })
-        .unwrap()
     };
     assert_eq!(
-        o.ticks,
-        (17 + distance(pos(4), pos(target.id)) / 15)
-            .clamp(15, 100)
-            .div_ceil(4)
+        Some(o.ticks),
+        s.config()
+            .balance
+            .travel
+            .drive(&starforge_core::TransitKind::Survey, 0)
+            .unwrap()
+            .ticks(at(4, 25).unwrap(), |dt| at(target.id, 25 + u64::from(dt)))
     );
     let old = before
         .bodies
@@ -685,9 +687,12 @@ fn opening_pacing_keeps_the_player_busy() {
                     .cost
                     .common_materials
     );
-    let floor =
-        balance.travel.probe_min + balance.travel.min + balance.training(2, 0).required_ticks;
-    assert!(floor >= 78, "opening floor is {floor} ticks");
+    let probe = starting.bodies[3].survey.as_ref().unwrap().ticks;
+    let mut route = s.clone();
+    issue(&mut route, Command::Survey { target: 4 });
+    route.advance_ticks(probe);
+    let colony = frame(&route).bodies[3].claim.as_ref().unwrap().ticks;
+    assert_eq!(probe + colony + balance.training(2, 0).required_ticks, 79);
 }
 
 #[test]
@@ -892,24 +897,17 @@ fn browser_modes_actions_and_skirmish_wire_keys() {
             .iter()
             .any(|e| e["kind"] == "pacify_arrived")
     );
-    let mut f = read(&mut sim);
-    let window = (0..30)
-        .find_map(|_| {
-            let w = f["bodies"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|b| b["survey"].get("window"))
-                .find(|w| w.is_object())
-                .cloned();
-            if w.is_none() {
-                ok(&mut sim, json!({"op":"step","ticks":12}));
-                f = read(&mut sim);
-            }
-            w
-        })
-        .expect("a meaningful orbital window");
-    keys(&window, "best_ticks wait_ticks");
+    // A fast flyby seldom saves three ticks. Check a crewed transfer
+    // to the inner belt and launch at the recommended departure instead.
+    start(&mut sim, "skirmish");
+    assert_eq!(order(&mut sim, "survey", 8)["ok"], true);
+    ok(&mut sim, json!({"op":"step","ticks":16}));
+    let f = read(&mut sim);
+    let window = &f["bodies"][7]["claim"]["window"];
+    keys(window, "best_ticks wait_ticks");
+    ok(&mut sim, json!({"op":"step","ticks":window["wait_ticks"]}));
+    let f = read(&mut sim);
+    assert_eq!(f["bodies"][7]["claim"]["ticks"], window["best_ticks"]);
     assert_eq!(wire(&frame(sim.session.as_ref().unwrap())), f);
 }
 
@@ -1040,6 +1038,15 @@ fn native_dispatch_offers_and_launches_surveyed_combat_options() {
     );
     assert!(colony["assault"]["strength"].as_u64() > colony["assault"]["defence"].as_u64());
     for kind in ["raid", "assault"] {
+        if kind == "assault" {
+            // Give the raid a head start or the fleet captures the colony first.
+            let lead = colony["raid"]["ticks"]
+                .as_u64()
+                .unwrap()
+                .saturating_sub(colony["assault"]["ticks"].as_u64().unwrap())
+                + 5;
+            ok(&mut sim, json!({"op":"step","ticks":lead}));
+        }
         ok(
             &mut sim,
             json!({"op":"command","command":{"type":kind,"target":5}}),

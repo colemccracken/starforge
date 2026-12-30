@@ -152,7 +152,7 @@ Each home has the same starting infrastructure, productive terrain and orbital c
 
 ### Opening parity
 
-For every departure tick from 0 through 240, the generator compares independent, uncontested expeditions from every home at starting speed. A probe surveys the target. If the target is guarded, a pacification flight follows. A colony ship departs as soon as the target is clear. Each leg uses the bodies' positions at its own departure tick.
+For every departure tick from 0 through 240, the generator compares independent, uncontested expeditions from every home at starting speed. A probe surveys the target. If the target is guarded, a pacification flight follows. A colony ship departs as soon as the target is clear. Each leg starts from the current orbit of the homeworld. Probes and colony ships aim for the target's position at arrival.
 
 | Destination | Longest allowed trip | Largest allowed gap between players |
 | --- | ---: | ---: |
@@ -255,14 +255,15 @@ This makes orbital relays strategic targets and prevents remote expansion from b
 
 ### Travel
 
-All movement between bodies takes time. There is no instant redeployment.
+Colony ships, reinforcements, invasions and withdrawals use the same drive. From the same origin at the same tick, they have the same flight time to a given world. They launch immediately. Colony packages and military units keep their separate production and material costs.
 
-- Travel duration scales with distance and propulsion quality.
-- Fleets and transports commit to a route when launched.
-- Only departures and arrivals at observed locations are automatically visible.
-- Transit is hidden unless an opponent has sensor coverage along the route or a tracked fleet was previously identified.
+- Ships inherit the launch world's velocity, including the motion of a moon's parent. They accelerate for half the trip and change thrust at the midpoint to match the destination's position and velocity at arrival.
+- Survey probes accelerate through the flyby and transmit their findings as they pass. Their acceleration limit is eight times the crewed limit of one orbital unit per tick squared.
+- The engine chooses the first whole tick at which the transfer is possible. There is no added delay or time cap. For stationary endpoints a distance `D` apart, a crewed trip takes `2√D` ticks and a probe takes `√D / 2`, rounded up. Moving worlds can shorten or lengthen the trip.
+- Flight bonuses raise the acceleration limit before the intercept is calculated. The listed percentages describe time savings for stationary endpoints. Colony Tugs and Escort Drives stack for all crewed transfers. A ship already in flight keeps its arrival tick.
+- Sensors check the ship's position along its route. Defenders see incoming fleets for the last 40 ticks, or from launch on shorter routes. Sensors can reveal the fleet earlier.
 
-Travel time is intended to create commitment, feints, and punish overextension.
+Raids, remnant pacification and strategic strikes use separate mission timing rules.
 
 ## 5. Economy Model
 
@@ -559,11 +560,11 @@ Switching deposits, opening trade routes and moving colony ships serve different
 | 1 | **Neural Prospecting** | Mine output increases by 20%. | 30 | 20 | 80 / 20 / 25 |
 | 2 | **Route Optimization** | Mine output increases by 15%. Expeditions take 12% less time. | 50 | 55 | 200 / 120 / 175 |
 | 2 | **Rapid Retooling** | Switch a mine’s material instantly without losing output. | 50 | 55 | 200 / 120 / 175 |
-| 2 | **Probe Slingshots** | Survey flights take 20% less time, down to the minimum probe time. | 25 | 28 | 100 / 60 / 88 |
+| 2 | **Probe Slingshots** | Survey flights take 20% less time on a flyby. | 25 | 28 | 100 / 60 / 88 |
 | 2 | **Optical Sorters** | Each connected mine extracting common materials adds 1 common per tick. | 25 | 28 | 100 / 60 / 88 |
 | 3 | **Autonomous Logistics** | Mine output increases by 15%. Expeditions take 10% less time. Connected worlds gain 30% more construction work per tick. | 90 | 105 | 420 / 300 / 340 |
 | 3 | **Automated Market Making** | Trade any material at 3 to 1 on the exchange. | 90 | 105 | 420 / 300 / 340 |
-| 3 | **Colony Tugs** | Claim flights take 15% less time. | 45 | 53 | 210 / 150 / 170 |
+| 3 | **Colony Tugs** | Colony ships and fleets take 15% less time. | 45 | 53 | 210 / 150 / 170 |
 | 3 | **Cryotraps** | Each connected mine extracting volatiles adds 1 volatile per tick. | 45 | 53 | 210 / 150 / 170 |
 | 4 | **Embodied Intelligence** | Mine output increases by 15%. Connected worlds gain 50% more construction work per tick. | 130 | 165 | 780 / 500 / 620 |
 | 4 | **Closed-Loop Fabrication** | Recycle in one tick and recover 90% of construction materials. | 130 | 165 | 780 / 500 / 620 |
@@ -629,13 +630,13 @@ Sensor upgrades can cover the whole empire or just selected worlds. Homeworld Ra
 
 #### Military
 
-Any level 3 Military project unlocks strategic arsenals and crippling salvos. Any level 4 Military project permits destructive salvos. Unit production discounts include queued units. Flight bonuses leave minimum warning times intact.
+Any level 3 Military project unlocks strategic arsenals and crippling salvos. Any level 4 Military project permits destructive salvos. Unit production discounts include queued units. The arrival alert never delays a launch.
 
 | Level | Project | Additional benefit | Ticks | Throughput | Materials |
 | ---: | --- | --- | ---: | ---: | ---: |
 | 2 | **Self-Play Tactics** | Units and fixed defenses gain 20% strength. | 50 | 55 | 200 / 120 / 175 |
 | 2 | **Distributed Reserves** | Each working shipyard supports 4 extra warships. Each operational military works site supports 4 extra troops. | 50 | 55 | 200 / 120 / 175 |
-| 2 | **Escort Drives** | Fleet flights take 15% less time. Attack warning times still apply. | 25 | 28 | 100 / 60 / 88 |
+| 2 | **Escort Drives** | Colony ships and fleets take 15% less time. | 25 | 28 | 100 / 60 / 88 |
 | 2 | **Simulator Drills** | Ground forces take 4 fewer ticks to train, including units already queued. | 25 | 28 | 100 / 60 / 88 |
 | 3 | **Strategic Ordnance** | Units and fixed defenses gain 15% strength. | 90 | 105 | 420 / 300 / 340 |
 | 3 | **Rapid Assembly** | Warships and ground forces take 6 fewer ticks to build, including units already queued. | 90 | 105 | 420 / 300 / 340 |

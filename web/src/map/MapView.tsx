@@ -43,6 +43,15 @@ export function MapView({ game }: { game: Game }) {
     let lastSeed: string | undefined;
     let star = stellarProfile();
     let lastPhase = game.phase.peek();
+    // Share the drawer's cached preview, including asynchronous hosted quotes.
+    let fleetTicks: number | null = null;
+    const stopPreview = effect(() => {
+      const c = game.composer.value;
+      fleetTicks = null;
+      if (c?.kind !== "fleet" || c.origin === null || c.target === null || !game.frame.value || c.ships + c.troops === 0) return;
+      const quote = game.previewCommand({ type: "send_fleet", origin: c.origin, target: c.target, ships: c.ships, troops: c.troops });
+      if (quote.ok) fleetTicks = quote.preview.ticks ?? null;
+    });
     const stopFrame = game.onFrame((now) => {
       if (game.techTree.peek() && game.rules.peek()) return;
       const f = game.frame.peek();
@@ -76,11 +85,13 @@ export function MapView({ game }: { game: Game }) {
         attract: phase === "start",
         announce: game.announcement.peek(),
         composer: game.composer.peek(),
+        fleetTicks,
         holds: game.holds.peek(),
       });
     });
 
     const disposers = [
+      stopPreview,
       effect(() => {
         void freeRect.value;
         resize();

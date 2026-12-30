@@ -869,12 +869,7 @@ impl GameSession {
             || 5.max(now.div_ceil(5)),
             |w| w.window_min.max((now * w.window_percent).div_ceil(100)),
         );
-        let muster = if *kind == TransitKind::Fleet {
-            self.muster_window(player, target)
-        } else {
-            0
-        };
-        let floor = self.flight_ticks(Some(player), 0, kind).max(muster);
+        let floor = 1;
         if now.saturating_sub(floor) < threshold {
             return None;
         }
@@ -892,7 +887,12 @@ impl GameSession {
                         },
                     )
             })
-            .map(|l| (l.location_id, self.flight_owner(player, l)))
+            .map(|l| {
+                (
+                    l.location_id,
+                    self.flight_discount(self.flight_owner(player, l), kind),
+                )
+            })
             .collect();
         let mut best = LaunchWindow {
             best_ticks: now,
@@ -900,10 +900,8 @@ impl GameSession {
         };
         for wait in (step..=config.window_horizon).step_by(step as usize) {
             let tick = self.current_tick().0.checked_add(u64::from(wait))?;
-            let dest = self.position_at(target, tick)?;
-            for &(origin, owner) in &origins {
-                let distance = orbit::distance(self.position_at(origin, tick)?, dest);
-                let ticks = self.flight_ticks(owner, distance, kind).max(muster);
+            for &(origin, discount) in &origins {
+                let ticks = self.flight_ticks(origin, target, tick, kind, discount)?;
                 if ticks < best.best_ticks {
                     best = LaunchWindow {
                         best_ticks: ticks,

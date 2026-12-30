@@ -1,5 +1,5 @@
 import type { Body } from "../sim/contract";
-import { orbitAngle, projectRadial, projectRadius, type Vec } from "../lib/orbit";
+import { orbitalTransfer, orbitAngle, projectRadial, projectRadius, type Vec } from "../lib/orbit";
 import { bodyRadius, moonDistance as moonDistanceAt, type ViewSize } from "../world/zoom";
 import type { Rect } from "./camera";
 
@@ -111,6 +111,26 @@ export class Projector {
   screen(id: number, t: number, cam: ViewScale & { toScreen(wx: number, wy: number): Vec }): Vec {
     const w = this.anchor(id, t, cam);
     return cam.toScreen(w.x, w.y);
+  }
+
+  /** Project the physical path first. Blend in the map's extra moon spacing
+   * at the endpoints so a route docks at the visible moon at every zoom. */
+  transfer(origin: number, target: number, depart: number, arrive: number, flyby: boolean,
+    cam: ViewScale & { toScreen(wx: number, wy: number): Vec }) {
+    const route = orbitalTransfer(this.index, origin, target, depart, arrive, flyby);
+    const projected = (p: number) => projectRadial(route(p), this.outer, RADIAL_K);
+    const offset = (id: number, tick: number, p: number) => {
+      const visible = this.anchor(id, tick, cam);
+      const real = projected(p);
+      return { x: visible.x - real.x, y: visible.y - real.y };
+    };
+    const a = offset(origin, depart, 0);
+    const b = offset(target, arrive, 1);
+    return (p: number) => {
+      const q = projected(p);
+      const f = flyby || p <= 0.5 ? p * p * (flyby ? 1 : 2) : 1 - 2 * (1 - p) ** 2;
+      return cam.toScreen(q.x + a.x * (1 - f) + b.x * f, q.y + a.y * (1 - f) + b.y * f);
+    };
   }
 
   place(bodies: readonly Body[], t: number, cam: ViewScale & { toScreen(wx: number, wy: number): Vec }): Placed[] {

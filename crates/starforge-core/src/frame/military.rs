@@ -500,16 +500,6 @@ impl GameSession {
                 }
                 .into(),
             );
-            if self.muster_window(id, target) > 0
-                && self
-                    .travel_time_for_transit(origin, target, &TransitKind::Fleet)
-                    .is_ok_and(|flight| flight < ticks)
-            {
-                p.detail
-                    .as_mut()
-                    .unwrap()
-                    .push_str(" The fleet musters at its origin before departure.");
-            }
         }
         Ok(p)
     }

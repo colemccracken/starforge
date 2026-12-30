@@ -51,6 +51,13 @@ describe("research benefits", () => {
     expect(changes("defense_3_alt", frame)).toEqual([[fmtDuration(43), fmtDuration(8)], [fmtDuration(36), fmtDuration(8)]]);
   });
 
+  it("stacks colony and escort upgrades on the same crewed drive", () => {
+    const frame = newGame("full").frame();
+    frame.research!.tracks.find(t => t.kind === "military")!.completed.push("escort_drives");
+    expect(changes("fast_claims", frame)).toEqual([["85%", "70%"]]);
+    expect(changes("escort_drives", frame)).toEqual([["100%", "85%"]]);
+  });
+
   it("compares fresh training quotes before and after an actual purchase", () => {
     const game = fixtureGame("mind-choices"); // fixture: mind-choices
     for (const id of ["training_2_alt", "training_3", "training_2"]) {

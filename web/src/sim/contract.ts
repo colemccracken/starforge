@@ -1245,7 +1245,7 @@ export interface Project {
 
 export interface ExpeditionOption {
   cost: Resources;
-  /** Travel time in ticks if launched now. A survey probe takes roughly a quarter of a colony package's time on the same route (stage 10). */
+  /** Travel time in ticks if launched now. Colonies and fleets match orbital velocity. Survey probes fly past without braking. */
   ticks: number;
   /** Body id the expedition would launch from. */
   origin: number;
@@ -1302,6 +1302,7 @@ export interface Transit {
   owner: Owner;
   origin: number;
   destination: number;
+  /** Orbital paths use these endpoint ticks, including the destination’s motion until arrival. */
   depart_tick: number;
   arrive_tick: number;
   /** The forces aboard a fleet: the player's own exactly; a rival's while inside sensor range. */
@@ -1747,9 +1748,9 @@ export interface GuideRules {
   tick_seconds: number;
   tiers: GuideTier[];
   unlocks: GuideUnlock[];
-  /** Divide distance by speed, add base (and extra for a claim) and clamp; probes divide the claim time, rounding up. */
-  travel: { base: number; speed: number; min: number; max: number; claim_extra: number; probe_divisor: number; probe_min: number };
-  navigation: null | { attack_warning: number; fleet_signature: number; window_min: number; window_percent: number; window_horizon: number; window_sample: number; fleet_travel_multiplier: number };
+  /** Orbital units/tick². Base, speed and tick limits apply to auxiliary missions. Only non-orbital scenarios use probe_min and probe_divisor. */
+  travel: { acceleration: number; probe_acceleration: number; base: number; speed: number; min: number; max: number; probe_divisor: number; probe_min: number };
+  navigation: null | { attack_warning: number; fleet_signature: number; window_min: number; window_percent: number; window_horizon: number; window_sample: number };
   battle: null | {
     round_ticks: number;
     damage_percent: number;

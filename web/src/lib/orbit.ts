@@ -75,14 +75,6 @@ export function bezier(a: Vec, c: Vec, b: Vec, t: number): Vec {
   };
 }
 
-export function bezierTangent(a: Vec, c: Vec, b: Vec, t: number): Vec {
-  const u = 1 - t;
-  return {
-    x: 2 * u * (c.x - a.x) + 2 * t * (b.x - c.x),
-    y: 2 * u * (c.y - a.y) + 2 * t * (b.y - c.y),
-  };
-}
-
 /**
  * Control point for a transfer arc from a to b that bows away from `away`
  * (normally the star), so paths read as trajectories rather than rulers.
@@ -120,4 +112,37 @@ export function easeOutCubic(t: number): number {
 export function easeInOutCubic(t: number): number {
   const x = clamp(t, 0, 1);
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+/** Tangential velocity in the star's frame, including the motion of a moon's parent. */
+function velocity(index: BodyIndex, id: number, t: number, depth = 0): Vec {
+  const body = index.get(id);
+  if (!body || depth > 8) return { x: 0, y: 0 };
+  const { orbit } = body;
+  const r = orbitOffset(orbit, t);
+  const w = orbit.period_ticks ? 2 * Math.PI / orbit.period_ticks : 0;
+  const parent = orbit.parent === null ? { x: 0, y: 0 } : velocity(index, orbit.parent, t, depth + 1);
+  return { x: parent.x - w * r.y, y: parent.y + w * r.x };
+}
+
+/** The engine picks the intercept tick. Evaluate its burns at fractional times
+ * using the same endpoint constraints as starforge_core::flight::position. */
+export function orbitalTransfer(index: BodyIndex, origin: number, target: number, depart: number, arrive: number, flyby: boolean) {
+  const a = absolutePosition(index, origin, depart);
+  const b = absolutePosition(index, target, arrive);
+  const v = velocity(index, origin, depart);
+  const w = velocity(index, target, arrive);
+  const span = arrive - depart;
+  const axis = (start: number, end: number, initial: number, final: number) => {
+    const drift = initial * span;
+    const change = (final - initial) * span;
+    const bend = 4 * (end - start - drift) - 2 * change;
+    if (flyby) return (p: number) => start + drift * p + (end - start - drift) * p * p;
+    return (p: number) => p <= 0.5
+      ? start + drift * p + (change + bend) * p * p / 2
+      : end - final * span * (1 - p) + (change - bend) * (1 - p) ** 2 / 2;
+  };
+  const x = axis(a.x, b.x, v.x, w.x);
+  const y = axis(a.y, b.y, v.y, w.y);
+  return (p: number): Vec => ({ x: x(p), y: y(p) });
 }

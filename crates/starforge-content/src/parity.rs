@@ -5,6 +5,7 @@ use starforge_core::{
     BalanceConfig, BuildCapacity, EnergyPotential, LocationKind, PlayerId, RelayStatus,
     ResourceRichness, StartingLocation, TerritoryState, TransitKind,
     config::{MapParity, ParityCheck, SingularSite, SystemLayout},
+    flight::{Motion, motion},
     orbit::{distance, position},
 };
 
@@ -209,22 +210,63 @@ fn rich_barren(b: &StartingLocation) -> bool {
         && b.starting_infrastructure.is_empty()
 }
 
+// Every seat and candidate samples the same orbits hundreds of times. Cache
+// the opening plus the common flight horizon. Longer trips still solve normally.
+struct OpeningOrbits<'a> {
+    bodies: &'a [StartingLocation],
+    samples: Vec<Vec<Motion>>,
+}
+impl<'a> OpeningOrbits<'a> {
+    fn new(bodies: &'a [StartingLocation]) -> Option<Self> {
+        let mut paths = Self {
+            bodies,
+            samples: vec![],
+        };
+        for b in bodies {
+            let track = (0..=u64::from(WINDOW) + 192)
+                .map(|t| paths.at(b.location_id, t))
+                .collect::<Option<Vec<_>>>()?;
+            paths.samples.push(track);
+        }
+        Some(paths)
+    }
+    fn at(&self, id: u32, t: u64) -> Option<Motion> {
+        let i = id.checked_sub(1)? as usize;
+        self.samples
+            .get(i)
+            .and_then(|track| track.get(t as usize))
+            .copied()
+            .or_else(|| {
+                motion(id, t, self.bodies.len(), |n| {
+                    self.bodies.get(n.checked_sub(1)? as usize)?.orbit
+                })
+            })
+    }
+}
+
 fn elapsed(
     balance: &BalanceConfig,
-    bodies: &[StartingLocation],
+    paths: &OpeningOrbits,
     home: &StartingLocation,
     target: &StartingLocation,
     launch: u32,
 ) -> Option<u32> {
+    let bodies = paths.bodies;
     let flight = |kind, elapsed: u32| {
         let tick = u64::from(launch) + u64::from(elapsed);
-        let pos = |id| {
-            position(id, tick, bodies.len(), |i| {
-                bodies.get(i.checked_sub(1)? as usize)?.orbit
-            })
+        let orbit = |i: u32| bodies.get(i.checked_sub(1)? as usize)?.orbit;
+        let dt = if let Some(drive) = balance.travel.drive(&kind, 0) {
+            drive.ticks(paths.at(home.location_id, tick)?, |d| {
+                paths.at(target.location_id, tick + u64::from(d))
+            })?
+        } else {
+            let pos = |id| position(id, tick, bodies.len(), orbit);
+            balance.auxiliary_ticks(
+                distance(pos(home.location_id)?, pos(target.location_id)?),
+                &kind,
+            )
         };
-        let d = distance(pos(home.location_id)?, pos(target.location_id)?);
-        elapsed.checked_add(balance.travel_ticks(d, &kind))
+        elapsed.checked_add(dt)
     };
     let mut t = flight(TransitKind::Survey, 0)?;
     if target.hostile_remnant.is_some() {
@@ -255,6 +297,7 @@ fn measure(
     bodies: &[StartingLocation],
     homes: &[&StartingLocation],
 ) -> Option<Vec<ParityCheck>> {
+    let paths = OpeningOrbits::new(bodies)?;
     let mut checks = METRICS.map(|(name, gap_limit, time_limit)| ParityCheck {
         metric: name.into(),
         gap_limit,
@@ -287,11 +330,11 @@ fn measure(
                 if b.kind == LocationKind::Moon {
                     if b.orbit?.parent == Some(home.location_id) {
                         // All sibling moons should be accessible, not only the closest.
-                        *moon = (*moon).max(elapsed(balance, bodies, home, b, launch)?);
+                        *moon = (*moon).max(elapsed(balance, &paths, home, b, launch)?);
                     }
                     continue;
                 }
-                let t = elapsed(balance, bodies, home, b, launch)?;
+                let t = elapsed(balance, &paths, home, b, launch)?;
                 match b.site {
                     Some(SingularSite::DeepVein) => *vein = t,
                     Some(SingularSite::DormantArray) => *array = t,
@@ -425,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn equal_radius_and_equal_opening_times_can_mask_later_inequality() {
+    fn equal_radius_and_similar_opening_times_can_mask_later_inequality() {
         let mut bundle = duel();
         let balance = &bundle.game_config.balance;
         let scenario = &mut bundle.scenario_config;
@@ -436,10 +479,10 @@ mod tests {
         for (i, phase) in [(0, 0), (1, 180_000), (3, 14_000), (5, 166_000)] {
             bodies[i].orbit.as_mut().unwrap().phase_mdeg = phase;
         }
-        assert_eq!(
-            elapsed(balance, bodies, &bodies[0], &bodies[3], 0),
-            elapsed(balance, bodies, &bodies[1], &bodies[5], 0)
-        );
+        let paths = OpeningOrbits::new(bodies).unwrap();
+        let first = elapsed(balance, &paths, &bodies[0], &bodies[3], 0).unwrap();
+        let second = elapsed(balance, &paths, &bodies[1], &bodies[5], 0).unwrap();
+        assert!(first.abs_diff(second) <= 1);
         let report = assess(balance, bodies, &scenario.player_ids, axes);
         assert!(!report.passed);
         let check = report

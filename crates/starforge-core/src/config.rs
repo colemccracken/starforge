@@ -237,10 +237,14 @@ impl Default for BalanceConfig {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct TravelConfig {
+    /// Maximum acceleration in orbital units per tick squared.
+    pub acceleration: u32,
+    pub probe_acceleration: u32,
+    /// Non-spatial network scenarios only.
     pub probe_divisor: u32,
     pub probe_min: u32,
+    /// Auxiliary missions (raids, pacification, strikes and legacy assaults).
     pub base: u32,
-    pub claim_extra: u32,
     pub speed: u32,
     pub min: u32,
     pub max: u32,
@@ -252,17 +256,8 @@ impl TravelConfig {
             .div_ceil(self.probe_divisor.max(1))
             .max(self.probe_min.max(1))
     }
-    pub fn ticks(&self, distance: u32, kind: &crate::TransitKind) -> u32 {
-        if *kind == crate::TransitKind::Survey {
-            return self.probe_ticks(self.ticks(distance, &crate::TransitKind::Claim));
-        }
-        let extra = if *kind == crate::TransitKind::Claim {
-            self.claim_extra
-        } else {
-            0
-        };
+    fn auxiliary_ticks(&self, distance: u32) -> u32 {
         self.base
-            .saturating_add(extra)
             .saturating_add(distance / self.speed.max(1))
             .max(self.min)
             .min(self.max)
@@ -275,7 +270,8 @@ impl Default for TravelConfig {
             probe_divisor: 4,
             probe_min: 3,
             base: 12,
-            claim_extra: 3,
+            acceleration: 1,
+            probe_acceleration: 8,
             speed: 15,
             min: 15,
             max: 100,
@@ -473,12 +469,10 @@ impl BalanceConfig {
         self.skirmish.as_ref()?.conflict.as_ref()
     }
 
-    pub fn travel_ticks(&self, distance: u32, kind: &crate::TransitKind) -> u32 {
-        let ticks = self.travel.ticks(distance, kind);
-        if matches!(
-            kind,
-            crate::TransitKind::Assault | crate::TransitKind::Fleet
-        ) && let Some(c) = self.conflict()
+    pub fn auxiliary_ticks(&self, distance: u32, kind: &crate::TransitKind) -> u32 {
+        let ticks = self.travel.auxiliary_ticks(distance);
+        if matches!(kind, crate::TransitKind::Assault)
+            && let Some(c) = self.conflict()
         {
             ticks.saturating_mul(c.assault_travel_multiplier)
         } else {

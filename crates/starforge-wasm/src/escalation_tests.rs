@@ -2276,7 +2276,7 @@ fn with_projects(g: &GameSession, track: Track, projects: &[&str]) -> GameSessio
 }
 
 #[test]
-fn targeted_flights_match_quotes_without_crossing_over_to_other_missions() {
+fn crewed_flights_share_drive_upgrades_while_probes_raids_and_strikes_are_separate() {
     let mut s = armed().snapshot();
     s.config.balance.travel.min = 60;
     s.config.balance.travel.max = 60;
@@ -2294,42 +2294,54 @@ fn targeted_flights_match_quotes_without_crossing_over_to_other_missions() {
         troops: 0,
     };
     let strike = shoot(3, Yield::Destroy);
-    let flight = |game: &GameSession, command: &Command, ticks| {
+    let flight = |game: &GameSession, command: &Command| {
         let mut g = game.clone();
         let quote = g.preview(PLAYER, command.clone()).unwrap();
         assert!(quote.enabled, "{command:?}: {:?}", quote.reason);
-        assert_eq!(quote.ticks, Some(ticks), "{command:?}");
+        let ticks = quote.ticks.unwrap();
         order(&mut g, PLAYER, command.clone());
-        assert_eq!(g.state().transits[0].eta_tick.0, u64::from(ticks));
+        let transit = &g.state().transits[0];
+        assert_eq!(transit.depart_tick, game.current_tick());
+        assert_eq!(transit.eta_tick.0, game.current_tick().0 + u64::from(ticks));
+        ticks
     };
+    let survey_base = flight(&start, &survey);
+    let claim_base = flight(&start, &claim);
+    let fleet_base = flight(&start, &fleet);
     let civil = with_projects(
         &start,
         Track::Economy,
         &["economy_1", "common_sorting", "fast_claims"],
     );
-    flight(&civil, &survey, 15);
-    flight(&civil, &claim, 51);
+    assert_eq!(flight(&civil, &survey), survey_base);
+    assert!(flight(&civil, &claim) < claim_base);
+    assert!(flight(&civil, &fleet) < fleet_base);
     let scouting = with_projects(&start, Track::Economy, &["economy_1", "fast_surveys"]);
-    flight(&scouting, &survey, 12);
-    flight(&scouting, &claim, 60);
+    assert!(flight(&scouting, &survey) < survey_base);
+    assert_eq!(flight(&scouting, &claim), claim_base);
+    assert_eq!(flight(&scouting, &fleet), fleet_base);
     let logistics = with_projects(
         &start,
         Track::Economy,
         &["economy_1", "economy_2", "fast_claims"],
     );
-    flight(&logistics, &claim, 43); // 12% logistics plus 15% claim reduction.
+    assert!(flight(&logistics, &claim) < flight(&civil, &claim));
     let escort = with_projects(&start, Track::Military, &["escort_drives"]);
-    flight(&escort, &fleet, 51);
-    flight(&escort, &raid, 60);
-    flight(&escort, &survey, 15);
+    assert_eq!(flight(&escort, &fleet), flight(&civil, &fleet));
+    assert_eq!(flight(&escort, &claim), flight(&civil, &claim));
+    assert_eq!(flight(&escort, &raid), 60);
+    assert_eq!(flight(&escort, &survey), survey_base);
+    let both = with_projects(&civil, Track::Military, &["escort_drives"]);
+    assert!(flight(&both, &claim) < flight(&civil, &claim));
+    assert!(flight(&both, &fleet) < flight(&civil, &fleet));
     let military = with_projects(
         &start,
         Track::Military,
         &["troop_drills", "raid_drives", "siege_drives"],
     );
-    flight(&military, &fleet, 60);
-    flight(&military, &raid, 48);
-    flight(&military, &strike, 48 + 2 * 51);
+    assert_eq!(flight(&military, &fleet), fleet_base);
+    assert_eq!(flight(&military, &raid), 48);
+    assert_eq!(flight(&military, &strike), 48 + 2 * 51);
     let strategic = with_projects(
         &start,
         Track::Military,
@@ -2341,7 +2353,7 @@ fn targeted_flights_match_quotes_without_crossing_over_to_other_missions() {
         ],
     );
     assert!(!strategic.preview(PLAYER, strike).unwrap().enabled);
-    flight(&strategic, &shoot(2, Yield::Cripple), 48 + 2 * 60);
+    assert_eq!(flight(&strategic, &shoot(2, Yield::Cripple)), 48 + 2 * 60);
 }
 
 #[test]

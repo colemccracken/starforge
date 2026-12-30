@@ -86,22 +86,29 @@ impl GameSession {
         }
         // A fleet's drive plume is visible at four times normal sensor range.
         let signature = war.map_or(1, |w| w.fleet_signature);
-        self.craft_position(
-            transit.origin_id,
-            transit.destination_id,
-            transit.depart_tick.0,
-            transit.eta_tick.0,
-        )
-        .is_some_and(|p| sensors.contains(p, signature))
+        self.craft_position(transit)
+            .is_some_and(|p| sensors.contains(p, signature))
     }
 
-    pub(crate) fn craft_position(
-        &self,
-        origin: u32,
-        destination: u32,
-        depart: u64,
-        arrive: u64,
-    ) -> Option<Point> {
+    fn craft_position(&self, transit: &TransitState) -> Option<Point> {
+        let (origin, destination) = (transit.origin_id, transit.destination_id);
+        let (depart, arrive) = (transit.depart_tick.0, transit.eta_tick.0);
+        if matches!(
+            transit.kind,
+            crate::TransitKind::Survey | crate::TransitKind::Claim | crate::TransitKind::Fleet
+        ) {
+            let now = self.current_tick().0;
+            if now < depart {
+                return self.position_at(origin, now);
+            }
+            return Some(crate::flight::position(
+                self.motion_at(origin, depart)?,
+                self.motion_at(destination, arrive)?,
+                transit.kind == crate::TransitKind::Survey,
+                now - depart,
+                arrive.saturating_sub(depart),
+            ));
+        }
         let a = self.position_at(origin, depart.min(self.current_tick().0))?;
         let b = self.position_at(destination, arrive)?;
         // Quadratic transfer, bowed away from the star by 16% of the chord,

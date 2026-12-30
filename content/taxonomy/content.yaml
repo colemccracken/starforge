@@ -96,7 +96,8 @@ entries:
       - ruleset.balance.travel.probe_min
       - ruleset.balance.travel.probe_divisor
       - ruleset.balance.travel.base
-      - ruleset.balance.travel.claim_extra
+      - ruleset.balance.travel.acceleration
+      - ruleset.balance.travel.probe_acceleration
       - ruleset.balance.travel.speed
       - ruleset.balance.travel.min
       - ruleset.balance.travel.max

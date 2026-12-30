@@ -64,8 +64,8 @@ export const victoryOrders = [
     [351, upgrade(13, 'datacenter')],
     [354, upgrade(15, 'datacenter')],
     [465, { type: 'start_research', track: 'training', technology: 'training_2_alt' }],
+    [510, upgrade(3, 'datacenter')],
     [564, train],
-    [576, upgrade(3, 'datacenter')],
     [582, upgrade(13, 'datacenter')],
     [618, upgrade(6, 'energy_producer')],
 ];

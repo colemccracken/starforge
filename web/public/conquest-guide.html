@@ -176,7 +176,7 @@ main.failed { display: none; }
   <p class="sub">Skip the hold for colonies. Recovery begins as soon as ownership changes. The two fights run in rounds of {r.battle.round_ticks|s}, and you can press, reinforce or retreat while they last.</p>
   <ol class="seq">
     <li><span class="k">1</span><div class="t">Survey</div><div class="d">You cannot send a fleet, raid or strike at a world you have not surveyed or do not have in sensor range.<span class="w">probe {r.unlocks.survey.cost|dots}</span></div></li>
-    <li><span class="k">2</span><div class="t">Muster</div><div class="d">Send at least one warship; troops ride with it. The flight cannot be recalled, and the defender sees it coming.<span class="w">{r.navigation.attack_warning|s} warning, minimum</span></div></li>
+    <li><span class="k">2</span><div class="t">Launch</div><div class="d">Send at least one warship to carry your troops. The fleet leaves immediately. On short trips the defender sees it from launch.<span class="w">No recall in flight</span></div></li>
     <li><span class="k">3</span><div class="t">Orbit</div><div class="d">Your warships against theirs plus the defence lattice, a round every {r.battle.round_ticks|s}. The world stays connected until orbit falls.<span class="w">even fights last about {v.even|s}</span></div></li>
     <li><span class="k">4</span><div class="t">Landing</div><div class="d">Troops land automatically after winning orbit. A successful landing captures a colony immediately. Ships alone can blockade it.<span class="w">ties go to the {r.battle.tie_winner}</span></div></li>
     <li><span class="k">5</span><div class="t">Homeworld hold</div><div class="d">To take a rival’s homeworld, keep ships in orbit and troops on the surface. A relief fleet can break the occupation or freeze its clock.<span class="w">Base time {r.battle.hold_ticks|s}</span></div></li>
@@ -272,16 +272,16 @@ main.failed { display: none; }
     </ul></article>
     <article><h3>Sending a fleet</h3><ul>
       <li>A fleet needs at least <strong>{r.battle.min_escort|of:warship}</strong>; ground forces cannot fly alone. Sending is {r.unlocks.send_fleet.cost|price}.</li>
-      <li>Flight time is {r.travel.base|s} plus distance, between {r.travel.min} and {r.travel.max|s}. Worlds move, so the same trip is shorter at some moments; the game offers to wait when waiting saves at least {r.navigation.window_percent|pct} and {r.navigation.window_min|s}.</li>
-      <li>Any attack takes at least <strong>{r.navigation.attack_warning|s}</strong> in total. If the trip is shorter, the fleet musters first, and the units have already left their world's defence.</li>
-      <li>The target's owner always sees an attack for its last {r.navigation.attack_warning|s}. Anyone else sees a fleet inside {r.navigation.fleet_signature|times} their sensor range.</li>
-      <li><strong>Flights cannot be recalled</strong>, but once a fleet is fighting it can retreat. A fleet sent to your own world joins its garrison with no muster. A fleet sent to a neutral world surveys it and flies home.</li>
+      <li>Colony ships, reinforcements and invasions take the same time on the same route. Ships accelerate for half the trip, then brake to match the destination’s orbit.</li>
+      <li>Watch where the target is heading. The game points out a later launch when it cuts flight time by at least {r.navigation.window_percent|pct} and {r.navigation.window_min|s}.</li>
+      <li>Fleets launch immediately. The defender sees the last {r.navigation.attack_warning|s} of the approach, or the whole flight if it’s shorter. Sensors can pick up fleets earlier at {r.navigation.fleet_signature|times} normal range.</li>
+      <li><strong>Flights cannot be recalled</strong>, but once a fleet is fighting it can retreat. A fleet sent to your own world joins its garrison. A fleet sent to a neutral world surveys it and flies home.</li>
     </ul></article>
     <article><h3>Fighting in rounds</h3><ul>
       <li>A round resolves every <strong>{r.battle.round_ticks|s}</strong>. Both sides fire at once, each dealing about {r.battle.damage_percent|frac} of its current strength. Fixed defences fire every round and are never damaged.</li>
       <li>The stronger side always takes at least {r.battle.min_volley_loss|of:unit} off the weaker each round. At {r.battle.rout_ratio|times} the strength, the weaker line breaks in a single round. An even fight of six against six lasts about {v.even|s}.</li>
       <li><strong>Stance.</strong> Steady is the default. <strong>Press</strong> deals {v.pressFire} more and takes {v.pressExposure} more, from the next round. Either side can switch at any time. Every new fight starts steady, so a landing after the orbit fight does too.</li>
-      <li><strong>Retreat.</strong> The attacker can break off: one parting round of fire, then the ships and any troops aboard fly to their nearest world with no muster.</li>
+      <li><strong>Retreat.</strong> The attacker can break off: one parting round of fire, then the ships and any troops aboard fly to their nearest world.</li>
       <li><strong>Reinforce.</strong> A fleet that arrives joins the fight in progress. For the defender, units finishing in the queue and defence levels finishing mid-fight count from the next round. The defender can also send units away.</li>
       <li>Troops land by themselves on the first orbital win. If that landing fails, fresh troops wait aboard until you order them down.</li>
     </ul></article>
@@ -307,7 +307,7 @@ main.failed { display: none; }
       <li>A captured world counts toward your connected worlds at once.</li>
     </ul></article>
     <article><h3>Raids</h3><ul>
-      <li>Raids unlock at {r.unlocks.raid.tier|tier} and cost {r.raid.cost|cost}. They launch from your fastest world without a muster warning and require no units.</li>
+      <li>Raids unlock at {r.unlocks.raid.tier|tier} and cost {r.raid.cost|cost}. They launch from your fastest world and require no units. Base flight time is {r.travel.base|s} plus distance divided by {r.travel.speed}, bounded by {r.travel.min|s} and {r.travel.max|s}.</li>
       <li>A raid succeeds if its strength of <strong>{r.raid.strength}</strong> beats the world's orbital defence. Stop it with {v.raidShips|of:stationed warship} ({r.unlocks.warship.strength} each) or a level {v.raidLattice} lattice ({r.unlocks.defense_lattice.effect.orbital_strength} per level).</li>
       <li>A successful raid cuts the world off for up to <strong>{r.raid.cut_ticks|s}</strong>. A cut world fights without bonuses and can stall training. {r.unlocks.defense_3_alt.name} caps the outage at {r.unlocks.defense_3_alt.bonuses.relay_failover|s}.</li>
       <li>While a rival's ascension run is going, its site is exposed: raids on it hit at strength <strong>{r.raid.ascension_strength}</strong>, which takes {v.boostLattice|of:lattice level}, or {v.boostShips|of:warship}, to stop. The first to succeed uses up that bonus for the run, and boosted raids still in flight then land at {r.raid.strength}. A repelled raid does not use it up, and a new run starts exposed again.</li>
@@ -316,7 +316,7 @@ main.failed { display: none; }
       <li>Complete any project at <strong>Military level {r.unlocks.military_3.level}</strong>, then build an arsenal on a world with a working level {r.unlocks.strategic_arsenal.datacenter_level} datacenter.</li>
       <li>An arsenal holds {r.unlocks.strategic_arsenal.effect.warhead_capacity} warheads per level, up to level {r.unlocks.strategic_arsenal.max_level}. Warheads are built one at a time for {r.strike.cost|cost} and normally take {r.strike.ticks|s} each.</li>
       <li><strong>{r.unlocks.military_4_alt.name}.</strong> {r.unlocks.military_4_alt.gain}</li>
-      <li>A salvo flies for {r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the normal trip. Every player sees it.</li>
+      <li>A salvo flies for {r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the base raid flight time. Every player sees it.</li>
       <li>Each working lattice level stops {r.strike.lattice_per_level|of:warhead}. A blockade disables the lattice. Military works gain one interception at each of levels {r.strike.intercepting_ground_levels|list}. Every {r.strike.ships_per_intercept|word} stationed warships stop one.</li>
       <li><strong>Cripple</strong> ({r.strike.cripple_landed|of:warhead} lands): every installation goes offline and needs repair at {r.strike.offline_repair_percent|frac} its build cost; the garrison is {r.strike.cripple_survivor_divisor|cut}.</li>
       <li><strong>Destroy</strong> (any Military project at level {r.unlocks.military_4.level}, {r.strike.destroy_landed|of:warhead} land): the world is gone for the rest of the game. Nobody can claim it.</li>
@@ -325,7 +325,7 @@ main.failed { display: none; }
     <article><h3>Seeing and being seen</h3><ul>
       <li>Each world sees {r.sensors.base} units around it. On connected worlds, {r.unlocks.defense_2.name} adds {r.unlocks.defense_2.bonuses.sensors_and_intelligence}, {r.unlocks.defense_3.name} adds {r.unlocks.defense_3.bonuses.sensors_and_intelligence} and {r.unlocks.defense_4.name} adds {r.unlocks.defense_4.bonuses.sensors_and_intelligence}. {r.unlocks.home_watch.name} extends the homeworld’s range by {r.unlocks.home_watch.bonuses.home_watch}. {r.unlocks.lattice_sensors.name} adds {r.unlocks.lattice_sensors.bonuses.lattice_sensors} at worlds with a working lattice. Separately, the Scout Director adds {r.unlocks.scout_director.effect_by_tier|first} to {r.unlocks.scout_director.effect_by_tier|max}.</li>
       <li>Inside your sensor range you see a world's owner, forces, defences and arsenal live. Outside it you see your last survey, marked as old.</li>
-      <li>Probes take {r.travel.probe_divisor|per} of a convoy's time. Every fleet arrival also records a survey.</li>
+      <li>Probes can accelerate {v.probeThrust|times} as hard as crewed ships. They transmit the survey as they fly past without braking. Every fleet arrival also records a survey.</li>
       <li>With no survey and no sensor cover, the forecast reads "Defences are unknown" and no attack can be sent.</li>
     </ul></article>
     <article><h3>Defeat and victory</h3><ul>
@@ -377,13 +377,13 @@ main.failed { display: none; }
 <script type="application/json" id="guide-prose">
 {
   "survey": { "name": "Survey probe", "group": "Intel", "tag": "{u.cost|dots}",
-    "time": "{r.travel.probe_divisor|per} of a convoy's trip, {r.travel.probe_min|s} at least",
+    "time": "high-acceleration flyby",
     "does": "Reveals a world's traits, owner, forces and defences as they are on arrival.",
     "fight": "Nothing can be sent at a world you have not surveyed or do not have in sensor range. Rival worlds can be surveyed again for fresh numbers." },
   "defense_lattice": { "name": "Defence lattice", "group": "Defence", "tag": "{u.placement} · {u.effect.orbital_strength} per level",
     "does": "Adds {u.effect.orbital_strength} fixed orbital defence per working level, and each level stops {u.effect.interception|of:warhead} per salvo.",
     "fight": "A level {v.raidLattice} lattice stops an ordinary raid. It survives battles but goes offline after capture and stops working under blockade." },
-  "raid": { "name": "Raid", "group": "Orders", "tag": "{u.cost|dots}", "time": "one trip, no muster",
+  "raid": { "name": "Raid", "group": "Orders", "tag": "{u.cost|dots}", "time": "one raid flight",
     "does": "Cuts a rival world off from its owner's pool for {r.raid.cut_ticks|s} if strength {r.raid.strength} beats its orbital defence.",
     "fight": "Uses no units. A cut world fights without research or agent bonuses and stops counting for training. While a rival's ascension run is going, raids on its site hit at {r.raid.ascension_strength} until one succeeds; that success uses up the bonus for the run." },
   "pacify": { "name": "Pacify", "group": "Orders", "tag": "{u.cost|dots}", "time": "one trip",
@@ -402,7 +402,7 @@ main.failed { display: none; }
     "does": "Lands once orbit is won. A win takes a colony immediately or starts a homeworld hold of {r.battle.hold_ticks|s}.",
     "fight": "Strength {u.strength}, raised by Military research and the Battle Coordinator. Dies with the fleet if orbit is lost." },
   "send_fleet": { "name": "Send a fleet", "group": "Orders", "tag": "{u.cost|price} · no recall",
-    "time": "{r.travel.base|s} plus distance; {r.navigation.attack_warning|s} at least for an attack",
+    "time": "same flight time as a colony ship",
     "does": "Moves warships, with or without troops, from one of your worlds to any surveyed world.",
     "fight": "Orbit and landing are fought in {r.battle.round_ticks|s} rounds. Colonies fall on landing. A homeworld requires a hold of {r.battle.hold_ticks|s} unless shortened by {r.unlocks.military_4.name}. While it fights you can press, reinforce or retreat. Try it in the battle calculator below." },
   "battle_coordinator": { "name": "Battle Coordinator", "group": "Agents", "tag": "holds {u.throughput} throughput",
@@ -421,11 +421,11 @@ main.failed { display: none; }
     "does": "One shot. Spent at launch.",
     "fight": "Each one must get past the target's interception. Try it in the strike calculator." },
   "cripple": { "name": "Crippling strike", "group": "Strategic", "tag": "{u.landed|word} must land",
-    "time": "{r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the trip",
+    "time": "{r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the base raid flight time",
     "does": "Every installation on the target goes offline and its garrison is {r.strike.cripple_survivor_divisor|cut}.",
     "fight": "Repairs normally cost {r.strike.offline_repair_percent|frac} the build price. A run at that site can only continue elsewhere with {r.unlocks.training_4_alt.name}." },
   "destroy": { "name": "Destroying strike", "group": "Strategic", "tag": "{u.landed|word} must land",
-    "time": "{r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the trip",
+    "time": "{r.strike.warning_ticks|s} plus {r.strike.travel_multiplier|times} the base raid flight time",
     "does": "Removes the world from the game: no owner, no buildings, nothing to claim, ever.",
     "fight": "If it was their homeworld, they are defeated with no captor. If only {r.strike.cripple_landed|of:warhead} lands, the world is crippled instead." },
   "ascension_complex": { "name": "Ascension complex", "group": "The other win", "tag": "{u.levels.0.cost|dots}",
@@ -435,7 +435,7 @@ main.failed { display: none; }
     "does": "Wins the game for whoever finishes it, whatever the state of the war.",
     "fight": "A cut site stalls the run. Capture, crippling or destruction ends it unless {r.unlocks.training_4_alt.name} can move it to another complex." },
 
-  "claim": { "name": "Claim", "time": "one trip",
+  "claim": { "name": "Claim", "time": "same flight time as a fleet",
     "does": "Sends a colony package to a surveyed world nobody holds. The world is yours when it lands." },
   "datacenter": { "name": "Datacenter",
     "does": "Adds {u.effect.capacity} compute capacity per working level. The model tier caps each upgrade. Training, research, the strategic arsenal and the ascension complex all need one." },
@@ -466,7 +466,7 @@ main.failed { display: none; }
   "exchange": { "name": "Exchange", "does": "Trades {u.rate} units of one material for one of another. {r.unlocks.economy_3_alt.name} reduces this to {r.unlocks.economy_3_alt.bonuses.market_making} for one." },
   "cancel_units": { "name": "Cancel units", "does": "Takes waiting units off a world's build queue. The one already in production stays." },
   "land": { "name": "Land", "does": "Orders troops waiting aboard a blockading fleet down to the surface, after a landing has failed." },
-  "retreat": { "name": "Retreat", "does": "Breaks off a fight: one parting round of fire, then the ships and any troops aboard fly to their nearest world with no muster." },
+  "retreat": { "name": "Retreat", "does": "Breaks off a fight: one parting round of fire, then the ships and any troops aboard fly to their nearest world." },
   "assault": { "name": "Assault", "does": "Sends a whole garrison at a surveyed rival world from the world best placed: one whose forces outweigh both of its defences if there is one, otherwise the nearest with warships." },
   "set_stance": { "name": "Set stance", "does": "Switches your side of a fight between steady and press, from the next round." },
   "cancel_warhead": { "name": "Cancel a warhead", "does": "Takes a waiting warhead off an arsenal's queue." }
@@ -632,6 +632,7 @@ function forecastBattle(attacker, world) {
 }
 
 function work() {
+  V.probeThrust = R.travel.probe_acceleration / R.travel.acceleration;
   const stance = (id) => R.battle.stances.find((s) => s.id === id);
   const press = stance("press");
   if (press) { V.pressFire = `${press.fire_percent - 100}%`; V.pressExposure = `${press.exposure_percent - 100}%`; }

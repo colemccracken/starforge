@@ -4,6 +4,7 @@ pub mod command;
 pub mod config;
 pub mod escalation;
 pub mod event;
+pub mod flight;
 pub mod frame;
 pub mod ids;
 pub mod mind;

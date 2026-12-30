@@ -801,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn a_brief_nine_tick_advantage_triggers_a_deterministic_retry() {
+    fn a_twelve_tick_advantage_triggers_a_deterministic_retry() {
         let (mut rules, mut scenario) = documents("full");
         configure_seats(&mut rules, &mut scenario, &[None, None]).unwrap();
         scenario.seed = MatchSeed(181);
@@ -821,7 +821,7 @@ mod tests {
                 .find(|c| c.metric == "rich_barren")
                 .unwrap()
                 .max_gap,
-            9
+            12
         );
         assert!(!initial.passed);
         let accepted = compile_scenario_config(&rules, &scenario).unwrap();

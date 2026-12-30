@@ -491,7 +491,7 @@ function RetreatConfirm({
             , <span class="num">{fmtDuration(option.ticks)}</span> away
           </>
         ) : null}
-        , taking one <Term k="retreat">parting volley</Term> as they go. No muster: they fly at once.
+        , taking one <Term k="retreat">parting volley</Term> as they go.
       </p>
       {!option.enabled && option.reason ? <p class="reason">{option.reason}</p> : null}
       <div class="battle__confirm-row">

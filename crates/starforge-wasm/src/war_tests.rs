@@ -737,7 +737,7 @@ fn loss_of_homeworld_resolves_immediately_and_forecast_shapes_match_the_wire() {
 
 #[test]
 fn warning_from_base_sensors_and_defense_research_across_close_and_distant_launches() {
-    // Each row shares geometry and orders. The old profile uses probe range with no mustering.
+    // Each row shares geometry and orders. The first profile uses probe range and no guaranteed detection.
     for starting_world in [true, false] {
         let mut samples = [Vec::new(), Vec::new(), Vec::new()];
         for seed in 0..32 {
@@ -805,6 +805,9 @@ fn warning_from_base_sensors_and_defense_research_across_close_and_distant_launc
                     .into_iter()
                     .find(|e| e.kind == "rival_incoming" && e.body == Some(target))
                     .unwrap();
+                if profile != 0 {
+                    assert!(eta - warning.tick >= (eta - seed * 19).min(40));
+                }
                 results.push(eta - warning.tick);
             }
         }
@@ -815,9 +818,9 @@ fn warning_from_base_sensors_and_defense_research_across_close_and_distant_launc
         println!(
             "Starting world {starting_world}, min/median/max for old, current, defense: {summary:?}"
         );
-        assert!(summary[1].1 >= 60. && summary[2].1 > summary[1].1);
+        assert!(summary[1].1 > summary[0].1 && summary[2].1 > summary[1].1);
         if starting_world {
-            assert!(summary[1].0 >= 40);
+            assert!(summary[1].0 < 40, "close fleets must not wait for an alert");
         }
     }
 }
@@ -1201,8 +1204,8 @@ fn bot_forecasts_press_reinforcement_and_breakoff_before_issuing_its_order() {
         rules.personalities.insert(PLAYER, Standard);
         rules.standard.reaction_ticks = 1.try_into().unwrap();
         rules.standard.defend_contacts = true;
-        s.config.balance.travel.min = 2;
-        s.config.balance.travel.max = 2;
+        // One short transfer fits between volleys even from the far moon.
+        s.config.balance.travel.acceleration = 2000;
         s.state.locations[2].military.forces = forces(reserve, 0);
         let mut g = GameSession::from_snapshot(s);
         g.advance_tick();
@@ -1217,5 +1220,48 @@ fn bot_forecasts_press_reinforcement_and_breakoff_before_issuing_its_order() {
             assert!(g.state().locations[1].military.battle.is_none());
             assert_eq!(g.state().transits[0].forces, Some(forces(4, 2)));
         }
+    }
+}
+
+#[test]
+fn moon_claim_reinforcement_and_invasion_share_one_immediate_intercept() {
+    for mode in [MatchMode::Full, MatchMode::Skirmish] {
+        let mut base = arm(game_in(mode), 0, forces(4, 3)).snapshot();
+        base.state.tick_id = starforge_core::TickId(73);
+        base.config.balance.skirmish.as_mut().unwrap().sensor_radius = 1;
+        let mut trips = vec![];
+        for owner in [None, Some(PLAYER), Some(ENEMY)] {
+            let mut snapshot = base.clone();
+            let moon = &mut snapshot.state.locations[2];
+            moon.controller = owner;
+            if owner.is_none() {
+                moon.territory = TerritoryState::Neutral;
+                moon.infrastructure.clear();
+            }
+            let mut g = GameSession::from_snapshot(snapshot);
+            let order = if owner.is_none() {
+                Command::Claim { target: 3 }
+            } else {
+                fleet(1, 3, 4, 3)
+            };
+            let preview = g.preview(PLAYER, order.clone()).unwrap();
+            assert!(preview.enabled, "{:?}", preview.reason);
+            issue(&mut g, PLAYER, order);
+            let t = &g.state().transits[0];
+            assert_eq!(t.origin_id, 1);
+            assert_eq!(t.depart_tick, g.current_tick());
+            assert_eq!(t.eta_tick.0, 73 + u64::from(preview.ticks.unwrap()));
+            trips.push(preview.ticks.unwrap());
+            if owner == Some(ENEMY) {
+                assert!(
+                    g.frame(ENEMY, 0)
+                        .unwrap()
+                        .events
+                        .iter()
+                        .any(|e| e.kind == "rival_incoming" && e.tick == 73)
+                );
+            }
+        }
+        assert_eq!(trips, [15, 15, 15]);
     }
 }

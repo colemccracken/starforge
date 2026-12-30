@@ -142,7 +142,7 @@ impl GameSession {
                 ))
             })
             .min()
-            .and_then(|(_, dest)| Some((dest, self.fleet_cruise_ticks(id, body, dest)?)))
+            .and_then(|(_, dest)| Some((dest, self.fleet_ticks(id, body, dest)?)))
     }
     fn battle_notice(
         &self,

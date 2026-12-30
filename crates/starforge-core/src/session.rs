@@ -3799,37 +3799,62 @@ impl GameSession {
             || origin.economy.connected_to_empire)
             .then_some(id)
     }
-    pub(crate) fn flight_ticks(
-        &self,
-        owner: Option<PlayerId>,
-        distance: u32,
-        kind: &TransitKind,
-    ) -> u32 {
+    pub(crate) fn motion_at(&self, id: u32, tick: u64) -> Option<crate::flight::Motion> {
+        crate::flight::motion(id, tick, self.state.locations.len(), |n| {
+            let locations = &self.state.locations;
+            locations
+                .get(n.checked_sub(1)? as usize)
+                .filter(|l| l.location_id == n)
+                .or_else(|| locations.iter().find(|l| l.location_id == n))?
+                .orbit
+        })
+    }
+
+    pub(crate) fn flight_discount(&self, owner: Option<PlayerId>, kind: &TransitKind) -> u32 {
         use crate::mind::{AgentKind, Bonus};
         use TransitKind::*;
-        // A probe uses the convoy distance curve, but only its own flight research.
+        let Some(p) = owner.and_then(|id| self.player_state(id).ok()) else {
+            return 0;
+        };
+        let m = self.config.balance.mind.as_ref();
+        let specialist = match kind {
+            Survey => p.tech(m, Bonus::FastSurveys),
+            Claim | Fleet => p.tech(m, Bonus::FastClaims) + p.tech(m, Bonus::EscortDrives),
+            Assault => p.tech(m, Bonus::EscortDrives),
+            Raid => p.tech(m, Bonus::RaidDrives),
+            StrategicStrike => p.tech(m, Bonus::SiegeDrives),
+            Pacification => 0,
+        };
+        p.tech(m, Bonus::PropulsionAndLogistics)
+            + p.agent_bonus(m, AgentKind::LogisticsCoordinator)
+            + specialist
+    }
+
+    pub(crate) fn flight_ticks(
+        &self,
+        origin: u32,
+        target: u32,
+        launch: u64,
+        kind: &TransitKind,
+        discount: u32,
+    ) -> Option<u32> {
         let balance = &self.config.balance;
-        let mut ticks = balance.travel_ticks(distance, if *kind == Survey { &Claim } else { kind });
-        if let Some(p) = owner.and_then(|id| self.player_state(id).ok()) {
-            let m = balance.mind.as_ref();
-            let specialist = match kind {
-                Survey => p.tech(m, Bonus::FastSurveys),
-                Claim => p.tech(m, Bonus::FastClaims),
-                Fleet | Assault => p.tech(m, Bonus::EscortDrives),
-                Raid => p.tech(m, Bonus::RaidDrives),
-                StrategicStrike => p.tech(m, Bonus::SiegeDrives),
-                Pacification => 0,
-            };
-            let reduction = p.tech(m, Bonus::PropulsionAndLogistics)
-                + p.agent_bonus(m, AgentKind::LogisticsCoordinator)
-                + specialist;
-            ticks = crate::balance::percent(ticks, 100u32.saturating_sub(reduction)).max(1);
+        if let Some(drive) = balance.travel.drive(kind, discount) {
+            return drive.ticks(self.motion_at(origin, launch)?, |dt| {
+                self.motion_at(target, launch.checked_add(dt.into())?)
+            });
         }
-        if *kind == Survey {
-            balance.travel.probe_ticks(ticks)
-        } else {
-            ticks
-        }
+        let distance = crate::orbit::distance(
+            self.position_at(origin, launch)?,
+            self.position_at(target, launch)?,
+        );
+        Some(
+            crate::balance::percent(
+                balance.auxiliary_ticks(distance, kind),
+                100u32.saturating_sub(discount),
+            )
+            .max(1),
+        )
     }
     pub(crate) fn travel_time_for_transit(
         &self,
@@ -3844,22 +3869,20 @@ impl GameSession {
                 .orbit
                 .is_some()
         {
-            let position = |id| {
-                self.position_at(id, self.current_tick().0).ok_or_else(|| {
+            let owner = origin
+                .controller
+                .and_then(|id| self.flight_owner(id, origin));
+            return self
+                .flight_ticks(
+                    origin_location_id,
+                    destination_location_id,
+                    self.current_tick().0,
+                    kind,
+                    self.flight_discount(owner, kind),
+                )
+                .ok_or_else(|| {
                     ValidationError::new("invalid_orbit", "Cannot calculate this orbit")
-                })
-            };
-            let distance = crate::orbit::distance(
-                position(origin_location_id)?,
-                position(destination_location_id)?,
-            );
-            return Ok(self.flight_ticks(
-                origin
-                    .controller
-                    .and_then(|id| self.flight_owner(id, origin)),
-                distance,
-                kind,
-            ));
+                });
         }
         match kind {
             TransitKind::Survey => self

@@ -95,17 +95,22 @@ fn neighbourhoods_are_safe_equal_and_short_of_both_scarce_roles() {
             // Same-radius worlds can be on opposite sides of the star. Check
             // the actual probe and the convoy at the probe's arrival.
             let target = safe[1].location_id;
-            let quote = |tick, kind| {
-                let at = |id| {
-                    position(id, tick, bodies.len(), |i| {
+            let quote = |tick: u64, kind| {
+                let at = |id, t| {
+                    starforge_core::flight::motion(id, t, bodies.len(), |i| {
                         bodies.get(i as usize - 1)?.orbit
                     })
-                    .unwrap()
                 };
                 bundle
                     .game_config
                     .balance
-                    .travel_ticks(distance(at(home.location_id), at(target)), &kind)
+                    .travel
+                    .drive(&kind, 0)
+                    .unwrap()
+                    .ticks(at(home.location_id, tick).unwrap(), |dt| {
+                        at(target, tick + u64::from(dt))
+                    })
+                    .unwrap()
             };
             let survey = quote(0, starforge_core::TransitKind::Survey);
             let elapsed = survey + quote(u64::from(survey), starforge_core::TransitKind::Claim);
@@ -917,6 +922,7 @@ fn standard_uses_forecasts_reserves_and_array_value_from_its_frame() {
         }
     }
     f.bodies[3].survey.as_mut().unwrap().ticks = 9;
+    f.bodies[2].survey.as_mut().unwrap().ticks = 7;
     let moon = f.bodies[2].survey.as_ref().unwrap().clone();
     f.bodies[2].survey.as_mut().unwrap().window = Some(LaunchWindow {
         best_ticks: moon.ticks - 5,

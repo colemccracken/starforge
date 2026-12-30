@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { Projector } from "../map/layout";
 import type { Body, Orbit } from "../sim/contract";
 import {
   absolutePosition,
   bezier,
   indexBodies,
+  orbitalTransfer,
   orbitAngle,
   orbitOffset,
   projectRadial,
@@ -129,5 +131,46 @@ describe("transfer arcs", () => {
     const star = { x: 0, y: 0 };
     const c = transferControl({ x: 100, y: 10 }, { x: 100, y: -10 }, star);
     expect(c.x).toBeGreaterThan(100);
+  });
+});
+
+describe("orbital transfers", () => {
+  it("brakes a crewed ship and keeps accelerating a probe through the flyby", () => {
+    const index = indexBodies([body(1, { period_ticks: 0 }), body(2, { radius: 200, period_ticks: 0 })]);
+    const crew = orbitalTransfer(index, 1, 2, 0, 20, false);
+    const probe = orbitalTransfer(index, 1, 2, 0, 5, true);
+    expect([0, 0.2, 0.5, 0.8, 1].map(t => crew(t).x)).toEqual([100, 108, 150, 192, 200]);
+    expect(probe(0.5).x).toBe(125);
+    expect(probe(1)).toEqual(crew(1));
+  });
+
+  const bodies = [body(1, { radius: 300 }), body(2, { parent: 1, radius: 40, period_ticks: 70 })];
+
+  it("inherits the planet's velocity and matches the moon's absolute velocity at arrival", () => {
+    const index = indexBodies(bodies);
+    const path = orbitalTransfer(index, 1, 2, 30, 50, false);
+    const dt = 0.00001;
+    for (const [id, tick, p, step] of [[1, 30, 0, dt], [2, 50, 1, -dt]] as const) {
+      for (const axis of ["x", "y"] as const) {
+        const ship = (path(p + step / 20)[axis] - path(p)[axis]) / step;
+        const world = (absolutePosition(index, id, tick + step)[axis] - absolutePosition(index, id, tick)[axis]) / step;
+        expect(ship).toBeCloseTo(world, 4);
+      }
+    }
+  });
+
+  it("docks at the moon's displayed position at every zoom", () => {
+    const projector = new Projector();
+    projector.setBodies(bodies);
+    const viewport = { x: 0, y: 0, w: 1200, h: 800 };
+    for (const scale of [0.5, 5]) {
+      const cam = { scale, fitScale: 0.5, viewport, free: viewport,
+        toScreen: (x: number, y: number) => ({ x: scale * x, y: scale * y }) };
+      const route = projector.transfer(1, 2, 30, 50, false, cam);
+      for (const axis of ["x", "y"] as const) {
+        expect(route(0)[axis]).toBeCloseTo(projector.screen(1, 30, cam)[axis]);
+        expect(route(1)[axis]).toBeCloseTo(projector.screen(2, 50, cam)[axis]);
+      }
+    }
   });
 });

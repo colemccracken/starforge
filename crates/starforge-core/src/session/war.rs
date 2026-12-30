@@ -370,36 +370,14 @@ impl GameSession {
         }
     }
     pub(crate) fn fleet_ticks(&self, id: PlayerId, origin: u32, target: u32) -> Option<u32> {
-        Some(
-            self.fleet_cruise_ticks(id, origin, target)?
-                .max(self.muster_window(id, target)),
-        )
-    }
-    // Short outward missions muster at their origin. Friendly reinforcements and withdrawals fly immediately.
-    // A party already fighting at the destination has also given away its approach.
-    pub(crate) fn muster_window(&self, id: PlayerId, target: u32) -> u32 {
-        if self.location_state(target).is_ok_and(|l| {
-            l.controller == Some(id)
-                || l.military
-                    .battle
-                    .as_ref()
-                    .is_some_and(|b| b.attacker == id || b.defender == id)
-        }) {
-            0
-        } else {
-            self.config.balance.war().map_or(0, |w| w.attack_warning)
-        }
-    }
-    fn fleet_cruise_ticks(&self, id: PlayerId, origin: u32, target: u32) -> Option<u32> {
-        let now = self.current_tick().0;
-        Some(self.flight_ticks(
-            self.flight_owner(id, self.location_state(origin).ok()?),
-            crate::orbit::distance(
-                self.position_at(origin, now)?,
-                self.position_at(target, now)?,
-            ),
+        let owner = self.flight_owner(id, self.location_state(origin).ok()?);
+        self.flight_ticks(
+            origin,
+            target,
+            self.current_tick().0,
             &TransitKind::Fleet,
-        ))
+            self.flight_discount(owner, &TransitKind::Fleet),
+        )
     }
     pub(crate) fn best_fleet(
         &self,
@@ -551,12 +529,10 @@ impl GameSession {
         Ok(events)
     }
     fn launch_flight(&mut self, id: PlayerId, origin: u32, target: u32, f: Forces, ticks: u32) {
-        let muster =
-            ticks.saturating_sub(self.fleet_cruise_ticks(id, origin, target).unwrap_or(ticks));
         self.state.transits.push(TransitState {
             transit_id: self.state.next_transit_id(),
             contact_ids: Default::default(),
-            depart_tick: TickId(self.current_tick().0 + u64::from(muster)),
+            depart_tick: self.current_tick(),
             eta_tick: TickId(self.current_tick().0 + u64::from(ticks)),
             origin_id: origin,
             destination_id: target,

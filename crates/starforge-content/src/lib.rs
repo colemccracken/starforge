@@ -307,12 +307,14 @@ fn validate_documents(
         return Err(ContentError::Validation("Fleet rules require conflict rules, positive unit strengths and positive build and occupation times.".into()));
     }
     if balance.spatial
-        && (balance.travel.speed == 0
+        && (balance.travel.acceleration == 0
+            || balance.travel.probe_acceleration == 0
+            || balance.travel.speed == 0
             || balance.travel.min == 0
             || balance.travel.max < balance.travel.min)
     {
         return Err(ContentError::Validation(
-            "Orbital travel requires positive speed and ordered, positive tick limits".into(),
+            "Orbital travel requires positive accelerations, speed and ordered auxiliary tick limits".into(),
         ));
     }
     if balance.wear.degraded == 0 || balance.wear.offline <= balance.wear.degraded {

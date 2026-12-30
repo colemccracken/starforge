@@ -4,7 +4,7 @@
  * smoothly between ticks.
  */
 import type { Body, Frame, Intel } from "../sim/contract";
-import { bezier, bezierTangent, clamp, easeOutCubic, transferControl, type Vec } from "../lib/orbit";
+import { bezier, clamp, easeOutCubic, transferControl, type Vec } from "../lib/orbit";
 import { needsRepair } from "../lib/repairs";
 import { mulberry32 } from "../lib/rng";
 import { KIND_NAME, fmtEta } from "../lib/format";
@@ -84,6 +84,7 @@ export interface RenderInput {
   } | null;
   /** The fleet being composed: its route is drawn, and while it picks, worlds answer the pointer. */
   composer?: { kind?: "fleet" | "strike"; origin: number | null; target: number | null; picking: "origin" | "target" | null } | null;
+  fleetTicks?: number | null;
   /** The longest hold seen per contested world, for the draining ring. */
   holds?: ReadonlyMap<number, number>;
 }
@@ -577,6 +578,17 @@ export class MapRenderer {
     ctx.restore();
   }
 
+  private drawRoute(at: (p: number) => Vec, progress = 1): void {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    for (let i = 0; i <= 40; i++) {
+      const q = at(progress * i / 40);
+      if (i === 0) ctx.moveTo(q.x, q.y);
+      else ctx.lineTo(q.x, q.y);
+    }
+    ctx.stroke();
+  }
+
   private drawTransits(frame: Frame, input: RenderInput, byId: Map<number, Placed>, star: Vec): void {
     const ctx = this.ctx;
     const pal = this.pal;
@@ -587,6 +599,9 @@ export class MapRenderer {
       const salvo = tr.kind === "strike";
       // a salvo flies a high ballistic arc, never a transfer orbit's gentle curve
       const c = transferControl(a, b, star, salvo ? 0.42 : 0.16);
+      const at = tr.kind === "survey" || tr.kind === "claim" || tr.kind === "fleet"
+        ? this.proj.transfer(tr.origin, tr.destination, tr.depart_tick, tr.arrive_tick, tr.kind === "survey", this.cam)
+        : (p: number) => bezier(a, c, b, p);
       const span = Math.max(1, tr.arrive_tick - tr.depart_tick);
       const p = clamp((input.t - tr.depart_tick) / span, 0, 1);
       const look = transitLook(tr, frame, pal, this.owners, input.t);
@@ -596,22 +611,12 @@ export class MapRenderer {
       ctx.setLineDash(look.theirs ? [1, 4] : [2, 5]);
       ctx.strokeStyle = rgba(col, look.threat ? 0.5 : 0.32);
       ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.quadraticCurveTo(c.x, c.y, b.x, b.y);
-      ctx.stroke();
+      this.drawRoute(at);
       ctx.setLineDash([]);
       // travelled portion, solid
       ctx.strokeStyle = rgba(col, 0.7);
       ctx.lineWidth = tr.kind === "assault" || tr.kind === "fleet" ? 1.6 : 1;
-      ctx.beginPath();
-      const steps = 28;
-      for (let i = 0; i <= steps; i++) {
-        const q = bezier(a, c, b, (p * i) / steps);
-        if (i === 0) ctx.moveTo(q.x, q.y);
-        else ctx.lineTo(q.x, q.y);
-      }
-      ctx.stroke();
+      this.drawRoute(at, p);
       ctx.lineWidth = 1;
       // intercept: where the destination will be on arrival
       const dest = byId.get(tr.destination);
@@ -629,9 +634,10 @@ export class MapRenderer {
         ctx.setLineDash([]);
       }
       // the craft
-      const pos = bezier(a, c, b, p);
-      const tan = bezierTangent(a, c, b, Math.min(0.999, Math.max(0.001, p)));
-      const ang = Math.atan2(tan.y, tan.x);
+      const pos = at(p);
+      const prev = at(Math.max(0, p - 0.001));
+      const next = at(Math.min(1, p + 0.001));
+      const ang = Math.atan2(next.y - prev.y, next.x - prev.x);
       ctx.translate(pos.x, pos.y);
       ctx.rotate(ang);
       if (salvo) {
@@ -937,19 +943,27 @@ export class MapRenderer {
     const col = strike ? pal.strike : attack ? pal.alert : this.owners.you;
     ctx.save();
     if (o && t) {
-      const ctl = transferControl(o, t, star, strike ? 0.42 : 0.16);
+      const at = !strike && input.fleetTicks
+        ? this.proj.transfer(o.body.id, t.body.id, input.frame.tick, input.frame.tick + input.fleetTicks, false, this.cam)
+        : null;
       ctx.setLineDash([5, 5]);
       ctx.lineDashOffset = input.reducedMotion ? 0 : -input.now / 60;
       ctx.strokeStyle = rgba(col, 0.75);
       ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(o.x, o.y);
-      ctx.quadraticCurveTo(ctl.x, ctl.y, t.x, t.y);
-      ctx.stroke();
+      if (at) {
+        this.drawRoute(at);
+      } else if (strike) {
+        const ctl = transferControl(o, t, star, 0.42);
+        ctx.beginPath();
+        ctx.moveTo(o.x, o.y);
+        ctx.quadraticCurveTo(ctl.x, ctl.y, t.x, t.y);
+        ctx.stroke();
+      }
       ctx.setLineDash([]);
       ctx.strokeStyle = rgba(col, 0.9);
       ctx.beginPath();
-      ctx.arc(t.x, t.y, t.r + 12, 0, TAU);
+      const intercept = at ? at(1) : t;
+      ctx.arc(intercept.x, intercept.y, t.r + 12, 0, TAU);
       ctx.stroke();
     }
     if (o) {

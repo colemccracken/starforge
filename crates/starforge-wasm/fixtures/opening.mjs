@@ -11,7 +11,7 @@ export function opening() {
     command({ type: 'survey', target: 4 });
     const flight = (kind, ticks) => (f) =>
         f.transits.some((t) => t.kind === kind && t.destination === 4 && t.arrive_tick - f.tick === ticks);
-    step(2);
+    step(1);
     record('probe', 4, 'The survey probe arrives in three ticks.', flight('survey', 3));
     step(2);
     record('reveal', 4, 'The probe reveals the moon on the next tick.', flight('survey', 1));

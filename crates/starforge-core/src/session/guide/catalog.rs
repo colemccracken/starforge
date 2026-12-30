@@ -286,8 +286,7 @@ impl GameSession {
                 "window_min": w.window_min,
                 "window_percent": w.window_percent,
                 "window_horizon": s.window_horizon,
-                "window_sample": s.window_sample,
-            "fleet_travel_multiplier": b.conflict().map_or(1, |c| c.assault_travel_multiplier)
+                "window_sample": s.window_sample
             })
         });
         let battle = w.map(|w| {

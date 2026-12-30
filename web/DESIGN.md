@@ -205,8 +205,10 @@ guessed.
   homeworld, where a quiet halo shows throughput and inward pulses show
   training. A stalled run leaves a broken alert ring. Reduced motion keeps
   the same information in fixed marks.
-- A transit is a bowed trajectory: dashed ahead, solid behind, with a ghost
-  ring at the intercept and an ETA tag in mono.
+- Draw each transit dashed ahead and solid behind, with a ghost ring at
+  the intercept and an ETA tag in mono. Colony ships and fleets brake to
+  match the destination's orbit. Survey probes accelerate through the
+  intercept. Project the route with the same moon spacing as the bodies.
 - Labels are italic serif, kept out of the panels, and placed to avoid
   collisions. Sub-lines (`SURVEYED · ICE WORLD`) appear only on hover or
   selection.
@@ -280,8 +282,9 @@ guessed.
   the map reads without the card. Reduced motion keeps the arcs and drops
   the flash and the sparks.
 - **The composer on the map.** While the composer is open the order is drawn
-  as a dashed route from origin to target with a ring on each end (hostile
-  red for an attack on a rival world, brass for anything to your own). While it is picking an end, the map shows a
+  as a dashed route with a ring on each end. The fleet preview aims at
+  the target's position at the quoted arrival tick. Use hostile red for
+  attacks and brass for friendly transfers. While picking an end, show a
   crosshair and a click sets that end instead of selecting.
 - **No reach ring.** Expedition range is not a radius: travel time depends
   on both bodies' orbits at launch, and every target already shows its own
@@ -761,8 +764,8 @@ are drawn as unknowns, and anything hostile is held to send.
     as they apply, **Retreat…** (the attacker), **Reinforce…** and **Send
     away…** (the defender at a world of yours). Retreat opens one confirming
     step in place: "Your fleet and the troops aboard fall back to Helios,
-    17 s away, taking one parting volley as they go. No muster: they fly at
-    once." with Keep fighting and **Retreat**. An onlooker sees the same
+    17 s away, taking one parting volley as they go." with Keep fighting
+    and **Retreat**. An onlooker sees the same
     battle and Attack….
   - **A siege** (blockade or hold) keeps its rows: each side's forces,
     one sentence on what happens next, and the actions: Withdraw… and

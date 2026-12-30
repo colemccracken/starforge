@@ -20,7 +20,7 @@ const QUARTER: [i64; 91] = [
     956305, 961262, 965926, 970296, 974370, 978148, 981627, 984808, 987688, 990268, 992546, 994522,
     996195, 997564, 998630, 999391, 999848, 1000000,
 ];
-fn sin_mdeg(angle: u64) -> i64 {
+pub(crate) fn sin_mdeg(angle: u64) -> i64 {
     let angle = angle % 360_000;
     let half = angle % 180_000;
     let quarter = half.min(180_000 - half);
